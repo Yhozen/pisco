@@ -10,6 +10,7 @@
 //   incomplete nothing attached; two sizes
 //   equations  what is there less what is drawn, the other way round, the greatest, the least; two functions at once
 //   levels     glGenerateMipmapEXT: the middle of four texels
+//   made       GL_GENERATE_MIPMAP: the smaller levels as level 0 is given, changed and copied into
 //   fixed      a program that reads gl_Vertex, gl_Color and two units' coordinates beside an attribute of its own: from
 //              the arrays of glVertexPointer and its kin, then from the current values; a varying it only declares
 //   depth texture  one as a framebuffer object's depth buffer, then taken off; a depth function there is none of changes nothing
@@ -17,6 +18,7 @@
 //   packed     a texel as one 32-bit number, its first component in the highest byte or the lowest
 //   once       an argument is computed once; glBegin with a program; a link takes the shader as it was compiled
 //   values     what a macro in its own argument and sums in parentheses give; a constant with a varying's name
+//   left       a loop that only discard ends, and FLT_MAX
 //   kept       a depth buffer beside a texture that gets more levels
 //   deleted    a texture and a depth buffer deleted while the framebuffer object they are in is bound
 #include "scene.h"
@@ -162,6 +164,15 @@ void glsl(int mistake) {
   glEnable(GL_TEXTURE_2D); quad(8, 8, 9, 9); quad(16, 0, 32, 16);
   sprintf(line, "opengl: levels made %06x, the first %06x %06x\n", px(8, 8), px(20, 4), px(20, 12)); out(line);
 
+  // made: GL_GENERATE_MIPMAP does the same when level 0 is given, 60; when it is changed, 30; and when the window is
+  // copied into it, 40 (a corner of the square above)
+  static const unsigned char darker[12] = {0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x40, 0x40, 0x40, 0x40, 0x40, 0x40}; GLuint makes; GLint made = 0;
+  glGenTextures(1, &makes); glBindTexture(GL_TEXTURE_2D, makes); glTexParameteri(GL_TEXTURE_2D, 0x8191, 1); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST); glGetTexParameteriv(GL_TEXTURE_2D, 0x8191, &made);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 2, 2, 0, GL_RGB, GL_UNSIGNED_BYTE, gray); quad(40, 8, 41, 9);
+  glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 2, 2, GL_RGB, GL_UNSIGNED_BYTE, darker); glPixelStorei(GL_UNPACK_ALIGNMENT, 4); quad(48, 8, 49, 9);
+  glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 18, 2, 2, 2, 0); quad(56, 8, 57, 9);
+  sprintf(line, "opengl: made by the parameter %06x %06x %06x, asked %d, errors %04x\n", px(40, 8), px(48, 8), px(56, 8), (int)made, glGetError()); out(line);
+
   // fixed: 0.2 of unit 0, 0.4 of unit 4 and the colour's blue 99; then 0.2 and the attribute's 0.2, and the current 0.8
   // and 33. gl_Vertex is attribute 0 without being one a program can ask for
   void (APIENTRY *client_active)(GLenum) = ext("glClientActiveTexture"), (APIENTRY *coordinates_of)(GLenum, GLfloat, GLfloat) = ext("glMultiTexCoord2f");
@@ -239,6 +250,9 @@ void glsl(int mistake) {
   GLuint named = program(vertex, "const vec3 at = vec3(0.2, 0.4, 0.6); void main() { gl_FragColor = vec4(at, 1.0); }\n");
   use_program(values); uniform_matrix(uniform_location(values, "where"), 1, 0, same); square(0, 0, 1, 1, 0); sprintf(line, "opengl: values %06x", px(8, 8)); out(line);
   use_program(named); uniform_matrix(uniform_location(named, "where"), 1, 0, same); square(0, 0, 1, 1, 0); sprintf(line, ", named %06x, errors %04x\n", px(8, 8), glGetError()); out(line);
+  // left: a loop whose only end is discard, on the left half (336699 stays); beside it the greatest float and 1.0 (green)
+  GLuint endless = program(vertex, "varying vec2 at; void main() { if (at.x < 0.5) for (;;) if (at.y < 2.0) discard; gl_FragColor = vec4(0.0, min(3.4028235e38, at.x + 1.0), 0.0, 1.0); }\n");
+  use_program(endless); uniform_matrix(uniform_location(endless, "where"), 1, 0, same); square(0, 0, 1, 1, 0); sprintf(line, "opengl: left by discard %06x, beside %06x, errors %04x\n", px(8, 8), px(120, 8), glGetError()); out(line);
   // kept: the depth of what was drawn into a texture of one level is there when it has more: the farther square, green,
   // is seen beside the nearer one (a host that draws larger has a depth buffer of each size: it is red there)
   GLuint grown; glGenTextures(1, &grown); glBindTexture(GL_TEXTURE_2D, grown); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 64, 64, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0); nearest();

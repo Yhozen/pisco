@@ -20,7 +20,7 @@
 // (gl_ModelViewMatrix, gl_TexCoord, gl_FrontColor ...), gl_FragDepth, gl_FragData past 0, the gl_Max... constants,
 // samplers other than sampler2D and samplerCube, arrays of samplers, textures read in a vertex shader, attributes that are
 // matrices, varying matrices and arrays, assignments and commas inside an expression, a declaration in a condition, `#if`
-// with an expression other than numbers and defined(), `#extension ... : require`, arrays given whole (a constructor, a
+// with an expression other than numbers, defined names and defined(), `#extension ... : require`, arrays given whole (a constructor, a
 // parameter), an array's size that is a conversion (`int(4.0)`), a uniform with a value, an out argument that is not a
 // whole variable of the function, a matrix and a scalar added, matrices divided or compared, outerProduct, noise1 to 4, a
 // type with its size (`float[2] a`), an element of several components (`v.xy[0]`), an assignment to what is in

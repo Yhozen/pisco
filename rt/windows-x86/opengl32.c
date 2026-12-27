@@ -115,6 +115,7 @@ typedef struct {
   u8 drawn;                         // the GPU texture is one to draw into: BGRA8 (drawable)
   u8 blocks;                        // the GPU texture has the S3TC blocks of `internal` as they came
   u8 depth;                         // a depth texture: D24S8, level 0 only
+  u8 makes;                         // GL_GENERATE_MIPMAP: the smaller levels are made anew when level 0 is given or changed
   u32 min, mag, wrap_s, wrap_t, most; float aniso;   // most: GL_TEXTURE_MAX_LEVEL
   float min_lod, max_lod;
   u32 samp;                         // the sampler of the line above, or 0
@@ -1098,7 +1099,8 @@ static void tex_param(u32 target, u32 p, float v) {
   case 0x2802: t->wrap_s = (u32)v; break; case 0x2803: t->wrap_t = (u32)v; break;
   case 0x84FE: t->aniso = v; break;   // GL_TEXTURE_MAX_ANISOTROPY_EXT
   case 0x813D: t->most = v < 0 ? 0 : (u32)v; break;   // GL_TEXTURE_MAX_LEVEL
-  case 0x813C: case 0x8191: if (v) UNSURE_ONCE("OpenGL: texture parameter 0x%x (the first level, or mipmaps made here) is not done", p); break;
+  case 0x813C: if (v) UNSURE_ONCE("OpenGL: GL_TEXTURE_BASE_LEVEL %g is not done", v); break;
+  case 0x8191: t->makes = v != 0; break;   // GL_GENERATE_MIPMAP
   case 0x813A: t->min_lod = v; if (v > 0) UNSURE_ONCE("OpenGL: GL_TEXTURE_MIN_LOD %g is not done", v); break;
   case 0x813B: t->max_lod = v; if (v > 0 && v < 32 && v != (float)(u32)v) UNSURE_ONCE("OpenGL: GL_TEXTURE_MAX_LOD %g is taken as %u", v, (u32)v); break;
   case 0x884B: case 0x884C: case 0x884D: break;   // GL_DEPTH_TEXTURE_MODE, GL_TEXTURE_COMPARE_MODE, _FUNC: how a depth texture is read, which is said where one is (complete)
@@ -1113,7 +1115,7 @@ IMP(opengl32, glTexParameteriv) { tex_param((u32)ARG(0), (u32)ARG(1), (float)(s3
 static float tex_param_value(u32 target, u32 p) {
   const Tex *t = target_texture(target, 1); if (!t) { gl.error = 0x500; return 0; }
   switch (p) { case 0x2801: return (float)t->min; case 0x2800: return (float)t->mag; case 0x2802: return (float)t->wrap_s; case 0x2803: return (float)t->wrap_t; case 0x84FE: return t->aniso > 1 ? t->aniso : 1; case 0x813D: return (float)t->most; case 0x813A: return t->min_lod; case 0x813B: return t->max_lod;
-               case 0x813C: case 0x8191: return 0; case 0x8066: return 1; default: gl.error = 0x500; return 0; }   // GL_TEXTURE_BASE_LEVEL, GL_GENERATE_MIPMAP; GL_TEXTURE_PRIORITY
+               case 0x813C: return 0; case 0x8191: return t->makes; case 0x8066: return 1; default: gl.error = 0x500; return 0; }   // GL_TEXTURE_BASE_LEVEL, GL_GENERATE_MIPMAP; GL_TEXTURE_PRIORITY
 }
 IMP(opengl32, glGetTexParameterfv) { M32(ARG(2)) = bits_of(tex_param_value((u32)ARG(0), (u32)ARG(1))); }
 IMP(opengl32, glGetTexParameteriv) { M32(ARG(2)) = (u32)(s32)tex_param_value((u32)ARG(0), (u32)ARG(1)); }
@@ -1310,6 +1312,24 @@ static void drawable(Tex *t, int all) {
   for (u32 l = 0; l < levels; l++) if (t->defined[0] >> l & 1) copy_into(t->gpu, l, 1, 0, 0, (s32)side_of(t->w, l), (s32)side_of(t->h, l), old, l, 0, 0, 1, 1, t->base == GL_BASE_RGB ? GL_BASE_RGB : GL_BASE_RGBA);
   destroy(old); t->levels = levels; t->drawn = 1; t->blocks = 0;
 }
+// Every level after the first from the one before it, each texel the middle of four (a linear filter at half the size).
+// A level is drawn from a copy of the one before: a texture is not read while it is drawn into
+static void make_levels(Tex *t) {
+  u32 levels = levels_of(t->w, t->h); int base = t->base == GL_BASE_RGB ? GL_BASE_RGB : GL_BASE_RGBA; if (levels == 1) return;
+  t->defined[0] = 1; if (!t->drawn || t->levels != levels) drawable(t, 1);
+  for (u32 l = 1; l < levels; l++) {
+    s32 w = (s32)side_of(t->w, l - 1), h = (s32)side_of(t->h, l - 1); u32 from = resource(2, DXGI_BGRA8, (u32)w, (u32)h, 1, 1);
+    copy_into(from, 0, 1, 0, 0, w, h, t->gpu, l - 1, 0, 0, 1, 1, base);
+    copy_into(t->gpu, l, 1, 0, 0, (s32)side_of(t->w, l), (s32)side_of(t->h, l), from, 0, 0, 0, 1, 1, base); destroy(from);
+  }
+  t->defined[0] = (2u << (levels - 1)) - 1;
+}
+// a level of `t` was given or changed (GL_GENERATE_MIPMAP; what is drawn into one makes none, as OpenGL has it)
+static void level_changed(Tex *t, u32 level) {
+  if (level || !t->makes) return;
+  if (t->cube) { UNSURE_ONCE("OpenGL: GL_GENERATE_MIPMAP of a cube map"); return; }
+  make_levels(t);
+}
 static int is_depth(u32 format) { return format == 0x1902 || format == 0x84F9 || (format >= 0x81A5 && format <= 0x81A7) || format == 0x88F0 || (format >= 0x8D46 && format <= 0x8D49) || format == 0x1901; }   // GL_DEPTH_COMPONENT.., GL_DEPTH_STENCIL.., GL_STENCIL_INDEX..
 enum { TEXTURE_MOST = 8192 };   // a side of the largest texture (WebGPU's least limit; more than GL_MAX_TEXTURE_SIZE says, for a copy of a larger window)
 static int too_large(u32 w, u32 h) { if (w <= TEXTURE_MOST && h <= TEXTURE_MOST) return 0; gl.error = 0x501; return 1; }
@@ -1345,10 +1365,10 @@ static void tex_level(u32 target, u32 level, u32 internal, u32 w, u32 h, u8 *rgb
   if ((t->blocks && (!s3 || black || internal != t->internal)) || level >= t->levels) drawable(t, 1);
   t->defined[face] |= 1u << level;
   if (gl_stats > 1 && level == 0) rt_log("OpenGL: a texture image, target 0x%x: %ux%u internal 0x%x%s", target, w, h, internal, t->blocks ? ", its blocks kept" : "");
-  if (t->blocks) { write_blocks(t, level, 0, 0, w, h, s3); return; }
+  if (t->blocks) { write_blocks(t, level, 0, 0, w, h, s3); level_changed(t, level); return; }
   u8 *own = s3 ? s3tc(s3, w, h, internal) : 0; if (own) rgba = own;
   if (rgba) write_pixels(t, level, face, 0, 0, w, h, rgba);
-  free(own);
+  free(own); level_changed(t, level);
 }
 IMP(opengl32, glTexImage2D) { // (target, level, internal format, width, height, border, format, type, pixels)
   u32 w = (u32)ARG(3), h = (u32)ARG(4); int base = base_of((u32)ARG(2));
@@ -1371,7 +1391,7 @@ IMP(opengl32, glTexSubImage2D) { // (target, level, x, y, width, height, format,
   if (t->depth) { UNSURE_ONCE("OpenGL: a depth texture given pixels: they are left out"); return; }
   u8 *rgba = to_rgba((u32)ARG(6), (u32)ARG(7), ARG(8), w, h, t->base); if (!rgba) return;
   if (t->blocks) drawable(t, 1);
-  write_pixels(t, level, face, x, y, w, h, rgba); free(rgba);
+  write_pixels(t, level, face, x, y, w, h, rgba); free(rgba); level_changed(t, level);
 }
 IMP(opengl32, glGetCompressedTexImageARB) { UNSURE_ONCE("OpenGL: glGetCompressedTexImage is not done"); }
 IMP(opengl32, glCompressedTexImage2DARB) { // (target, level, internal format, width, height, border, bytes, data)
@@ -1391,8 +1411,8 @@ IMP(opengl32, glCompressedTexSubImage2DARB) {
   if ((x | y) & 3 || ((w & 3) && x + w != side_of(t->w, level)) || ((h & 3) && y + h != side_of(t->h, level))) { gl.error = 0x502; return; }
   if ((u32)ARG(7) < s3tc_bytes(format, w, h)) { gl.error = 0x501; return; }
   if (t->blocks && black_blocks(format, s3, w, h)) drawable(t, 1);
-  if (t->blocks) { write_blocks(t, level, x, y, w, h, s3); return; }
-  u8 *rgba = s3tc(s3, w, h, format); write_pixels(t, level, face, x, y, w, h, rgba); free(rgba);
+  if (t->blocks) { write_blocks(t, level, x, y, w, h, s3); level_changed(t, level); return; }
+  u8 *rgba = s3tc(s3, w, h, format); write_pixels(t, level, face, x, y, w, h, rgba); free(rgba); level_changed(t, level);
 }
 // What glGetTexLevelParameter gives (a level that was not given: 0, and the format 1)
 static u32 level_value(u32 target, u32 level, u32 p) {
@@ -1504,9 +1524,9 @@ IMP(opengl32, glCopyTexImage2D) { // (target, level, internal format, x, y, widt
   Tex *t = target_texture(target, 1);
   if (!gl.current || !w || !h || !target_open()) return;
   if (!t || target != GL_TEXTURE_2D || ARG(1) || base < 0 || base == GL_BASE_ALPHA || lum_of(internal) || w > TEXTURE_MOST || h > TEXTURE_MOST) { UNSURE_ONCE("OpenGL: glCopyTexImage2D of target 0x%x level %u internal format 0x%x, %ux%u", target, (u32)ARG(1), internal, w, h); return; }
-  if (!t->gpu || !t->drawn || t->levels != 1 || t->w != w || t->h != h) { destroy(t->gpu); t->depth = 0; t->gpu = resource(2, DXGI_BGRA8, w, h, 1, 1); t->w = w; t->h = h; t->levels = 1; t->drawn = 1; t->blocks = 0; }
+  if (!t->gpu || !t->drawn || (t->levels != 1 && !t->makes) || t->w != w || t->h != h) { destroy(t->gpu); t->depth = 0; t->gpu = resource(2, DXGI_BGRA8, w, h, 1, 1); t->w = w; t->h = h; t->levels = 1; t->drawn = 1; t->blocks = 0; }
   t->base = (u8)base; t->lum = 0; t->internal = internal; memset(t->defined, 0, sizeof t->defined); t->defined[0] = 1;
-  copy_window(t, 0, 0, (s32)ARG(3), (s32)ARG(4), (s32)w, (s32)h);
+  copy_window(t, 0, 0, (s32)ARG(3), (s32)ARG(4), (s32)w, (s32)h); level_changed(t, 0);
 }
 IMP(opengl32, glCopyTexSubImage2D) { // (target, level, x offset, y offset, x, y, width, height)
   u32 target = (u32)ARG(0); s32 dx = (s32)ARG(2), dy = (s32)ARG(3), w = (s32)ARG(6), h = (s32)ARG(7);
@@ -1518,7 +1538,7 @@ IMP(opengl32, glCopyTexSubImage2D) { // (target, level, x offset, y offset, x, y
     u32 given = t->defined[0]; if ((u32)w == t->w && (u32)h == t->h) t->defined[0] &= ~1u;   // (nothing of level 0 stays)
     drawable(t, given > 1); t->defined[0] = given | 1;
   }
-  copy_window(t, dx, dy, (s32)ARG(4), (s32)ARG(5), w, h);
+  copy_window(t, dx, dy, (s32)ARG(4), (s32)ARG(5), w, h); level_changed(t, 0);
 }
 
 // ---- pixels: glRasterPos, glDrawPixels, glReadPixels ----
@@ -1973,19 +1993,10 @@ IMP(opengl32, glGetRenderbufferParameterivEXT) { // (target, name, out)
   Rbo *r = gl.rbo ? rbo_of(gl.rbo, 0) : 0; u32 p = (u32)ARG(1); if (!r) { gl.error = 0x502; return; } int depth = is_depth(r->format);
   M32(ARG(2)) = p == 0x8D42 ? r->w : p == 0x8D43 ? r->h : p == 0x8D44 ? r->format : p == 0x8D54 ? (depth ? 24 : 0) : p == 0x8D55 ? (depth ? 8 : 0) : p >= 0x8D50 && p <= 0x8D53 && !depth ? 8 : 0;   // the size, the format, the bits of each kind
 }
-// Every level after the first from the one before it, each texel the middle of four (a linear filter at half the size).
-// A level is drawn from a copy of the one before: a texture is not read while it is drawn into
-IMP(opengl32, glGenerateMipmapEXT) {
+IMP(opengl32, glGenerateMipmapEXT) {   // the same, asked for once
   Tex *t = target_texture((u32)ARG(0), 0);
   if (!t || !t->gpu || t->cube || t->depth || !(t->defined[0] & 1)) { if (t && t->cube) UNSURE_ONCE("OpenGL: glGenerateMipmap of a cube map"); gl.error = 0x502; return; }
-  u32 levels = levels_of(t->w, t->h); int base = t->base == GL_BASE_RGB ? GL_BASE_RGB : GL_BASE_RGBA; if (levels == 1) return;
-  t->defined[0] = 1; if (!t->drawn || t->levels != levels) drawable(t, 1);
-  for (u32 l = 1; l < levels; l++) {
-    s32 w = (s32)side_of(t->w, l - 1), h = (s32)side_of(t->h, l - 1); u32 from = resource(2, DXGI_BGRA8, (u32)w, (u32)h, 1, 1);
-    copy_into(from, 0, 1, 0, 0, w, h, t->gpu, l - 1, 0, 0, 1, 1, base);
-    copy_into(t->gpu, l, 1, 0, 0, (s32)side_of(t->w, l), (s32)side_of(t->h, l), from, 0, 0, 0, 1, 1, base); destroy(from);
-  }
-  t->defined[0] = (2u << (levels - 1)) - 1;
+  make_levels(t);
 }
 
 // ---- for opengl21.c (opengl32.h) ----

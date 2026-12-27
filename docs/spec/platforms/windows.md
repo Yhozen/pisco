@@ -572,6 +572,8 @@ The library `opengl32` of `base/windows-x86` draws with the page's WebGPU. What 
   alone; a draw into one that is not complete is left out, with `GL_INVALID_FRAMEBUFFER_OPERATION_EXT`.
 - **A depth texture** is only drawn into. It has one level and starts without pixels; a draw that reads one is said in
   the log: a shader reads black, and the fixed function draws as if the unit had no texture.
+- **Texture levels** are made by `glGenerateMipmapEXT`, and by `GL_GENERATE_MIPMAP` each time level 0 is given or changed
+  (not of a cube map).
 - **`glBegin`** with a GLSL program: each vertex has its position, colour and the coordinates of units 0 and 1. What else
   the program reads (`gl_Normal`, other units, its own attributes) is what it was at the first vertex, for every
   vertex; one that changed since is said in the log.

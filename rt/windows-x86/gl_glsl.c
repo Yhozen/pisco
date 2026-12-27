@@ -398,10 +398,10 @@ static E binary(C *c, const char *op, E a, E b) {
   if (a.known && b.known && strchr("+-*/", op[0]) && !op[1] && !(op[0] == '/' && !b.value)) {
     long long x = a.value, y = b.value; return number(c, op[0] == '+' ? x + y : op[0] == '-' ? x - y : op[0] == '*' ? x * y : x / y);
   }
-  if (op[0] == '/' && b.constant && (a.constant || b.t.kind == GLSL_INT) && has_zero(b.s)) { fail(c, "%s divided by 0", a.constant ? "a constant" : "an int"); return none(); }   // (no value in WGSL)
   if (op[0] == '/' && a.t.kind == GLSL_INT && b.known && !b.value) { fail(c, "divided by 0"); return none(); }
   int equal = !strcmp(op, "==") || !strcmp(op, "!="), order = !strcmp(op, "<") || !strcmp(op, ">") || !strcmp(op, "<=") || !strcmp(op, ">=");
   if (a.t.kind != b.t.kind) { a = to_float(c, a); b = to_float(c, b); }
+  if (op[0] == '/' && b.constant && (a.constant || b.t.kind == GLSL_INT) && has_zero(b.s)) { fail(c, "%s divided by 0", a.constant ? "a constant" : "an int"); return none(); }   // (no value in WGSL)
   if (a.t.kind != b.t.kind || (a.t.kind == GLSL_BOOL && !equal)) { fail(c, "'%s' of a %s and a %s", op, glsl_name(c, a.t), glsl_name(c, b.t)); return none(); }
   if (equal || order) {
     if (!same(a.t, b.t) || matrix(a.t) || (order && !scalar(a.t))) { fail(c, "'%s' of a %s and a %s", op, glsl_name(c, a.t), glsl_name(c, b.t)); return none(); }
@@ -773,9 +773,9 @@ static void statement_of(C *c) {
     const char *s = test(c); expect(c, ";"); put(&c->body, "continuing { break if !%s; }\n}\n", s); return;
   }
   if (accept(c, "for")) {
-    expect(c, "("); put(&c->body, "{\n"); enter(c);
-    if (!accept(c, ";")) { if (starts_type(c)) locals(c); else simple(c); expect(c, ";"); }
-    put(&c->body, "loop {\n"); int left = c->left, ends = 1, line = c->toks.t[c->at - 1].line;
+    int line = c->toks.t[c->at - 1].line; expect(c, "("); put(&c->body, "{\n"); enter(c);
+    if (!accept(c, ";")) { if (starts_type(c)) locals(c); else do simple(c); while (accept(c, ",")); expect(c, ";"); }
+    put(&c->body, "loop {\n"); int left = c->left, ends = 1;
     if (accept(c, ";")) ends = 0; else { E e = expression(c); expect(c, ";"); if (!c->failed && !same(e.t, T_BOOL)) fail(c, "a condition that is a %s", glsl_name(c, e.t)); put(&c->body, "if (!%s) { break; }\n", e.s); }
     // the step is written after the body, and read before it
     Text body = c->body; c->body = (Text){0};
@@ -800,7 +800,7 @@ static void statement_of(C *c) {
     if (r.kind == GLSL_VOID) { fail(c, "return with a value"); return; }
     E e = as_type(c, expression(c), r, "return"); expect(c, ";"); put(&c->body, "return %s;\n", e.s); return;
   }
-  if (starts_type(c)) locals(c); else simple(c);
+  if (starts_type(c)) locals(c); else do simple(c); while (accept(c, ","));   // (statements in a row, with commas)
   expect(c, ";");
 }
 
