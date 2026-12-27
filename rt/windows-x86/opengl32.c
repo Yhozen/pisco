@@ -114,7 +114,7 @@ typedef struct {
   u8 base, lum, cube, told;         // GL_BASE_*; LUM_*; a cube map; said to be incomplete
   u8 drawn;                         // the GPU texture is one to draw into: BGRA8 (drawable)
   u8 blocks;                        // the GPU texture has the S3TC blocks of `internal` as they came
-  u8 depth, unscalable;             // a depth texture: D24S8, level 0 only; made as one the host may not draw larger
+  u8 depth;                         // a depth texture: D24S8, level 0 only
   u32 min, mag, wrap_s, wrap_t, most; float aniso;   // most: GL_TEXTURE_MAX_LEVEL
   float min_lod, max_lod;
   u32 samp;                         // the sampler of the line above, or 0
@@ -835,7 +835,7 @@ static void begun_rest(void) {
   if (!gl.imm_count) { memcpy(begun.normal, gl.normal, sizeof begun.normal); memcpy(begun.tex, gl.tex, sizeof begun.tex); memcpy(begun.attrib, gl.attrib_now, sizeof begun.attrib); begun.changed = 0; return; }
   if (memcmp(begun.normal, gl.normal, sizeof begun.normal)) begun.changed |= 1;
   if (memcmp(begun.tex[2], gl.tex[2], sizeof begun.tex - 2 * sizeof *begun.tex)) begun.changed |= 2;
-  if (memcmp(begun.attrib, gl.attrib_now, sizeof begun.attrib)) begun.changed |= 4;
+  if (memcmp(begun.attrib[1], gl.attrib_now[1], sizeof begun.attrib - sizeof *begun.attrib)) begun.changed |= 4;   // (attribute 0 is the vertex)
 }
 IMP(opengl32, glArrayElement) { // inside glBegin: one vertex from the arrays
   if (!gl.in_begin || !gl.vertex.on) return;
@@ -1311,11 +1311,6 @@ static void drawable(Tex *t, int all) {
   destroy(old); t->levels = levels; t->drawn = 1; t->blocks = 0;
 }
 static int is_depth(u32 format) { return format == 0x1902 || format == 0x84F9 || (format >= 0x81A5 && format <= 0x81A7) || format == 0x88F0 || (format >= 0x8D46 && format <= 0x8D49) || format == 0x1901; }   // GL_DEPTH_COMPONENT.., GL_DEPTH_STENCIL.., GL_STENCIL_INDEX..
-// A depth texture is a depth buffer to the GPU, as a renderbuffer is (rbo_texture)
-static void depth_storage(Tex *t, int scalable) {
-  if (t->gpu && t->unscalable == !scalable) return;
-  destroy(t->gpu); t->gpu = resource_as(2, DXGI_D24S8, t->w, t->h, 1, 1, 2 | (scalable ? GPU_RESOURCE_SCALABLE : 0)); t->unscalable = !scalable;
-}
 enum { TEXTURE_MOST = 8192 };   // a side of the largest texture (WebGPU's least limit; more than GL_MAX_TEXTURE_SIZE says, for a copy of a larger window)
 static int too_large(u32 w, u32 h) { if (w <= TEXTURE_MOST && h <= TEXTURE_MOST) return 0; gl.error = 0x501; return 1; }
 // A level of the texture a target names: its pixels `rgba`, or its S3TC blocks `s3`, or neither yet. The GPU texture is
@@ -1329,7 +1324,8 @@ static void tex_level(u32 target, u32 level, u32 internal, u32 w, u32 h, u8 *rgb
     if (level || t->cube) { UNSURE_ONCE("OpenGL: a depth texture's level %u, target 0x%x", level, target); return; }
     if (!w || !h) return;
     if (!t->gpu || !t->depth || t->w != w || t->h != h) {
-      destroy(t->gpu); t->gpu = 0; t->depth = 1; t->drawn = 0; t->blocks = 0; t->lum = 0; t->base = GL_BASE_RGB; t->w = w; t->h = h; t->levels = 1; depth_storage(t, 1);
+      destroy(t->gpu); t->gpu = 0; t->depth = 1; t->drawn = 0; t->blocks = 0; t->lum = 0; t->base = GL_BASE_RGB; t->w = w; t->h = h; t->levels = 1;
+      t->gpu = resource_as(2, DXGI_D24S8, w, h, 1, 1, 2 | GPU_RESOURCE_SCALABLE);   // (a depth buffer to the GPU, as a renderbuffer is)
     }
     t->internal = internal; memset(t->defined, 0, sizeof t->defined); t->defined[0] = 1; return;
   }
@@ -1851,7 +1847,7 @@ IMP(opengl32, glFlush) {}
 // texture's level or a renderbuffer, and a depth and stencil buffer, a renderbuffer or a depth texture, whatever its
 // format names (each is D24S8 on the GPU; two of them, one for depth and one for stencil, are the depth's) ----
 typedef struct { u32 texture, level, color_rb, depth_rb, stencil_rb, depth_tx, stencil_tx; u32 refused; } Fbo;   // refused: the attachment points that have what is not done, a bit each (point)
-typedef struct { u32 format, w, h, gpu; int scalable; } Rbo;
+typedef struct { u32 format, w, h, gpu; } Rbo;
 static Fbo **fbos; static u32 fbo_cap; static Rbo **rbos; static u32 rbo_cap;
 static void *named(void ***table, u32 *cap, u32 name, size_t make) {
   if (name >= *cap) {
@@ -1866,9 +1862,10 @@ static Fbo *fbo_of(u32 name, int make) { return named((void ***)&fbos, &fbo_cap,
 static Rbo *rbo_of(u32 name, int make) { return named((void ***)&rbos, &rbo_cap, name, make ? sizeof(Rbo) : 0); }
 // A renderbuffer's GPU texture. The host may draw a target larger only when its colour and depth both can be
 // (GPU_RESOURCE_SCALABLE): a texture with several levels cannot, so its depth buffer is made as one that cannot either
-static u32 rbo_texture(Rbo *r, int scalable) {
-  if (r->gpu && r->scalable != scalable) { destroy(r->gpu); r->gpu = 0; }
-  if (!r->gpu) { int depth = is_depth(r->format); r->gpu = resource_as(2, depth ? DXGI_D24S8 : DXGI_BGRA8, r->w, r->h, 1, 1, (depth ? 2 : 1) | (scalable ? GPU_RESOURCE_SCALABLE : 0)); r->scalable = scalable; }
+// (a depth buffer is one the host may draw larger, also beside a texture of more levels, which it does not: it keeps one
+// of each size then, web/gpu/explicit.js depthAt. Made anew here, it would lose what was drawn)
+static u32 rbo_texture(Rbo *r) {
+  if (!r->gpu) { int depth = is_depth(r->format); r->gpu = resource_as(2, depth ? DXGI_D24S8 : DXGI_BGRA8, r->w, r->h, 1, 1, (depth ? 2 : 1) | GPU_RESOURCE_SCALABLE); }
   return r->gpu;
 }
 // The framebuffer object bound becomes what is drawn into: what glCheckFramebufferStatusEXT says of it. Looked at again
@@ -1878,26 +1875,26 @@ static u32 framebuffer_status(void) {
   if (!gl.fbo) { draw_into_window(); return COMPLETE; }
   Fbo *f = fbo_of(gl.fbo, 0); if (!f) return UNSUPPORTED;
   if (f->refused) return UNSUPPORTED;
-  u32 color, w, h, level = 0; int scalable = 1, no_alpha = 0;
+  u32 color, w, h, level = 0; int no_alpha = 0;
   if (f->texture) {
     Tex *t = tex_of(f->texture, 0);
     if (!t || !t->gpu || t->cube || t->depth || f->level > 31 || !(t->defined[0] >> f->level & 1)) return INCOMPLETE_ATTACHMENT;
     if (t->lum || t->base == GL_BASE_ALPHA) return UNSUPPORTED;
     if (!t->drawn) drawable(t, t->defined[0] > 1);
-    level = f->level; color = t->gpu; w = side_of(t->w, level); h = side_of(t->h, level); scalable = t->levels == 1; no_alpha = t->base == GL_BASE_RGB;
+    level = f->level; color = t->gpu; w = side_of(t->w, level); h = side_of(t->h, level); no_alpha = t->base == GL_BASE_RGB;
   } else if (f->color_rb) {
     Rbo *r = rbo_of(f->color_rb, 0); if (!r || !r->w || !r->h || is_depth(r->format)) return INCOMPLETE_ATTACHMENT;
-    color = rbo_texture(r, 1); w = r->w; h = r->h; no_alpha = base_of(r->format) == GL_BASE_RGB;
+    color = rbo_texture(r); w = r->w; h = r->h; no_alpha = base_of(r->format) == GL_BASE_RGB;
   } else return f->depth_rb || f->stencil_rb || f->depth_tx || f->stencil_tx ? UNSUPPORTED : MISSING_ATTACHMENT;   // (depth alone: a pass has a colour texture here)
   u32 depth = 0, tx = f->depth_tx ? f->depth_tx : f->depth_rb ? 0 : f->stencil_tx, rb = f->depth_rb ? f->depth_rb : f->stencil_rb;
   if (tx) {
     Tex *d = tex_of(tx, 0); if (!d || !d->gpu || !d->depth) return INCOMPLETE_ATTACHMENT;
     if (d->w != w || d->h != h) return DIMENSIONS;
-    depth_storage(d, scalable); depth = d->gpu;
+    depth = d->gpu;
   } else if (rb) {
     Rbo *d = rbo_of(rb, 0); if (!d || !d->w || !d->h || !is_depth(d->format)) return INCOMPLETE_ATTACHMENT;
     if (d->w != w || d->h != h) return DIMENSIONS;
-    depth = rbo_texture(d, scalable);
+    depth = rbo_texture(d);
   }
   draw_into(color, level, depth, w, h, no_alpha);
   return COMPLETE;
@@ -1970,7 +1967,7 @@ IMP(opengl32, glRenderbufferStorageEXT) { // (target, format, width, height)
   Rbo *r = gl.rbo ? rbo_of(gl.rbo, 0) : 0; u32 format = (u32)ARG(1), w = (u32)ARG(2), h = (u32)ARG(3);
   if (!r) { gl.error = 0x502; return; } if (too_large(w, h)) return;
   if (!is_depth(format) && (base_of(format) < 0 || base_of(format) == GL_BASE_ALPHA || lum_of(format))) { gl.error = 0x500; return; }
-  destroy(r->gpu); *r = (Rbo){format, w, h, 0, 0};
+  destroy(r->gpu); *r = (Rbo){format, w, h, 0};
 }
 IMP(opengl32, glGetRenderbufferParameterivEXT) { // (target, name, out)
   Rbo *r = gl.rbo ? rbo_of(gl.rbo, 0) : 0; u32 p = (u32)ARG(1); if (!r) { gl.error = 0x502; return; } int depth = is_depth(r->format);

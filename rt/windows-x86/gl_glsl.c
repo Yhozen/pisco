@@ -30,7 +30,7 @@ typedef struct { Tok *t; int n, cap; } Toks;
 typedef struct { GlslType t; int count, uniform, writable, constant, known, value, impure; const char *s, *base, *swz, *sym; } E;
 // count: an array's; uniform: an array in the block; base, swz: several components of `base`; known: an integer constant
 typedef struct { const char *name, *s; GlslType t; int count, uniform, writable, constant, known, value, global, depth; } Sym;
-typedef struct { const char *name; GlslType ret, param[16]; int out[16], n, id, impure, defined; } Fn;
+typedef struct { const char *name; GlslType ret, param[16]; int out[16], n, id, impure, defined; uint32_t calls[3]; } Fn;
 enum { SYMS = 512, FNS = 96 };
 typedef struct {
   Chunk *mem; size_t taken; Macro *macros[1024]; Toks toks; int at, line, failed;
@@ -44,8 +44,9 @@ typedef struct {
 static void fail_at(C *c, int line, const char *f, ...) __attribute__((format(printf, 3, 4)));
 #define fail(c, ...) fail_at(c, c->toks.t && c->at < c->toks.n ? c->toks.t[c->at].line : c->line, __VA_ARGS__)
 // What one shader may take: bytes; tokens, macros' among them; one thing inside another. And what a browser takes of
-// what is written: Chrome's WGSL reader stops at 128 things inside each other, blocks and parentheses together
-enum { MEMORY = 128 << 20, TOKENS = 1 << 20, DEEP = 200, BLOCKS = 40, PARENS = 64 };
+// what is written: Chrome's WGSL reader stops at 128 things inside each other, blocks and parentheses together,
+// at 512 terms of a sum and at 127 else ifs
+enum { MEMORY = 128 << 20, TOKENS = 1 << 20, DEEP = 200, BLOCKS = 40, PARENS = 64, TERMS = 250, ELSES = 120 };
 static void *take(C *c, size_t n) {
   n = (n + 15) & ~(size_t)15;
   if (!c->mem || c->mem->used + n > c->mem->cap) {
@@ -364,16 +365,17 @@ static E splat(C *c, E a, GlslType t) {   // a scalar as every component of a ve
 // (a + b + c), which is the same, or a sum of 130 terms would be too deep for a browser
 static const char *longer(C *c, const char *op, const char *s) {
   if (*s != '(' || !strchr("+-*/&|", *op)) return s;
-  int deep = 0, k = 0; const char *q = s;
+  int deep = 0, k = 1; const char *q = s;
   for (; *q; q++) {
     if (*q == '(' || *q == '[') deep++; else if (*q == ')' || *q == ']') { if (!--deep && q[1]) return s; }
     else if (deep == 1 && *q == ' ') {
       size_t n = strcspn(q + 1, " "); if (n > 2 || !q[n + 1]) return s;
       if (n != strlen(op) || !(n == 1 ? strchr(*op == '+' || *op == '-' ? "+-" : "*/", q[1]) != 0 : !strncmp(q + 1, op, 2))) return s;
-      k = 1; q += n + 1;
+      k++; q += n + 1;
     }
   }
-  return k ? fmt(c, "%.*s", (int)(q - s) - 2, s + 1) : s;
+  if (k >= TERMS) { fail(c, "more than %d terms in a row", TERMS); return s; }
+  return k > 1 ? fmt(c, "%.*s", (int)(q - s) - 2, s + 1) : s;
 }
 static E binary(C *c, const char *op, E a, E b) {
   if (c->failed) return none();
@@ -386,7 +388,7 @@ static E binary(C *c, const char *op, E a, E b) {
   if (a.known && b.known && strchr("+-*/", op[0]) && !op[1] && !(op[0] == '/' && !b.value)) {
     long long x = a.value, y = b.value; return number(c, op[0] == '+' ? x + y : op[0] == '-' ? x - y : op[0] == '*' ? x * y : x / y);
   }
-  if (op[0] == '/' && a.constant && b.constant) { char *end; if (strtod(b.s, &end) == 0 && end != b.s && !*end) { fail(c, "a constant divided by 0"); return none(); } }   // (no value in WGSL)
+  if (op[0] == '/' && a.constant && b.constant) { char *end; const char *n = b.s + strspn(b.s, "(-"); if (strtod(n, &end) == 0 && end != n && !end[strspn(end, ")")]) { fail(c, "a constant divided by 0"); return none(); } }   // (no value in WGSL)
   if (op[0] == '/' && a.t.kind == GLSL_INT && b.known && !b.value) { fail(c, "divided by 0"); return none(); }
   int equal = !strcmp(op, "==") || !strcmp(op, "!="), order = !strcmp(op, "<") || !strcmp(op, ">") || !strcmp(op, "<=") || !strcmp(op, ">=");
   if (a.t.kind != b.t.kind) { a = to_float(c, a); b = to_float(c, b); }
@@ -549,6 +551,7 @@ static E call(C *c, const char *name) {
   }
   Fn *f = &c->fns[fit]; const char *l = ""; int impure = f->impure;
   if (fit == c->cur) { fail(c, "%s calls itself", name); return none(); }
+  if (c->cur >= 0) c->fns[c->cur].calls[fit / 32] |= 1u << fit % 32;
   for (int k = 0; k < n; k++) {
     impure |= a[k].impure; const char *s;
     if (sampler(f->param[k])) s = fmt(c, "t_%s, s_%s", a[k].s, a[k].s);
@@ -744,7 +747,8 @@ static void statement_of(C *c) {
   if (c->failed || accept(c, ";")) return;
   if (is(peek(c), "{")) { block(c); return; }
   if (accept(c, "if")) {   // (else if is written as it is, however many there are)
-    do { const char *s = test(c); put(&c->body, "if (%s) ", s); block(c); if (!accept(c, "else")) return; put(&c->body, "else "); } while (accept(c, "if"));
+    int more = 0;
+    do { if (more++ > ELSES) { fail(c, "more than %d else ifs in a row", ELSES); return; } const char *s = test(c); put(&c->body, "if (%s) ", s); block(c); if (!accept(c, "else")) return; put(&c->body, "else "); } while (accept(c, "if"));
     block(c); return;
   }
   if (accept(c, "while")) { const char *s = test(c); put(&c->body, "loop { if (!%s) { break; }\n", s); c->loops++; nested(c, 1); block(c); nested(c, -1); c->loops--; put(&c->body, "}\n"); return; }
@@ -874,7 +878,10 @@ static int pass(C *c, const char *text, size_t len) {
   if (c->failed) return 0;
   int m = -1; for (int i = 0; i < c->nfns; i++) { if (!strcmp(c->fns[i].name, "main") && !c->fns[i].n && c->fns[i].ret.kind == GLSL_VOID && c->fns[i].defined) m = i; }
   if (m < 0) { fail_at(c, c->line, "no main()"); return 0; }
-  for (int i = 0; i < c->nfns; i++) if (!c->fns[i].defined && strstr(c->body.p, fmt(c, "f_%s_%d(", c->fns[i].name, c->fns[i].id))) { fail_at(c, c->line, "%s has no body", c->fns[i].name); return 0; }
+  for (int i = 0; i < c->nfns; i++) if (!c->fns[i].defined && (strstr(c->body.p, fmt(c, "f_%s_%d(", c->fns[i].name, c->fns[i].id)) || (c->init.p && strstr(c->init.p, fmt(c, "f_%s_%d(", c->fns[i].name, c->fns[i].id))))) { fail_at(c, c->line, "%s has no body", c->fns[i].name); return 0; }
+  // (a function announced first can call one that calls it: GLSL has no recursion, and neither has WGSL)
+  for (int k = 0; k < c->nfns; k++) for (int i = 0; i < c->nfns; i++) if (c->fns[i].calls[k / 32] >> k % 32 & 1) for (int w = 0; w < 3; w++) c->fns[i].calls[w] |= c->fns[k].calls[w];
+  for (int i = 0; i < c->nfns; i++) if (c->fns[i].calls[i / 32] >> i % 32 & 1) { fail_at(c, c->line, "%s calls itself", c->fns[i].name); return 0; }
   return m + 1;
 }
 int gl_glsl_read(int stage, const char *text, size_t len, GlGlslShader *s) {

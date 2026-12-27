@@ -21,8 +21,15 @@
 // in a vertex shader, varying matrices and arrays, assignments and commas inside an expression, `#if` with an expression
 // other than numbers and defined(), arrays given whole (a constructor, a parameter), a uniform with a value, an out
 // argument that is not a whole variable of the function, a matrix and a scalar added, matrices divided or compared,
-// outerProduct, noise1 to 4, and the gl_Max... constants. A constant WGSL has no value for (pow(-1.0, 0.5)) is found by
-// WebGPU only: the program links, and its draws are left out.
+// outerProduct, noise1 to 4, the gl_Max... constants, gl_FragData past 0, a type with its size (`float[2] a`), an element of
+// several components (`v.xy[0]`), an assignment to what is in parentheses, a macro whose text is the name of one with
+// parameters, a function of the shader's own with a built-in one's name and other parameters. Refused as well is what a
+// browser would refuse: 40 blocks or 64 parentheses inside each other, 250 terms in a row, 120 else ifs in a row; and a
+// shader that takes more than 128 MB to translate.
+//
+// gl_PointSize can be written, and does nothing: a point is a pixel. A constant WGSL has no value for (pow(-1.0, 0.5),
+// clamp between constants the wrong way round, smoothstep between two that are equal, a derivative of a constant in a
+// `const`) is found by WebGPU only: the program links, and its draws are left out.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>

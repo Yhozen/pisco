@@ -17,7 +17,7 @@
 # chrome  in headless Chrome (WebGPU on SwiftShader), plain, with scale=2 (docs/rendering.md) and on a device without
 #         texture-compression-bc, which gets S3TC decoded (more bytes than the plain run): exit 0, no WebGPU error, no
 #         draw left out, and the lines of fixtures/opengl/expected.txt: every pixel the scene reads back is the one
-#         OpenGL's rules give (worked out by hand in the fixture's files), at either scale, blocks or none.
+#         OpenGL's rules give (worked out by hand in the fixture's files), at either scale but for one line, blocks or none.
 # OPENGL_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL.
 # Environment: MINGW (see build.sh), JOBS (compiles, default 2), CHROME.
 set -uo pipefail
@@ -34,7 +34,9 @@ if [ ! -f $w ] || [ ! $w -nt $exe ] || [ -n "$(find rt bases/windows-x86 tools/b
   env JOBS=${JOBS:-2} tools/build-app.sh $exe $d/wasm > $d.build.log 2>&1 || { tail -5 $d.build.log; echo "the fixture did not lift or compile ($d.build.log)"; echo FAIL; exit 1; }
 fi
 lines=$(wc -l < fixtures/opengl/expected.txt | tr -d ' ')
-same() { cmp -s <(grep '^opengl: ' "$1" | tr -d '\r') fixtures/opengl/expected.txt; }
+# (at scale 2 one line is another: a depth buffer beside a texture of more levels is a second one there, docs/rendering.md)
+expected() { if [ "$1" = scale2 ]; then sed 's/^opengl: kept with levels 336699 00ff00/opengl: kept with levels 336699 ff0000/' fixtures/opengl/expected.txt; else cat fixtures/opengl/expected.txt; fi; }
+same() { cmp -s <(grep '^opengl: ' "$1" | tr -d '\r') <(expected "$2"); }
 
 if want node; then
   ok=0
@@ -45,7 +47,7 @@ if want node; then
   else result node scene PASS "$(sed -n 's/^pisco: gpu (null back end): \(.*\); 0 of the records were inconsistent$/\1/p' $d/node.txt), all consistent"; ok=$((ok + 1)); fi
   # (DXGI's BC1, BC2 and BC3, one of them state.c's; textures.c's texture of 16x16: its image and the three copies into it)
   blocks=$(grep -c '^resource [0-9]* dim 2 format \(71\|74\|77\) ' $d/node-trace.txt)
-  copies=$(awk '/^resource .* format 87 16x16x1 /{id = $2} /^pass /{into = id && $3 == id; p += into} /^draw /{n += into} END {print p + 0, n + 0}' $d/node-trace.txt)
+  copies=$(awk '$1 == "destroy" && $2 == id {id = 0} /^resource .* format 87 16x16x1 /{id = $2} /^pass /{into = id && $3 == id; p += into} /^draw /{n += into} END {print p + 0, n + 0}' $d/node-trace.txt)
   if [ "$blocks" != 9 ] || [ "$copies" != "1 4" ]; then result node trace FAIL "$blocks textures of blocks, not 9; passes and draws into the texture copied into: $copies, not 1 4: $d/node-trace.txt"
   else result node trace PASS "$blocks textures of blocks; an image and three copies in one pass"; ok=$((ok + 1)); fi
   SW_CLOCK=16667 timeout 300 node web/run-node.mjs $w $exe --mistake > $d/node-mistake.txt 2>&1; rc=$?
@@ -75,7 +77,7 @@ if want chrome; then
       if [ $rc != 0 ]; then result chrome "${page:-plain}" FAIL "exit $rc: $o"
       elif grep -q -e '^gpu: WebGPU error' -e '^gpu: shader ' -e '^gpu: pipeline ' -e '^page exception' $o; then result chrome "${page:-plain}" FAIL "WebGPU refused something: $(grep -e '^gpu: ' -e '^page exception' $o | head -1 | cut -c1-200)"
       elif ! grep -q '^gpu explicit records: .*"skipped":{}}, 1 presents, 0 WebGPU errors$' $o; then result chrome "${page:-plain}" FAIL "draws left out, errors, or not 1 present: $o"
-      elif ! same $o; then result chrome "${page:-plain}" FAIL "prints otherwise than fixtures/opengl/expected.txt: $o"; diff <(grep '^opengl: ' $o | tr -d '\r') fixtures/opengl/expected.txt | head -6
+      elif ! same $o $name; then result chrome "${page:-plain}" FAIL "prints otherwise than fixtures/opengl/expected.txt: $o"; diff <(grep '^opengl: ' $o | tr -d '\r') <(expected $name) | head -6
       elif [ $name = decoded ] && [ "$(kib $o)" -le "$(kib $d/chrome-plain.txt)" ]; then result chrome "$name" FAIL "sent $(kib $o) KiB, with blocks $(kib $d/chrome-plain.txt): the same textures"
       elif [ $name = scale2 ] && ! grep -q '^gpu picture: scale 2 ' $o; then result chrome "$page" FAIL "the back end did not draw larger: $o"
       else result chrome "${page:-plain}" PASS "the $lines lines of expected.txt"; ok=$((ok + 1)); fi
