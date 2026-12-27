@@ -39,6 +39,10 @@ IMP(shell32, SHGetSpecialFolderPathW) {
   for (size_t i = 0; i <= strlen(f); i++) M16(ARG(1) + 2 * i) = (u8)f[i];
   RET(1);
 }
+IMP(shell32, SHGetSpecialFolderPathA) {
+  const char *f = folder_made((u32)ARG(2)); if (!f || !ARG(1)) { RET(0); return; }
+  strcpy(GSTR(ARG(1)), f); RET(1);
+}
 // files dropped on a window: none ever is
 IMP(shell32, DragAcceptFiles) {}
 IMP(shell32, DragQueryFileW) { RET(0); }
