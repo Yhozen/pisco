@@ -328,19 +328,35 @@ PISCO_HOME=$K/refused PISCO_RELEASES=file://$K/bad sh packaging/install.sh $V > 
 grep -q "not installed" $K/refused.log || bad "install.sh refused, but not saying why: $(tail -1 $K/refused.log)"
 [ -e $K/refused/kit/$V ] && bad "install.sh kept a refused archive"
 export PISCO_HOME=$K/home
-# 9. wasi-sdk from its publisher's archive (kept in $TOOLS/archives once fetched), served here: once with a byte changed
+# 9. wasi-sdk from its publisher's archive (kept in $TOOLS/archives once fetched), served here: once with a byte changed,
+#    once at a link that is dead, and then by a server that fails twice before it answers
 host=$(case "$(uname -s)-$(uname -m)" in (Darwin-arm64) echo arm64-macos ;; (Darwin-*) echo x86_64-macos ;; (*-aarch64|*-arm64) echo arm64-linux ;; (*) echo x86_64-linux ;; esac)
 url=$(awk -v h="$host" '$0 == "[wasi-sdk]" {on = 1; next} /^\[/ {on = 0} on && $1 == h' packaging/toolchain.lock | sed 's/.*url = "\([^"]*\)".*/\1/')
 A=${TOOLS:-$HOME/tools}/archives; mkdir -p $A; wasi=${url##*/}
-[ -f $A/$wasi ] || curl -fsSL -o $A/$wasi.part "$url" && mv -f $A/$wasi.part $A/$wasi 2> /dev/null
-node tests/files.mjs $A $K/fport $K/files.log & files=$!
+tools/setup-toolchain.sh wasi-archive > $K/archive.log 2>&1 || bad "wasi-sdk's archive: $(tail -1 $K/archive.log)"
+mkdir -p $K/served; ln -s $A/$wasi $K/served/$wasi; echo module > $K/served/tool.wasm; echo licence > $K/served/licence.txt
+node tests/files.mjs $K/served $K/fport $K/files.log & files=$!
 for _ in $(seq 50); do [ -s $K/fport ] && break; sleep 0.1; done
-sed "s|${url%/*}/|http://127.0.0.1:$(cat $K/fport)/|" packaging/toolchain.lock > $K/toolchain.lock
+sed "s|${url%/*}/|http://127.0.0.1:$(cat $K/fport)/fail/503,reset/|" packaging/toolchain.lock > $K/toolchain.lock
 sed "s|${url%/*}/|http://127.0.0.1:$(cat $K/fport)/flip/|" packaging/toolchain.lock > $K/flipped.lock
+sed "s|${url%/*}/|http://127.0.0.1:$(cat $K/fport)/none/|" packaging/toolchain.lock > $K/dead.lock
+sum() { sha256sum "$1" 2> /dev/null | cut -d' ' -f1 | grep . || shasum -a 256 "$1" | cut -d' ' -f1; }
+{ echo 'schema = 1'; echo '[clang-wasm]'; echo 'version = "t"'
+  echo "license = { url = \"http://127.0.0.1:$(cat $K/fport)/fail/503/licence.txt\", sha256 = \"$(sum $K/served/licence.txt)\" }"
+  echo "wasm32-wasip1 = { url = \"http://127.0.0.1:$(cat $K/fport)/fail/reset/tool.wasm\", sha256 = \"$(sum $K/served/tool.wasm)\", size = 7, dir = \"tool-t\" }"; } > $K/module.lock
+gets() { grep -c "^GET $1$" $K/files.log; }
 export PISCO_TOOLCHAIN_LOCK=$K/toolchain.lock; unset WASI_SDK
 out=$(PISCO_TOOLCHAIN_LOCK=$K/flipped.lock $P toolchain fetch wasi-sdk 2>&1) && bad "wasi-sdk with a byte changed was taken"
 echo "$out" | grep -q "refused, and not kept" || bad "wasi-sdk with a byte changed refused, but not saying why: $out"
+[ "$(gets /flip/$wasi)" = 1 ] || bad "wasi-sdk with a byte changed was asked for $(gets /flip/$wasi) times, not once"
+out=$(PISCO_TOOLCHAIN_LOCK=$K/dead.lock $P toolchain fetch wasi-sdk 2>&1) && bad "wasi-sdk came from a dead link"
+echo "$out" | grep -q "could not fetch .*HTTP 404" || bad "wasi-sdk at a dead link failed, but not saying why: $out"
+[ "$(gets /none/$wasi)" = 1 ] || bad "a dead link was asked $(gets /none/$wasi) times, not once"
 [ -z "$(ls -A $PISCO_HOME/toolchain 2> /dev/null)" ] || bad "a refused download was kept: $(ls -A $PISCO_HOME/toolchain)"
+# a module and its licence, each from a server that fails once
+out=$(PISCO_HOME=$K/module PISCO_TOOLCHAIN_LOCK=$K/module.lock $P toolchain fetch clang-wasm 2>&1) || bad "a server that fails once: the module was not fetched: $out"
+[ "$(grep -c "trying again" <<< "$out")" = 2 ] || bad "a server that fails once: the two tries that failed are not said: $out"
+cmp -s $K/served/tool.wasm $K/module/toolchain/tool-t/tool.wasm && cmp -s $K/served/licence.txt $K/module/toolchain/tool-t/licence.txt || bad "a server that fails once: the module or its licence is not the server's"
 PISCO_RELEASES=file://$K/rel sh packaging/install.sh $V > $K/install.log 2>&1 || { cat $K/install.log; bad "packaging/install.sh"; }
 mkdir -p $K/elsewhere/bin $K/elsewhere/recipes/hello32 && cp target/release/pisco target/release/lifter $K/elsewhere/bin/
 sed -e "s|^file = \"../../|file = \"$root/|" recipes/hello32/recipe.toml > $K/elsewhere/recipes/hello32/recipe.toml
@@ -365,7 +381,8 @@ out=$(MINGW=/nonexistent SW_ROOT=$K/bare $PISCO_HOME/kit/$V/bin/pisco gen import
 echo "$out" | grep -q "no llvm-mingw" || bad "pisco gen imports without llvm-mingw: stopped, but not saying why: $out"
 [ -d $root/out/pisco-cache ] && [ -n "$(ls $PISCO_HOME/cache 2> /dev/null)" ] || bad "a build from the kit did not keep its cache in \$PISCO_HOME/cache"
 [ -x $PISCO_HOME/toolchain/${wasi%.tar.gz}/bin/clang ] || bad "the kit's build did not fetch wasi-sdk into \$PISCO_HOME/toolchain"
-[ "$(grep -c "^GET /$wasi" $K/files.log)" = 1 ] || bad "wasi-sdk was fetched $(grep -c "^GET /$wasi" $K/files.log) times, not once"
+# (two builds: a 503, a reset, and the archive, once)
+n=$(gets /fail/503,reset/$wasi); [ "$n" = 3 ] || bad "wasi-sdk was asked for $n times, not three (two that fail, and once for both builds)"
 kill $files 2> /dev/null; unset PISCO_TOOLCHAIN_LOCK
 
 # 10. install pulls or builds: the official image, pushed to a test registry; the official recipes, a git repository at v<version>
