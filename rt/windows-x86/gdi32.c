@@ -8,11 +8,12 @@
 #include "win32.h"
 #include "font.h"
 
-enum { T_DC = 1, T_BITMAP, T_FONT, T_BRUSH, T_PEN };
+enum { T_DC = 1, T_BITMAP, T_FONT, T_BRUSH, T_PEN, T_PALETTE };
 typedef struct {
   u8 type, stock; u32 handle;
   // a bitmap: a DIB section's pixels, or the 1x1 one a new memory DC holds
   s32 width, height; u32 bits_per_pixel, pitch, compression, masks[3]; u8 *bits; int top_down;
+  u32 words;      // what GetObject says a row has, when that is not `pitch`: a bitmap that is no DIB counts in 16-bit words
   // a font: LOGFONTA, and the face and size it gets
   u8 logfont[60]; FontSize fs;
   // a brush or a pen
@@ -113,7 +114,7 @@ IMP(gdi32, CreateDIBSection) {
 // a bitmap of w x h, its rows from the bottom up, black; 0 with ERROR_NOT_ENOUGH_MEMORY
 static Gdi *bitmap(Cpu *c, s32 w, s32 h, u32 bpp) {
   u32 pitch = (((u32)w * bpp + 31) / 32) * 4; u8 *bits = calloc(pitch, (size_t)h); if (!bits) { SET_LAST_ERROR(8); return 0; }
-  Gdi *b = make(T_BITMAP); b->width = w; b->height = h; b->bits_per_pixel = bpp; b->pitch = pitch; b->bits = bits;
+  Gdi *b = make(T_BITMAP); b->width = w; b->height = h; b->bits_per_pixel = bpp; b->pitch = pitch; b->bits = bits; b->words = (((u32)w * bpp + 15) / 16) * 2;
   if (bpp == 16) { b->masks[0] = 0x7C00; b->masks[1] = 0x3E0; b->masks[2] = 0x1F; }
   else if (bpp >= 24) { b->masks[0] = 0xFF0000; b->masks[1] = 0xFF00; b->masks[2] = 0xFF; }
   return b;
@@ -131,7 +132,7 @@ IMP(gdi32, CreateBitmap) {
   if (!bitmap_size(&w, &h)) { RET(w && h ? 0 : STOCK + 20); return; }
   if ((u32)ARG(2) != 1 || (bpp != 1 && bpp != 4 && bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32)) { SET_LAST_ERROR(87); RET(0); return; }
   Gdi *b = bitmap(c, w, h, bpp); if (!b) { RET(0); return; }
-  b->top_down = 1; u32 row = (((u32)w * bpp + 15) / 16) * 2;
+  b->top_down = 1; u32 row = b->words;
   if (in) for (s32 y = 0; y < h; y++) memcpy(b->bits + (size_t)b->pitch * (size_t)y, (void *)GP(in + (u64)row * (u64)y), row);
   RET(b->handle);
 }
@@ -145,7 +146,7 @@ IMP(gdi32, GetDIBits) {
     if (!M16(bi + 14)) {
       M32(bi + 4) = (u32)b->width; M32(bi + 8) = (u32)b->height; M16(bi + 12) = 1; M16(bi + 14) = (u16)b->bits_per_pixel;
       M32(bi + 16) = b->bits_per_pixel == 16 || b->bits_per_pixel == 32 ? 3 : 0; M32(bi + 20) = b->pitch * (u32)b->height;
-      M32(bi + 24) = M32(bi + 28) = M32(bi + 32) = M32(bi + 36) = 0;
+      M32(bi + 24) = M32(bi + 28) = M32(bi + 32) = M32(bi + 36) = 0; RET(b->height); return;   // (as Wine: the rows there are)
     } else if (M32(bi + 16) == 3) memcpy((void *)GP(bi + 40), b->masks, 12);
     RET(1); return;
   }
@@ -225,7 +226,7 @@ static u32 get_object(Cpu *c, int wide) {
     if (!out) return 24;
     u8 ds[84] = {0}; u32 v;   // BITMAP: type, width, height, row bytes, planes (16 bit), bits a pixel (16 bit), bits; then BITMAPINFOHEADER, the masks, section, offset
     #define PUT(off, val) (v = (u32)(val), memcpy(ds + (off), &v, 4))
-    PUT(4, o->width); PUT(8, o->height); PUT(12, o->pitch); ds[16] = 1; ds[18] = (u8)o->bits_per_pixel; PUT(20, (uptr)o->bits);
+    PUT(4, o->width); PUT(8, o->height); PUT(12, o->words ? o->words : o->pitch); ds[16] = 1; ds[18] = (u8)o->bits_per_pixel; PUT(20, (uptr)o->bits);
     PUT(24, 40); PUT(28, o->width); PUT(32, o->top_down ? -o->height : o->height); ds[36] = 1; ds[38] = (u8)o->bits_per_pixel; PUT(40, o->compression); PUT(44, o->pitch * (u32)o->height);
     memcpy(ds + 64, o->masks, 12);
     #undef PUT
@@ -479,6 +480,26 @@ IMP(gdi32, GetDeviceGammaRamp) { RET(0); }
 IMP(gdi32, SetDeviceGammaRamp) { RET(0); }
 IMP(gdi32, CreateDCA) { RET(0x01000000u); }   // the screen's DC ("DISPLAY")
 IMP(gdi32, CreateDCW) { RET(0x01000000u); }
+IMP(gdi32, GetICMProfileW) { RET(0); }        // the screen has no colour profile of its own
 IMP(gdi32, StretchBlt) { RET(1); }            // a DC that is not a memory DC's bitmap: nothing kept to stretch
 IMP(gdi32, Rectangle) { RET(1); }
 IMP(gdi32, SetROP2) { RET(13); }              // the old mix mode: R2_COPYPEN
+
+// ---- palettes: the screen has none (a mode of 256 colours is DirectDraw's, with a palette of its own) ----
+IMP(gdi32, CreatePalette) { RET(ARG(0) ? make(T_PALETTE)->handle : 0); }
+IMP(gdi32, SelectPalette) { static u32 held; init_stock(); Gdi *p = get(ARG(1), T_PALETTE); if (!p) { RET(0); return; } u32 old = held ? held : STOCK + 15; held = p->handle; RET(old); }   // (dc, palette, background): the one before, DEFAULT_PALETTE at first
+IMP(gdi32, RealizePalette) { RET(0); }            // no entry changed
+IMP(gdi32, GetSystemPaletteUse) { RET(1); }       // SYSPAL_STATIC
+IMP(gdi32, SetSystemPaletteUse) { RET(1); }
+IMP(gdi32, SetDIBColorTable) { RET(0); }          // (no bitmap here keeps a colour table)
+IMP(gdi32, GdiFlush) { RET(1); }
+IMP(gdi32, BitBlt) { // (dc, x, y, width, height, source dc, x, y, operation): between two memory DCs of one format; else nothing is kept
+  Gdi *d = get(ARG(0), T_DC), *s = get(ARG(5), T_DC), *a = d ? get(d->bitmap, T_BITMAP) : 0, *b = s ? get(s->bitmap, T_BITMAP) : 0;
+  if (a && b && a->bits_per_pixel == b->bits_per_pixel && a->bits_per_pixel >= 8 && (u32)ARG(8) == 0x00CC0020) {   // SRCCOPY
+    s32 x = (s32)ARG(1), y = (s32)ARG(2), w = (s32)ARG(3), h = (s32)ARG(4), sx = (s32)ARG(6), sy = (s32)ARG(7); u32 n = a->bits_per_pixel / 8;
+    if (x < 0) { w += x; sx -= x; x = 0; } if (y < 0) { h += y; sy -= y; y = 0; } if (sx < 0) { w += sx; x -= sx; sx = 0; } if (sy < 0) { h += sy; y -= sy; sy = 0; }
+    if (w > a->width - x) w = a->width - x; if (h > a->height - y) h = a->height - y; if (w > b->width - sx) w = b->width - sx; if (h > b->height - sy) h = b->height - sy;
+    for (s32 i = 0; w > 0 && i < h; i++) memmove(a->bits + (size_t)(a->top_down ? y + i : a->height - 1 - y - i) * a->pitch + (size_t)x * n, b->bits + (size_t)(b->top_down ? sy + i : b->height - 1 - sy - i) * b->pitch + (size_t)sx * n, (size_t)w * n);
+  }
+  RET(1);
+}

@@ -575,9 +575,15 @@ The port has a limit no other had: the game cannot be run past the question on a
 filled from the other side. What the game and its SDL import was read off, and called by programs of ours whose
 expected lines come from Windows' and OpenGL's own documents ([shadow-warrior.md](shadow-warrior.md)).
 
-## 4. Roadblocks
+### 3.45 VVVVVV, and a tune that was only as loud as the tune (2026-12-25)
 
-### 3.45 POSTAL, whose program we build (2026-12-25)
+An SDL 2 game ([vvvvvv.md](vvvvvv.md)) asked for 74 functions that were not there, nearly all of them SDL's,
+and then played as under Wine. Its sound was compared by loudness, as each game's before it: 0.94 correlation. A gap of
+2.4 dB made us look again, with the game's own music file beside the recording, and what we had recorded was not the
+music. On the host's clock it was, to a tenth of a dB. The virtual clock's step was longer than SDL's piece of sound.
+Loudness over a second says that something plays, not that it is right.
+
+### 3.46 POSTAL, whose program we build (2026-12-25)
 
 POSTAL (1997) is free on Steam, but the program Steam ships ends when Steam's client is not there, and PISCO never
 answers in its place. Its publisher had released the source under the GPL, with a configuration that has no Steam in it.
@@ -588,6 +594,8 @@ translated a text file's line ends, and no app had shown it. Then a virtual func
 another function's jump table as code, past a call that does not return, and the table's last bytes swallowed the
 function's first. Both have a fixture now. The first one also corrected an expected answer of ours, written by hand
 from the documentation: Wine prints the CR we had left out.
+
+## 4. Roadblocks
 
 ### Resolved
 | # | Roadblock | What it was | Resolution |

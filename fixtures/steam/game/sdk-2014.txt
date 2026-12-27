@@ -1,0 +1,3 @@
+The versions a steam_api.dll of 2014 names, for the program to put beside it.
+SteamUser017 SteamFriends014 STEAMUSERSTATS_INTERFACE_VERSION011 STEAMREMOTESTORAGE_INTERFACE_VERSION012
+STEAMUGC_INTERFACE_VERSION002 SteamUtils007 SteamNetworking005 SteamMatchMaking009 SteamMatchMakingServers002

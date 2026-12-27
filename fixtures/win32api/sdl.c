@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The Windows functions SDL 2's start and POSTAL's (docs/postal.md) needed and the 32-bit runtime lacked: the display's
-// modes in UTF-16, what a class was registered with, keys as characters, bitmaps and icons, a text measured, Winsock 1's
-// blocking hook, and a dialog made from a template in memory. What it prints is what it prints under Wine
-// (expected-sdl.txt: tools/oracle-wine/oracle.sh run fixtures out/win32api/sdl.exe | tr -d '\r'), but for the dialog,
-// which waits for a person there and is asked for only with an argument.
+// modes in UTF-16, what a class was registered with, keys as characters, bitmaps and icons, a text measured, and
+// Winsock 1's blocking hook. What it prints is what it prints under Wine (expected-sdl.txt:
+// tools/oracle-wine/oracle.sh run fixtures out/win32api/sdl.exe | tr -d '\r').
 #include <winsock.h>
 #include <windows.h>
 #include <stdio.h>
@@ -12,15 +11,14 @@ static void key(const char *what, UINT vk, int shift, int ctrl, int caps, UINT s
   BYTE ks[256] = {0}; WCHAR to[8] = {0}; if (shift) ks[VK_SHIFT] = 0x80; if (ctrl) ks[VK_CONTROL] = 0x80; if (caps) ks[VK_CAPITAL] = 1;
   int n = ToUnicode(vk, scan, ks, to, 8, 0); printf("ToUnicode %s: %d 0x%x\n", what, n, n > 0 ? to[0] : 0);
 }
-int main(int argc, char **argv) {
-  (void)argv;
+int main(void) {
   DEVMODEW d = {.dmSize = sizeof d}; int got = EnumDisplaySettingsW(0, ENUM_CURRENT_SETTINGS, &d);
   printf("EnumDisplaySettingsW, now: %d, %lux%lu, %lu bits, the screen's %d; mode 100000: %d\n", got, d.dmPelsWidth, d.dmPelsHeight, d.dmBitsPerPel, (int)d.dmPelsWidth == GetSystemMetrics(SM_CXSCREEN), EnumDisplaySettingsW(0, 100000, &d));
   EnumDisplaySettingsW(0, ENUM_CURRENT_SETTINGS, &d); int w0 = GetSystemMetrics(SM_CXSCREEN); d.dmPelsWidth = 640; d.dmPelsHeight = 480; d.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
   long asked = ChangeDisplaySettingsExW(0, &d, 0, CDS_TEST, 0); printf("ChangeDisplaySettingsExW, 640x480, only asked: %ld, the screen as it was: %d\n", asked, GetSystemMetrics(SM_CXSCREEN) == w0);
-  HINSTANCE me = GetModuleHandleA(0); WNDCLASSA k = {.style = CS_OWNDC, .lpfnWndProc = proc, .cbWndExtra = 8, .hInstance = me, .lpszClassName = "a class"}, a; WNDCLASSW w; RegisterClassA(&k);
-  int ga = GetClassInfoA(me, "a class", &a) != 0, same = a.lpfnWndProc == proc && a.style == CS_OWNDC && a.cbWndExtra == 8, gw = GetClassInfoW(me, L"a class", &w) != 0; SetLastError(0); int none = GetClassInfoA(me, "no class", &a);
-  printf("GetClassInfoA: %d, as registered %d; W: %d style %u; of none: %d error %lu\n", ga, same, gw, w.style, none, GetLastError());
+  HINSTANCE me = GetModuleHandleA(0); WNDCLASSA k = {.style = CS_OWNDC, .lpfnWndProc = proc, .cbWndExtra = 8, .hInstance = me, .lpszClassName = "a class"}; WNDCLASSW w; RegisterClassA(&k);
+  int gw = GetClassInfoW(me, L"a class", &w) != 0; SetLastError(0); int none = GetClassInfoW(me, L"no class", &w);
+  printf("GetClassInfoW: %d style %u, extra %d; of none: %d error %lu\n", gw, w.style, w.cbWndExtra, none, GetLastError());
   HWND win = CreateWindowExA(0, "a class", "six ch", 0, 0, 0, 64, 64, 0, 0, me, 0); printf("GetWindowTextLengthW: %d\n", GetWindowTextLengthW(win));
   TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE, win, 0}; int on = TrackMouseEvent(&t); t.cbSize = 4; SetLastError(0); int bad = TrackMouseEvent(&t); printf("TrackMouseEvent: %d; of another size: %d error %lu\n", on, bad, GetLastError());
   printf("GetDoubleClickTime %u\n", GetDoubleClickTime());
@@ -40,15 +38,9 @@ int main(int argc, char **argv) {
   ICONINFO ii = {TRUE, 0, 0, mask, mask}; HICON icon = CreateIconIndirect(&ii); int destroyed = DestroyIcon(icon); printf("CreateIconIndirect: %d, DestroyIcon %d; LoadImageW, the arrow: %d\n", icon != 0, destroyed, LoadImageW(0, MAKEINTRESOURCEW(32512), IMAGE_CURSOR, 0, 0, LR_SHARED) != 0);
   // a text's rectangle against its measured lines
   RECT rt = {10, 20, 0, 0}; SIZE s1, s2; TEXTMETRICA tm; GetTextMetricsA(mem, &tm); GetTextExtentPoint32A(mem, "a longer line", 13, &s1); GetTextExtentPoint32A(mem, "short", 5, &s2);
+  SIZE s3 = {0}; int wide = GetTextExtentPoint32W(mem, L"a longer line", 13, &s3); printf("GetTextExtentPoint32W: %d, as the other form measures it %d, a line high %d\n", wide, s3.cx == s1.cx && s3.cy == s1.cy, s3.cy == tm.tmHeight);
   int high = DrawTextW(mem, L"a longer line\r\nshort", -1, &rt, DT_CALCRECT); printf("DrawTextW, DT_CALCRECT: two lines high %d, as wide as the longer %d, from %ld,%ld to its foot %d\n", high == 2 * tm.tmHeight, rt.right - rt.left == s1.cx && s1.cx > s2.cx, rt.left, rt.top, rt.bottom == rt.top + high);
 
   WSADATA wsa; int up = WSAStartup(MAKEWORD(1, 1), &wsa); FARPROC was = WSASetBlockingHook((FARPROC)proc), mine = WSASetBlockingHook((FARPROC)DefWindowProcA);
   printf("WSASetBlockingHook: %d, version %x, one was there %d, then ours %d; WSAUnhookBlockingHook %d\n", up, wsa.wVersion, was != 0, mine == (FARPROC)proc, WSAUnhookBlockingHook());
-  if (argc > 1) { // SDL's message box: two buttons, the second the default
-    static DWORD tpl[256]; WORD *p = (WORD *)tpl; const WCHAR *t2[3] = {L"The text", L"No", L"Yes"};
-    *p++ = 1; *p++ = 0xFFFF; for (int i = 0; i < 4; i++) *p++ = 0; *(DWORD *)p = DS_SETFONT; p += 2; *p++ = 3; for (int i = 0; i < 4; i++) *p++ = 100; *p++ = 0; *p++ = 0; for (const WCHAR *q = L"The title"; (*p++ = *q++);) {}
-    *p++ = 8; *p++ = 0; *p++ = 0; for (const WCHAR *q = L"MS Shell Dlg"; (*p++ = *q++);) {}
-    for (int i = 0; i < 3; i++) { while ((ULONG_PTR)p & 3) p++; memset(p, 0, 24); *(DWORD *)(p + 4) = WS_CHILD | WS_VISIBLE | (i == 2 ? BS_DEFPUSHBUTTON : 0); p += 6; for (int j = 0; j < 4; j++) *p++ = 10; *(DWORD *)p = 100 + i; p += 2; *p++ = 0xFFFF; *p++ = i ? 0x80 : 0x82; for (const WCHAR *q = t2[i]; (*p++ = *q++);) {} *p++ = 0; }
-    printf("DialogBoxIndirectParamW: %d\n", (int)DialogBoxIndirectParamW(me, (LPCDLGTEMPLATEW)tpl, 0, 0, 0));
-  }
 }

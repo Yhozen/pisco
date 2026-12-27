@@ -76,7 +76,7 @@ from = 'C:\GOG Games\BioShock Remastered\__redist\DirectX\Jun2010_D3DCompiler_43
 files = ["D3DCompiler_43.dll"]
 to = 'C:\WINDOWS\system32'
 
-# (xinput1_3.dll is not taken out of its cabinet: the base answers for it, with no pad connected)
+# (xinput1_3.dll is not taken out of its cabinet: the base answers for it, with the host's first gamepad)
 
 [run]
 # the working directory is the exe's folder (Startup.ini's paths are ..\..\ContentBaked\PC from there)
