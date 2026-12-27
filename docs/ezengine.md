@@ -1442,7 +1442,8 @@ Waits with a time-out end on the clock's time, on any thread; WASAPI's event is 
 Every thread that waits or blocks is counted; when all of them are, the clock moves to the earliest wake time, so a
 frame thread that waits for a sleeping thread (a join at exit, an event another thread sets after a sleep) goes on.
 A thread that only spins (64 `Sleep(0)` or reads since the clock last moved) counts as waiting. If the frame thread
-waits and nothing changes for a second of the host's time, the clock moves on anyway, and the log says so (not to a wait an hour or more away: [sessions.md](spec/sessions.md#time)).
+waits and nothing changes for a second of the host's time, the clock moves on anyway, and the log says so
+(not to the end of a wait of an hour or more: [sessions.md](spec/sessions.md#time)).
 
 `fixtures/clockthreads` (`tests/run.sh clockthreads`) has the three kinds of thread: one calls `Sleep(10)` in a loop,
 one waits 500 ms on an event nobody sets, sleeps 250 ms and signals the main thread, one spins on `Sleep(0)`, while

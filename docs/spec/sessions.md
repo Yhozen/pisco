@@ -80,9 +80,10 @@ first thread until one has. On the Windows platforms:
   without waiting). Then the clock moves to the earliest time a thread waits for (by a millisecond when none
   does and another thread reads the clock: a thread that waits so, without a yield, gets a millisecond for each second of
   the host's time). The run's log must say so; that run may differ from the next.
-- A wait that ends an hour or more from now stands for ever, and the clock does not jump to it while a thread is at work or watches the clock. Beside one, a thread that
-  computes is waited for, and one that reads the clock gets its millisecond, as if nobody waited. While a thread sleeps 0
-  in a loop, the clock moves by a millisecond at a time. When every thread is blocked, the clock does go to it.
+- A wait of an hour or more stands for ever, and the clock does not jump to its end while a thread is at work or watches the
+  clock. Beside one, a thread that computes is waited for, and one that reads the clock gets its millisecond, as if nobody
+  waited. When every other thread waits and one sleeps 0 in a loop, the clock moves by a millisecond at a time: a wait of
+  hours beside such a loop does end, but slowly. When every thread is blocked, the clock goes to its end at once.
 
 A known limit: a movie that Bink 2 plays through DirectSound loses sound on a virtual clock. Measured on 2026-12-21
 with a movie of Rise of the Tomb Raider: about a second was missing, at other places in each run, also when the app

@@ -336,8 +336,8 @@ void rt_call(Cpu *c, u64 t) { if (!rt_call_found(c, t)) call_other(c, t); }
 // about to find its flag set, is not taken for an idle one. Reads of the clock by another thread count for nothing
 // (ezEngine's profiling reads it in every scope).
 // If the frame thread waits and nothing changes for a second of the host's time (a thread spins on memory or on
-// the clock, or computes without a wait), the clock moves to the earliest waker anyway, if it is less than an hour
-// away: the one case decided by the host's time.
+// the clock, or computes without a wait), the clock moves to the earliest waker anyway, but for waits of an
+// hour or more: the one case decided by the host's time.
 static pthread_mutex_t vc_lock = PTHREAD_MUTEX_INITIALIZER;
 static ClockWait *vc_waiters;              // every armed wait
 static u32 vc_live = 1, vc_waiting;        // the app's threads (the first one included); those counted as waiting
@@ -363,24 +363,28 @@ static void vc_unlink(ClockWait *w) {   // vc_lock held
 }
 static void vc_arm_node(ClockWait *w, pthread_mutex_t *m, pthread_cond_t *cv, const void *key, u64 wake) {   // vc_lock held
   w->m = m; w->cv = cv; w->key = key; w->wake = wake;
-  if (!w->armed) { w->armed = 1; w->self = pthread_self(); w->next = vc_waiters; vc_waiters = w; vc_armed++; vc_count(w); }
+  // (armed 2: a far wait, of an hour or more, as one of 2^31 - 1 ms. It stands for ever, and is not what a thread that
+  // computes or watches the clock is waiting for)
+  if (!w->armed) { w->armed = wake != CLOCK_NEVER && wake >= rt_clock_virtual_us() + 3600000000ull ? 2 : 1; w->self = pthread_self(); w->next = vc_waiters; vc_waiters = w; vc_armed++; vc_count(w); }
   else if (w->released) vc_count(w);
 }
 static void vc_arm(ClockWait *w, pthread_mutex_t *m, pthread_cond_t *cv, const void *key, u64 wake) { vc_unlink(&vc_spin); vc_arm_node(w, m, cv, key, wake); }
-// a wait that ends an hour or more from now, as one of 2^31 - 1 ms: it stands for ever, and is not what a thread that
-// computes or watches the clock is waiting for
-static int vc_far(u64 t) { return t != CLOCK_NEVER && t >= rt_clock_virtual_us() + 3600000000ull; }
 // every thread waits: the earliest time one wakes at, or 0 (vc_lock held). One that sleeps 0 in a loop may be watching the
-// clock: beside a far wait it gets a millisecond at a time
+// clock: beside a far wait it gets a millisecond at a time, one for each state of the waits (another thread may look again
+// before the clock's move has changed that)
 static u64 vc_next(void) {
   if (vc_waiting < vc_live || vc_pending) return 0;
-  u64 t = CLOCK_NEVER; int spins = 0;
+  static u64 seen = ~0ull, step;
+  u64 t = CLOCK_NEVER; int spins = 0, far = 0;
   for (ClockWait *w = vc_waiters; w; w = w->next) if (!w->released) {
     spins |= w->spin;
     if (w->spin && !(w->seen == vc_epoch && w->twice)) return 0;   // not twice since the last change: it may be at work
-    if (w->wake < t) t = w->wake;
+    if (w->wake < t) { t = w->wake; far = w->armed == 2; }
   }
-  if (spins && vc_far(t)) return rt_clock_virtual_us() + 1000;
+  if (spins && far) {
+    if (seen != vc_epoch) { seen = vc_epoch; step = rt_clock_virtual_us() + 1000; }
+    return step < t ? step : t;
+  }
   return t == CLOCK_NEVER ? 0 : t;
 }
 // the one decision by the host's time (vc_lock held): the frame thread waits (or there is none), someone sleeps
@@ -392,10 +396,9 @@ static u64 vc_fallback(void) {
   if (now - since < 1000000) return 0;
   int frame_waits = !vc_has_frame; u64 t = CLOCK_NEVER;
   for (ClockWait *w = vc_waiters; w; w = w->next) if (!w->released) {
-    if (w->wake < t) t = w->wake;
+    if (w->wake < t && w->armed != 2) t = w->wake;   // (a far wait counts as none: a thread that computes is waited for, one that reads the clock gets its millisecond)
     if (vc_has_frame && !w->spin && pthread_equal(w->self, vc_frame)) frame_waits = 1;
   }
-  if (vc_far(t)) t = CLOCK_NEVER;   // (as if there were none: a thread that computes is waited for, one that reads the clock gets its millisecond)
   if (t == CLOCK_NEVER && __atomic_load_n(&vc_readers, __ATOMIC_ACQUIRE)) t = rt_clock_virtual_us() + 1000;
   if (!frame_waits || t == CLOCK_NEVER) return 0;
   since = now;
