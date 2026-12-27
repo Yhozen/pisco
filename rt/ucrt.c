@@ -139,7 +139,7 @@ IMP(ucrtbase, __stdio_common_vfwprintf) { RET(0); }
 // wide printf: the format narrowed with Microsoft's wide meanings made explicit (%s and %c: wide, %S: narrow),
 // formatted by the narrow formatter, then widened into the caller's buffer. Returns the length, or -1 when
 // `cap` (in characters) is too small; the result is truncated and terminated then.
-static int wide_format(Cpu *c, u64 buf, u64 cap, u64 wfmt, u64 va) {
+int rt_wide_format(Cpu *c, u64 buf, u64 cap, u64 wfmt, u64 va) {
   const wchar16 *w = GWSTR(wfmt); size_t n = rt_wcslen(w);
   char *f = malloc(2 * n + 1), *o = f;
   for (size_t i = 0; i < n; i++) {
@@ -162,19 +162,10 @@ static int wide_format(Cpu *c, u64 buf, u64 cap, u64 wfmt, u64 va) {
   free(f); free((void *)GP(tmp));
   return ok || !buf ? len : -1;
 }
-// msvcrt's _vsnwprintf (rt/windows-x86/msvcrt32.c): the zero is written only where there is room for it. A text of exactly
-// `cap` characters fits, a longer one leaves its first `cap` there and gives -1
-int rt_wide_format_open(Cpu *c, u64 buf, u64 cap, u64 fmt, u64 va) {
-  int len = wide_format(c, 0, 0, fmt, va); if (!buf || len < 0) return len;
-  u64 all = (uptr)malloc(2 * ((size_t)len + 1)), n = (u64)len < cap ? (u64)len + 1 : cap;
-  wide_format(c, all, (u64)len + 1, fmt, va);
-  memcpy((void *)GP(buf), (void *)GP(all), 2 * n); free((void *)GP(all));
-  return (u64)len <= cap ? len : -1;
-}
-IMP(ucrtbase, __stdio_common_vswprintf) { int n = wide_format(c, OA(1), OA(2), OA(3), OA(5)); RET((s64)n); } // (options, buffer, count, format, locale, va_list)
-IMP(ucrtbase, __stdio_common_vswprintf_s) { int n = wide_format(c, OA(1), OA(2), OA(3), OA(5)); RET((s64)n); }
+IMP(ucrtbase, __stdio_common_vswprintf) { int n = rt_wide_format(c, OA(1), OA(2), OA(3), OA(5)); RET((s64)n); } // (options, buffer, count, format, locale, va_list)
+IMP(ucrtbase, __stdio_common_vswprintf_s) { int n = rt_wide_format(c, OA(1), OA(2), OA(3), OA(5)); RET((s64)n); }
 IMP(ucrtbase, __stdio_common_vsnwprintf_s) { // (options, buffer, count, max, format, locale, va_list)
-  u64 cap = OA(2), max = OA(3); int n = wide_format(c, OA(1), max + 1 < cap ? max + 1 : cap, OA(4), OA(6)); RET((s64)n);
+  u64 cap = OA(2), max = OA(3); int n = rt_wide_format(c, OA(1), max + 1 < cap ? max + 1 : cap, OA(4), OA(6)); RET((s64)n);
 }
 u32 rt_ucrt_fmode(void) { return fmode ? M32(fmode) : 0; }
 IMP(ucrtbase, _set_fmode) { init_globals(); M32(fmode) = (u32)ARG(0); RET(0); }

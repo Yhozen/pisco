@@ -549,20 +549,6 @@ programs passes naga had given it none without an alpha test, because a zero byt
 that names a file twice emptied the file in the user's own folder, through a link. And the draws read each array again
 for every use: a frame made like a level's took 5.9 ms of the app's thread, 1.2 after.
 
-### 3.44 Super Meat Boy, and a check that heard nothing wrong (2026-12-25)
-
-Super Meat Boy ([super-meat-boy.md](super-meat-boy.md)) asked for shader model 3 and for XAudio2 2.7. Its music played
-at the right loudness and was noise: its ADPCM blocks run over the ends of its buffers, and each buffer was read from
-its start. A check of the loudness passed it; the spectrum showed it. The lines of `tests/audio/xaudio27.sh` that
-would have caught it were written after.
-
-Three runs of 27 also stopped for good, only on the virtual clock. It looked like a deadlock of the game's threads. It was
-our clock: with one thread computing and the rest waiting for ever, it jumped 24 days.
-
-In Chrome it stopped too, at its title: not in the first session tried, then in 3 runs of 3. The first guess was the clock again. It was the page: it had 32 workers
-ready, the game wanted some 45 at once, and those over were refused. A fixture that asked again until it got its threads had
-passed over the same refusals since it was written.
-
 ### What we took out: the lifted Linux and Android (2026-12-21)
 
 The machine of 3.30 grew to K17: a disk, a network, programs lifted when they first ran, snapshots, a demo image. ART
@@ -596,6 +582,53 @@ and then played as under Wine. Its sound was compared by loudness, as each game'
 2.4 dB made us look again, with the game's own music file beside the recording, and what we had recorded was not the
 music. On the host's clock it was, to a tenth of a dB. The virtual clock's step was longer than SDL's piece of sound.
 Loudness over a second says that something plays, not that it is right.
+
+### 3.46 Megaton, and a DLL read for one word (2026-12-26)
+
+The second game that asks Steam ([duke-nukem-3d-megaton.md](duke-nukem-3d-megaton.md)) was built with an SDK of 2014.
+There a program calls `SteamUser()` and gets an object whose methods' places depend on the SDK's version, and nothing in
+the call says which. Only the game's own `steam_api.dll` knows, and it is the one file that is not run. So it is read, for
+the name of the version and no more. The person's Steam still gives the only yes.
+
+### 3.47 POSTAL, whose program we build (2026-12-25)
+
+POSTAL (1997) is free on Steam, but the program Steam ships ends when Steam's client is not there, and PISCO never
+answers in its place. Its publisher had released the source under the GPL, with a configuration that has no Steam in it.
+So the recipe takes the data from the person's copy and the program from that source ([postal.md](postal.md)).
+
+The game found none of its files at first. The paths in its settings file ended in a CR: the runtime had never
+translated a text file's line ends, and no app had shown it. Then a virtual function was missing. The lifter had read
+another function's jump table as code, past a call that does not return, and the table's last bytes swallowed the
+function's first. Both have a fixture now. The first one also corrected an expected answer of ours, written by hand
+from the documentation: Wine prints the CR we had left out.
+
+### 3.48 Super Hexagon, as far as Steam's question (2026-12-27)
+
+A 32-bit game on SDL2 and FNA3D ([super-hexagon.md](super-hexagon.md)). Its first act is to ask Steam, and
+no signed-in Steam has been asked about it yet, so nothing past that question has run. What it stands on was tested in its place: a program
+of our own on the same `SDL2.dll` and on FNA3D, whose shaders Microsoft's HLSL compiler, lifted, compiles while it runs. Its
+pixels in Chrome are Wine's.
+
+- **A number is not a pointer.** `SDL2.dll` is moved to a low address, where numbers in its tables look like addresses of its
+  code. The lifter believed them, and five real functions were lost behind false ones. The DLL's own relocations say which
+  words are pointers.
+- **Ask Wine before believing a memory.** Some answers of `DrawText`, `SetLayeredWindowAttributes` and `_vsnwprintf` were
+  written from what we thought Windows does. A review doubted them, Wine was asked, and it answers otherwise.
+- **A clean merge is not a right one.** Two ports had written `DrawTextW` at the same time. Git put both in without a word.
+
+### 3.49 Super Meat Boy, and a check that heard nothing wrong (2026-12-25)
+
+Super Meat Boy ([super-meat-boy.md](super-meat-boy.md)) asked for shader model 3 and for XAudio2 2.7. Its music played
+at the right loudness and was noise: its ADPCM blocks run over the ends of its buffers, and each buffer was read from
+its start. A check of the loudness passed it; the spectrum showed it. The lines of `tests/audio/xaudio27.sh` that
+would have caught it were written after.
+
+Three runs of 27 also stopped for good, only on the virtual clock. It looked like a deadlock of the game's threads. It was
+our clock: with one thread computing and the rest waiting for ever, it jumped 24 days.
+
+In Chrome it stopped too, at its title: not in the first session tried, then in 3 runs of 3. The first guess was the clock again. It was the page: it had 32 workers
+ready, the game wanted some 45 at once, and those over were refused. A fixture that asked again until it got its threads had
+passed over the same refusals since it was written.
 
 ## 4. Roadblocks
 

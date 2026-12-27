@@ -1,0 +1,13 @@
+steam_appid.txt beside the program: there
+to be started again by Steam: 0
+before: user 0, SteamUtils() NULL
+SteamAPI_Init: 0 ""
+user 1; the four interfaces: 1; SteamUtils() again the same: 1, looked up 1 time(s); a user's with user 0: NULL
+signed in to Steam's servers: 0; the user's id: 0, returned in place: 1
+the app: 1; on a Steam Deck: 0; its keyboard shown: 0, taken away: 0; the language: english
+statistics asked for: 0; read: 0 (7) and 0 (7); set: 0 and 0
+achievement: 0 (3), given: 0, its name ""; stored: 0
+a callback: flags 1, number 1101; ran 0 time(s); flags 0 after
+started again while started: 0
+after: user 0, SteamUtils() NULL
+started again after the end: 0; user 1

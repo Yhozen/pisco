@@ -778,6 +778,7 @@ IMP(msvcrt, _popen) { rt_log("msvcrt: _popen \"%s\": other programs are not star
 IMP(msvcrt, _pclose) { set_errno(c, 22); RET(-1); }   // EINVAL: no stream _popen made
 IMP(msvcrt, fflush) { RET(0); }
 IMP(msvcrt, setvbuf) { RET(0); }
+IMP(msvcrt, setbuf) { }
 IMP(msvcrt, _fileno) { Stream *s = FILEARG(0); RET(s ? (u64)s->fd : (u64)-1); }
 // (descriptor, descriptor 2): descriptor 2 names the first one's file, after what it named is closed. 0, or -1 and
 // EBADF: the first is not open on a file (a host's standard descriptor is not duplicated here), or the second is
@@ -1140,9 +1141,14 @@ IMP(msvcrt, _mktime64) { // (tm *, a local time): its fields put right, and the 
 }
 IMP(msvcrt, _difftime64) { DRET((double)((s64)ARG64(0) - (s64)ARG64(PTR_SIZE == 4 ? 2 : 1))); }
 IMP(msvcrt, clock) { RET((s32)(rt_uptime_us() / 1000)); }   // CLOCKS_PER_SEC 1000: since the process started
-IMP(msvcrt, asctime) { // (tm *): "Sun Dec  6 21:00:00 2026\n" in the thread's buffer
+static u64 asctime_of(const struct tm *t) { // "Sun Dec  6 21:00:00 2026\n" in the thread's buffer
   static __thread u64 b; if (!b) b = (uptr)calloc(1, 32);
-  struct tm t; tm_from_guest(&t, ARG(0)); strftime(GSTR(b), 26, "%a %b %e %H:%M:%S %Y\n", &t); RET(b);
+  strftime(GSTR(b), 26, "%a %b %e %H:%M:%S %Y\n", t); return b;
+}
+IMP(msvcrt, asctime) { struct tm t; tm_from_guest(&t, ARG(0)); RET(asctime_of(&t)); }   // (tm *)
+IMP(msvcrt, _ctime64) { // (&time): asctime of the local time, or 0
+  if (!ARG(0) || (s64)M64(ARG(0)) < 0) { M32(THREAD(c)->teb + TEB_ERRNO) = 22; RET(0); return; }
+  struct tm t = local_tm((s64)M64(ARG(0))); RET(asctime_of(&t));
 }
 IMP(msvcrt, _utime64) { RET(0); }   // (path, times): the times are not kept
 
