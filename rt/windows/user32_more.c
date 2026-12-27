@@ -88,7 +88,8 @@ static u64 arg_at(Cpu *c, int *i, int bits) { // the next argument of the call: 
   return bits == 32 ? (u32)v : v;
 }
 // A string of bytes as at most `most` UTF-16 units: a single-byte code page (1252, read as Latin-1) in a 32-bit app, UTF-8 in
-// a 64-bit one, as GetACP says. It reads what is no UTF-8 as MultiByteToWideChar does (rt/kernel32.c): a program sizes its buffer with that
+// a 64-bit one, as GetACP says. It reads what is no UTF-8 as MultiByteToWideChar does (rt/kernel32.c): a program sizes its buffer with that. But for a text that ends within a
+// sequence: that one takes the zero into it, this one stops there
 static s64 widen(u16 *to, u64 s, s64 most) {
   s64 n = 0;
   for (u32 b; n < most && (b = M8(s)); ) {

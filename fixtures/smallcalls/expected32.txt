@@ -51,6 +51,11 @@ DestroyCursor again: 0, error 1402
 DestroyCursor of 0: 0, error 1402
 DestroyCursor of the system's arrow: 1, error 7777
 DestroyIcon of a made cursor: 1, DestroyCursor after it: 0
+SetCursor of a destroyed one: 0, error 1402
+  while another is set: 0, error 1402, and that one stays 1
+CopyImage of a made cursor: another handle 1, itself when that will do 1, in its place 1
+  destroyed: the copy that was replaced 0, its copy 1, the first 1
+CopyImage of a destroyed cursor: 0, error 1402
 33000 icons, made and destroyed in turn: 0 failed; a cursor made before them is there still 1
 CreateCursor 0 wide: 0, error 87
 CreateCursor 0 high: 0, error 87

@@ -51,6 +51,8 @@ DestroyCursor again: 0, error 1402
 DestroyCursor of 0: 0, error 1402
 DestroyCursor of the system's arrow: 1, error 7777
 DestroyIcon of a made cursor: 1, DestroyCursor after it: 0
+SetCursor of a destroyed one: 0, error 1402
+  while another is set: 0, error 1402, and that one stays 1
 CreateCursor 0 wide: 0, error 87
 CreateCursor 0 high: 0, error 87
 CreateCursor -32 wide: 0, error 7777
