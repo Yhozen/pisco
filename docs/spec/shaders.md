@@ -28,7 +28,10 @@ this page's.
   inputs are at their register too, one `vec4` each: `f32`, or `u32` or `i32` and `@interpolate(flat)` when an
   element of the register is an integer.
 - A translation is named by its shader only, so an image keeps the WGSL of the translator that built it until it is
-  built again.
+  built again. A host that has a DXBC shader's bytes may translate them itself although the image has a translation,
+  and the page does. The WGSL and the JSON it uses for a shader must fit each other: two translators may give a
+  resource another binding. So WGSL of the image goes with a JSON of the host's own only where the image's JSON is the
+  same.
 - Its JSON (`<digest>.json`) has `stage`, `resources` (each one's `kind`, `space`, `register`, `count`,
   `resourceKind`, `group`, `binding`; a storage texture's also `format`, below; a typed buffer's also `texel`, `texelClass`, `texelDefault`, `written` and `place`, below; that of a buffer, or of a texture with atomics, which the shader both writes and loads from also `loads`, [below](#a-buffer-a-draws-shader-writes)), `inputs`, `outputs` (a vertex shader's; a pixel shader's are the targets it
   writes, each its `location`: a target it has none for is not written), a pixel shader's `varyings` (with their

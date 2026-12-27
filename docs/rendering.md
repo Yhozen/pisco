@@ -268,7 +268,8 @@ view where the page's thread is the limit 32 frames a second for 27, and 906 bin
 
 **Dispatches that follow each other are in one compute pass.** Each had a pass of its own. WebGPU keeps the order of what
 the dispatches of a pass write and read, so the pass ends only where something else is recorded: a draw, a copy, a clear,
-a texture's copy that a shader reads. The page says it at the end of a run: `gpu compute: <n> dispatches in <n> passes`.
+a texture's copy that a shader reads. The page says it at the end of a run: `gpu compute: <n> dispatches in <n> passes;
+<n> pipelines (<n> ahead of their dispatches), <n> waits of <n> ms in all (the longest <n> ms)`.
 A captured frame of Shadow of the Tomb Raider's menu, drawn again both ways, is the same byte for byte. What it gives in
 frames a second is not measured alone.
 
@@ -571,6 +572,13 @@ containers copied, the vertex shader's kept; nothing was ever let go.
   will need that is not made or being made, all at once. Then it waits for the draw's. The draws after it find theirs
   made or nearly. The picture is the same: every draw is drawn, in its order. A draw whose shaders are not translated
   yet has its pipeline asked for when they are, if the list still runs.
+- **The dispatches of the list too** (2026-12-26). A compute pipeline was made when its dispatch came, one after
+  another. Now the same look ahead asks for those of the rest of the list, with the views bound at the compute bind
+  point (a storage texture's format is a part of the pipeline). A dispatch works its own pipeline out from its own state
+  when it comes, so a wrong look ahead costs a pipeline, not a result. A dispatch always waits, whatever `&pipelines=`
+  says: later work reads what it writes. 12 new compute shaders in one list, each pipeline held back 400 ms by the test:
+  the frame waits for about one of them, not for 12 (`tests/run.sh stops`). They are not in the record, and nothing
+  makes them before their list comes.
 - **The views bound are read ahead too** (2026-12-25). A pipeline depends on them where a shader reads a typed buffer
   (its format), where a pixel shader writes a texture or has more textures than a stage takes, and in a SPIR-V shader
   with texel buffers. Before, a draw of the last three was left to its own time, and one of the first had a pipeline
@@ -610,8 +618,9 @@ containers copied, the vertex shader's kept; nothing was ever let go.
   depth and primitive most drawn with in the records (a plain target of the output's kind where none fits). In the
   order the shaders were made, two at a time, none while draws have four or more pipelines being made; no draw waits
   for one. A shader made again, one already drawn with, or one a record has a pipeline of (the warm-up makes that
-  one) is passed over. One this run translated is not, though a record names it: the warm-up had no translation of it
-  when it came to its pipelines, and goes over the record once (2026-12-25; below, the shaders kept). Metal keeps
+  one) is passed over. One the warm-up cannot have is not, though a record names it: neither the page's store nor the
+  image had a translation of it when the warm-up asked, and it goes over the record once (2026-12-25; below, the shaders
+  kept). A recorded shader nobody has asked for yet is looked for in those two places first. Metal keeps
   what it compiled of the shader, so the first pipeline a draw then asks for costs less (what carries over, and the
   game, below). `&foresight=0` turns it off.
 - **No guess for a vertex shader.** It was tried, with a plain buffer for its inputs and with the first input layout
@@ -651,17 +660,33 @@ containers copied, the vertex shader's kept; nothing was ever let go.
   does for a shipped record that breaks off: the warm-up then goes on with the page's own. `&warmup=0`: neither read
   nor kept (a run as the first). A recipe can ship a record as `[shaders] pipelines` ([spec](spec/recipe.md#shaders));
   `PIPELINES=<file> node tools/run-chrome.mjs ...` writes one out at the end of a run.
-- **The shaders the page translates are kept.** A DXBC shader the image has no translation of is translated by the
-  page; its translation now goes into the Cache API (`pisco-shaders-<the translator's digest>`, at most 32,768, the
-  browser may drop them), so a later run neither fetches nor translates it again, and the warm-up can make its
-  pipelines. After a change of the translator the store begins empty, and the record is still there: in that one run the
-  warm-up passes over most of the record, and foresight compiles the pixel shaders as in a first run. Before 2026-12-25
-  it passed over them too, as the record names them (`fixtures/d3d11-pipes`: 0 of 100 pixel shaders compiled ahead, now
-  40, as many as in a first run). In that fixture on SwiftShader no draw then used one of the 40: each was ready after
-  the draw had asked for its own pipeline, and the draws waited as long as before (about 13 s). What a game gains was
-  not measured. The same holds for the first run of an image that has a record of pipelines and no translations of its
-  shaders: foresight takes those pixel shaders too (2 of 100 in the fixture's run with a record from its recipe). A
-  shader the image has is fetched as before (two files; the browser's HTTP cache serves them again).
+- **A record of a longer play** (2026-12-26). `swSavePipelines()` in the page's console gives the page's record as a
+  download, `pipelines.txt`: digests and pipeline state, nothing of the shaders' text. `node tools/pipelines-record.mjs
+  <record>... --shaders <folder> > pipelines.txt` makes one of several and refuses a text that is no record. It names the
+  shaders of the record the folder has no translation of: the warm-up of a first visit passes over their pipelines. A
+  page's record holds its earlier visits too, so two records of one page count the same frames twice. That changes only
+  the order by use.
+- **A DXBC shader is translated from its bytes at once** (2026-12-26). The pipeline state carries them. Before, the page
+  first asked the server for the shader's two files, and the frame waited for the answer, also when it was that there are
+  none. Now it looks in its own store, then translates (in Node 0.55 ms at the median for ezEngine's 183 shaders, the
+  longest 97). The image's files are for a shader this page cannot translate (DXIL, SPIR-V, one its translator refuses),
+  for the warm-up, which has a digest and no bytes, and for the case below. So an image's file of an older translator is
+  drawn with only where the warm-up took it first. `fixtures/d3d11-pipes`, its 104 shaders nowhere beside it: 208
+  requests before, none now.
+- **The shaders the page translates are kept**, in the Cache API (`pisco-shaders-<the translator's digest>`, at most
+  32,768, the browser may drop them), so a later run does not translate them again, and the warm-up can make their
+  pipelines. After a change of the translator the store begins empty, and the record is still there: in that one run,
+  where the image has no translations either, the warm-up passes over most of the record, and foresight compiles the pixel
+  shaders as in a first run. Before 2026-12-25 it passed over them too, as the record names them (`fixtures/d3d11-pipes`:
+  0 of 100 pixel shaders compiled ahead, now 40, as many as in a first run). In that fixture on SwiftShader no draw then
+  used one of the 40: each was ready after the draw had asked for its own pipeline, and the draws waited as long as
+  before (about 13 s). What a game gains was not measured. The same holds for the first run of an image that has a record
+  of pipelines and no translations of its shaders: foresight takes those pixel shaders too (2 of 100 in the fixture's run
+  with a record from its recipe).
+- **When the store is emptied during a run** (the browser is short of space, or the player clears it), a translation that
+  is needed again comes from the image's files, if their JSON says the same of the shader: then the WGSL has the
+  same bindings. If it says another thing, or there is no file, the log says `its translation is gone`, and what needs a
+  new module of that shader is not drawn until the page is loaded again.
 - **Memory.** A shader's module is made when a pipeline first needs it, not when its pipeline state comes; a pixel
   shader whose root signature gives the stages parameters of their own always takes its bindings moved up (one
   module, whatever vertex shader it is drawn with, where it had two). Its WGSL is let go once its module is made and
@@ -671,8 +696,8 @@ containers copied, the vertex shader's kept; nothing was ever let go.
 - **Modules are let go.** Chrome's GPU process holds much more for a module than for a pipeline (below), and a
   pipeline does not need its modules once it is made. So the page lets a module go when no pipeline is being made of
   it, but for the 128 used last (`KeptModules`, `web/gpu/pipelines.js`); every pipeline stays. Another pipeline of
-  that shader makes the module again, from its WGSL in the page's store or the image's files. A pipeline that is
-  there already needs neither. The modules of compute shaders, and those of the explicit front end (Vulkan, Direct3D
+  that shader makes the module again, its WGSL had again from the page's store or the image's files (above). A pipeline
+  that is there already needs neither. The modules of compute shaders, and those of the explicit front end (Vulkan, Direct3D
   9), stay as before.
 - **The collector.** WebGPU has no `destroy()` for a module: the memory comes back when JavaScript's garbage is
   collected. With a small heap that happens within seconds, with a large one it may take minutes. So when 256 modules
@@ -680,6 +705,47 @@ containers copied, the vertex shader's kept; nothing was ever let go.
   `performance.measureUserAgentSpecificMemory()`, a standard function (it needs the page's cross-origin isolation).
   Chrome answers it after the next collection it does by itself, or does one when none comes. Where the function is
   missing, the page waits for the browser's own.
+
+### A long frame, named
+
+(2026-12-26.) `&hitches=<ms>` (off by default; with `tools/run-chrome.mjs`: `PAGE=hitches=100`) writes a line to the
+console for each frame that took at least so long, about half a second after it, with what it waited for. From
+`tests/run.sh stops`, where the test makes a file late:
+
+```
+gpu: a frame of 2692 ms (number 3, at 4.6 s): the app 2672 ms, pipelines 16 ms, the page 2 ms, shaders 2 ms; in it 4 pipelines
+asked for, 15 shaders translated; files: thread 0 2672 ms (read late.bin at 2.0 MiB, 4 KiB)
+```
+
+A frame is the time from one present to the next. The ring has one reader, which presents too, so its waits never
+overlap, and the parts before the first `;` add up to the frame:
+
+| part | the reader waited for |
+|---|---|
+| `the app` | the app: the ring was empty |
+| `pipelines` | a draw's pipeline |
+| `shaders` | a draw's or a dispatch's shader: its files, the store, or its translation |
+| `compute` | a dispatch's pipeline |
+| `answers` | what the GPU gives back: counts, bytes copied for the app, a texture the app reads back, a fence |
+| `the page` | nothing: its own work. In brackets the part of it in the calls that send to the GPU (`textures`, `buffers`, `submits`) and in `translations` |
+
+- **`in it`**: what was asked for or done in the frame (pipelines, compute pipelines, shaders translated or read from the
+  store, bytes of textures sent). They include the warm-up's and foresight's, which nobody waited for.
+- **`meanwhile shader files`**: how long a request for a shader's file was under way.
+- **`files`**: the app's threads that were in a call for a file, the longest first, each with its longest call. Calls
+  under 1 ms are not told. These two overlap the frame and each other, and are not added to it. A thread that waits for a
+  file need not be the one that held the frame up: only `the app` beside it says that the app was late.
+- **`swStops()`** gives the last 1,000 such frames as objects.
+
+What it does not tell:
+
+- A wait the log does not wrap counts as the page's: the first submit of a timestamp query, a capture, the debug options.
+- Work the page does while the ring is empty (a translation for foresight, a collection of garbage) counts as the app's, as
+  the reader wakes late.
+- Why the app was late, when no file is named: its own work, a lock, or a sleep.
+
+Without the option nothing is timed or wrapped, in the page or in its workers. The lines name the app's own files.
+`web/gpu/stops.js`; checked by `tests/run.sh stops`.
 
 ### Direct3D 9 and OpenGL
 
