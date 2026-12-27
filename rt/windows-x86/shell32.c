@@ -33,14 +33,15 @@ IMP(shell32, SHGetFolderPathA) {
   if (!f) { if (ARG(4)) M8(ARG(4)) = 0; RET(0x80070057u); return; }
   strcpy(GSTR(ARG(4)), f); RET(0);
 }
-// (window, path[MAX_PATH], CSIDL, make it): whether it is known; of no such folder the path is empty
+// (window, path[MAX_PATH], CSIDL, make it): whether it is known; of no such folder the path stays as
+// it was (Windows; Wine empties it)
 IMP(shell32, SHGetSpecialFolderPathW) {
-  const char *f = folder_made((u32)ARG(2)); if (!f || !ARG(1)) { if (ARG(1)) M16(ARG(1)) = 0; RET(0); return; }
+  const char *f = folder_made((u32)ARG(2)); if (!f || !ARG(1)) { RET(0); return; }
   for (size_t i = 0; i <= strlen(f); i++) M16(ARG(1) + 2 * i) = (u8)f[i];
   RET(1);
 }
 IMP(shell32, SHGetSpecialFolderPathA) {
-  const char *f = folder_made((u32)ARG(2)); if (!f || !ARG(1)) { if (ARG(1)) M8(ARG(1)) = 0; RET(0); return; }
+  const char *f = folder_made((u32)ARG(2)); if (!f || !ARG(1)) { RET(0); return; }
   strcpy(GSTR(ARG(1)), f); RET(1);
 }
 // files dropped on a window: none ever is
