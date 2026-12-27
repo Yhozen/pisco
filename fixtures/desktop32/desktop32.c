@@ -28,6 +28,7 @@
 static int calls;
 static BOOL CALLBACK monitor(HMONITOR m, HDC dc, RECT *r, LPARAM p) { (void)m; (void)dc; calls++; printf("a monitor at %ld,%ld to %ld,%ld; its data 0x%lx\n", r->left, r->top, r->right, r->bottom, (long)p); return TRUE; }
 static int came[3], went[3], others; static HWND asked[3];   // the third: the window of the disks, once it asks for HID too
+static BOOL CALLBACK count_device(const DIDEVICEINSTANCEW *d, void *n) { (void)d; ++*(int *)n; return DIENUM_CONTINUE; }
 static LRESULT CALLBACK told(HWND w, UINT m, WPARAM wp, LPARAM lp) {
   if (m == WM_DEVICECHANGE && lp) {
     DEV_BROADCAST_HDR *h = (DEV_BROADCAST_HDR *)lp; int i = w == asked[0] ? 0 : w == asked[1] ? 1 : w == asked[2] ? 2 : -1;
@@ -160,7 +161,8 @@ int main(int argc, char **argv) {
   HMODULE xi = LoadLibraryW(L"XInput1_3.dll"); DWORD (WINAPI *get)(DWORD, void *) = (void *)GetProcAddress(xi, "XInputGetState"), (WINAPI *get2)(DWORD, void *) = (void *)GetProcAddress(xi, (char *)2), (WINAPI *caps)(DWORD, DWORD, void *) = (void *)GetProcAddress(xi, "XInputGetCapabilities");
   BYTE st[32]; printf("XInput 1.3, no pad: by name and by number 2 the same %d, state %lu, of pad 4 %lu, capabilities %lu\n", get && get == get2, get(0, st), get(4, st), caps(0, 0, st));
   HRESULT hr = CoInitialize(0); IDirectInput8W *d8 = 0; hr = CoCreateInstance(&CLSID_DirectInput8, 0, CLSCTX_INPROC_SERVER, &IID_IDirectInput8W, (void **)&d8); printf("DirectInput 8 through COM: 0x%08lx", hr);
-  if (d8) { hr = IDirectInput8_Initialize(d8, GetModuleHandleW(0), DIRECTINPUT_VERSION); printf(", Initialize 0x%08lx, Release %lu", hr, IDirectInput8_Release(d8)); } printf("\n");
+  if (d8) { hr = IDirectInput8_Initialize(d8, GetModuleHandleW(0), DIRECTINPUT_VERSION); printf(", Initialize 0x%08lx", hr);
+    int n = 0; hr = IDirectInput8_EnumDevices(d8, DI8DEVCLASS_ALL, count_device, &n, DIEDFL_FORCEFEEDBACK | DIEDFL_ATTACHEDONLY); printf(", with force feedback 0x%08lx, %d", hr, n); printf(", Release %lu", IDirectInput8_Release(d8)); } printf("\n");
   // the rest
   WCHAR me[MAX_PATH]; GetModuleFileNameW(0, me, MAX_PATH); HANDLE h = CreateFileW(me, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0); DWORD got_bytes = 0; ok = DeviceIoControl(h, 0x000B0193, 0, 0, st, sizeof st, &got_bytes, 0); printf("DeviceIoControl on a file: %d\n", ok); CloseHandle(h);
   HANDLE tok = 0; ok = OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok); DWORD len = 0; BOOL small = GetUserProfileDirectoryW(tok, 0, &len); printf("OpenProcessToken %d; GetUserProfileDirectoryW without room %d, a length %d", ok, small, len > 3);

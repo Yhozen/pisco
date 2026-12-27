@@ -46,7 +46,7 @@ Gold's brought about 40 of the same at the same time, and one copy of each is ke
 that are Microsoft's documented ones. In Chrome it is also given a gamepad that comes and goes (`tests/run.sh desktop32`).
 
 Two imports have no answer: `CombineRgn` and `CreateRectRgn`. SDL uses them for shaped windows. (Three more had none
-until Super Hexagon's port: `SetLayeredWindowAttributes`, `DrawTextW`, `GetTextExtentPoint32A`.) No
+until the ports of POSTAL and Super Hexagon: `SetLayeredWindowAttributes`, `DrawTextW`, `GetTextExtentPoint32A`.) No
 run has reached one: the `play` session passes with `SW_STRICT=1`, which stops at the first.
 
 ## Against Wine

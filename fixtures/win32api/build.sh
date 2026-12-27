@@ -20,4 +20,6 @@ done
 # and one of its own, linked high: where its memory is (high.c)
 "$CC" -O1 -ffreestanding -fno-stack-protector -fno-builtin -nostdlib -Wl,--entry=_start -Wl,--subsystem,console -Wl,--large-address-aware -Wl,--image-base=0x10900000 \
   "$here/high.c" -o "$out/high.exe" -lkernel32 -lmsvcrt-os "$("$CC" -print-libgcc-file-name)"
+# and what SDL 2's start calls, against Wine (sdl.c)
+"$CC" -O1 "$here/sdl.c" -o "$out/sdl.exe" -lgdi32 -luser32 -lwsock32
 echo "$out/win32api.exe"
