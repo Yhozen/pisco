@@ -3,7 +3,8 @@
 # tests/threads-end.sh: what a guest thread held goes with it, and what it did last is kept, on fixtures/threads-end (a
 # 64-bit Windows program of our own that starts and ends 320 threads, at most 8 at once, then 64 at once, then 40). Each part is said:
 # node    strict in Node: what every thread returned, the sum they added to, and the files and lines that every eighth
-#         wrote as its last acts (fixtures/threads-end/expected.txt)
+#         wrote as its last acts (fixtures/threads-end/expected.txt); and, on Linux, the most threads the process had at once:
+#         no more than 160 (the 64 and the 40, and Node's own), so the worker of an ended thread goes
 # chrome  the same in headless Chrome; the page stored each of the 40 files; and Chrome's own count of the page's
 #         workers: more than 424 are started (one for each thread, and the pool that waits for threads), no more than
 #         137 live at once (the 40, the 64 before them, whose workers may still be ending, the pool and the main thread), and at the end the pool and the app's main thread (33). The worker of an ended thread that
@@ -31,8 +32,14 @@ same() {
 }
 said=
 case ",$parts," in *,node,*)
-  SW_STRICT=1 timeout 120 node web/run-node.mjs $app $d/threads-end.exe > $d/node.txt 2>&1 || fail "node: did not end well ($d/node.txt)"
-  same $d/node.txt; said="node: 424 threads ended, the right sum, 40 files and lines";; esac
+  SW_STRICT=1 node web/run-node.mjs $app $d/threads-end.exe > $d/node.txt 2>&1 & pid=$!; peak=0; begun=$(date +%s)
+  while kill -0 $pid 2> /dev/null; do
+    n=$(sed -n 's/^Threads:[^0-9]*//p' /proc/$pid/status 2> /dev/null); [ "${n:-0}" -gt $peak ] && peak=$n; sleep 0.1
+    [ $(( $(date +%s) - begun )) -lt 120 ] || { kill $pid; fail "node: did not end in 120 s ($d/node.txt)"; }
+  done
+  wait $pid || fail "node: did not end well ($d/node.txt)"
+  same $d/node.txt; [ $peak -le 160 ] || fail "node: the workers of ended threads stay: the process had $peak threads at once"
+  said="node: 424 threads ended, the right sum, 40 files and lines"; [ $peak = 0 ] || said="$said, $peak threads of the process at once at most";; esac
 case ",$parts," in *,chrome,*)
   chrome=${CHROME:-}; [ -n "$chrome" ] || { [ "$(uname)" = Darwin ] && chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || chrome=google-chrome; }
   if [ ! -x "$chrome" ] && ! command -v "$chrome" > /dev/null; then said="$said${said:+; }chrome: skipped (no $chrome)"
