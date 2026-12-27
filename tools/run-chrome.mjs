@@ -11,7 +11,7 @@
 // web/run-node.mjs does (SW_EXE='C:\...\x.exe': another place on the drive).
 // Starts tools/serve.mjs and Chrome, follows the page console through the DevTools protocol. WebGPU runs on
 // SwiftShader (Chrome's CPU Vulkan), as in Horizon's WEB.md, so no GPU is needed.
-// Environment: CHROME (its binary; by default google-chrome, or Chrome's app on macOS), TIMEOUT (s, default 600), PAGE ('pace=off&hash=1': more page options), and the runtime's own SW_*
+// Environment: CHROME (its binary, or a script that starts it and leaves its error output alone, where Chrome says its port; by default google-chrome, or Chrome's app on macOS), TIMEOUT (s, default 600), PAGE ('pace=off&hash=1': more page options), and the runtime's own SW_*
 //   settings as the Node host takes them (SW_TRACE, SW_STRICT, SW_CLOCK=<microseconds a frame>: a virtual clock, ...);
 //   SW_SESSION=<session.json> plays a scripted session (Windows desktop apps), and the frame presented at each of
 //   its `shot` steps is saved as <the wasm's folder>/shots/<name>.png;
@@ -19,7 +19,8 @@
 //   recorded until then); KEYS=<json> key presses for the page, [[ms, code, keyCode, down, label?], ...] (a label
 //   marks the recording); RELOAD_AT=<s> load the page again then (a new app process, the same browser profile:
 //   what the app stored survives), with KEYS2 for the new page; CHROME_PROFILE=<folder> keep the browser's profile
-//   there (OPFS: what apps stored) and use it again next time, with PORT=<n> for the same origin (OPFS is per origin);
+//   there (OPFS: what apps stored) and use it again next time, with PORT=<n> for the same origin (OPFS is per origin):
+//   the port of the page's server, else one the system gives; one that another program has ends the run;
 //   SCREENSHOT=<out.png> the page as it is when the app ends (an app that prints: its text, in the page's colours);
 //   TYPE=<text> typed into the page as key presses after TYPE_AT seconds (default 5), a newline as Enter; TAPS=<s>:<x>,<y>;... clicks at those times, at those points of the app's screen (its
 //   own pixels; a React Native app takes a click as a touch); PRESS=<s>:<key>;... keys pressed at those times, by name
@@ -46,7 +47,7 @@
 //   (Chrome is started so that its page stays in the foreground when the display sleeps: a run's speed does not depend on it)
 //   CHROME_ARGS=<flags> more for Chrome (`--disable-extensions`: a browser whose installed extensions get in the way of
 //   the workers' synchronous requests, which then fail with a NetworkError); CHROME_LOG=1 Chrome's own log on stderr
-import { spawn } from 'node:child_process'; import path from 'node:path'; import fs from 'node:fs'; import os from 'node:os'; import net from 'node:net';
+import { spawn } from 'node:child_process'; import path from 'node:path'; import fs from 'node:fs'; import os from 'node:os';
 import { sessionEnv, sessionSteps } from '../web/session.mjs';
 import { isImageDir, isWindowsExe, rootedApp } from '../web/image.mjs';
 import { captureFolder } from '../web/gpu/capture-node.mjs';
@@ -68,18 +69,19 @@ if (process.env.SW_ROOT && exe && !given) {
     try { if (parts[0] === '..' || path.isAbsolute(below)) throw new Error(`${exe} is not below SW_ROOT=${process.env.SW_ROOT}`); rootedApp(below, process.env.SW_EXE); } catch (e) { console.error(`run-chrome: ${e.message}`); process.exit(2); }
   }
 }
-// the server's port and Chrome's debugging port (1000 above it): the first pair from 8000 to 8999, from a random one on,
-// where both are free (a server still holding a port answered with its own app)
-const free = (p) => new Promise((ok) => { const s = net.createServer(); s.once('error', () => ok(false)); s.listen(p, '127.0.0.1', () => s.close(() => ok(true))); });
-let port = +(process.env.PORT || 0);
-for (let i = 0, at = Math.floor(Math.random() * 1000); !port && i < 1000; i++) { const p = 8000 + (at + i) % 1000; if (await free(p) && await free(p + 1000)) port = p; }
-if (!port) { console.error('run-chrome: no free port pair from 8000 to 8999 (and 1000 above)'); process.exit(1); }
-const dbg = port + 1000;
 const capture = process.env.CAPTURE ? path.resolve(process.env.CAPTURE) : null;
 const dirs = given ? [] : image ? [image] : replayDir ? [replayDir] : tree ? [] : [path.dirname(path.resolve(wasm)), below ? path.resolve(process.env.SW_ROOT) : path.dirname(path.resolve(exe))];
 const shots = given ? null : image ? `${image}-shots` : replayDir ? path.join(replayDir, 'shots') : tree ? path.join(tree, `${app}-shots`) : path.join(path.dirname(path.resolve(wasm)), 'shots');
-const server = given ? null : spawn(process.execPath, [path.join(root, 'tools/serve.mjs'), port, tree || path.join(root, 'web'), ...dirs, ...(capture ? ['--capture', capture] : []), ...(gpuCapture ? ['--gpu-capture', gpuCapture] : []),
-  '--shots', shots, '--parent', String(process.pid)], { stdio: 'inherit' });
+// The page's server: at PORT, or at a port the system gives it, which it tells once it has it. (Not one looked for here and
+// found free: two runs that started together found the same one free, and one of them showed the other's page.) A server
+// that cannot have PORT has said so, and ends the run
+const server = given ? null : spawn(process.execPath, [path.join(root, 'tools/serve.mjs'), +(process.env.PORT || 0), tree || path.join(root, 'web'), ...dirs, ...(capture ? ['--capture', capture] : []), ...(gpuCapture ? ['--gpu-capture', gpuCapture] : []),
+  '--shots', shots, '--parent', String(process.pid)], { stdio: ['inherit', 'inherit', 'inherit', 'ipc'] });
+let port = 0;
+const serving = !server ? Promise.resolve() : new Promise((ok) => {
+  server.once('message', (m) => { port = m.port; server.disconnect(); ok(); });
+  server.once('exit', () => { if (port || ending) return; console.error(`run-chrome: no server for the page${+process.env.PORT ? ` on port ${process.env.PORT}` : ''}`); done(1); });
+});
 // the runtime's settings for the page: every SW_* of the environment (SW_TRACE has its own, older, page option), the session as its steps
 const settings = Object.entries(process.env).filter(([k]) => k.startsWith('SW_') && k !== 'SW_TRACE' && k !== 'SW_SESSION' && k !== 'SW_ROOT');
 if (process.env.SW_SESSION) {
@@ -107,7 +109,15 @@ if (chromeTmp) fs.mkdirSync(chromeTmp);
 // worker's loop at a third of its speed, a game at 8 frames a second where it had 38, with no line about it anywhere).
 // The first flag keeps the page visible, the second keeps the priority if something else hides it.
 const foreground = ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'];
-const chrome = spawn(chromeBin, ['--headless=new', `--remote-debugging-port=${dbg}`, `--user-data-dir=${profile}`, '--no-first-run', '--no-sandbox', '--window-size=1100,720', ...foreground, ...gpuFlags, ...(process.env.CHROME_LOG ? ['--enable-logging=stderr', '--v=0'] : []), ...(process.env.CHROME_ARGS ? process.env.CHROME_ARGS.split(' ') : []), 'about:blank'], { detached: true, env: chromeTmp ? { ...process.env, TMPDIR: chromeTmp } : process.env, stdio: process.env.CHROME_LOG ? ['ignore', 'ignore', 'inherit'] : 'ignore' });
+const chrome = spawn(chromeBin, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-sandbox', '--window-size=1100,720', ...foreground, ...gpuFlags, ...(process.env.CHROME_LOG ? ['--enable-logging=stderr', '--v=0'] : []), ...(process.env.CHROME_ARGS ? process.env.CHROME_ARGS.split(' ') : []), 'about:blank'], { detached: true, env: chromeTmp ? { ...process.env, TMPDIR: chromeTmp } : process.env, stdio: ['ignore', 'ignore', 'pipe'] });
+// Chrome's DevTools port is one the system gives it, and Chrome says it on its error output: so it is this Chrome's and no
+// other's. (It is in the profile too, but there a second run on a kept profile found the first one's.)
+let dbg = 0, errors = '';
+chrome.stderr?.on('data', (b) => {
+  if (process.env.CHROME_LOG) process.stderr.write(b);
+  if (dbg) return;
+  errors += b; dbg = +(/^DevTools listening on ws:\/\/[^/]*:(\d+)\//m.exec(errors)?.[1] ?? 0); errors = errors.slice(-500);
+});
 // Chrome is a process group of its own (detached), its zygotes, GPU process, services and pages in it: what this program
 // started, and nothing else's. (Its crash handler leaves the group, and ends by itself with Chrome.) A helper still
 // starting when the browser ends made the profile's folder again after it was removed, so the group is ended with the
@@ -165,10 +175,12 @@ if (process.env.DURATION) setTimeout(() => { console.log(`stopping after ${proce
 let page;
 for (let i = 0; i < 300 && !page; i++) {
   await new Promise((r) => setTimeout(r, 200));
+  if (!dbg) continue;
   try { const targets = await (await fetch(`http://127.0.0.1:${dbg}/json`)).json(); stage = 'Chrome has no page'; page = targets.find((t) => t.type === 'page'); } catch {}
 }
 if (!page) { console.error(`run-chrome: ${stage} after 60 s`); await done(1); }
 if (process.env.STEER) console.log(`steer: DevTools port ${dbg}`);   // (for tools/steer.mjs and tools/where.mjs)
+stage = 'no word from the page\'s server'; await serving;
 const ws = new WebSocket(page.webSocketDebuggerUrl); stage = "Chrome's page does not answer";
 let traceFd = 0, traceN = 0;
 let id = 0, url = '', shotId = 0, exitCode = 0, pipelinesAsked = false; const timed = new Map(); const send = (method, params = {}) => ws.send(JSON.stringify({ id: ++id, method, params }));

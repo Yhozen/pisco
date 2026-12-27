@@ -19,8 +19,10 @@
 // Such a file that is a WebAssembly module (its first four bytes) is sent as application/wasm.
 // /npm/ is out/npm, when the root has none of its own: the page's AgentFS bundle (&state=, web/browser/state.js;
 // tools/setup-agentfs.sh page), found from web/browser/ as ../npm/.
+// Port 0 is one the system gives. A program that started this one with a channel (tools/run-chrome.mjs) is told the port
+// once the server listens there. A port that another program has: said, status 1.
 // With --parent, the server ends once that process is gone (tools/run-chrome.mjs's: killed by a timeout, it would
-// leave the server holding its port, and a later run that drew the same port got this server's app).
+// leave the server holding its port, and a later run given the same PORT would find it taken).
 import { isImageDir, openImageDir } from '../web/image.mjs';
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import zlib from 'node:zlib'; import { spawn } from 'node:child_process'; import { promisify } from 'node:util';
 const argv = process.argv.slice(2);
@@ -238,4 +240,5 @@ const server = http.createServer(async (req, res) => {
     sendFile(req, res, file, st, head, p, !!m).catch((e) => { console.error(`serve: ${e.message}`); res.destroy(); });
   });
 });
-server.listen(+port, '127.0.0.1');
+server.once('error', (e) => { console.error(`serve: port ${port}: ${e.code === 'EADDRINUSE' ? 'another program has it' : e.message}`); process.exit(1); });
+server.listen(+port, '127.0.0.1', () => { server.removeAllListeners('error'); process.send?.({ port: server.address().port }); });
