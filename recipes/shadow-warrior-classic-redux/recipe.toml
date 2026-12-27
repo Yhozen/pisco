@@ -18,7 +18,8 @@ id = "game"
 kind = "folder"
 file = "Shadow Warrior Classic"
 # The game writes its settings, its log and its saves into gameroot/ itself: the files there are named, so that they do
-# not change the input. The 1997 game (gameroot/classic, with a DOSBox), the level editor and the debug symbols are left out
+# not change the input. The 1997 game (gameroot/classic, with a DOSBox) is left out but for its music, which this one
+# plays; the level editor and the debug symbols too
 files = [
   "bin/sw.exe", "bin/SDL2.dll", "bin/libwinpthread-1.dll", "bin/RocketCore.dll", "bin/RocketControls.dll", "bin/RocketDebugger.dll",
   "bin/libogg.dll", "bin/libvorbis.dll", "bin/libvorbisfile.dll", "bin/msvcp100.dll", "bin/msvcr100.dll",
@@ -26,9 +27,9 @@ files = [
   "gameroot/SW.GRP", "gameroot/stuff.dat", "gameroot/sw-redux.def", "gameroot/names.h", "gameroot/gamecontrollerdb.txt",
   "gameroot/JG44014.VOC", "gameroot/SWRDSTR1.VOC", "gameroot/crashrpt_lang.ini",
   "gameroot/$SEABASE.map", "gameroot/ascboard.map", "gameroot/boards.map", "gameroot/evilal.map", "gameroot/kensig.map", "gameroot/nsnoal.map", "gameroot/nukeland.map",
-  "gameroot/addons/", "gameroot/data/", "gameroot/hires/", "gameroot/maps/", "gameroot/tiles/", "gameroot/video/",
+  "gameroot/addons/", "gameroot/classic/MUSIC/", "gameroot/data/", "gameroot/hires/", "gameroot/maps/", "gameroot/tiles/", "gameroot/video/",
 ]
-sha256 = "0409254efcf4c218461ec8ab226f292fa7c71d8ac14c5197ea52e04357588c0e"
+sha256 = "5812fe4d785cdfc380b12fd1ff6dff768ca5a10631d9286b767a93e8ded99e08"
 where = "Shadow Warrior Classic Redux on Steam: the folder Steam installs, with bin/ and gameroot/ in it"
 steam = { app = 225160 }
 

@@ -27,4 +27,7 @@ void rt_gpu_finish(void);
 u32 rt_gpu_settled(void);                   // the position in the ring up to which it has (GPU_H_SETTLED)
 int rt_gpu_settled_past(u32 at);            // ... is at or past `at`, a position the head had
 void rt_gpu_wait_settled(u32 at);           // returns once it is
+// An answer asked for again and again (Direct3D 11's GetData in a loop): zeroed when it came, or is asked for anew
+typedef struct { u32 n; double since; } GpuAsks;
+int rt_gpu_asked_again(GpuAsks *a, u32 at); // not there yet, `at` as above; 1: the thread slept for it, look again
 void rt_gpu_wait_read(u32 at);              // returns once the back end has read the records up to `at` (GPU_H_TAIL)

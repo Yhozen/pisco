@@ -43,6 +43,7 @@ for the next run, for an app of `base/windows-x86` or `base/windows-x64`:
 | Where | What is kept |
 |---|---|
 | the app's folder | the files the app made or changed there |
+| the folder the app is started in | the same, when the recipe names one (`run.cwd`; without an image, `SW_CWD`) and it is not a drive's root: a game whose exe lies in `bin\` may keep its saves beside it. The files of the image there that the app rewrites are kept as well, whole, large ones too, as in the app's folder. A folder the app moves to later (`SetCurrentDirectory`) is not kept for that |
 | the user's folders | the files the app made or changed below `C:\Documents and Settings\` (`base/windows-x86`: the profile `player`, and `All Users`), below `C:\Users\` and below `C:\ProgramData\` (`base/windows-x64`). The shell's folders (`SHGetFolderPath`, `SHGetKnownFolderPath`: application data, local application data, documents, the desktop, saved games, the common application data) and the profile the environment names (`USERPROFILE`) are all there, so a game's saves and settings are kept wherever among them it puts them |
 | `S:\` | every file |
 
@@ -96,6 +97,15 @@ either for the first of two.
 `base/windows-x64` has one locale, US English, for the user and the system (`GetUserPreferredUILanguages`,
 `LCIDToLocaleName`, `LocaleNameToLCID`), and the invariant one. Any other name or id is one it does not know
 (`ERROR_INVALID_PARAMETER`), though Windows knows it.
+
+A file the C runtime opens is in text mode unless its mode has `b` (`fopen`), its flags have `_O_BINARY` (`_open`), or
+`_fmode` says binary (`_set_fmode`, `__p__fmode`) and neither says text. In text mode a line feed is written as CR LF,
+CR LF is read as a line feed, and Ctrl-Z (0x1A) read is the end of the file; positions are the file's. The mode belongs
+to the descriptor: a stream, `_read` and `_write` on it share it, `_dup` and `_dup2` copy it, `_fdopen` keeps it, and
+`_setmode` changes it and returns the one before. The host's standard streams are never translated, whatever `_setmode`
+says. UTF-8 (`_O_U8TEXT`, `ccs=UTF-8`) is text mode like any other; UTF-16 (`_O_U16TEXT`, `_O_WTEXT`, `ccs=UTF-16LE`,
+`ccs=UNICODE`) is read and written as it is, without translation. A byte order mark is neither written nor looked for,
+and no encoding is converted. A Ctrl-Z at the end of a file opened to append (`a+`) is not taken away.
 
 ## The registry
 
@@ -183,7 +193,7 @@ nobody is signed in, a sign-in fails, and what needs a user is refused. It says 
 
 ## Steam
 
-The library `steam` of `base/windows-x86` answers for `steam_api.dll`, for a game that will not start without it
+The library `steam` answers for `steam_api.dll` (`base/windows-x86`) and `steam_api64.dll` (`base/windows-x64`), for a game that will not start without it
 ([recipe.md](../recipe.md#a-game-that-asks-steam)).
 
 - `SteamInternal_SteamAPI_Init` (what the headers' `SteamAPI_Init` calls) asks the host ([host.md](../host.md#steam)).
@@ -200,15 +210,21 @@ The library `steam` of `base/windows-x86` answers for `steam_api.dll`, for a gam
   read for the one name of a version (`SteamUser017`), and nothing else of it is used. No such file, no name in it, or two
   names stops the run.
 - Each version of an interface has its own table, with the methods the games so far call. Another version, or another
-  method, stops the run with its name.
+  method, stops the run with its name. So does a function of the DLL the library does not have, and any function of
+  Steam's in an app without the library ([host.md](../host.md#steam)).
+- Only a program that imports the DLL gets the library. One that loads it itself (`LoadLibrary`) is told there is no such
+  DLL, and nothing is asked: what it does then is what it does on Windows without the DLL.
 
 | Game | SDK | Interfaces |
 |---|---|---|
 | Shadow Warrior Classic Redux | 1.62 | `SteamUser023`, `SteamFriends017`, `STEAMUSERSTATS_INTERFACE_VERSION013`, `STEAMREMOTESTORAGE_INTERFACE_VERSION016`, `STEAMUGC_INTERFACE_VERSION020`, `SteamUtils010` |
 | Duke Nukem 3D: Megaton Edition | of 2014 | `SteamUser017`, `SteamFriends014`, `STEAMUSERSTATS_INTERFACE_VERSION011`, `STEAMREMOTESTORAGE_INTERFACE_VERSION012`, `STEAMUGC_INTERFACE_VERSION002`, `SteamUtils007`, `SteamNetworking005`, `SteamMatchMaking009` |
 | Volgarr the Viking | of 2015 | `SteamUser018`, `SteamFriends015`, `STEAMUSERSTATS_INTERFACE_VERSION011`, `STEAMSCREENSHOTS_INTERFACE_VERSION002` |
+| World of Goo (`base/windows-x64`) | 1.62 | `SteamUser023`, `SteamUtils010`, `STEAMUSERSTATS_INTERFACE_VERSION013`, `STEAMAPPS_INTERFACE_VERSION008` |
 
-`base/windows-x64` has no such library.
+`base/windows-x64` answers for `steam_api64.dll` in the same way, for recent SDKs only: the functions of an older DLL are not
+there. The game's language is English: Steam is not asked for it. A callback can be registered, and none comes.
+`SteamAPI_RestartAppIfNecessary` may be a game's only check there; after its no the game ends, and nothing starts it again.
 
 ## Random numbers
 
@@ -473,7 +489,17 @@ the program's cursor. The runtime says where it is in the input ring ([host.md](
 
 `GetProcAddress` takes a function's number as well as its name, for the DLLs the base answers for whose numbers it
 knows. `xaudio2_9redist.dll` has `XAudio2Create` by the number 1 too. In `base/windows-x64`, `xinput1_4.dll` has XInput's functions by name and by number (2 is `XInputGetState`, 3
-`XInputSetState`); it and `xinput9_1_0.dll` both answer for the host's first gamepad, and `LoadLibrary` finds both.
+`XInputSetState`); it and `xinput9_1_0.dll` both answer for the host's first gamepad, and `LoadLibrary` finds both. In
+`base/windows-x86`, `xinput1_3.dll` answers for it too, by name and by number (2 `XInputGetState`, 3 `XInputSetState`,
+4 `XInputGetCapabilities`, 5 `XInputEnable`, 6 `XInputGetDSoundAudioDeviceGuids`, 7 `XInputGetBatteryInformation`,
+8 `XInputGetKeystroke`, which has none to give). Every other controller is not connected.
+
+In `base/windows-x86`, a window that asked for notices of every class of device, or of HID's or
+XInput's (`RegisterDeviceNotificationW`), is sent `WM_DEVICECHANGE` when the host's first gamepad comes
+(`DBT_DEVICEARRIVAL`) or goes (`DBT_DEVICEREMOVECOMPLETE`), the next time its program looks for messages; the notice names
+no device. When the message queue is full, the notice waits until there is room; a change that is over by then is not told.
+
+`hid.dll` and `setupapi.dll` are in both bases: there are no HID devices, and every list of devices is empty.
 
 ## Local time
 
@@ -544,14 +570,17 @@ The library `opengl32` of `base/windows-x86` draws with the page's WebGPU. What 
   compile, and `glGetShaderInfoLog` says the line. Of the fixed function's variables a vertex shader has its inputs
   (`gl_Vertex`, `gl_Normal`, `gl_Color`, `gl_MultiTexCoord0` to `7`); the matrices and `gl_TexCoord` are not there. A
   sampler is read by the fragment shader only; 8 textures, 16 attributes, 15 rows of varyings, 1,022 rows of uniforms.
-  What a browser would refuse does not compile either: 40 blocks or 64 parentheses inside each other, 250 terms in a
-  row, 120 `else if`s in a row. `gl_PointSize` can be written and does nothing: a point is a pixel.
+  What a browser would refuse does not compile either: more than 40 blocks (a loop is up to 3) or 64 parentheses inside
+  each other, 250 terms or 120 `else if`s in a row. `gl_PointSize` can be written and does nothing: a point is a pixel.
+  What else is not translated is listed in `rt/windows-x86/gl_glsl.h`.
 - **A framebuffer object** has one colour buffer (a level of a 2D texture, or a renderbuffer) and one depth and stencil
   buffer (a renderbuffer or a depth texture, whatever its format: 24 and 8 bits). `glCheckFramebufferStatusEXT` answers
   `GL_FRAMEBUFFER_UNSUPPORTED_EXT` for a cube map's face, a 3D texture, a second colour buffer, and a depth buffer
   alone; a draw into one that is not complete is left out, with `GL_INVALID_FRAMEBUFFER_OPERATION_EXT`.
 - **A depth texture** is only drawn into. It has one level and starts without pixels; a draw that reads one is said in
   the log: a shader reads black, and the fixed function draws as if the unit had no texture.
+- **Texture levels** are made by `glGenerateMipmapEXT`, and by `GL_GENERATE_MIPMAP` each time level 0 is given or changed
+  (not of a cube map).
 - **`glBegin`** with a GLSL program: each vertex has its position, colour and the coordinates of units 0 and 1. What else
   the program reads (`gl_Normal`, other units, its own attributes) is what it was at the first vertex, for every
   vertex; one that changed since is said in the log.

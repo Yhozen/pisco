@@ -454,6 +454,7 @@ IMP(gdi32, GetDeviceGammaRamp) { RET(0); }
 IMP(gdi32, SetDeviceGammaRamp) { RET(0); }
 IMP(gdi32, CreateDCA) { RET(0x01000000u); }   // the screen's DC ("DISPLAY")
 IMP(gdi32, CreateDCW) { RET(0x01000000u); }
+IMP(gdi32, GetICMProfileW) { RET(0); }        // the screen has no colour profile of its own
 // ---- regions: a window's shape, which the page does not show. One rectangle, and what combining gives ----
 static void region_box(Gdi *g, s32 l, s32 t, s32 r, s32 b) { if (l >= r || t >= b) return; g->boxes = realloc(g->boxes, (g->box_count + 1) * sizeof *g->boxes); s32 v[4] = {l, t, r, b}; memcpy(g->boxes[g->box_count++], v, 16); }
 IMP(gdi32, CreateRectRgn) { Gdi *g = make(T_REGION); s32 l = (s32)ARG(0), t = (s32)ARG(1), r = (s32)ARG(2), b = (s32)ARG(3); region_box(g, l < r ? l : r, t < b ? t : b, l < r ? r : l, t < b ? b : t); RET(g->handle); }

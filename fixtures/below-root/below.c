@@ -69,6 +69,8 @@ int main(void) {
   // written files: beside the exe and in the user's folders they are kept, elsewhere below the root they are for this run
   if (put("../../Saved.log", "written below the root")) show("..\\..\\Saved.log");
   count("beside the exe", "kept.ini");
+  // (and where it was started, which a recipe's run.cwd may say is another folder than the exe's)
+  snprintf(b, sizeof b, "%s\\start.ini", cwd); count("the folder it started in", b);
   wchar_t w[MAX_PATH];
   if (SHGetFolderPathW(0, CSIDL_LOCAL_APPDATA, 0, 0, w) == S_OK) { WideCharToMultiByte(CP_ACP, 0, w, -1, user, sizeof user, 0, 0); strcat(user, "\\Below"); CreateDirectoryA(user, 0); strcat(user, "\\user.ini"); count("the user's folder", user); }
   fflush(stdout); return 0;

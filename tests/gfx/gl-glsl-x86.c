@@ -32,6 +32,10 @@ static const struct { const char *vs, *fs; } programs[] = {
   {PLAIN_VS PLAIN_MAIN, FS "uniform ivec3 iv; uniform mat3 m;\nvoid main() {\n  float a = 1; a = 2 * v_one + 1 / 2; vec3 v = 1 + v_three; v = v_three - 1; v = 1 / v_three; v = v / 2; v *= 2; v = -v + (+v); ivec3 i = iv * 2 + 1 - iv; i /= 2; vec3 f = v * iv; int whole = int(a) + 3;\n"
    "  mat3 n = m * 2 + mat3(v, v, f) - m / 2.0; n = -n; n = mat3(1, 2, 3, 4, 5, 6, 7, 8, 9) * n; n *= m; v *= n; v = n * v; n = matrixCompMult(n, transpose(m)); mat4 big = mat4(n); mat4x3 odd = mat4x3(big); v += odd * v_color;\n"
    "  bool b = v == f || iv != i ^^ a >= 1; vec2 two = vec2(v_color); vec4 four = vec4(two, v); four = vec4(b, whole, 1e-2, .5); four = vec4(m[0][1], m[1]).wzyx; b = bool(whole); gl_FragColor = b ? four : vec4(vec2(m), two.ts); gl_FragData[0].a += float(b);\n}\n"},
+  // a global of the fragment shader's own with a varying's name, of the same type and of another; FLT_MAX; a loop left by discard
+  {PLAIN_VS PLAIN_MAIN, "varying vec2 v_uv; const vec4 v_color = vec4(1.0, 0.0, 0.0, 1.0); vec2 v_three; float v_one = 0.5;\n#define FLT_MAX 3.402823466e+38\n"
+   "float seek(float x) { for (;;) { if (x > 0.5) discard; if (x < 0.1) return x; for (;;) { x -= 0.1; break; } } return 1.0; }\n"
+   "void main() { v_three = v_uv; int i, j; for (i = 0, j = 3; i < j; i++, j--) v_three += 0.1, v_three.x *= 2.0; v_three /= 1.0 + 0.0; v_three.y = v_uv.x / 0; for (;;) if (v_uv.x > 0.5) discard; gl_FragColor = v_color * v_one + vec4(v_three, min(FLT_MAX * v_uv.x, 3.4028235e38), seek(v_uv.y)) / vec4(1.0, 2.0, 3.0, 4.0); }"},
   // the built-in functions
   {PLAIN_VS PLAIN_MAIN, FS "void main() {\n  vec3 v = v_three, w = vec3(0.5); float f = v_one; vec4 c = v_color;\n"
    "  v = radians(v) + degrees(w) + sin(v) + cos(v) + tan(v) + asin(w) + acos(w) + atan(v) + atan(v, w) + pow(w, v) + exp(v) + log(w) + exp2(v) + log2(w) + sqrt(w) + inversesqrt(w);\n"
@@ -75,6 +79,10 @@ static const struct { const char *text; int line; } refused[] = {
   {"void main() {\n  vec3 v = refract(vec3(1), vec3(1), vec3(1));\n}", 2}, {"#if -2147483648 / -1 == 0 || 1\n#error reached\n#endif", 2}, {"uniform int n; void main() {\n  int i = n / 0;\n}", 2}, {"void main() {\n  float f = 1.0 / -0.0;\n}", 2}, {"uniform sampler2D s; void main() {\n  s;\n}", 2},
   {"void f() {}\nvoid main() {\n  f().x;\n}", 3}, {"float f(float);\nfloat g(float x) { return f(x); }\nfloat f(float x) { return g(x); }\nvoid main() { g(1.0); }", 4}, {"float f();\nfloat g = f();\nvoid main() {}", 3},
   {"// a line that ends in a return alone\rvoid main() {\r  nothing;\r}", 3}, {"void main() {\n  {\n", 3}, {"void main() {\n  texture2D(1.0, vec2(1));\n}", 2},
+  {"/* lines that end in\ra return alone */ void main() {\r  nothing;\r}", 3}, {"void f() {}\nvoid main() {\n  f()[0];\n}", 3}, {"void main() {\n  gl_FragColor = vec4(3.4028236e38);\n}", 2},
+  {"varying vec2 uv;\nvoid main() {\n  ivec2 i = ivec2(uv) / ivec2(1, 0);\n}", 3}, {"void main() {\n  vec2 v = vec2(1.0) / vec2(0.0);\n}", 2}, {"uniform mat3 m;\nvoid main() {\n  mat3 n = m / 0;\n}", 3}, {"void main() {\n  for (;;) { for (;;) break; }\n}", 2},
+  {"varying vec2 uv;\nvoid main() {\n  float s = uv.x; for (;;) { while (s < 2.0) { s += 1.0; break; } }\n}", 3}, {"varying vec2 uv;\nvoid main() {\n  for (;;) { if (uv.x > 0.5) break; for (;;) {} }\n}", 3},
+  {"float g(float x);\nint g(float x) { return 1; }\nvoid main() {}", 2}, {"void g(float x);\nvoid g(out float x) { x = 1.0; }\nvoid main() {}", 2},
 };
 
 static char out[1 << 18]; static int written, failed;
@@ -150,9 +158,12 @@ int main(int argc, char **argv) {
   n = (size_t)sprintf(big, "varying float x; void main() { if (x < 0.0) discard; "); for (int i = 0; i < 130; i++) n += (size_t)sprintf(big + n, "else if (x < %d.0) discard; ", i); n += (size_t)sprintf(big + n, "}"); check(!gl_glsl_read(GL_GLSL_FRAGMENT, big, n, &bs) && strstr(bs.log, "else ifs"), "130 else ifs");
   n = (size_t)sprintf(big, "varying float x; void main() { float f = "); for (int i = 0; i < 70; i++) n += (size_t)sprintf(big + n, "sin("); n += (size_t)sprintf(big + n, "x"); for (int i = 0; i < 70; i++) n += (size_t)sprintf(big + n, ")"); n += (size_t)sprintf(big + n, "; }"); check(!gl_glsl_read(GL_GLSL_FRAGMENT, big, n, &bs) && strstr(bs.log, "parentheses"), "70 parentheses");
   n = (size_t)sprintf(big, "void main() { "); for (int i = 0; i < 14; i++) n += (size_t)sprintf(big + n, "for (;;) "); n += (size_t)sprintf(big + n, "discard; }"); check(!gl_glsl_read(GL_GLSL_FRAGMENT, big, n, &bs) && strstr(bs.log, "blocks"), "14 loops inside each other");
+  n = (size_t)sprintf(big, "void main() { "); while (n < 4 * 4080) n += (size_t)sprintf(big + n, ";   "); for (int i = 0; i < 16; i++) { n += (size_t)sprintf(big + n, "; for (a."); check(!gl_glsl_read(GL_GLSL_FRAGMENT, big, n, &bs), "a text that ends in a for"); n -= 7; }
   // what would take gigabytes or minutes
   n = (size_t)sprintf(big, "varying float x; void main() { float s;\n"); for (int i = 0; i < 300; i++) { n += (size_t)sprintf(big + n, "s = x"); for (int k = 0; k < 200; k++) n += (size_t)sprintf(big + n, "+x*x"); n += (size_t)sprintf(big + n, ";\n"); } n += (size_t)sprintf(big + n, "}"); check(!gl_glsl_read(GL_GLSL_FRAGMENT, big, n, &bs) && strstr(bs.log, "MB"), "300 long sums");
   n = (size_t)sprintf(big, "#define F(x)"); for (int i = 0; i < 60000; i++) n += (size_t)sprintf(big + n, " x"); n += (size_t)sprintf(big + n, "\n"); for (int i = 0; i < 60000; i++) n += (size_t)sprintf(big + n, "F()\n"); check(!gl_glsl_read(GL_GLSL_FRAGMENT, big, n, &bs) && strstr(bs.log, "words"), "60,000 empty arguments, 60,000 times");
+  const char *st = "uniform sampler2D t;\nfloat g(sampler2D s) { return 1.0; }\nvoid main() {\n  gl_Position = gl_Vertex * g(t);\n}";
+  check(!gl_glsl_read(GL_GLSL_VERTEX, st, strlen(st), &bs) && strstr(bs.log, "0:4: t: a texture"), "a sampler in a vertex shader");
   static GlGlslShader v, f; const char *vt = "varying vec2 a; void main() { gl_Position = vec4(a, 0, 1); }", *ft = "varying vec3 a; void main() { gl_FragColor = a.xyzz; }";
   gl_glsl_read(GL_GLSL_VERTEX, vt, strlen(vt), &v); gl_glsl_read(GL_GLSL_FRAGMENT, ft, strlen(ft), &f);
   check(!gl_glsl_link(&v, &f, 0, 0, &p) && strstr(p.log, "two types"), "a varying of two types"); check(!gl_glsl_link(&v, 0, 0, 0, &p), "a program without a fragment shader");

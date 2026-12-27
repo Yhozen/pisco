@@ -160,6 +160,29 @@ from 10.4 a frame to 0.4, the pieces to 1.7, and the buffers' memory from 463.1 
 19.7 to 19.8, because the graphics card is the limit there. With the full-screen draws left out a frame took 37.5 ms and
 takes 34.7; with every draw left out 27.8 and 24.8.
 
+While the game waits for last frame's counts it asks for them in a loop. The thread that asks sleeps between two asks now,
+1 ms at most ([ezengine.md](ezengine.md), "Queries, without waiting"). At one place of one save, at 1280x720, medium settings,
+on an M1:
+
+| medians of seven laps and more | a frame | the page and the game together | Chrome's GPU process |
+|---|---|---|---|
+| the thread asks without a pause | 49.9 ms (49.4 to 51.1) | 332 % of a processor core | 64 % |
+| it sleeps between two asks | 50.5 ms (50.3 to 51.4) | 283 % | 61 % |
+
+It was one run of a trial build of 2026-12-25, in which the runtime switched between the two ways every 200 frames. The trial
+build had other changes too, to the page as well; the game was not measured with this change alone. The Mac did other work in
+the background, which fell on both ways alike. About 22 ms of each frame are slept. The frame
+rate is the same within the spread of the laps: the graphics card is the limit.
+
+A lamp or a fire throws its shadows into a cube of six faces, 512 pixels each, which the game draws with one draw a mesh. Since
+2026-12-25 they are drawn in one pass and not in six ([spec](spec/shaders.md#a-layer-of-the-target)). In the first
+conversation, at 1280x720 and medium settings on an M1, in one run that switched between the two ways, twice each:
+
+| | frames a second | the GPU's time a frame |
+|---|---|---|
+| a pass a face | 12.6 and 12.7 | 70 ms |
+| one pass over a strip | 16.1 and 16.6 | 53 ms |
+
 The game does its benchmark again at each start until its settings file says `IsInstallationInitialized=True`. Whether the
 game sets that by itself after a normal first start was not seen yet.
 

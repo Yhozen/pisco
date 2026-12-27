@@ -10,18 +10,22 @@
 //   incomplete nothing attached; two sizes
 //   equations  what is there less what is drawn, the other way round, the greatest, the least; two functions at once
 //   levels     glGenerateMipmapEXT: the middle of four texels
+//   made       GL_GENERATE_MIPMAP: the smaller levels as level 0 is given, changed and copied into
 //   fixed      a program that reads gl_Vertex, gl_Color and two units' coordinates beside an attribute of its own: from
 //              the arrays of glVertexPointer and its kin, then from the current values; a varying it only declares
 //   depth texture  one as a framebuffer object's depth buffer, then taken off; a depth function there is none of changes nothing
 //   lod        a smaller level of a texture, and the first where GL_TEXTURE_MAX_LOD is 0; levels and a depth texture
 //   packed     a texel as one 32-bit number, its first component in the highest byte or the lowest
 //   once       an argument is computed once; glBegin with a program; a link takes the shader as it was compiled
+//   values     what a macro in its own argument and sums in parentheses give; a constant with a varying's name
+//   left       a loop that only discard ends, and FLT_MAX
 //   kept       a depth buffer beside a texture that gets more levels
 //   deleted    a texture and a depth buffer deleted while the framebuffer object they are in is bound
 #include "scene.h"
 static GLuint (APIENTRY *create_shader)(GLenum), (APIENTRY *create_program)(void);
 static void (APIENTRY *shader_source)(GLuint, GLsizei, const char *const *, const GLint *), (APIENTRY *compile_shader)(GLuint), (APIENTRY *attach_shader)(GLuint, GLuint), (APIENTRY *link_program)(GLuint), (APIENTRY *use_program)(GLuint);
 static void (APIENTRY *get_shader)(GLuint, GLenum, GLint *), (APIENTRY *get_program)(GLuint, GLenum, GLint *), (APIENTRY *shader_log)(GLuint, GLsizei, GLsizei *, char *);
+static void (APIENTRY *attribute2f)(GLuint, GLfloat, GLfloat);
 static void (APIENTRY *bind_attribute)(GLuint, GLuint, const char *);
 static GLint (APIENTRY *uniform_location)(GLuint, const char *);
 static void (APIENTRY *uniform4f)(GLint, GLfloat, GLfloat, GLfloat, GLfloat), (APIENTRY *uniform1i)(GLint, GLint), (APIENTRY *uniform_matrix)(GLint, GLsizei, GLboolean, const GLfloat *);
@@ -68,7 +72,7 @@ void glsl(int mistake) {
   create_shader = ext("glCreateShader"); create_program = ext("glCreateProgram"); shader_source = ext("glShaderSource"); compile_shader = ext("glCompileShader"); attach_shader = ext("glAttachShader");
   link_program = ext("glLinkProgram"); use_program = ext("glUseProgram"); get_shader = ext("glGetShaderiv"); get_program = ext("glGetProgramiv"); shader_log = ext("glGetShaderInfoLog"); bind_attribute = ext("glBindAttribLocation");
   uniform_location = ext("glGetUniformLocation"); uniform4f = ext("glUniform4f"); uniform1i = ext("glUniform1i"); uniform_matrix = ext("glUniformMatrix4fv");
-  attribute_pointer = ext("glVertexAttribPointer"); attribute_on = ext("glEnableVertexAttribArray"); attribute_off = ext("glDisableVertexAttribArray"); active_texture = ext("glActiveTexture");
+  attribute2f = ext("glVertexAttrib2f"); attribute_pointer = ext("glVertexAttribPointer"); attribute_on = ext("glEnableVertexAttribArray"); attribute_off = ext("glDisableVertexAttribArray"); active_texture = ext("glActiveTexture");
   gen_framebuffers = ext("glGenFramebuffersEXT"); bind_framebuffer = ext("glBindFramebufferEXT"); framebuffer_texture = ext("glFramebufferTexture2DEXT"); framebuffer_status = ext("glCheckFramebufferStatusEXT");
   gen_renderbuffers = ext("glGenRenderbuffersEXT"); bind_renderbuffer = ext("glBindRenderbufferEXT"); renderbuffer_storage = ext("glRenderbufferStorageEXT"); framebuffer_renderbuffer = ext("glFramebufferRenderbufferEXT");
   generate_mipmap = ext("glGenerateMipmapEXT"); blend_equation = ext("glBlendEquation"); blend_separate = ext("glBlendFuncSeparate");
@@ -160,6 +164,15 @@ void glsl(int mistake) {
   glEnable(GL_TEXTURE_2D); quad(8, 8, 9, 9); quad(16, 0, 32, 16);
   sprintf(line, "opengl: levels made %06x, the first %06x %06x\n", px(8, 8), px(20, 4), px(20, 12)); out(line);
 
+  // made: GL_GENERATE_MIPMAP does the same when level 0 is given, 60; when it is changed, 30; and when the window is
+  // copied into it, 60 (where the square above goes from 40 to 80)
+  static const unsigned char darker[12] = {0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x40, 0x40, 0x40, 0x40, 0x40, 0x40}; GLuint makes; GLint made = 0;
+  glGenTextures(1, &makes); glBindTexture(GL_TEXTURE_2D, makes); glTexParameteri(GL_TEXTURE_2D, 0x8191, 1); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST); glGetTexParameteriv(GL_TEXTURE_2D, 0x8191, &made);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 2, 2, 0, GL_RGB, GL_UNSIGNED_BYTE, gray); quad(40, 8, 41, 9);
+  glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 2, 2, GL_RGB, GL_UNSIGNED_BYTE, darker); glPixelStorei(GL_UNPACK_ALIGNMENT, 4); quad(48, 8, 49, 9);
+  glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 18, 7, 2, 2, 0); quad(56, 8, 57, 9);
+  sprintf(line, "opengl: made by the parameter %06x %06x %06x, asked %d, errors %04x\n", px(40, 8), px(48, 8), px(56, 8), (int)made, glGetError()); out(line);
+
   // fixed: 0.2 of unit 0, 0.4 of unit 4 and the colour's blue 99; then 0.2 and the attribute's 0.2, and the current 0.8
   // and 33. gl_Vertex is attribute 0 without being one a program can ask for
   void (APIENTRY *client_active)(GLenum) = ext("glClientActiveTexture"), (APIENTRY *coordinates_of)(GLenum, GLfloat, GLfloat) = ext("glMultiTexCoord2f");
@@ -219,17 +232,27 @@ void glsl(int mistake) {
   sprintf(line, ", errors %04x\n", glGetError()); out(line);
 
   // once: a function that adds 0.2 to a variable at each call, as the one argument of vec3(): 33 three times, not 336699.
-  // begun: glBegin with a program, which reads each vertex's own colour and coordinates, not what comes after the last.
+  // begun: glBegin with a program, which reads each vertex's own colour and coordinates, not what comes after the last
+  // (attribute 0 is the vertex: every other corner is given by that name).
   // compiled: a program is linked from the shader as it was compiled, not from a text given since
   GLuint single = program(vertex, "float n = 0.0; float next() { n += 0.2; return n; }\nvoid main() { gl_FragColor = vec4(vec3(next()), 1.0); }\n");
   use_program(single); uniform_matrix(uniform_location(single, "where"), 1, 0, same); square(0, 0, 1, 1, 0); sprintf(line, "opengl: once %06x", px(8, 8)); out(line);
   use_program(fixes); coordinates_of(0x84C4, 0, 0.4f); glColor3ub(0, 0, 0x99); glTexCoord2f(0.2f, 0);
-  glBegin(GL_QUADS); for (int i = 0; i < 4; i++) glVertex2f(corners[2 * i], corners[2 * i + 1]); glColor3ub(0, 0, 0); glTexCoord2f(0.8f, 0); coordinates_of(0x84C4, 0, 0.8f); glEnd();
+  glBegin(GL_QUADS); for (int i = 0; i < 4; i++) if (i & 1) attribute2f(0, corners[2 * i], corners[2 * i + 1]); else glVertex2f(corners[2 * i], corners[2 * i + 1]); glColor3ub(0, 0, 0); glTexCoord2f(0.8f, 0); coordinates_of(0x84C4, 0, 0.8f); glEnd();
   sprintf(line, ", begun %06x", px(8, 8)); out(line); coordinates_of(0x84C4, 0, 0); glTexCoord2f(0, 0); glColor4ub(255, 255, 255, 255);
   static const char *const red = "void main() { gl_FragColor = vec4(1.0, 0.0, 0.0, 1.0); }\n", *const green = "void main() { gl_FragColor = vec4(0.0, 1.0, 0.0, 1.0); }\n", *const wrong = "void main() { gl_FragColor = nothing; }\n";
   GLuint again = create_program(), part = shader(0x8B30, red); GLint linked[2] = {0};
   attach_shader(again, shader(0x8B31, vertex)); attach_shader(again, part); bind_attribute(again, 3, "place"); shader_source(part, 1, &green, 0); link_program(again); get_program(again, 0x8B82, &linked[0]);
   use_program(again); uniform_matrix(uniform_location(again, "where"), 1, 0, same); square(0, 0, 1, 1, 0); sprintf(line, ", compiled %06x, errors %04x\n", px(8, 8), glGetError()); out(line);
+  // values: a macro in its own argument is one step (0.2, not 0.4), a sum in parentheses is multiplied whole (0.4, not
+  // 0.3) and taken away whole (0.6, not 1.2): 336699. named: the fragment shader's own constant has the varying's name.
+  GLuint values = program(vertex, "float n = 0.1, up = 0.0;\n#define SAME(a) (a)\n#define up (up + 0.2)\nvoid main() { gl_FragColor = vec4(SAME(up), (n + n) * 2.0, 1.0 - (n + n + n + n), 1.0); }\n");
+  GLuint named = program(vertex, "const vec3 at = vec3(0.2, 0.4, 0.6); void main() { gl_FragColor = vec4(at, 1.0); }\n");
+  use_program(values); uniform_matrix(uniform_location(values, "where"), 1, 0, same); square(0, 0, 1, 1, 0); sprintf(line, "opengl: values %06x", px(8, 8)); out(line);
+  use_program(named); uniform_matrix(uniform_location(named, "where"), 1, 0, same); square(0, 0, 1, 1, 0); sprintf(line, ", named %06x, errors %04x\n", px(8, 8), glGetError()); out(line);
+  // left: a loop whose only end is discard, on the left half (336699 stays); beside it the greatest float and 1.0 (green)
+  GLuint endless = program(vertex, "varying vec2 at; void main() { if (at.x < 0.5) for (;;) if (at.y < 2.0) discard; gl_FragColor = vec4(0.0, min(3.4028235e38, at.x + 1.0), 0.0, 1.0); }\n");
+  use_program(endless); uniform_matrix(uniform_location(endless, "where"), 1, 0, same); square(0, 0, 1, 1, 0); sprintf(line, "opengl: left by discard %06x, beside %06x, errors %04x\n", px(8, 8), px(120, 8), glGetError()); out(line);
   // kept: the depth of what was drawn into a texture of one level is there when it has more: the farther square, green,
   // is seen beside the nearer one (a host that draws larger has a depth buffer of each size: it is red there)
   GLuint grown; glGenTextures(1, &grown); glBindTexture(GL_TEXTURE_2D, grown); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 64, 64, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0); nearest();

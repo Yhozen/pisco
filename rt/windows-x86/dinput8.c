@@ -71,8 +71,8 @@ IMP(dinput8, DirectInput8Create) {
   DirectInput *d = (DirectInput *)GP(com_new("dinput8", &IDirectInput8A_interface, sizeof(DirectInput)));
   d->refs = 1; d->as = wide ? WIDE : 0; M32(out) = (u32)(uptr)d; RET(DI_OK);
 }
-// CoCreateInstance's class (ole32.c asks): CLSID_DirectInput8, whose object the app then initialises
-u32 rt_dinput_class(u64 clsid, u64 iid, u64 out) {
+// CLSID_DirectInput8 or not, for CoCreateInstance (ole32.c): the same object, which the app then initialises (SDL 2)
+u32 rt_dinput8_class(u64 clsid, u64 iid, u64 out) {
   if (!com_is_iid(clsid, "25e609e4-b259-11cf-bfc7-444553540000")) return 0x80040154u;   // REGDB_E_CLASSNOTREG
   int wide = com_is_iid(iid, IID_IDirectInput8W_text);
   if (!wide && !com_is_iid(iid, IID_IDirectInput8A_text) && !com_is_iid(iid, IID_IUnknown_text)) return E_NOINTERFACE;

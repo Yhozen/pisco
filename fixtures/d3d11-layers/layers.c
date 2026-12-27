@@ -10,6 +10,7 @@
 //
 // `layers.exe bench [<layers> <width> <height> <draws> <slices a draw>]` (default 200 320 180 14 20) prints the time on
 // the GPU of draws that add to two volumes of that size instead, a frame, the median of 60 (tests/run.sh does not run it).
+// `layers.exe faces` draws depth alone into the layers of cubes and arrays instead (faces.c).
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -172,6 +173,8 @@ static void bench(UINT n, UINT w, UINT h, UINT draws, UINT each) {
   printf("layers: bench: %u draws of %u slices into two volumes of %ux%ux%u: %.2f ms a frame on the GPU (the median of %d; %.2f to %.2f)\n", draws, each, w, h, n, ms[FRAMES / 2], FRAMES, ms[0], ms[FRAMES - 1]);
 }
 
+#include "faces.c"
+
 int main(int argc, char **argv) {
   static const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0}; D3D_FEATURE_LEVEL level;
   check(D3D11CreateDevice(0, D3D_DRIVER_TYPE_HARDWARE, 0, 0, levels, 1, D3D11_SDK_VERSION, &dev, &level, &ctx), "D3D11CreateDevice");
@@ -200,6 +203,8 @@ int main(int argc, char **argv) {
     UINT a[5] = {200, 320, 180, 14, 20}; for (int k = 0; k < 5 && k + 2 < argc; k++) a[k] = (UINT)atoi(argv[k + 2]);
     bench(a[0], a[1], a[2], a[3], a[4]); fflush(stdout); return 0;
   }
+
+  if (argc > 1 && !strcmp(argv[1], "faces")) return faces(argc, argv, gs[0]);
 
   // every slice of each target is cleared through the view made without a description
   Target volume = target(VOLUME, 4, 1), other = target(VOLUME, 4, 1), array = target(ARRAY, 5, 1), cube = target(CUBE, 6, 2);
