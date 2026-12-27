@@ -130,7 +130,6 @@ IMP(user32, SetWindowsHookExW) { // (kind, procedure, module, thread)
 }
 IMP(user32, UnhookWindowsHookEx) { RET((ARG(0) & 0xFFFF0003u) == 0x00050000 && (u32)ARG(0) != 0x00050000 ? 1 : fail(c, 1404)); }   // ERROR_INVALID_HOOK_HANDLE
 IMP(user32, CallNextHookEx) { RET(0); }
-IMP(user32, SendInput) { static int told; if (!told++) rt_log("user32: SendInput: input is not made by the program here"); RET(fail(c, 5)); }   // (count, INPUTs, size): none was inserted
 IMP(user32, TrackMouseEvent) { // (TRACKMOUSEEVENT *, 24 bytes: size, TME_* flags, window, time): the cursor never leaves the page's canvas for the program
   u64 t = ARG(0); if (!t || M32(t) != 24) { RET(fail(c, 87)); return; }
   if (M32(t + 4) & 0x40000000u) { M32(t + 4) = 0; M64(t + 8) = 0; M32(t + 16) = 0; RET(1); return; }   // TME_QUERY: nothing is tracked
@@ -140,10 +139,9 @@ IMP(user32, RegisterTouchWindow) { RET(!no_window(c, ARG(0))); }   // as on a PC
 IMP(user32, GetTouchInputInfo) { RET(fail(c, 6)); }
 IMP(user32, CloseTouchInputHandle) { RET(fail(c, 6)); }
 
-// ---- icons and cursors: handles nothing draws, as LoadIcon's and LoadCursor's (rt/gdk/window.c) ----
+// ---- icons and cursors: handles nothing draws, as LoadIcon's and LoadCursor's (rt/gdk/window.c); DestroyIcon is in rt/windows/user32_more.c ----
 IMP(user32, CreateIconIndirect) { u64 i = ARG(0); if (!i || !M64(i + 16)) { RET(fail(c, 87)); return; } RET(M32(i) ? 0x10001 : 0x10002); }   // (ICONINFO *: icon or cursor, the hot spot, the mask (+16), the colours (+24))
 IMP(user32, CreateIconFromResource) { RET(ARG(0) && ARG(1) ? (u32)ARG(2) ? 0x10001 : 0x10002 : fail(c, 87)); }   // (bytes, how many, icon or cursor, version)
-IMP(user32, DestroyIcon) { RET(1); }
 IMP(shell32, ExtractIconExW) { RET(0); }   // (file, index, large, small, count): none is taken out
 IMP(user32, LoadCursorFromFileW) { // (name): one when the file is there
   char *n = ARG(0) ? rt_narrow(GWSTR(ARG(0))) : strdup(""); u32 k = *n ? vfs_stat(n, 0) : 0; free(n); RET(k == 1 ? 0x10002 : fail(c, 2));

@@ -908,6 +908,7 @@ static const struct { const char *name; u64 h; } system_modules[] = {
   {"d3d8", 0x7FD90000ull}, {"dpnhpast", 0x7FDA0000ull}, {"userenv", 0x7FDB0000ull},
   // the controllers a program looks for by name (SDL 2): XInput as the DirectX runtime installs it, and HID's, of which there is none
   {"xinput1_3", 0x7FDC0000ull}, {"hid", 0x7FDD0000ull},
+  {"d3d11", 0x7FDE0000ull},   // (a library: module_handle)
 #else
   // the desktop's DLLs a 64-bit app looks functions up in (rt/windows/, rt/windows-x64/)
   {"gdi32", 0x7FD00000ull}, {"winmm", 0x7FD30000ull}, {"dsound", 0x7FD60000ull}, {"dbghelp", 0x7FD70000ull}, {"ws2_32", 0x7FD80000ull}, {"ole32", 0x7FD90000ull},
@@ -942,6 +943,8 @@ static u64 module_handle(const char *n) {
   size_t len = strlen(base); if (len > 4 && !strcasecmp(base + len - 4, ".dll")) len -= 4;
   for (unsigned i = 0; i < sizeof system_modules / sizeof system_modules[0]; i++) if (strlen(system_modules[i].name) == len && !strncasecmp(base, system_modules[i].name, len)) {
     if (len == 6 && !strncasecmp(base, "dinput", 6) && !imp_dinput_DirectInputCreateA) return 0;   // not in this app: id Tech 3 then takes the windows' mouse
+    // there for an app whose recipe names the library `d3d11`: one that looks for it and can do without goes on with what it has
+    if (len == 5 && !strncasecmp(base, "d3d11", 5) && !rt_method_import("d3d11", "D3D11CreateDevice")) return 0;
     return system_modules[i].h;
   }
 #else

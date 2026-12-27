@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // OpenGL 2.1 for 64-bit Windows programs (opengl32.dll), as a program that draws with GLSL shaders uses it: on the GPU
-// ring's explicit records (rt/d3d12_cmd.h), as the 32-bit runtime's OpenGL 1.1 is (rt/windows-x86/opengl32.c). No OpenGL is
+// ring's explicit records (rt/d3d12_cmd.h), as the 32-bit runtime's OpenGL is (rt/windows-x86/opengl32.c). No OpenGL is
 // underneath. Shaders are translated to WGSL when the program is linked (gl_glsl.c).
 //
 // Here: shaders and programs, vertex attributes from the program's memory or buffer objects, 2D textures of 8-bit formats with

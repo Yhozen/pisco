@@ -498,7 +498,7 @@ u32 vfs_chdir(const char *guest) {
   }
   if (!*guest || !vfs_full(guest, full, sizeof full) || full[0] == '\\' || !path_from(full, p, sizeof p, 0)) return 2;
   pthread_mutex_lock(&vfs_lock); int k = kind(p, 0); pthread_mutex_unlock(&vfs_lock);
-  if (k != 2) return k ? 267 : 2;
+  if (k != 2) { if (rt_trace) rt_log("vfs: no folder \"%s\" to be the current one", guest); return k ? 267 : 2; }
   size_t n = strlen(full);
   if (n > 3 && full[n - 1] == '\\' && full[n - 2] != ':') full[n - 1] = 0;   // (a drive's root keeps its separator)
   pthread_mutex_lock(&cwd_lock); snprintf(cwd_name, sizeof cwd_name, "%s", full); pthread_mutex_unlock(&cwd_lock);
