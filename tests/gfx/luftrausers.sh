@@ -3,7 +3,7 @@
 # tests/gfx/luftrausers.sh [can]: LUFTRAUSERS (Windows x86, OpenGL 2.1; docs/luftrausers.md) from the person's installed
 # game: the recipe's own steps (its digest of the game's files, Microsoft's runtime out of its setup program), its code
 # lifted and built with the recipe's choices, and the recipe's session played in Node, strict, on the virtual clock: the
-# notices of a first start, the opening scene, the title, and a flight that fires until it has hit an enemy.
+# notices of a first start, the opening scene, the title, and a flight that lasts until it has hit an enemy.
 #   LUFTRAUSERS_DIR  the installed game (default ~/games/Luftrausers): bin/ and data/, read in place and never changed
 #   VC2010           Microsoft's vcredist_x86.exe of 2010 (default ~/Downloads/vcredist_x86.exe; the recipe names its
 #                    address and digest)
@@ -13,9 +13,9 @@
 # that the first function nothing answers and the first thing OpenGL is unsure of end the run and fail the test, with
 # every GPU record consistent, Steam's library finding no Steam, and the keys having done what they are for: the title
 # draws with more pipelines than the notices; the player's save is there, which the game writes after the opening scene;
-# and the game's own log has the letters of its combo counter, which it loads when the plane first hits something (each
-# of 27 flights that fired on had them, none of 4 runs of the same length whose plane stayed on its ship). How much is
-# drawn differs from run to run (clouds and enemies are placed at random).
+# and the game's own log has the letters of its combo counter, which it loads when the plane first hits something, by a
+# shot or by running into it (each of 27 flights that fired on had them, none of 4 runs of the same length whose plane
+# stayed on its ship). How much is drawn differs from run to run (clouds and enemies are placed at random).
 # The run is not from an image: Microsoft's two DLLs lie beside the exe, and the host starts the game in its folder.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root"
