@@ -225,7 +225,8 @@ IMP(d3d9, IDirect3D9_CheckDeviceMultiSampleType) {
   RET(ARG(5) ? D3DERR_NOTAVAILABLE : D3D_OK);
 }
 // D3DCAPS9 of the oracle's HAL device; its reference device answers with the same capabilities under its own type
-static void device_caps(u64 p, u32 type) { memcpy((void *)GP(p), oracle_caps, sizeof oracle_caps); M32(p) = type; }
+// what Wine's device answered, but the filters of a vertex shader's textures (VertexTextureFilterCaps): ours has none (d3d9_sm.c)
+static void device_caps(u64 p, u32 type) { memcpy((void *)GP(p), oracle_caps, sizeof oracle_caps); M32(p) = type; M32(p + 71 * 4) = 0; }
 IMP(d3d9, IDirect3D9_GetDeviceCaps) {
   STAT(GetDeviceCaps); ARGV("GetDeviceCaps device_type", ARG(2));
   if (ARG(1) >= oracle_adapters || !ARG(3)) { RET(D3DERR_INVALIDCALL); return; }

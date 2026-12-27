@@ -9,7 +9,12 @@
 // ADPCM is decoded a block at a time while it plays (a song is minutes long, and its loop may start anywhere), with the
 // format's seven standard pairs of coefficients. Its buffers are one stream of bytes: a block that a buffer's end cuts goes
 // on at the next one's start (Super Meat Boy streams its songs, blocks of 140 bytes, in buffers of 102,400, each marked as
-// the stream's end: found from what it submits, not measured on Windows). FlushSourceBuffers begins a new stream.
+// the stream's end: found from what it submits, not measured on Windows). A voice that has played all it had, and
+// FlushSourceBuffers, begin a new stream: the next buffer starts with a block of its own.
+// Each CoCreateInstance gives an engine of its own, with its mastering voice, its voices and its callbacks. The last
+// Release stops it: its voices play nothing and call nobody after that, and take their methods' calls until destroyed.
+// A callback runs with the mixer's lock let go, as an app may hold a lock of its own that the callback wants while it calls
+// a voice. DestroyVoice, StopEngine, UnregisterForCallbacks and the last Release wait for a callback under way on another thread.
 // Not done: xWMA and XMA (such a voice is refused, XAUDIO2_E_INVALID_CALL), effects (reverb), filters, operation sets (a change
 // is made at once): each says so once, or stops the run in strict mode.
 // On a virtual clock the app's own thread mixes and the mixer hands no Cpu over (mixer.h): the callbacks run on that thread's.
@@ -47,12 +52,12 @@ static const ComInterface source_iface = {"Voice", "", source_methods, COUNT(sou
 typedef struct { u32 flags, bytes, data, begin, length, loop_begin, loop_length, loop_count, context; u32 head, joined; } Buf;   // XAUDIO2_BUFFER (36 bytes);
 // ADPCM: how many bytes of its first block came with the buffer before, and that block put together
 enum { BUFFER_BYTES = 36 };
-typedef struct Voice Voice;
+typedef struct Voice Voice; typedef struct Engine Engine;
 typedef struct { Voice *to; int set; float m[CHANNELS * CHANNELS]; } Send;   // m[destination channel * source channels + source channel]
 struct Voice {
   u32 vtbl, magic, kind, flags;
   u32 channels, rate, bits, tag, block, block_frames;   // block_frames: 1, or an ADPCM block's
-  float volume, channel_volume[CHANNELS], ratio;
+  float volume, channel_volume[CHANNELS], ratio, most;   // most: the highest ratio, given when it was made
   u32 callback;
   Send sends[SENDS]; u32 send_count;
   Buf q[QMAX]; u32 qhead, qn;
@@ -61,16 +66,19 @@ struct Voice {
   u64 played; double played_part;
   s16 *pcm; u32 pcm_at[2]; u32 pcm_next;   // ADPCM: the two blocks decoded last, by their guest address
   u8 *part; u32 tail;   // ADPCM: the blocks put together, one for each place of the queue, then the `tail` bytes the last buffer left over
-  Voice *next;
+  Voice *next, *next_dead; Engine *engine;   // engine: 0 when that is gone
 };
 #define VMAGIC 0x37324158u
-static Voice *voices, *master;
+struct Engine { u32 vtbl, magic, refs; int on; u32 pass_left, calls[8], calls_n; Voice *voices, *master; Engine *next; };
+#define EMAGIC 0x37324145u
+static Engine *engines;   // (one that was released stays in the list, some hundred bytes)
 #define lock() pthread_mutex_lock(&mixer_lock)
 #define unlock() pthread_mutex_unlock(&mixer_lock)
-static u32 pass_left, engine, engine_refs, engine_calls[8], engine_calls_n; static int engine_on;
 Cpu *rt_this_cpu(void);   // process.c
-static int in_callback;
+// a mix under way (one at a time: mixer.c), the voices destroyed during it, and whom a callback is running for
+static int mixing; static Voice *dead; static const void *calling; static pthread_t caller; static pthread_cond_t called = PTHREAD_COND_INITIALIZER;
 
+static Engine *engine(u64 p) { Engine *e = (Engine *)GP(p); return p && e->magic == EMAGIC && e->refs ? e : 0; }
 static Voice *voice(u64 p) { Voice *v = (Voice *)GP(p); return p && v->magic == VMAGIC ? v : 0; }
 static void once(const char *what) {
   static const char *said[16]; static unsigned n;
@@ -78,14 +86,18 @@ static void once(const char *what) {
   if (n < 16) said[n++] = what;
   com_unsure("xaudio2_7: %s", what);
 }
-static void voice_call(Cpu *c, Voice *v, int slot, u32 arg) {
-  if (!v->callback || !c) return;
-  u32 fn = M32(M32(v->callback) + 4 * slot); if (!fn) return;
-  in_callback++; rt_guest_call(c, fn, v->callback, arg, 0, 0); in_callback--;
+// (lock held, once: let go while the app's function runs, so a voice may be stopped, flushed or destroyed when this returns)
+static void app_call(Cpu *c, const void *whose, u32 object, int slot, u32 arg) {
+  u32 fn = M32(M32(object) + 4 * slot); if (!fn) return;
+  calling = whose; caller = pthread_self(); unlock();
+  rt_guest_call(c, fn, object, arg, 0, 0);
+  lock(); calling = 0; pthread_cond_broadcast(&called);
 }
-static void engine_call(Cpu *c, int slot) {
-  for (u32 i = 0; c && i < engine_calls_n; i++) { u32 fn = M32(M32(engine_calls[i]) + 4 * slot); if (fn) { in_callback++; rt_guest_call(c, fn, engine_calls[i], 0, 0, 0); in_callback--; } }
-}
+static void voice_call(Cpu *c, Voice *v, int slot, u32 arg) { if (v->callback && v->engine && v->engine->on) app_call(c, v, v->callback, slot, arg); }
+static void engine_call(Cpu *c, Engine *e, int slot) { for (u32 i = 0; e->on && i < e->calls_n; i++) app_call(c, e, e->calls[i], slot, 0); }
+// lock held: until no callback of `whose` (0: of anyone) runs on another thread
+static void called_out(const void *whose) { while (calling && (!whose || calling == whose) && !pthread_equal(caller, pthread_self())) pthread_cond_wait(&called, &mixer_lock); }
+static void voice_free(Voice *v) { if (mixing) { v->next_dead = dead; dead = v; } else { free(v->pcm); free(v->part); free(v); } }   // (lock held; the mix still holds it)
 
 // ---- Microsoft's ADPCM: a block has, for each channel, its predictor, its step and its first two samples, then a nibble a
 // sample, the channels in turn ----
@@ -104,7 +116,7 @@ static void adpcm_block(const Voice *v, const u8 *b, s16 *out) {
     int x = (s1[i] * c1[k[i]] + s2[i] * c2[k[i]]) / 256 + e * delta[i];
     if (x > 32767) x = 32767; if (x < -32768) x = -32768;
     s2[i] = s1[i]; s1[i] = x; out[at] = (s16)x;
-    delta[i] = adapt[nib] * delta[i] / 256; if (delta[i] < 16) delta[i] = 16;
+    delta[i] = adapt[nib] * delta[i] / 256; if (delta[i] < 16) delta[i] = 16; if (delta[i] > 1 << 21) delta[i] = 1 << 21;   // (no sound gets there: no overflow above)
   }
 }
 static u32 data_frames(const Voice *v, const Buf *b) { return (b->head + b->bytes) / v->block * v->block_frames; }
@@ -145,7 +157,9 @@ static void retire(Cpu *c, Voice *v, double over) {   // the first buffer is don
   u32 ctx = v->q[v->qhead].context, end = v->q[v->qhead].flags & END_OF_STREAM;
   v->qhead = (v->qhead + 1) % QMAX; v->qn--; v->told_start = 0;
   v->over = end ? 0 : over; if (v->qn) v->pos = v->q[v->qhead].begin + v->over;
+  if (end) { v->played = 0; v->played_part = 0; }   // (counted from the stream's end)
   voice_call(c, v, 4, ctx); if (end) voice_call(c, v, 2, 0);
+  if (!v->qn) v->tail = 0;   // (what is submitted from those two still goes on from this buffer)
 }
 static void play(Cpu *c, Voice *v, float *out, u32 n) {
   float g[CHANNELS][2]; memset(g, 0, sizeof g);
@@ -153,7 +167,7 @@ static void play(Cpu *c, Voice *v, float *out, u32 n) {
   double step = (double)v->rate * v->ratio / RATE;
   for (u32 i = 0; i < n && v->qn && v->started;) {
     Buf *b = &v->q[v->qhead];
-    if (!v->told_start) { v->told_start = 1; voice_call(c, v, 3, b->context); if (!v->qn) return; b = &v->q[v->qhead]; }
+    if (!v->told_start) { v->told_start = 1; voice_call(c, v, 3, b->context); continue; }
     u32 end = b->loop_count ? loop_end(v, b) : play_end(v, b);
     if (v->pos >= end) {
       if (b->loop_count && end > b->loop_begin) {
@@ -177,21 +191,25 @@ static u32 lacks(const Voice *v) {   // the bytes a voice lacks for the pass abo
   for (u32 i = 0; i < v->qn && have < need; i++) { const Buf *b = &v->q[(v->qhead + i) % QMAX]; if (b->loop_count) return 0; have += play_end(v, b) - (i ? b->begin : v->pos); }
   return have >= need ? 0 : (u32)ceil((need - have) / v->block_frames) * v->block;
 }
+static void mix_engine(Cpu *c, Engine *e, float *out, u32 n) {
+  while (n && e->on) {
+    if (!e->pass_left) {
+      engine_call(c, e, 0);
+      for (Voice *v = e->voices; v; v = v->next) if ((v->in_pass = v->kind == SOURCE && v->started)) voice_call(c, v, 0, lacks(v));
+      e->pass_left = PASS;
+    }
+    u32 k = n < e->pass_left ? n : e->pass_left;
+    for (Voice *v = e->voices; v && e->master; v = v->next) if (v->kind == SOURCE && v->in_pass) play(c, v, out, k);
+    out += 2 * k; n -= k; if (!e->on) return;
+    if (!(e->pass_left -= k)) { for (Voice *v = e->voices; v; v = v->next) if (v->in_pass) { v->in_pass = 0; voice_call(c, v, 1, 0); } engine_call(c, e, 1); }
+  }
+}
 static void mix(Cpu *c, float *out, u32 n, void *ctx) {
   (void)ctx;
   // (on a virtual clock this is inside a call the app made, Sleep or Present: what that call has put in the registers stays)
-  u64 kept[3]; int own = !c; if (own) { if (in_callback || !(c = rt_this_cpu())) return; kept[0] = R[RAX]; kept[1] = R[RCX]; kept[2] = R[RDX]; }
-  while (n && engine_on) {
-    if (!pass_left) {
-      engine_call(c, 0);
-      for (Voice *v = voices; v; v = v->next) if ((v->in_pass = v->kind == SOURCE && v->started)) voice_call(c, v, 0, lacks(v));
-      pass_left = PASS;
-    }
-    u32 k = n < pass_left ? n : pass_left;
-    if (master) for (Voice *v = voices; v; v = v->next) if (v->kind == SOURCE && v->in_pass) play(c, v, out, k);
-    out += 2 * k; n -= k;
-    if (!(pass_left -= k)) { for (Voice *v = voices; v; v = v->next) if (v->in_pass) { v->in_pass = 0; voice_call(c, v, 1, 0); } engine_call(c, 1); }
-  }
+  u64 kept[3]; int own = !c; if (own) { if (!(c = rt_this_cpu())) return; kept[0] = R[RAX]; kept[1] = R[RCX]; kept[2] = R[RDX]; }
+  mixing = 1; for (Engine *e = engines; e; e = e->next) mix_engine(c, e, out, n);
+  mixing = 0; while (dead) { Voice *v = dead; dead = v->next_dead; voice_free(v); }
   if (own) { R[RAX] = kept[0]; R[RCX] = kept[1]; R[RDX] = kept[2]; }
 }
 
@@ -200,18 +218,25 @@ static void mix(Cpu *c, float *out, u32 n, void *ctx) {
 u32 rt_xaudio2_class(u64 clsid, u64 iid, u64 out) {
   if (!com_is_iid(clsid, "5a508685-a254-4fba-9b82-9a24b00306af") && !com_is_iid(clsid, "db05ea35-0329-4d4b-a53a-6dead03d3852")) return REGDB_E_CLASSNOTREG;
   if (!com_is_iid(iid, engine_iface.iid) && !com_is_iid(iid, "00000000-0000-0000-c000-000000000046")) return E_NOINTERFACE;
-  lock(); if (!engine) engine = com_new("xaudio2_7", &engine_iface, 16); engine_refs++; unlock();
-  M32(out) = engine; return S_OK;
+  Engine *e = (Engine *)GP(com_new("xaudio2_7", &engine_iface, sizeof *e)); e->magic = EMAGIC; e->refs = 1;
+  lock(); Engine **p = &engines; while (*p) p = &(*p)->next; *p = e; unlock();   // (at the end: the engines are mixed in the order they were made)
+  M32(out) = (u32)(uptr)e; return S_OK;
 }
 IMP(xaudio2_7, IXAudio2_QueryInterface) {
   if (!ARG(2)) { RET(0x80004003u); return; }
   if (!com_is_iid(ARG(1), engine_iface.iid) && !com_is_iid(ARG(1), "00000000-0000-0000-c000-000000000046")) { M32(ARG(2)) = 0; RET(E_NOINTERFACE); return; }
-  lock(); engine_refs++; unlock(); M32(ARG(2)) = (u32)ARG(0); RET(S_OK);
+  Engine *e = engine(ARG(0)); if (!e) { RET(E_INVALIDARG); return; }
+  lock(); e->refs++; unlock(); M32(ARG(2)) = (u32)ARG(0); RET(S_OK);
 }
-IMP(xaudio2_7, IXAudio2_AddRef) { lock(); u32 n = ++engine_refs; unlock(); RET(n); }
+IMP(xaudio2_7, IXAudio2_AddRef) { Engine *e = engine(ARG(0)); lock(); u32 n = e ? ++e->refs : 0; unlock(); RET(n); }
 IMP(xaudio2_7, IXAudio2_Release) {   // the last one: nothing plays and nobody is called any more
-  lock(); u32 n = engine_refs ? --engine_refs : 0;
-  if (!n) { engine_on = 0; engine_calls_n = 0; pass_left = 0; for (Voice *v = voices; v; v = v->next) { v->started = 0; v->callback = 0; } }
+  Engine *e = engine(ARG(0)); if (!e) { RET(0); return; }
+  lock(); u32 n = --e->refs;
+  if (!n) {
+    e->on = 0; e->calls_n = 0; called_out(0);
+    for (Voice *v = e->voices; v; v = v->next) { v->started = v->in_pass = 0; v->qn = 0; v->callback = 0; v->send_count = 0; v->engine = 0; }
+    e->voices = e->master = 0;
+  }
   unlock(); RET(n);
 }
 IMP(xaudio2_7, IXAudio2_GetDeviceCount) { if (!ARG(1)) { RET(E_INVALIDARG); return; } M32(ARG(1)) = 1; RET(S_OK); }
@@ -225,23 +250,25 @@ IMP(xaudio2_7, IXAudio2_GetDeviceDetails) {
   M16(f + 18) = 32; M32(f + 20) = 3; static const u8 is_float[16] = {3, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71}; memcpy((void *)GP(f + 24), is_float, 16);
   RET(S_OK);
 }
-IMP(xaudio2_7, IXAudio2_Initialize) { lock(); engine_on = 1; unlock(); RET(S_OK); }   // (flags, processor): it is started then
+#define ENGINE Engine *e = engine(ARG(0)); if (!e) { RET(E_INVALIDARG); return; }
+IMP(xaudio2_7, IXAudio2_Initialize) { ENGINE lock(); e->on = 1; unlock(); RET(S_OK); }   // (flags, processor): it is started then
 IMP(xaudio2_7, IXAudio2_RegisterForCallbacks) {
-  if (!ARG(1)) { RET(E_INVALIDARG); return; }
-  lock(); int room = engine_calls_n < COUNT(engine_calls); if (room) engine_calls[engine_calls_n++] = (u32)ARG(1); unlock();
+  ENGINE if (!ARG(1)) { RET(E_INVALIDARG); return; }
+  lock(); int room = e->calls_n < COUNT(e->calls); if (room) e->calls[e->calls_n++] = (u32)ARG(1); unlock();
   RET(room ? S_OK : 0x8007000Eu);
 }
 IMP(xaudio2_7, IXAudio2_UnregisterForCallbacks) {
-  lock();
-  for (u32 i = 0; i < engine_calls_n; i++) if (engine_calls[i] == (u32)ARG(1)) { engine_calls_n--; memmove(engine_calls + i, engine_calls + i + 1, (engine_calls_n - i) * sizeof *engine_calls); break; }
+  Engine *e = engine(ARG(0)); if (!e) return;
+  lock(); called_out(e);
+  for (u32 i = 0; i < e->calls_n; i++) if (e->calls[i] == (u32)ARG(1)) { e->calls_n--; memmove(e->calls + i, e->calls + i + 1, (e->calls_n - i) * sizeof *e->calls); break; }
   unlock();
 }
-IMP(xaudio2_7, IXAudio2_StartEngine) { lock(); engine_on = 1; unlock(); RET(S_OK); }
-IMP(xaudio2_7, IXAudio2_StopEngine) { lock(); engine_on = 0; unlock(); }
+IMP(xaudio2_7, IXAudio2_StartEngine) { ENGINE lock(); e->on = 1; unlock(); RET(S_OK); }
+IMP(xaudio2_7, IXAudio2_StopEngine) { Engine *e = engine(ARG(0)); if (!e) return; lock(); e->on = 0; called_out(0); unlock(); }
 IMP(xaudio2_7, IXAudio2_CommitChanges) { RET(S_OK); }
 IMP(xaudio2_7, IXAudio2_GetPerformanceData) {   // the voices are counted; no time and no memory is
-  u32 d = (u32)ARG(1); memset((void *)GP(d), 0, 64); u32 on = 0, all = 0, sub = 0;
-  lock(); for (Voice *v = voices; v; v = v->next) { if (v->kind == SOURCE) { all++; on += v->started && v->qn; } sub += v->kind == SUBMIX; } unlock();
+  Engine *e = engine(ARG(0)); u32 d = (u32)ARG(1); if (!e || !d) return; memset((void *)GP(d), 0, 64); u32 on = 0, all = 0, sub = 0;
+  lock(); for (Voice *v = e->voices; v; v = v->next) { if (v->kind == SOURCE) { all++; on += v->started && v->qn; } sub += v->kind == SUBMIX; } unlock();
   M32(d + 36) = on; M32(d + 40) = all; M32(d + 44) = sub;
 }
 IMP(xaudio2_7, IXAudio2_SetDebugConfiguration) {}
@@ -249,30 +276,32 @@ IMP(xaudio2_7, IXAudio2_SetDebugConfiguration) {}
 // XAUDIO2_VOICE_SENDS (0: to the mastering voice): a count, then { flags, voice } each. With the lock held
 static u32 set_sends(Voice *v, u32 list) {
   Send s[SENDS]; memset(s, 0, sizeof s); u32 n = 0;
-  if (!list) { if (!master) return XAUDIO2_E_INVALID_CALL; s[n++].to = master; }
+  Engine *e = v->engine; if (!e) return XAUDIO2_E_INVALID_CALL;
+  if (!list) { if (!e->master) return XAUDIO2_E_INVALID_CALL; s[n++].to = e->master; }
   else {
     u32 count = M32(list), at = M32(list + 4); if (count > SENDS) { once("a voice with more than four sends"); return E_INVALIDARG; }
-    for (; n < count; n++) { if (M32(at + 8 * n)) once("a send with a filter"); if (!(s[n].to = voice(M32(at + 8 * n + 4))) || s[n].to->kind == SOURCE) return E_INVALIDARG; }
+    for (; n < count; n++) { if (M32(at + 8 * n)) once("a send with a filter"); if (!(s[n].to = voice(M32(at + 8 * n + 4))) || s[n].to->kind == SOURCE || s[n].to->engine != e) return E_INVALIDARG; }
   }
   memcpy(v->sends, s, sizeof s); v->send_count = n; return S_OK;
 }
-static Voice *voice_new(int kind, u32 channels, u32 rate, u32 flags) {
+static Voice *voice_new(Engine *e, int kind, u32 channels, u32 rate, u32 flags) {
   Voice *v = calloc(1, sizeof *v);
-  v->vtbl = com_vtable("xaudio2_7", kind == SOURCE ? &source_iface : &voice_iface); v->magic = VMAGIC; v->kind = (u32)kind; v->flags = flags;
+  v->vtbl = com_vtable("xaudio2_7", kind == SOURCE ? &source_iface : &voice_iface); v->magic = VMAGIC; v->kind = (u32)kind; v->flags = flags; v->engine = e;
   v->channels = channels; v->rate = rate; v->volume = v->ratio = 1; v->block_frames = 1;
   for (u32 i = 0; i < CHANNELS; i++) v->channel_volume[i] = 1;
   return v;
 }
-static void link_voice(Voice *v) { v->next = voices; voices = v; }
+static void link_voice(Voice *v) { v->next = v->engine->voices; v->engine->voices = v; }
 IMP(xaudio2_7, IXAudio2_CreateSourceVoice) {   // (&voice, format, flags, the highest ratio, callback, sends, effects)
-  u32 f = (u32)ARG(2); if (!ARG(1) || !f) { RET(E_INVALIDARG); return; }
+  ENGINE u32 f = (u32)ARG(2); if (!ARG(1) || !f) { RET(E_INVALIDARG); return; }
   M32(ARG(1)) = 0;
   u32 tag = M16(f), ch = M16(f + 2), block = M16(f + 12), bits = M16(f + 14);
   if (tag == 0xFFFE && M16(f + 16) >= 22) tag = M16(f + 24);   // WAVEFORMATEXTENSIBLE: the subformat
   int ok = ch && ch <= CHANNELS && block && (tag == 1 ? bits >= 8 && bits <= 32 && !(bits & 7) && block == ch * bits / 8 : tag == 3 ? bits == 32 && block == ch * 4 : tag == 2 && ch <= 2 && block > 7 * ch);
   if (!ok) { rt_log("xaudio2_7: a source voice of format 0x%x (%u channels, %u bits, blocks of %u) is not played", tag, ch, bits, block); RET(XAUDIO2_E_INVALID_CALL); return; }
   if (ARG(7) && M32(ARG(7))) once("effects are not applied");
-  Voice *v = voice_new(SOURCE, ch, M32(f + 4), (u32)ARG(3));
+  Voice *v = voice_new(e, SOURCE, ch, M32(f + 4), (u32)ARG(3));
+  u32 most = (u32)ARG(4); memcpy(&v->most, &most, 4); if (!(v->most >= 1 / 1024.0f)) v->most = 1 / 1024.0f; if (v->most > 1024) v->most = 1024;
   v->tag = tag; v->bits = bits; v->block = block; v->callback = (u32)ARG(5);
   if (tag == 2) {
     v->block_frames = (block - 7 * ch) * 2 / ch + 2; v->pcm = malloc(2ull * 2 * v->block_frames * ch);
@@ -285,18 +314,18 @@ IMP(xaudio2_7, IXAudio2_CreateSourceVoice) {   // (&voice, format, flags, the hi
   M32(ARG(1)) = (u32)(uptr)v; RET(S_OK);
 }
 IMP(xaudio2_7, IXAudio2_CreateSubmixVoice) {   // (&voice, channels, rate, flags, stage, sends, effects)
-  u32 ch = (u32)ARG(2); if (!ARG(1) || !ch || ch > CHANNELS) { RET(E_INVALIDARG); return; }
+  ENGINE u32 ch = (u32)ARG(2); if (!ARG(1) || !ch || ch > CHANNELS) { RET(E_INVALIDARG); return; }
   if (ARG(7) && M32(ARG(7))) once("effects are not applied");
-  Voice *v = voice_new(SUBMIX, ch, (u32)ARG(3), (u32)ARG(4));
+  Voice *v = voice_new(e, SUBMIX, ch, (u32)ARG(3), (u32)ARG(4));
   lock(); u32 hr = set_sends(v, (u32)ARG(6)); if (hr == S_OK) link_voice(v); unlock();
   if (hr != S_OK) free(v);
   M32(ARG(1)) = hr == S_OK ? (u32)(uptr)v : 0; RET(hr);
 }
 IMP(xaudio2_7, IXAudio2_CreateMasteringVoice) {   // (&voice, channels, rate, flags, device, effects): 0 channels or rate, the device's
-  u32 ch = (u32)ARG(2) ? (u32)ARG(2) : 2; if (!ARG(1) || ch > CHANNELS || ARG(5)) { RET(E_INVALIDARG); return; }
+  ENGINE u32 ch = (u32)ARG(2) ? (u32)ARG(2) : 2; if (!ARG(1) || ch > CHANNELS || ARG(5)) { RET(E_INVALIDARG); return; }
   if (ARG(6) && M32(ARG(6))) once("effects are not applied");
-  lock(); if (master) { unlock(); M32(ARG(1)) = 0; RET(XAUDIO2_E_INVALID_CALL); return; }   // an engine has one
-  Voice *v = master = voice_new(MASTER, ch, (u32)ARG(3) ? (u32)ARG(3) : RATE, (u32)ARG(4)); link_voice(v); unlock();
+  lock(); if (e->master) { unlock(); M32(ARG(1)) = 0; RET(XAUDIO2_E_INVALID_CALL); return; }   // an engine has one
+  Voice *v = e->master = voice_new(e, MASTER, ch, (u32)ARG(3) ? (u32)ARG(3) : RATE, (u32)ARG(4)); link_voice(v); unlock();
   static int added; if (!added) { added = 1; mixer_add_source(mix, 0); } mixer_start();
   M32(ARG(1)) = (u32)(uptr)v; RET(S_OK);
 }
@@ -336,13 +365,12 @@ IMP(xaudio2_7, Voice_GetOutputMatrix) {
 }
 IMP(xaudio2_7, Voice_DestroyVoice) {   // a voice others are sent to stays, as XAudio2 leaves it
   Voice *v = voice(ARG(0)); if (!v) return;
-  lock();
-  for (Voice *o = voices; o; o = o->next) for (u32 i = 0; i < o->send_count; i++) if (o->sends[i].to == v) { unlock(); rt_log("xaudio2_7: DestroyVoice of a voice another is sent to: it stays"); return; }
-  for (Voice **p = &voices; *p; p = &(*p)->next) if (*p == v) { *p = v->next; break; }
-  if (master == v) master = 0;
-  v->magic = 0; v->started = v->in_pass = 0; v->qn = 0; v->callback = 0;
-  // (from a callback the mixer still holds the voice: a few hundred bytes stay then)
-  if (!in_callback) { free(v->pcm); free(v->part); free(v); }
+  lock(); Engine *e = v->engine;
+  for (Voice *o = e ? e->voices : 0; o; o = o->next) for (u32 i = 0; i < o->send_count; i++) if (o->sends[i].to == v) { unlock(); rt_log("xaudio2_7: DestroyVoice of a voice another is sent to: it stays"); return; }
+  for (Voice **p = e ? &e->voices : &v; e && *p; p = &(*p)->next) if (*p == v) { *p = v->next; break; }
+  if (e && e->master == v) e->master = 0;
+  v->started = v->in_pass = 0; v->qn = 0; v->callback = 0; called_out(v);   // (nobody is called for it any more when this returns)
+  v->magic = 0; voice_free(v);
   unlock();
 }
 
@@ -352,7 +380,7 @@ IMP(xaudio2_7, Voice_Stop) { Voice *v = voice(ARG(0)); if (!v) { RET(XAUDIO2_E_I
 IMP(xaudio2_7, Voice_SubmitSourceBuffer) {   // (XAUDIO2_BUFFER *, XAUDIO2_BUFFER_WMA *)
   Voice *v = voice(ARG(0)); u32 b = (u32)ARG(1); if (!v || !b || ARG(2)) { RET(E_INVALIDARG); return; }
   Buf q = {0}; memcpy(&q, (const void *)GP(b), BUFFER_BYTES);
-  lock(); if (v->tag == 2) q.head = v->tail;
+  lock(); if (v->tag == 2) q.head = v->tail;   // (0 when the voice had played all it had: retire)
   u32 n = data_frames(v, &q);
   if (!q.data || !n || q.begin >= n || (u64)q.begin + q.length > n || (q.loop_count && (q.loop_begin >= n || (u64)q.loop_begin + q.loop_length > n))) {
     unlock(); rt_log("xaudio2_7: a buffer refused: %u bytes (%u frames), play %u+%u, loop %u+%u x%u", q.bytes, n, q.begin, q.length, q.loop_begin, q.loop_length, q.loop_count); RET(XAUDIO2_E_INVALID_CALL); return; }
@@ -372,8 +400,9 @@ IMP(xaudio2_7, Voice_FlushSourceBuffers) {   // the buffer being played stays wh
   lock(); u32 keep = v->started && v->qn && v->told_start; u32 gone[QMAX], n = 0;
   for (u32 i = keep; i < v->qn; i++) gone[n++] = v->q[(v->qhead + i) % QMAX].context;
   v->qn = keep; v->tail = 0; if (!keep) { v->told_start = 0; v->over = 0; }
-  for (u32 i = 0; i < n; i++) voice_call(c, v, 4, gone[i]);
-  unlock(); RET(S_OK);
+  u32 object = v->callback; unlock();   // (its functions run with no lock held: the app may destroy the voice in one)
+  for (u32 i = 0; object && i < n; i++) { u32 fn = M32(M32(object) + 16); if (fn) rt_guest_call(c, fn, object, gone[i], 0, 0); }
+  RET(S_OK);
 }
 IMP(xaudio2_7, Voice_Discontinuity) { Voice *v = voice(ARG(0)); if (v) { lock(); if (v->qn) v->q[(v->qhead + v->qn - 1) % QMAX].flags |= END_OF_STREAM; unlock(); } RET(S_OK); }
 IMP(xaudio2_7, Voice_ExitLoop) { Voice *v = voice(ARG(0)); if (v) { lock(); if (v->qn) v->q[v->qhead].loop_count = 0; unlock(); } RET(S_OK); }
@@ -383,7 +412,7 @@ IMP(xaudio2_7, Voice_GetState) {   // (XAUDIO2_VOICE_STATE *): the first buffer'
 }
 IMP(xaudio2_7, Voice_SetFrequencyRatio) {
   Voice *v = voice(ARG(0)); if (!v) { RET(XAUDIO2_E_INVALID_CALL); return; }
-  u32 x = (u32)ARG(1); float r; memcpy(&r, &x, 4); if (!(r >= 1 / 1024.0f)) r = 1 / 1024.0f; if (r > 1024) r = 1024;
+  u32 x = (u32)ARG(1); float r; memcpy(&r, &x, 4); if (!(r >= 1 / 1024.0f)) r = 1 / 1024.0f; if (r > v->most) r = v->most;
   lock(); v->ratio = r; unlock(); RET(S_OK);
 }
 IMP(xaudio2_7, Voice_GetFrequencyRatio) { Voice *v = voice(ARG(0)); if (ARG(1)) MF32(ARG(1)) = v ? v->ratio : 1; }

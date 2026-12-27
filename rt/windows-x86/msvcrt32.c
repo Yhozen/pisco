@@ -112,10 +112,8 @@ IMP(msvcrt, atof) { DRET(atof(GSTR(ARG(0)))); }
 IMP(msvcrt, isleadbyte) { RET(0); }   // code page 1252 has no lead bytes
 IMP(msvcrt, wctomb) { u16 w = (u16)ARG(1); if (!ARG(0)) { RET(0); return; } if (w > 255) { RET(-1); return; } M8(ARG(0)) = (u8)w; RET(1); }
 IMP(msvcrt, _mbstrlen) { RET(strlen(GSTR(ARG(0)))); }   // a character a byte
-int rt_wide_format(Cpu *c, u64 buf, u64 cap, u64 fmt, u64 va);   // ucrt.c
-// (buffer, characters, format, va_list): -1 when the text and its zero do not fit, what fits then being there. (msvcrt leaves
-// out the zero for a text of exactly `characters`, and gives its length: here that is -1 too, with the last character cut)
-IMP(msvcrt, _vsnwprintf) { RET((s64)rt_wide_format(c, ARG(0), ARG(1), ARG(2), ARG(3))); }
+int rt_wide_format_open(Cpu *c, u64 buf, u64 cap, u64 fmt, u64 va);   // ucrt.c
+IMP(msvcrt, _vsnwprintf) { RET((s64)rt_wide_format_open(c, ARG(0), ARG(1), ARG(2), ARG(3))); }   // (buffer, characters, format, va_list)
 int rt_vsscanf(Cpu *c, const char *in, const char *fmt, u64 va);
 IMP(msvcrt, sscanf) { RET((s64)rt_vsscanf(c, GSTR(ARG(0)), GSTR(ARG(1)), R[RSP] + 12)); }   // (buffer, format, ...): cdecl, the pointers after them
 

@@ -71,10 +71,10 @@ the app's size beside it:
 - **The half-pixel offset** of Direct3D 9 is given in the app's pixels (`1/width`), so the geometry lands where it
   did: a frame at 2, averaged 2x2, is the frame at 1 but for the edges.
 - **Who sets the flag**: Direct3D 9 and OpenGL, whose shaders (ours, from the fixed function, from shader model 2 or
-  from an ARB program) reach a target only by normalised coordinates. The one exception, an ARB fragment program that
-  reads `fragment.position` (a heat haze looks up the frame's copy there), divides it by the WGSL override
-  `pisco_scale`, which the back end sets to the target's scale when it makes the pipeline: the program gets the app's
-  pixels, in steps of 1/`scale`. Direct3D 11, Direct3D 12 and Vulkan do not: their shaders read
+  from an ARB program) reach a target only by normalised coordinates. The two exceptions, an ARB fragment program that
+  reads `fragment.position` (a heat haze looks up the frame's copy there) and a pixel shader of model 3 that reads
+  `vPos`, divide it by the WGSL override `pisco_scale`, which the back end sets to the target's scale when it makes the
+  pipeline: the program gets the app's pixels, in steps of 1/`scale`, and `vPos` their whole numbers. Direct3D 11, Direct3D 12 and Vulkan do not: their shaders read
   targets by pixel (`Load`, `SV_Position`, `texelFetch`), and a target of another size would be read wrong.
 
 Limits:

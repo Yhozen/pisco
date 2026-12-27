@@ -295,7 +295,7 @@ static void reg_value(Sm *m, const Src *x, char *o, size_t cap) {
     if (m->def_i[x->num]) snprintf(o, cap, "vec4f(vec4i(%d, %d, %d, %d))", m->defi[x->num][0], m->defi[x->num][1], m->defi[x->num][2], m->defi[x->num][3]);
     else snprintf(o, cap, "vec4f(u.%s_i[%u])", m->pixel ? "ps" : "vs", x->num);
     return;
-  case R_LOOP: snprintf(o, cap, "vec4f(f32(aL%d))", m->loop_depth > 0 ? m->loop_depth : 1); return;
+  case R_LOOP: snprintf(o, cap, "vec4f(f32(aL))"); return;
   case R_PREDICATE: snprintf(o, cap, "select(vec4f(0.0), vec4f(1.0), p0)"); return;
   case R_CONSTBOOL:
     if (m->def_b[x->num]) snprintf(o, cap, "vec4f(%s)", m->defb[x->num] ? "1.0" : "0.0");
@@ -308,7 +308,7 @@ static void reg_value(Sm *m, const Src *x, char *o, size_t cap) {
     const char *clampl = m->pixel && m->major == 1 ? "clamp(" : "", *clampr = m->pixel && m->major == 1 ? ", vec4f(-1.0), vec4f(1.0))" : "";
     if (x->rel) {
       char idx[64];
-      if (x->rel_type == R_LOOP) snprintf(idx, sizeof idx, "aL%d + %u", m->loop_depth > 0 ? m->loop_depth : 1, c);
+      if (x->rel_type == R_LOOP) snprintf(idx, sizeof idx, "aL + %u", c);
       else snprintf(idx, sizeof idx, "a0.%c + %u", comp_ch[x->rel_comp & 3], c);
       snprintf(o, cap, "%scfr(%s)%s", clampl, idx, clampr); return;
     }
@@ -510,7 +510,11 @@ static int emit_ins(Sm *m, const Ins *in, int *in_main, int *in_fn) {
     else if (!dst_name(m, &in->d, r, sizeof r)) return 0;
     uint32_t mask = m->major == 1 ? 7 : (in->d.mask ? in->d.mask : 15);
     indent(m); put(m->t, "if (");
-    int first = 1; for (int k = 0; k < 4; k++) if (mask & (1u << k)) { put(m->t, "%s%s.%c < 0.0", first ? "" : " || ", r, comp_ch[k]); first = 0; }
+    int first = 1; for (int k = 0; k < 4; k++) if (mask & (1u << k)) {
+      put(m->t, first ? "" : " || "); first = 0;
+      if (in->predicated) put(m->t, "(%sp0.%c && %s.%c < 0.0)", in->pred.mod == MOD_NOT ? "!" : "", comp_ch[(in->pred.swz >> (2 * k)) & 3], r, comp_ch[k]);
+      else put(m->t, "%s.%c < 0.0", r, comp_ch[k]);
+    }
     put(m->t, ") { discard; }\n");
     return 1;
   }
@@ -529,21 +533,24 @@ static int emit_ins(Sm *m, const Ins *in, int *in_main, int *in_fn) {
     char ic[64]; int_const(m, in->s[in->op == OP_LOOP ? 1 : 0].num, ic, sizeof ic);
     int dpt = ++m->loop_depth;
     indent(m); put(m->t, "{\n"); m->depth++;
-    indent(m); put(m->t, "let li%d = %s;\n", dpt, ic);
-    if (in->op == OP_LOOP) { indent(m); put(m->t, "aL%d = li%d.y;\n", dpt, dpt); }
+    indent(m); put(m->t, "let li%d = %s; let al%d = aL;\n", dpt, ic, dpt);
+    // aL is the innermost `loop`'s, also in a `rep` inside it and in a function called from it: one variable, given back after
+    if (in->op == OP_LOOP) { indent(m); put(m->t, "aL = li%d.y;\n", dpt); }
     indent(m); put(m->t, "for (var k%d: i32 = 0; k%d < min(li%d.x, 255); k%d++) {\n", dpt, dpt, dpt, dpt); m->depth++;
     return 1;
   }
   case OP_ENDREP: case OP_ENDLOOP: {
     int dpt = m->loop_depth--;
-    if (in->op == OP_ENDLOOP) { indent(m); put(m->t, "aL%d += li%d.z;\n", dpt, dpt); }
-    m->depth--; indent(m); put(m->t, "}\n"); m->depth--; indent(m); put(m->t, "}\n");
+    if (in->op == OP_ENDLOOP) { indent(m); put(m->t, "aL += li%d.z;\n", dpt); }
+    m->depth--; indent(m); put(m->t, "}\n");
+    indent(m); put(m->t, "aL = al%d;\n", dpt);
+    m->depth--; indent(m); put(m->t, "}\n");
     return 1;
   }
   case OP_CALL: indent(m); put(m->t, "l%u();\n", in->s[0].num); return 1;
   case OP_CALLNZ: { char cond[3000]; if (!scalar_cond(m, in, cond, sizeof cond)) return 0; indent(m); put(m->t, "if (%s) { l%u(); }\n", cond, in->s[0].num); return 1; }
   case OP_RET:
-    if (m->depth > 1) { indent(m); put(m->t, "return;\n"); return 1; }   // inside a block: an early return
+    if (m->depth > 1) { indent(m); put(m->t, m->loop_depth ? "aL = al1; return;\n" : "return;\n"); return 1; }   // inside a block: an early return
     put(m->t, "}\n"); m->depth = 0; *in_main = 0; *in_fn = 0; return 1;
   case OP_LABEL:
     if (*in_main || *in_fn) put(m->t, "}\n");
@@ -571,7 +578,7 @@ static void emit_decls(Sm *m) {
   for (int r = 0; r < 32; r++) if (m->temps & (1u << r)) put(t, "var<private> r%d: vec4f;\n", r);
   if (m->uses_a0) put(t, "var<private> a0: vec4i;\n");
   if (m->uses_p0) put(t, "var<private> p0: vec4<bool>;\n");
-  for (int d = 1; d <= m->max_loop_depth; d++) put(t, "var<private> aL%d: i32;\n", d);
+  if (m->max_loop_depth) put(t, "var<private> aL: i32;\n");
   if (m->relative) {
     // a relative read: a def'd constant wins over the block, as in Direct3D; out of range reads 0
     put(t, "fn cfr(i: i32) -> vec4f {\n  switch (i) {\n");
@@ -595,7 +602,7 @@ static void emit_decls(Sm *m) {
     for (int k = 0; k < 8; k++) put(t, "var<private> oT%d: vec4f;\n", k);
   } else {
     for (int v = 0; v < 10; v++) if ((m->major >= 3 ? m->regs3 : m->inputs_read & 3) & (1u << v)) put(t, "var<private> v%d: vec4f;\n", v);
-    if (m->uses_vpos) put(t, "var<private> vPos: vec4f;\n");
+    if (m->uses_vpos) put(t, "override pisco_scale: f32 = 1.0;\nvar<private> vPos: vec4f;\n");
     if (m->uses_vface) put(t, "var<private> vFace: f32;\n");
     for (int k = 0; k < 8; k++) if (m->tex_regs & (1u << k)) put(t, "var<private> t%d: vec4f;\n", k);
     if (m->major == 1 && m->minor < 4) for (int k = 0; k < 8; k++) if (m->tex_regs & (1u << k)) put(t, "var<private> tc%d: vec4f;\n", k);
@@ -620,11 +627,13 @@ static int sem_value(const Sm *m, uint32_t usage, uint32_t index, char *o, size_
   return 0;
 }
 
+// (from shader model 2 on an instruction says how long it is: a number of a `def` may look like the end or a comment)
 size_t sm_length(const uint32_t *tk, size_t max) {
+  int sized = ((tk[0] >> 8) & 0xFF) >= 2;
   for (size_t i = 1; i < max;) {
     if (tk[i] == 0x0000FFFF) return i + 1;
     if ((tk[i] & 0xFFFF) == OP_COMMENT) { i += 1 + ((tk[i] >> 16) & 0x7FFF); continue; }
-    i++;
+    i += 1 + (sized ? (tk[i] >> 24) & 15 : (tk[i] & 0xFFFF) == OP_DEF ? 5 : 0);
   }
   return 0;
 }
@@ -713,8 +722,8 @@ size_t sm_wgsl(const uint32_t *tk, size_t count, const SmLinkKey *link, SmInfo *
     if (info->writes_depth) put(&t, "  @builtin(frag_depth) depth: f32,\n");
     put(&t, "}\n@fragment fn main(fin: FIn%s%s) -> FOut {\n", (link->fog > 1 || m->uses_vpos) && any ? ", @builtin(position) frag: vec4f" : "",
         m->uses_vface ? ", @builtin(front_facing) front: bool" : "");
-    // vPos is the pixel's whole coordinates; vFace is above 0 on the clockwise side, the pipelines' front face (d3d9_gpu.c)
-    if (m->uses_vpos) put(&t, "  vPos = vec4f(floor(%s.xy), 0.0, 1.0);\n", any ? "frag" : "fin.frag");
+    // vPos is the pixel's whole coordinates, the app's pixel where the target is made larger (docs/rendering.md); vFace is above 0 on the clockwise side, the pipelines' front face (d3d9_gpu.c)
+    if (m->uses_vpos) put(&t, "  vPos = vec4f(floor(%s.xy / pisco_scale), 0.0, 1.0);\n", any ? "frag" : "fin.frag");
     if (m->uses_vface) put(&t, "  vFace = select(-1.0, 1.0, front);\n");
     if (major >= 3) for (int k = 0; k < m->sems; k++) if (m->regs3 & (1u << m->sem[k].reg)) {
       uint32_t loc = (uint32_t)sem_loc(m->sem[k].usage, m->sem[k].index); char name[16]; loc_name(loc, 1, name, sizeof name);
