@@ -413,7 +413,9 @@ Both are pisco 0.2.0, so each replaces the other in `$PISCO_HOME/kit/0.2.0`; ins
 The tools a build runs are listed in `packaging/toolchain.lock`, each by its publisher's URL and sha256 for each OS
 and CPU it has a binary for. `tools/setup-toolchain.sh` reads the same list. When a build first needs a tool that is
 not on the machine, `pisco` fetches it into `$PISCO_HOME/toolchain/`. It checks the sha256 before it unpacks the
-archive, and refuses a download with another sha256 without keeping it:
+archive, and refuses a download with another sha256 without keeping it. A download that fails in a way a second try
+can mend (no connection, one cut short, a server's 403, 408, 429 or 5xx) is tried again after 1, 3 and 9 seconds; a
+dead link (404) is not:
 
 | Tool | When | Where it comes from |
 |---|---|---|
