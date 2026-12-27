@@ -16,6 +16,18 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Shadow Warrior takes its data from Steam's Linux or Mac install <span class="d">2026-12-27</span><span class="tag">PR #618</span></h3>
+<p>Steam installs Shadow Warrior Classic Redux on Linux and on a Mac with that system's own program, and <code>pisco install</code>
+stopped there. Nearly all of the game is in one depot for every system. The recipe takes that from what Steam has
+installed now. Only the Windows program is still to get: 21 MB, with one line in Steam's console, which <code>pisco</code> prints
+(<code>docs/shadow-warrior.md</code> has it too). What is built is the same, file for file. It was tried with folders laid out as
+Steam's, not yet with a Steam on Linux or a Mac.</p>
+<p>Who gives the game's folder by hand names two now: <code>--input data=&lt;folder&gt; --input engine=&lt;folder&gt;/bin</code>, in place of
+<code>--input game=&lt;folder&gt;</code>.</p>
+<p>For any recipe: an input that a <code>copy</code> step places is looked for in Steam as the first input is. When it is not there,
+<code>pisco</code> says how to get it, and when Steam has another version of it than the recipe's, it says that.</p>
+<p><code>tests/steam.sh</code> prints the end of a page's output and its status when the page is not as expected.</p>
+
 <h3>In Node, the memory of a thread that ended comes back <span class="d">2026-12-27</span><span class="tag">PR #619</span></h3>
 <p>An app's thread runs in a worker of its own. In Node the worker of a thread that had ended stayed until the app ended. The
 page already let it go.</p>
