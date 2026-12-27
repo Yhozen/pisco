@@ -305,7 +305,7 @@ is so. The runtime then answers: Direct3D 11's Map to read a texture or a stagin
 with \`DXGI_ERROR_DEVICE_REMOVED\` (its queries still get an answer, its Present still succeeds), and no new device is made;
 Direct3D 12's \`GetDeviceRemovedReason\` and \`D3D12CreateDevice\` the same; Direct3D 9's \`GetRenderTargetData\`, \`Reset\` and \`CreateDevice\` with
 \`D3DERR_DEVICELOST\` and \`TestCooperativeLevel\` with \`D3DERR_DRIVERINTERNALERROR\`, as the device does not come back; OpenGL's \`glReadPixels\` and \`glGetTexImage\` write nothing, and
-\`glGetError\` says \`GL_CONTEXT_LOST\` once after each. A Vulkan program is not told yet. A host that does not know the word leaves it 0 (since 2026-12-25).
+\`glGetError\` says \`GL_CONTEXT_LOST\` once after each. A Vulkan program is not told yet, nor one of DirectDraw or Direct3D 6: a surface it locks then has old bytes. A host that does not know the word leaves it 0 (since 2026-12-25).
 
 The host also says in the header what its device can do: \`GPU_H_FEATURES\`, set before it reads the first record.
 \`GPU_FEATURE_BC\` says that textures of the block-compressed formats can be made; OpenGL's S3TC textures are sent as
