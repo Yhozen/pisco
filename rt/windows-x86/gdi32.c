@@ -132,7 +132,7 @@ static int all_pixels(const Gdi *b, s32 from, s32 to, u8 with) {
 // one to hide the pointer (SDL 2): its mask keeps every pixel (ones), its colours turn none over (zero, their alpha too)
 int gdi_cursor_blank(u32 mask, u32 colors) {
   const Gdi *m = get(mask, T_BITMAP), *k = get(colors, T_BITMAP); if (!m || m->bits_per_pixel != 1 || (colors && !k)) return 0;
-  s32 h = k ? m->height : m->height / 2;
+  s32 h = !k ? m->height / 2 : m->height < k->height ? m->height : k->height;   // (of a mask with a lower half beside colours, the upper)
   return all_pixels(m, 0, h, 0xFF) && (k ? all_pixels(k, 0, k->height, 0) : all_pixels(m, h, m->height, 0));
 }
 static int bitmap_size(s32 *w, s32 *h) { if (*w < 0) *w = -*w; if (*h < 0) *h = -*h; return *w && *h && *w <= 16384 && *h <= 16384; }

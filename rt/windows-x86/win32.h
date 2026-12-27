@@ -20,8 +20,9 @@ int win32_raw_key(u32 scan, u32 vk, u32 msg, int down, u32 front);
 int win32_raw_mouse(u32 flags, u32 data, s32 dx, s32 dy, u32 front);
 // gdi32.c: FillRect's work (user32 exports the function)
 int gdi_fill_rect(u32 hdc, const s32 *rect, u32 brush);
+// gdi32.c: whether a cursor made of these bitmaps (ICONINFO's) shows nothing
+int gdi_cursor_blank(u32 mask, u32 colors);
 // gdi32.c: a brush of a system colour (GetSysColorBrush), which lives as long as the process
-int gdi_cursor_blank(u32 mask, u32 colors);        // whether a cursor made of these bitmaps shows nothing
 u32 gdi_system_brush(u32 color);
 
 #include "../input.h"

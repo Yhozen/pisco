@@ -24,11 +24,11 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
   return DefWindowProcA(w, msg, wp, lp);
 }
 // a cursor of 20x20: its mask keeps every pixel, its colours (or the mask's lower half) are zero, but for one pixel when asked
-static HCURSOR made(int colours, int pixel) {
+static HCURSOR made(int colours, int pixel) {   // (colours 2: with a mask of 40 lines all the same)
   static BYTE mask[4 * 40]; static DWORD colour[20 * 20]; memset(mask, 0, sizeof mask); memset(colour, 0, sizeof colour);
   for (int y = 0; y < 20; y++) { mask[4 * y] = mask[4 * y + 1] = 0xFF; mask[4 * y + 2] = 0xF0; }   // (the bits past the 20th are no pixels)
   if (pixel) { colour[399] = 0xFF00FF00; mask[4 * 39 + 2] = 0x10; }
-  ICONINFO i = {FALSE, 0, 0, CreateBitmap(20, colours ? 20 : 40, 1, 1, mask), colours ? CreateBitmap(20, 20, 1, 32, colour) : 0};
+  ICONINFO i = {FALSE, 0, 0, CreateBitmap(20, colours == 1 ? 20 : 40, 1, 1, mask), colours ? CreateBitmap(20, 20, 1, 32, colour) : 0};
   HCURSOR h = CreateIconIndirect(&i); DeleteObject(i.hbmMask); if (i.hbmColor) DeleteObject(i.hbmColor); return h;
 }
 int main(void) {
@@ -45,6 +45,7 @@ int main(void) {
   HCURSOR was = SetCursor(0); step("SetCursor of none");
   HCURSOR none = SetCursor(cross); step("SetCursor of the cross");
   SetCursor(made(1, 0)); step("a blank cursor made of a mask and colours");
+  SetCursor(cross); SetCursor(made(2, 0)); step("one whose mask has a lower half beside the colours");
   SetCursor(made(1, 1)); step("one with a pixel in it");
   SetCursor(made(0, 0)); step("a blank cursor made of a mask alone");
   SetCursor(made(0, 1)); step("one with a pixel in it, of a mask alone");

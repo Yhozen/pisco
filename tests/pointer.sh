@@ -38,6 +38,9 @@ step: SetCursor of the cross
 the pointer is not drawn
 step: a blank cursor made of a mask and colours
 the pointer is drawn at 20,30
+the pointer is not drawn
+step: one whose mask has a lower half beside the colours
+the pointer is drawn at 20,30
 step: one with a pixel in it
 the pointer is not drawn
 step: a blank cursor made of a mask alone

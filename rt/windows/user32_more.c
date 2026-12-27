@@ -9,7 +9,7 @@
 enum { MADE = 1, BLANK = 2, CURSOR_MOST = 0x3FFF };
 static u8 cursors[CURSOR_MOST + 1]; static pthread_mutex_t cursor_lock = PTHREAD_MUTEX_INITIALIZER;
 static u32 made_cursor(u32 h) { u32 n = (h - CURSORS) / 4; return h > CURSORS && (h & 3) == 2 && n <= CURSOR_MOST ? n : 0; }   // its place, 0 for another's handle
-// A cursor of CreateCursor's that was destroyed: a handle of nothing
+// A cursor of this table's that was destroyed: a handle of nothing
 int win32_cursor_gone(u32 cursor) {
   u32 n = made_cursor(cursor); if (!n) return 0;
   pthread_mutex_lock(&cursor_lock); int gone = !cursors[n]; pthread_mutex_unlock(&cursor_lock);

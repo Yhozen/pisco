@@ -492,7 +492,8 @@ the program's cursor. The runtime says where it is in the input ring ([host.md](
 - In `base/windows-x86` a cursor that `CreateIconIndirect` makes blank (the mask all ones, the colours all zero), as SDL 2
   does to hide the pointer, is one of those too. In `base/windows-x64` it is not told from another, nor is a blank one from a
   resource, a file or `CreateIconFromResource` in either.
-- `SetCursor` of a made cursor that was destroyed fails (`ERROR_INVALID_CURSOR_HANDLE`), and the one that is set stays.
+- `SetCursor` of a cursor of `CreateCursor`'s, or of such a blank one, that was destroyed fails (`ERROR_INVALID_CURSOR_HANDLE`),
+  and the one that is set stays.
 - `ClipCursor`'s rectangle holds the cursor, until the display's mode changes; with none the screen does.
 - Direct3D 9's own cursor (the device's `SetCursorProperties`, `SetCursorPosition` and `ShowCursor`) is not drawn.
 - None is drawn while a DirectInput mouse is held exclusively, or where the cursor is outside the window in front.
