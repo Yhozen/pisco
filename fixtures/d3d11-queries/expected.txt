@@ -5,6 +5,8 @@ queries: 350, 400 and 320 draws in one batch, the target changed between: 1070; 
 queries: 40 in batches of their own, 3 times: 120 of 120 right; 0 not answered when a later one was
 queries: 30 events, timestamps and disjoint ones ended after an occlusion query: 0 answered before it, 0 wrong, 0 timestamps behind the one before
 queries: not sent, asked a million times with DONOTFLUSH: answered 0 times; once sent: 6; asked without it: 7
+queries: 6 waits for one answer: 20000 asks each at most
+queries: two answers asked for in turn: 20000 turns at most
 queries: a predicate around 3 draws: 1, around none: 0
 queries: a texture mapped to be read in the batch of a query: 2 of 2 answers there after it, 9 and 8
 queries: gpu the pixel read back: 255,128,64,255

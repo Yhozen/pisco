@@ -677,7 +677,7 @@ now tests them (`gen32.py`, `x86spec32.h`, `native32.c`, `call32.s`, `native32.s
 default step), measured 2026-12-08 on an Intel Xeon @ 2.90 GHz, Linux 6.18.56:
 
 - **The forms.** 1,419 of 8, 16 and 32 bits: gen.py's groups, without 64-bit operands, plus `rcl` and `rcr` by CL,
-  by 1 and by counts past the width (lifted in 32-bit code only), `shld` and `shrd` by 0, `bts`, `btr`, `btc`,
+  by 1 and by counts past the width (then lifted in 32-bit code only; in 64-bit code since 2026-12-25), `shld` and `shrd` by 0, `bts`, `btr`, `btc`,
   `xadd`, `cmpxchg`, the one-byte `inc` and `dec`, `lea` that wraps at 4 GiB, divisions after `xor edx, edx`, `cdq`,
   `cwd` and `cbw`, `push` and `pop`, `pushfd` and `popfd`, `loop`, `loope`, `loopne` and `jecxz`. The flags go in
   by `cmp ebp, 0x80000000; sahf` and come out by `mov ebp, eax; lahf; seto al` (32-bit code has no R8 to R11).
@@ -1105,8 +1105,8 @@ out) fail 19 to 23 functions in each lift (some loop for ever and are stopped by
 registers not read back after a helper that takes `c` (`local_regs_fn`'s `IN` after a call taken out) fail 51, 15
 and 66 functions in the three lifts with local registers, and none in the two without.
 
-Not covered by the sequences: memory, calls (a function is a leaf), the stack, `pushf` and `popf`, `rcl` and `rcr`
-(not lifted in 64-bit code), MXCSR's other modes (no `ldmxcsr`), x87 and MMX; the float arithmetic of two sources,
+Not covered by the sequences: memory, calls (a function is a leaf), the stack, `pushf` and `popf` (`rcl` and `rcr`,
+not lifted in 64-bit code then, are in them since 2026-12-25), MXCSR's other modes (no `ldmxcsr`), x87 and MMX; the float arithmetic of two sources,
 DPPS and DPPD, FMA, RCP and RSQRT; `LIFTER_PART_BYTES` (not for a Linux program's functions) and soft entries;
 32-bit code (now [below](#32-bit-sequences-2026-12-12), with memory, the stack, `pushfd`, `rcl`, the x87 and
 `LIFTER_PART_BYTES`). No CBMC proof of a sequence was made.

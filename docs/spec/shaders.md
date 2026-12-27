@@ -272,7 +272,7 @@ for each layer of the bound view, and the shader leaves out what belongs to anot
   [put into the shader](#the-tests-before-the-shader) gets passes of its own. 400 draws into 64 slices of two volumes on an
   Apple GPU: 1,691 ms with a pass each, 45 ms shared. A view of one layer is one draw in the pass that is open, and so
   is every draw whose shader names no layer: no pass is added to those. The page's log counts them at the end
-  (`gpu layers: <n> draws ..., in <n> passes (<n> of several layers each)`).
+  (`gpu layers: <n> draws ..., in <n> passes (<n> of several layers each, <n> times over a strip of the layers)`).
 - **Several layers a pass.** A pass costs an M1 about 60 us, however little is drawn in it. Where it changes nothing, the
   passes that draws share have several layers each, every layer's targets as attachments of their own: with two targets
   four layers, WebGPU's 8 attachments (fewer where the device's `maxColorAttachmentBytesPerSample` says so). A second
@@ -292,10 +292,71 @@ for each layer of the bound view, and the shader leaves out what belongs to anot
     The count of triangles is a bound: 9 draws of all 200 slices, rectangles of two triangles that do not overlap, stay so
     as well, 11.3 to 11.6 ms where four layers a pass took 7.6. One draw of 6,200 rectangles, most of them in one slice,
     takes 22.0 to 22.2 ms so, and 39.1 with four layers a pass.
-  - *Not taken:* one pass into an atlas of the layers, copied in and out. It takes draws that do not add as well, but for
+  - *Not taken for colours:* one pass into an atlas of the layers, copied in and out (for depth alone it is: below). It takes draws that do not add as well, but for
     320x180x200 it took 6.7 to 10.4 ms where a layer a pass took 12.5 to 15.8, and four layers a pass 4.1 to 9.3 (a page of
     WebGPU calls alone, not kept); its atlas has 176 MiB, or 44 MiB in four parts. With layers of 4 MiB the copies cost
     more than the passes.
+- **Depth alone.** A pass that shares its draws and has a depth buffer but no colour target (a cube of shadows, all faces
+  in one draw) is drawn in one pass over a strip: a depth texture with all layers, one under the other. So the vertex shader
+  runs once for a vertex, not once a layer. Then each layer's rows are drawn into the layer by a pixel shader that
+  writes the depth: WebGPU copies depths by whole levels only.
+  - *The strip.* Layer k begins at row `k * pitch + 8`, with `pitch` the layer's height plus 17, less its lowest bit: an even row,
+    so the 2x2 pixels of a derivative stay. The vertex shader (`|t`, `overStrip()`) moves the triangle to its layer's rows and
+    cuts it 8 rows outside of them, with two clip distances after the shader's own. Its input beside the instances is the
+    layer's height and how many there are. A pixel shader that reads its position gets the layer's first row from it
+    and reads the position in the layer (`|t=<location>`, in both stages).
+  - *What stays.* The pass's clears; a layer that is loaded, cleared to another depth than the others or drawn into before
+    in the pass is drawn into the strip first. The stencil is not touched.
+  - *What differs.* A GPU puts a triangle's corners at the nearest 1/256 of a pixel, and over a strip that may be the next one
+    up or down. So a depth differs by its last bits, or by up to 1/256 of what the triangle's depth changes from one row to the next:
+    1.6e-4 on an M1 for 0.04 a row. A few pixels at the edges of triangles are drawn in one form only, or have another
+    triangle's depth, 0.13 away: of 60 triangles in perspective, cut at the eye, 1 and 2 of 222,770 on an M1. It is more
+    where they reach far out of the layer, since they are cut elsewhere: of 100 thin ones a hundred times the layer's size, 12 of
+    30,246. A map of shadows is compared with a bias larger than most of this.
+  - *Depths that are tested against.* An equal test against such depths fails for most pixels: on an M1, 18 in 100 passed.
+    So a depth buffer that something else is drawn against (colours, a stencil, a query, a shader that writes) is
+    never drawn so, from the first such draw on, and each has a pass a layer in its first two frames, in which such draws are
+    met. One that no shader has read has a pass a layer too: its depths can only be there for such draws. *What is
+    left:* a program that has a shader read the depths, and tests against them for the first time after the
+    second frame, sees pixels missing until it draws the depths again: for one frame if it draws them in each, for good if it
+    keeps them. Nothing mends depths that a strip wrote.
+  - *When.* Every pipeline of the pass writes depth alone, without a stencil, a test for equal depth or more than 6
+    clip distances, one sample, triangles; every viewport and scissor is the whole layer; the layers after the first that are cleared are
+    cleared to one depth. A shader has read the depth buffer. The format is `depth16unorm`, `depth32float` with or without a stencil, or `depth24plus`
+    on Apple's GPUs and SwiftShader, which hold it as 32-bit floats. The strip is within the device's texture size and has
+    at most 8,388,608 pixels. The device has `clip-distances`.
+  - *How much is drawn.* A strip is cleared, stored, read and stored again, about what a vertex costs an M1 for each pixel. So it is
+    taken when the vertices it saves, (layers - 1) times those of the draws, are at least as many as its layers' pixels, and at least
+    1,048,576. An indirect draw counts as 262,144, a guess: how many it has only the GPU knows. For a cube that is 1 such draw at
+    256 pixels a side, 2 at 512, 5 at 1024. With small meshes that is many too many, which costs little at 256 and 512 and can
+    lose at 1024 (below). Asking for more draws there would not help: the case that loses has 30.
+  - *Until it is there.* The pipelines are made in the background, one at a time and none while a draw's own is being made. A pass has a
+    layer a pass until all of its own are there. They are in the record of pipelines, so a second start has them ahead.
+  - *Memory.* Strips are kept by format and size, 64 MiB in all, and let go 64 frames after their last use.
+  - *Measured* on an M1, `layers.exe faces bench`, five cubes a frame of `D32_FLOAT`, ms of GPU time, the two forms by turns in one
+    run (the range of four medians of 60 frames each). Draws are indirect but for the 20,000; triangles are those of one draw into a face.
+
+    | pixels a side | draws | triangles | each face covered | a pass a layer | over a strip |
+    |---|---|---|---|---|---|
+    | 256 | 1 | 12 | 2 times | 3.6 to 5.6 | 2.7 to 4.6 |
+    | 512 | 30 | 1,000 | 2 times | 8.6 to 8.7 | 3.4 to 4.5 |
+    | 512 | 30 | 1,000 | 2 times, old depths loaded | 8.3 to 8.8 | 2.8 to 3.7 |
+    | 512 | 30 | 300 | 8 times | 5.0 to 6.0 | 3.4 to 3.6 |
+    | 512 | 1 | 20,000 | 2 times | 4.7 to 6.2 | 2.7 to 3.1 |
+    | 1024 | 5 | 12 | 2 times | 3.8 to 6.2 | 3.5 to 3.8 |
+    | 1024 | 5 | 12 | 2 times, old depths loaded | 3.7 to 6.0 | 3.6 to 4.8 |
+    | 1024 | 30 | 300 | 2 times, old depths loaded | 4.9 to 5.9 | 4.9 to 6.0 |
+    | 1024 | 30 | 300 | 8 times (two runs) | 4.6 to 5.8 | 5.1 to 6.1 |
+    | 1024 | 30 | 1,000 | 2 times | 8.7 to 8.8 | 4.8 to 4.9 |
+    | 1024 | 30 | 1,000 | 8 times | 8.5 to 8.9 | 7.1 |
+    | 1024 | 30 | 1,000 | 30 times | 8.7 to 9.1 | 12.2 to 12.4 |
+
+    So at 1024 it is about even with few or small meshes, and loses as the faces are covered more often. Nothing tells the host
+    how much a draw covers.
+  - The page's log says once for each size which it was, and why not:
+    `gpu: depth alone into <n> layers of <w>x<h>: one pass over a strip`, or `: a pass a layer: <why>`; its last line on
+    layers has `<n> times over a strip of the layers`. `globalThis.__layersInPasses = true` in the page (not in the app's workers: the back end is on the page's thread) has a pass a
+    layer from the next pass on (a test's switch).
 - **`SV_ViewportArrayIndex`** is dropped: everything goes to the first viewport, and the log says so once.
 
 Direct3D 11's `D3D11_FEATURE_D3D11_OPTIONS3` is answered with yes
@@ -508,6 +569,9 @@ have. So a translation takes the view's format (`DXGI_FORMAT`) as a pipeline ove
 - The JSON names it (`"texel": "t1_view"`) with the shader's class (`texelClass`: `f`, `u` or `i`), the value it has
   when a host does not set it (`texelDefault`: four words an element for a `t`, one for a `u`) and, for a `u`, whether
   the shader stores to it (`written`). A translation without `texel` reads four words and one, whatever the view.
+- The view's first element is at its number times the bytes of an element, plus the bytes the view's words carry beside
+  it (`GPU_VIEW_REST_SHIFT`, [rt/d3d12_cmd.h](../../rt/d3d12_cmd.h)): 0, or 4 or 8 for elements of 12 bytes in a Direct3D 11
+  buffer with several copies. An app built before 2026-12-25 has 0 there.
 - A host binds the view's range from a multiple of 256 bytes, in whole words, and sets the uniform and the override. It
   leaves out an override that has its default value, so the key of a pipeline (below) is the same as without typed buffers. An override
   that is set is in the key, in its stage's `constants`.
@@ -741,9 +805,10 @@ time (`web/gpu/pipelines.js`; [rendering.md](../rendering.md#pipelines)). A reci
   interpolated as its pixel shader says ([above](#how-an-input-is-interpolated)): `p` in perspective, `l` linear, `f`
   flat, then `c` for the centroid or `s` for each sample, `-` for an output left out; `|l` when a vertex shader chooses the target's layer
   ([above](#a-layer-of-the-target)), `|l=<layers>:<location>`, and `:<targets>` after it in a pixel shader, in a pipeline
-  that draws several layers a pass (the same place), and `|c=<register>,...` when constant buffers of its are read as
+  that draws several layers a pass (the same place); `|t`, or `|t=<location>` when the pixel shader reads its position, in
+  its place in a pipeline that draws depth alone over a strip of the layers (the same place), and `|c=<register>,...` when constant buffers of its are read as
   storage buffers, in a vertex shader too ([rendering.md](../rendering.md#constants)). The order is `b`, `g`, `p`, `a`, `f`, `e`,
-  `o`, `i`, `m`, `l`, `c`, `s`.
+  `o`, `i`, `m`, `l` or `t`, `c`, `s`.
 - The lines are most used first, then first met first. A host keeps at most 16,384. In a record of several runs,
   `first` is the lowest any of them had. A host that makes the pipelines ahead may take them in any order; the page
   makes those met first first (`first`).

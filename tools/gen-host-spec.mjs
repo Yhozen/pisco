@@ -54,9 +54,10 @@ const SW = {
   SW_D3D9_PIPELINES: ['debug', '`1`: a run logs the [record](shaders.md#direct3d-9s-record) of the Direct3D 9 pipelines it drew with, as it ends'],
   SW_D3D9_SHADERS: ['debug', 'each Direct3D 9 shader bytecode\'s length and hash'],
   SW_D3D9_STATS: ['debug', 'Direct3D 9\'s calls between checkpoints'],
-  SW_D3D11_STATS: ['debug', '`1`: what Direct3D 11\'s buffers take of guest memory (their own, the slabs of slots) and where the rest of guest memory is, how often dynamic vertex and index buffers are written, how often the context waited for the GPU, and which frame\'s copy a buffer mapped to read holds, at the end and each 1,000 frames'],
+  SW_D3D11_STATS: ['debug', '`1`: what Direct3D 11\'s buffers take of guest memory (their own, the slabs of slots) and where the rest of guest memory is, how often dynamic vertex and index buffers are written, how often the context waited for the GPU, how often `GetData` was asked before the answer was there and slept for it, and which frame\'s copy a buffer mapped to read holds, at the end and each 1,000 frames'],
   SW_DEBUG_READ: ['debug', 'Node: every file read that finds nothing or less than asked'],
   SW_DUMP_RAW: ['debug', 'Node: every presented frame as packed RGBA, to this file'],
+  SW_MONO_LOG: ['debug', 'a .NET app: the level of Mono\'s own log (`error`, `warning`, `info`, `debug`), which goes to the run\'s'],
   SW_FILES: ['debug', 'every file the app opens'],
   SW_FMOD_TRACE: ['debug', 'every FMOD call, to set against Wine\'s +snoop'],
   SW_GL_STATS: ['debug', 'OpenGL\'s calls between checkpoints, and each frame that took longer than 100 ms with what it did'],
@@ -109,7 +110,7 @@ for (const f of walk(path.join(root, 'rt')).filter((f) => /\.(c|h)$/.test(f)).so
     host.push({ name: m[1], sig: m[2].replace(/__attribute__\(\(noreturn\)\)\s*/, '').trim(), note, file: rel(f) });
   });
 }
-const byName = new Map(); for (const h of host) { if (!byName.has(h.name)) byName.set(h.name, { ...h, files: [] }); byName.get(h.name).files.push(h.file); }
+const byName = new Map(); for (const h of host) { if (!byName.has(h.name)) byName.set(h.name, { ...h, files: [] }); const b = byName.get(h.name); b.files.push(h.file); b.note ||= h.note; }
 const folder = (f) => { const p = f.split('/'); return p.length > 2 ? p[1] : 'core'; };
 
 // ---- the WASI functions the Node host answers
@@ -135,7 +136,10 @@ runs the same images as the browser and Node.
 
 A module is WebAssembly with threads: it imports \`env.memory\` (shared, up to 4 GiB), \`wasi.thread-spawn\`, the
 WASI functions below (\`wasi_snapshot_preview1\`) and the \`host\` functions below, and exports \`wasi_thread_start\`,
-\`rt_last_pc\` and \`__heap_base\`.
+\`rt_last_pc\` and \`__heap_base\`. A host with no thread ready when \`wasi.thread-spawn\` asks for one makes the caller
+wait for it, without needing the app's own code to go on meanwhile (the caller may hold a lock of the app's; the C
+library holds its lock of the thread list, so no thread ends until the answer), and answers a negative number only when
+none will come: an app may not ask twice.
 
 A module built for wasm64 (a recipe's \`[hints.pisco] width = "wasm64"\`, or \`tools/build-app.sh\` with
 \`WIDTH=wasm64\`: a 64-bit Windows app on \`windows-x64\` only; [docs/memory.md](../memory.md)) imports a 64-bit
@@ -165,7 +169,8 @@ keeps no other from its files.
 
 ## Steam
 
-A game made for Steam asks Steam's API at its start whether it may run, and ends when it may not. \`steam_app\` passes
+A game made for Steam asks Steam's API at its start whether it may run, and ends when it may not. An older one may first
+ask whether Steam has to start it again (\`SteamAPI_RestartAppIfNecessary\`): that is a question too. \`steam_app\` passes
 that question to the one who can answer it: the Steam client running on the same computer. A host:
 
 - asks about the app the image's config names (\`run.steam_app\`, [image.md](image.md#the-config)), never one the app or its

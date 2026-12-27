@@ -1369,14 +1369,17 @@ export function earlyDepth(wgsl, test) {
 // triangles go where the pass draws); layered() puts there what moves a vertex of another layer out of the clip volume.
 // The host gives a vertex input at `location`: the pass's layer, and how many the view has (Direct3D draws a layer out of
 // range into the first)
-const LAYER = '// (the layer: ';
+const LAYER = '// (the layer: ', LAYER_AT = /^  \/\/ \(the layer: (\S+)\)$/m;
+const layerInput = (code, location) => {
+  const input = `  @location(${location}) layer: vec2<u32>,`;
+  if (/^struct VsIn \{$/m.test(code)) return code.replace(/^struct VsIn \{$/m, `struct VsIn {\n${input}`);
+  return code.replace(/^struct VsOut \{$/m, `struct VsIn {\n${input}\n}\nstruct VsOut {`).replace(/^fn main\(\) -> VsOut/m, 'fn main(i: VsIn) -> VsOut');
+};
 // several: { layers, slot }, a pass that has so many layers, from the one the input says, each with attachments of its own:
 // the output at location `slot` tells severalLayers' pixel shader which of them the triangle goes to
 export function layered(wgsl, location, several = null) {
-  const input = `  @location(${location}) layer: vec2<u32>,`, out = '{ o.pos = vec4<f32>(2.0f, 2.0f, 2.0f, 1.0f); }';
-  let code = wgsl.replace(/^  \/\/ \(the layer: (\S+)\)$/m, (x, l) => (several ? `  o.slot = select(0u, ${l}, ${l} < i.layer.y) - i.layer.x;\n  if (o.slot >= ${several.layers}u) ${out}` : `  if (${l} != i.layer.x && (${l} < i.layer.y || i.layer.x != 0u)) ${out}`));
-  if (/^struct VsIn \{$/m.test(code)) code = code.replace(/^struct VsIn \{$/m, `struct VsIn {\n${input}`);
-  else code = code.replace(/^struct VsOut \{$/m, `struct VsIn {\n${input}\n}\nstruct VsOut {`).replace(/^fn main\(\) -> VsOut/m, 'fn main(i: VsIn) -> VsOut');
+  const out = '{ o.pos = vec4<f32>(2.0f, 2.0f, 2.0f, 1.0f); }';
+  const code = layerInput(wgsl.replace(LAYER_AT, (x, l) => (several ? `  o.slot = select(0u, ${l}, ${l} < i.layer.y) - i.layer.x;\n  if (o.slot >= ${several.layers}u) ${out}` : `  if (${l} != i.layer.x && (${l} < i.layer.y || i.layer.x != 0u)) ${out}`)), location);
   return several ? code.replace(/^struct VsOut \{$/m, `struct VsOut {\n  @location(${several.slot}) @interpolate(flat) slot: u32,`) : code;
 }
 // A pixel shader for such a pass (docs/spec/shaders.md#a-layer-of-the-target): the outputs of the k-th layer are `targets`
@@ -1390,6 +1393,31 @@ export function severalLayers(wgsl, { layers, slot, targets }) {
     .replace(/^  return o;$/m, (x) => [...others.flatMap((d, k) => own.map(([at]) => `  o.t${at + d} = select(vec4<f32>(), o.t${at}, i.slot == ${k + 1}u);`)), ...own.map(([at]) => `  o.t${at} = select(vec4<f32>(), o.t${at}, i.slot == 0u);`), x].join('\n'));
   if (/^struct PsIn \{$/m.test(code)) return code.replace(/^struct PsIn \{\n/m, (x) => x + input);
   return code.replace(/^@fragment$/m, () => `struct PsIn {\n${input}}\n@fragment`).replace(/^fn main\(\)/m, 'fn main(i: PsIn)');
+}
+
+// The same vertex shader for one pass over a strip of all the layers, one under the other (docs/spec/shaders.md
+// #a-layer-of-the-target, Depth alone). The k-th begins at row k * pitchOf(its height) + ROOM. An even row, so that the 2x2
+// pixels a derivative is taken of are the layer's own. A triangle is cut ROOM rows outside of its layer: one that ends at
+// the layer's edge is not cut at all, and a cut that is a little off reaches no other layer (SwiftShader's are, for
+// triangles far larger than the layer). The edges of one that is cut may be a pixel off. The input is the layer's height
+// and how many there are. slot: the output that gives a pixel shader the layer's first row (inItsRow), null: none.
+// Returned: null for one with more than 6 clip distances of its own, as WebGPU has 8
+export const ROOM = 8, pitchOf = (height) => (height + 2 * ROOM + 1) & ~1;
+export function overStrip(wgsl, location, slot = null) {
+  const own = /^  o\.clip = array<f32, (\d+)>\((.*)\);\n/m.exec(wgsl), n = own ? +own[1] : 0; if (n > 6 || !LAYER_AT.test(wgsl)) return null;
+  const clip = `  @builtin(clip_distances) clip: array<f32, ${n + 2}>,\n`, down = slot === null ? '' : `  @location(${slot}) @interpolate(flat) down: f32,\n`;
+  const code = layerInput(wgsl.replace(own?.[0] ?? '', '').replace(LAYER_AT, (x, l) => `  {
+    let row = select(0u, ${l}, ${l} < i.layer.y); let h = f32(i.layer.x); let pitch = (i.layer.x + ${2 * ROOM + 1}u) & 0xfffffffeu;
+    let rows = f32(pitch * i.layer.y); let top = f32(row * pitch + ${ROOM}u); let edge = (1.0f + ${2 * ROOM}.0f / h) * o.pos.w;
+    o.clip = array<f32, ${n + 2}>(${own ? `${own[2]}, ` : ''}edge - o.pos.y, edge + o.pos.y);${down && '\n    o.down = top;'}
+    o.pos.y = h / rows * o.pos.y + (1.0f - (2.0f * top + h) / rows) * o.pos.w;
+  }`), location).replace(/^  @builtin\(clip_distances\) clip: [^\n]*\n/m, '').replace(/^struct VsOut \{\n/m, (x) => x + clip + down);
+  return n ? code : `enable clip_distances;\n${code}`;
+}
+// ... and its pixel shader, whose position is the layer's, not the strip's. null: one that reads no position stays as it is
+export function inItsRow(wgsl, slot) {
+  if (!/\bi\.pos\b/.test(wgsl)) return null;
+  return wgsl.replace(/^struct PsIn \{\n/m, (x) => `${x}  @location(${slot}) @interpolate(flat) down: f32,\n`).replace(/^fn main\(i: PsIn\)(.*)\n/m, 'fn main(given: PsIn)$1\n  var i = given; i.pos.y -= i.down;\n');
 }
 
 // SV_PrimitiveID in a pixel shader (docs/spec/shaders.md#the-number-of-a-primitive): Direct3D takes it from the geometry
