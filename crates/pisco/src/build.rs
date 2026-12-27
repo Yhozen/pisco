@@ -579,9 +579,12 @@ fn extract(r: &Recipe, src: &Path, beside: &[(String, PathBuf)], sha: &str, cach
         dirs.push(join("")); for d in ds { dirs.push(join(&d)); }
         for (rel, host) in fs { files.insert(join(&rel), host); }
     }
-    let mut cabinets = false;
-    for c in &r.source.cabs { cabinets |= uncab(c, with, &mut files, &mut dirs, &dir, crate::condition::Pc::of(&r.platform))?; }
-    Ok(Extracted { cabinets, files, dirs, app_guest, added: add_key.lines().map(String::from).collect(), times, dir, read: BTreeMap::new() })
+    let (mut cabinets, mut read) = (false, BTreeMap::new());
+    for c in &r.source.cabs {
+        cabinets |= uncab(c, with, &mut files, &mut dirs, &dir, crate::condition::Pc::of(&r.platform))?;
+        if let Some(id) = &c.input { if let Some(p) = bound(with, id) { read.insert(id.clone(), crate::toolchain::sha256_file(p)?); } }
+    }
+    Ok(Extracted { cabinets, files, dirs, app_guest, added: add_key.lines().map(String::from).collect(), times, dir, read })
 }
 /// The file beside a zip's extraction that keeps its files' times
 const TIMES: &str = ".times";
@@ -1042,7 +1045,6 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
     if o.keep_inputs && !r.primary.folder && matches!(r.primary.pin, Pin::Sha256(_)) { keep_input(&src, &sha)?; }
     let with = cab_inputs(&r, o, run)?;
     let mut ex = extract(&r, &src, &beside, &sha, &cache, &with)?;
-    for id in r.source.cabs.iter().filter_map(|c| c.input.as_ref()) { if let Some(p) = bound(&with, id) { ex.read.insert(id.clone(), crate::toolchain::sha256_file(p)?); } }
     if let Some(c) = &o.compare { compare(&ex, c)?; }
     // [files]: settings a setup step would write, put in the app's files (a file the installer has is replaced)
     for (place, text) in &r.files {
