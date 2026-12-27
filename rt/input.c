@@ -70,12 +70,13 @@ enum { RING_EVENTS = 512 };
 // finds another one reading returns, as that one is applying the same events.
 static u32 *ring, pointer;
 static pthread_mutex_t poll_lock = PTHREAD_MUTEX_INITIALIZER;
-void input_pointer(int shown, s32 x, s32 y, u32 w, u32 h) {
+u32 input_pointer(int shown, s32 x, s32 y, u32 w, u32 h) {
   shown = shown && x >= 0 && y >= 0 && (u32)x < w && (u32)y < h;
   u32 p = shown ? 1u << 31 | (u32)((u64)y * 16384 / h) << 14 | (u32)((u64)x * 16384 / w) : 0;
   __atomic_store_n(&pointer, p, __ATOMIC_RELEASE);
   u32 *r = __atomic_load_n(&ring, __ATOMIC_ACQUIRE);
   if (r) __atomic_store_n(&r[3], p, __ATOMIC_RELEASE);
+  return p;
 }
 void input_poll(void) {
   if (pthread_mutex_trylock(&poll_lock)) return;
