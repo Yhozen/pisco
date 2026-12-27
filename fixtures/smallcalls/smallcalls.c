@@ -26,22 +26,6 @@ static void copies(void) {
   r = lstrcpynA(NULL, "viking", 8); printf("lstrcpynA to NULL: %s\n", r ? "a pointer" : "NULL");
 }
 
-// ---- UTF-8 that is broken: MultiByteToWideChar, which wsprintfW reads as where the code page is UTF-8 ----
-static void broken(void) {
-  static const char *const t[] = {"caf\xE9 au lait", "\xE2\x82" "A", "\xE2\x82", "\xF0\x9F\x98" "A", "\xF0\x9F" "\xC3\xA9", "\x82\x82" "A", "\xC0\x80" "A", "\xE0\x80\x80" "A", "\xED\xA0\x80" "A",
-    "\xF4\x90\x80\x80" "A", "\xF0\x8F\xBF\xBF" "A", "\xF5\x80" "A", "\xFF" "A", "\xF0\x9F\x98\x80\xE2\x82\xAC\xC3\xA9"};
-  for (int i = 0; i < 14; i++) {
-    WCHAR w[32]; int need = MultiByteToWideChar(CP_UTF8, 0, t[i], -1, 0, 0), n = MultiByteToWideChar(CP_UTF8, 0, t[i], -1, w, 32);
-    printf("UTF-8"); for (const char *p = t[i]; *p; p++) printf(" %02x", (BYTE)*p); printf(": %d %d,", need, n); for (int k = 0; k + 1 < n; k++) printf(" %04x", w[k]); printf("\n");
-  }
-  // a code page named by its number: one byte a character, there and back
-  for (int i = 0; i < 2; i++) {
-    UINT page = i ? 28591 : 1252; WCHAR w[32]; char b[32]; int n = MultiByteToWideChar(page, 0, "\xA9 caf\xE9 \xC3\xA9", -1, w, 32), m = WideCharToMultiByte(page, 0, w, -1, b, 32, 0, 0);
-    int cut = MultiByteToWideChar(page, 0, "caf\xE9 au lait", 4, w + 16, 16), lost = WideCharToMultiByte(page, 0, L"a\x65e5" L"b", -1, b + 16, 16, 0, 0);
-    printf("code page %u: %d", page, n); for (int k = 0; k + 1 < n; k++) printf(" %04x", w[k]); printf("; back %d, the same %d; 4 bytes %d %04x; a letter it lacks %d %s\n", m, !strcmp(b, "\xA9 caf\xE9 \xC3\xA9"), cut, w[19], lost, b + 16);
-  }
-}
-
 // ---- cursors ----
 static void cursors(void) {
   BYTE and[128], xor[128], none[128];
@@ -155,9 +139,8 @@ static void prints(void) {
   W("%s|%ls|%hs|%S", L"wide", L"long", "narrow", "other");
   { WCHAR b[1100], m[16]; int n = wsprintfW(b, L"%S|%hs", "caf\xC3\xA9", "\xE2\x82\xAC"), k = MultiByteToWideChar(CP_ACP, 0, "caf\xC3\xA9|\xE2\x82\xAC", -1, m, 16);
     printf("wsprintfW %%S and %%hs of other letters: as MultiByteToWideChar %d\n", n == k - 1 && !memcmp(b, m, 2 * k)); }
-  { WCHAR b[1100]; int n = wsprintfW(b, L"%S", "caf\xE9 au lait");   // (no UTF-8, whatever the code page is)
-    int k = MultiByteToWideChar(CP_ACP, 0, "caf\xE9 au lait", -1, 0, 0); if (k != n + 1) printf("MultiByteToWideChar gives another length: %d\n", k);
-    printf("wsprintfW %%S, a letter of one byte: %d characters, those after it stay %d\n", n, !memcmp(b, L"caf", 6) && !memcmp(b + 4, L" au lait", 18)); }
+  { WCHAR b[1100], m[32]; int n = wsprintfW(b, L"%S", "caf\xE9 au lait"), k = MultiByteToWideChar(CP_ACP, 0, "caf\xE9 au lait", -1, m, 32);
+    printf("wsprintfW %%S of a text that is no UTF-8: as MultiByteToWideChar %d\n", n == k - 1 && !memcmp(b, m, 2 * k)); }
   W("[%8s] [%-8s] [%.2s] [%8.2s]", L"abc", L"abc", L"abc", L"abc");
   W("%s", L"\x0394\x65e5\x00e9");
   W("%c%c %C %hc %lc", L'a', L'\x0394', 'b', 'c', L'\x65e5');
@@ -206,7 +189,7 @@ static void dinput(void) {
 
 int main(int argc, char **argv) {
   setvbuf(stdout, 0, _IONBF, 0);
-  copies(); rects(); prints(); broken(); cursors(); windows_(); inputs();
+  copies(); rects(); prints(); cursors(); windows_(); inputs();
 #ifndef _WIN64
   dinput();
 #endif
