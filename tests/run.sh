@@ -224,7 +224,8 @@
 #   desktop32  fixtures/desktop32, a 32-bit program (llvm-mingw) that asks what SDL 2 asks of the desktop before its
 #            first frame (docs/vvvvvv.md): the monitor, the keyboard's layout, the screen's pixel format, a wait for
 #            messages, notices of devices, HID and SetupAPI with no device, XInput 1.3 with no pad, DirectInput through
-#            COM. What it prints in Node, strict, must be fixtures/desktop32/expected.txt: Wine's lines but for two
+#            COM; and what SDL's message box and Microsoft's HLSL compiler ask (docs/super-hexagon.md): a text's extent,
+#            DrawText, a layered window, msvcrt.dll's _s functions and _ftol2. What it prints in Node, strict, must be fixtures/desktop32/expected.txt: Wine's lines but for two
 #            answers Microsoft documents (the program's header names them). Then tests/gfx/desktop32-pad.sh, with Chrome:
 #            a gamepad that comes and goes while the program runs, told with WM_DEVICECHANGE and read through XInput 1.3
 #   win64api fixtures/win64api, a 64-bit program (llvm-mingw) that calls the Windows functions Rise of the Tomb
@@ -527,12 +528,21 @@
 #   glffp    tests/gfx/gl-ffp.sh: OpenGL's fixed-function shader generator, every key validated by naga
 #   glarb    tests/gfx/gl-arb.sh: ARB vertex and fragment programs translated to WGSL, every stage validated by naga,
 #            and texts that are no program refused at the right place
+#   glglsl32 tests/gfx/gl-glsl-x86.sh: GLSL 1.10 and 1.20 shaders of our own translated to WGSL, every stage validated by
+#            naga, and what is no shader refused with its line
 #   opengl   tests/gfx/opengl.sh: rt/windows-x86/opengl32.c on fixtures/opengl's scene, an OpenGL program of our own
 #            (no game files): the combine environment, cube maps, texture coordinate generation, S3TC, ARB programs
 #            with buffer objects, the stencil test, textures given in parts and levels, and copies of the window into
-#            a texture. Strict in Node, every record consistent; in Chrome, plain, with scale=2 and without
-#            texture-compression-bc, every pixel it reads back is the one OpenGL's rules give
+#            a texture; GLSL programs, framebuffer objects and blend equations. Strict in Node, every record
+#            consistent; in Chrome, plain, with scale=2 and without texture-compression-bc, every pixel it reads back
+#            is the one OpenGL's rules give
 #            (fixtures/opengl/expected.txt). About a minute once built. Skipped without llvm-mingw
+#   fna3d    tests/gfx/fna3d.sh: a program of our own on SDL2 and FNA3D (fixtures/fna3d), the libraries Super Hexagon
+#            stands on: a 32-bit window, sound and events from SDL's Windows code, FNA3D's Direct3D 11 device looked up
+#            by name, its shaders compiled at run time by Microsoft's HLSL compiler, lifted. Strict in Node, every
+#            record consistent; in Chrome the pixels it reads back are Wine's (fixtures/fna3d/expected.txt). Skipped
+#            without llvm-mingw or D3DCOMPILER32 (Microsoft's 32-bit d3dcompiler_47.dll); fetches SDL2 and FNA3D once;
+#            minutes the first time
 #   desire   tests/gfx/desire.sh: Desire's sessions in headless Chrome, strict: a PNG at every checkpoint, the still
 #            screens close to the oracle's screenshots (needs out/img-desire: the desireplay step; half an hour)
 #   xcl      tests/gfx/xcl.sh: XCL's console test title in Chrome, when it has been built into out/xcltitle-game
@@ -937,7 +947,7 @@
 #   without `build` first makes what `build` makes (its unit tests aside). tests/run.sh parts: each part's steps, a line each
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps build layout gen pagebuild spec store steam steam64 bigapp bigfile servecache pagereads node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 pointer win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput smallcalls steer chromeends clockthreads threadsend waits slots regions ioport polls dos atari2600 atari800xl linux dotnet avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps build layout gen pagebuild spec store steam steam64 bigapp bigfile servecache pagereads node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 pointer win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput smallcalls steer chromeends clockthreads threadsend waits slots regions ioport polls dos atari2600 atari800xl linux dotnet avx ffp glffp glarb glglsl32 opengl fna3d sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
 # where CI's parts 2, 3 and 4 begin: about 16 minutes each on its runner (2026-12-27). A step may stand behind a cut from
 # the one that made its fixture, or from a `...gfx` step's twin in Node: each makes what is missing
 cuts="win32 dos d3d11queries"
@@ -1759,6 +1769,7 @@ for s in ${*:-$default}; do case $s in
   mohaagfx) if [ -f out/img-mohaa/index.json ]; then LINES_SHOWN=5 step mohaagfx tests/gfx/mohaa-chrome.sh; else echo "skip  mohaagfx: out/img-mohaa is not built (the mohaa step builds it)"; fi ;;
   glffp)  if command -v naga > /dev/null; then step glffp tests/gfx/gl-ffp.sh; else echo "skip  glffp: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;
   glarb)  if command -v naga > /dev/null; then step glarb tests/gfx/gl-arb.sh; else echo "skip  glarb: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;
+  glglsl32) if command -v naga > /dev/null; then step glglsl32 tests/gfx/gl-glsl-x86.sh; else echo "skip  glglsl32: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;
   desire) if [ -f out/img-desire/index.json ]; then LINES_SHOWN=12 step desire tests/gfx/desire.sh; else echo "skip  desire: out/img-desire is not built (the desireplay step builds it)"; fi ;;
   desireplay) if [ ! -f "${DESIRE_ZIP:-$HOME/games/DESI-Re-v0.1-Windows-x64.zip}" ]; then echo "skip  desireplay: no zip at DESIRE_ZIP=${DESIRE_ZIP:-$HOME/games/DESI-Re-v0.1-Windows-x64.zip}"
           elif [ ! -f "$REDIST/vcruntime140.dll" ]; then echo "skip  desireplay: no MSVC runtime DLLs in REDIST=$REDIST"
@@ -1867,6 +1878,9 @@ for s in ${*:-$default}; do case $s in
           else LINES_SHOWN=4 step rtshaders tests/gfx/runtime-shaders.sh; fi ;;
   opengl) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  opengl: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW LINES_SHOWN=5 step opengl tests/gfx/opengl.sh; fi ;;
+  fna3d)  if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  fna3d: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          elif [ ! -f "${D3DCOMPILER32:-}" ]; then echo "skip  fna3d: no 32-bit d3dcompiler_47.dll at D3DCOMPILER32=${D3DCOMPILER32:-}"
+          else MINGW=$MINGW LINES_SHOWN=3 step fna3d tests/gfx/fna3d.sh; fi ;;
   picture) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  picture: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW LINES_SHOWN=2 step picture tests/gfx/picture.sh; fi ;;
   d3d9pixels) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d9pixels: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"

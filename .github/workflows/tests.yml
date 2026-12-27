@@ -33,7 +33,7 @@ jobs:
       matrix:
         part: ${{ fromJSON(github.event_name == 'push' && '["build"]' || '[1, 2, 3, 4]') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60   # (about twice the slowest part)
     env:
       # (one job saves)
       SAVE: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || matrix.part == 1) }}

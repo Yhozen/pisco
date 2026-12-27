@@ -139,7 +139,7 @@ the recipe's word, and only official recipes are reviewed. No check on a person'
 the rule gives is that PISCO as we ship it has no such switch, ships no such file, and says no when it is not sure. The
 game's files are still the person's to bring.
 
-**Known limits.** Windows games only, with the interfaces three 32-bit games and one 64-bit game use, and only for a program
+**Known limits.** Windows games only, with the interfaces four 32-bit games and one 64-bit game use, and only for a program
 that imports Steam's DLL, not one that loads it by itself. Steam from Flatpak or Snap is not looked
 for. The Linux program needs a glibc of 2.34 or later, unlike `pisco`. On a Mac it is not tried yet.
 

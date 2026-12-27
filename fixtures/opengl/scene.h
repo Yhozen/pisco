@@ -33,3 +33,4 @@ void arb(void);              // arb.c
 void state(void);            // state.c
 void textures(void);         // textures.c
 void records(int mistake);   // records.c
+void glsl(int mistake);             // glsl.c
