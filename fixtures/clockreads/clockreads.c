@@ -2,8 +2,9 @@
 // fixtures/clockreads: a 64-bit Windows program that reads the clock as an engine does, millions of times a second
 // (QueryPerformanceCounter, and rdtsc in a wait loop), on one thread and on four (tests/clockreads/run.sh). What it
 // prints: how long a read takes, whether the reads only go forward (on one thread, and across threads: a value another
-// thread read before is never after this thread's next read), and whether the clock keeps the time (a sleep of 50 ms,
-// and a second against the date).
+// thread read before is never after this thread's next read), how long a wait of a few cycles lasts (Unreal's: rdtsc
+// until 53 cycles have passed, 40 times over, alone and with six threads spinning beside it), and whether the clock
+// keeps the time (a sleep of 50 ms, and a second against the date).
 #include <windows.h>
 #include <intrin.h>
 #include <stdio.h>
@@ -36,6 +37,17 @@ static DWORD WINAPI reader(void *arg) {
   return 0;
 }
 
+// a wait of a few cycles, as Unreal Engine makes it before a thread sleeps: rdtsc until 53 cycles have passed
+static void short_wait(void) { uint64_t start = __rdtsc(); do _mm_pause(); while (__rdtsc() - start < 53); }
+static double short_waits_median(void) {   // the same, the median of the 50
+  double v[50];
+  for (int r = 0; r < 50; r++) { uint64_t q0 = qpc(); for (int i = 0; i < 40; i++) short_wait(); v[r] = 1000.0 * ms(qpc() - q0) / 40; }
+  for (int i = 1; i < 50; i++) for (int j = i; j > 0 && v[j] < v[j - 1]; j--) { double t = v[j]; v[j] = v[j - 1]; v[j - 1] = t; }
+  return v[25];
+}
+static volatile LONG spin_stop;
+static DWORD WINAPI spinner(void *arg) { (void)arg; uint64_t x = 0; while (!spin_stop) x += __rdtsc() & 1; return (DWORD)x; }
+
 int main(void) {
   LARGE_INTEGER f; QueryPerformanceFrequency(&f); freq = (uint64_t)f.QuadPart;
   uint64_t last;
@@ -47,11 +59,18 @@ int main(void) {
   printf("QueryPerformanceCounter: %llu reads in %.1f ms, %.1f ns a read\n", (unsigned long long)n, ms(t1 - t0), 1e6 * ms(t1 - t0) / (double)n);
   printf("QueryPerformanceCounter: went back %llu times\n", (unsigned long long)back);
 
-  // rdtsc, as a spin wait reads it: until 2 ms of QueryPerformanceCounter have passed
-  uint64_t r0 = __rdtsc(), rprev = r0, rback = 0, reads = 0, until = qpc() + freq / 500, q0 = qpc();
+  // rdtsc, as a spin wait reads it: until 20 ms of QueryPerformanceCounter have passed
+  uint64_t r0 = __rdtsc(), rprev = r0, rback = 0, reads = 0, until = qpc() + freq / 50, q0 = qpc();
   while (qpc() < until) for (int k = 0; k < 64; k++) { uint64_t r = __rdtsc(); if (r < rprev) rback++; rprev = r; reads++; }
   uint64_t q1 = qpc();
   printf("rdtsc: %.1f ns a read, went back %llu times\n", 1e6 * ms(q1 - q0) / (double)(reads + reads / 64), (unsigned long long)rback);
+
+  printf("a wait of 53 cycles: %.1f us (the median of 50 rounds of 40)\n", short_waits_median());
+  HANDLE spin[6];
+  for (int i = 0; i < 6; i++) spin[i] = CreateThread(0, 0, spinner, 0, 0, 0);
+  Sleep(20);
+  printf("a wait of 53 cycles, six threads spinning beside it: %.1f us (the median of 50 rounds of 40)\n", short_waits_median());
+  spin_stop = 1; WaitForMultipleObjects(6, spin, TRUE, INFINITE);
 
   HANDLE h[THREADS];
   for (int i = 0; i < THREADS; i++) h[i] = CreateThread(0, 0, reader, (void *)(intptr_t)i, 0, 0);
