@@ -22,8 +22,8 @@ target/release/pisco run out/images/duke-nukem-3d-megaton
   Steam's interfaces the game was built for ([spec/platforms/windows.md](spec/platforms/windows.md#steam)).
 - Left out: `steam_appid.txt`, the crash reporter's sender, the level editor, DOSBox and `gameroot/classic`, which is
   the DOS game.
-- The original runs `bin\duke3d.exe` with `gameroot` as its current folder. An app here starts in its own folder, so the
-  recipe places the program beside the data.
+- The two folders are placed as Steam has them, and the program starts as Steam starts it: `bin\duke3d.exe`, with
+  `gameroot` as its current folder.
 
 ## Steam
 
@@ -61,10 +61,10 @@ it stands on:
 - **SDL.** A program of ours drives the game's own `SDL2.dll` in the order the engine does: start, desktop mode, controllers,
   a window with OpenGL, the mouse held, 30 frames, full screen and back. Under Wine 11.22 it goes to its end. Here it ended at
   its first call, "No displays available". With what Shadow Warrior Classic Redux and VVVVVV brought to `base/windows-x86`
-  it goes to its end in Node, strict, with a null GPU: its pictures were not looked at. The controllers start with the
-  library `dinput8`, and there is none: a stick or a pad is not tried.
-- **OpenGL.** The engine imports 38 functions and looks up 69 by name. All are there. It asks for no shader. Whether its pictures
-  are right is not known.
+  it goes to its end in Node, strict, with a null GPU: its pictures were not looked at. Its controllers start with the
+  library `dinput8`, and DirectInput has none. XInput, by which SDL finds the host's gamepad, was not tried with one.
+- **OpenGL.** The program names 69 functions, 38 of them imported. All are there. It asks for no shader. Whether its
+  pictures are right is not known.
 
 ## Not done
 

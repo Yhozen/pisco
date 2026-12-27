@@ -583,6 +583,13 @@ and then played as under Wine. Its sound was compared by loudness, as each game'
 music. On the host's clock it was, to a tenth of a dB. The virtual clock's step was longer than SDL's piece of sound.
 Loudness over a second says that something plays, not that it is right.
 
+### 3.46 Megaton, and a DLL read for one word (2026-12-26)
+
+The second game that asks Steam ([duke-nukem-3d-megaton.md](duke-nukem-3d-megaton.md)) was built with an SDK of 2014.
+There a program calls `SteamUser()` and gets an object whose methods' places depend on the SDK's version, and nothing in
+the call says which. Only the game's own `steam_api.dll` knows, and it is the one file that is not run. So it is read, for
+the name of the version and no more. The person's Steam still gives the only yes.
+
 ## 4. Roadblocks
 
 ### Resolved

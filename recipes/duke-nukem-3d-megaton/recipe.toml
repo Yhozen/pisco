@@ -401,17 +401,17 @@ files = ["DUKE.RTS", "ascboard.map", "boards.map", "duke3d-megaton.def", "duke3d
 [[extract]]
 kind = "folder"
 input = "data"
-app = 'C:\Games\Megaton'
+app = 'C:\Games\Megaton\gameroot'
 
 [[extract]]
-# Steam starts bin\duke3d.exe with gameroot as its current folder. An app here starts in its own folder, so the program is
-# placed there
 kind = "copy"
 input = "engine"
-to = 'C:\Games\Megaton'
+to = 'C:\Games\Megaton\bin'
 
 [run]
-exe = 'C:\Games\Megaton\duke3d.exe'
+exe = 'C:\Games\Megaton\bin\duke3d.exe'
+# as Steam starts it
+cwd = 'C:\Games\Megaton\gameroot'
 display = "1280x720"
 
 [dll]

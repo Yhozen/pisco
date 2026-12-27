@@ -22,7 +22,7 @@ _sopen_s of a missing file: 2, descriptor -1
 _findfirst64i32: 2 files, 2 folders, 1 with a size; _findclose 0; of nothing -1
 _strupr MIXED 9Z; isprint 1 1 0
 SHGetSpecialFolderPathW: 1 C:\Documents and Settings\player\My Documents
-SHGetSpecialFolderPathA: 1, the same folder 1
+SHGetSpecialFolderPathA: 1, the same folder 1; of no folder: W 0, empty 1, A 0, empty 1
 UuidToStringA: 0 12345678-9abc-def0-0102-030405060708; RpcStringFreeA: 0 0
 lstrcatW: abcd; drives 0x4
 power: line 1, battery flag 128, 255%
