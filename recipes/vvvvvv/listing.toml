@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "VVVVVV"
+year = 2010
+maker = "Terry Cavanagh"
+blurb = "A platform game where you turn gravity over instead of jumping. It builds from your own copy."
+about = """
+A platform game of 2010 in small rooms: you cannot jump, you flip between the floor and the ceiling. This is the
+32-bit Windows version, 2.4.4, that Steam installs.
+
+We may not give it to you. If you own it on Steam, PISCO builds it from the folder Steam installed, on your computer.
+The files never leave your computer.
+"""
+devices = ["keyboard", "gamepad"]
+controls = [
+  ["Left and right, or A and D", "move"],
+  ["Space, Z, V, up or down", "flip, and choose in a menu"],
+  ["Enter", "the map, and saving"],
+  ["Esc", "pause"],
+]
+saves = "Its saves and settings are kept in this browser; with pisco, on your computer."
+
+[get.game]
+how = "Your own copy, installed by Steam (Windows): the folder steamapps/common/VVVVVV."
+
+# On a touchscreen: the gamepad's controls it uses (docs/spec/catalogue.md#touch).
+[touch]
+pad = [
+  ["left-stick", "Move"],
+  ["a", "Flip"],
+  ["y", "Map"],
+  ["menu", "Pause"],
+]
+
+# How the launcher draws its title card (docs/spec/catalogue.md#card): a gradient, the title's ink and type, a motif.
+[card]
+colours = ["#1a3f5c", "#070b16"]
+ink = "#a5e2f0"
+motif = "stripes"
+face = "mono"

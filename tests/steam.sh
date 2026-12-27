@@ -6,7 +6,8 @@
 #      its own steam_appid.txt (480, an app everyone has) changes nothing, nor does the environment
 #   2. after a yes: fixtures/steam/accepted.txt. No option or variable gives one, so the yes comes from a stand-in for
 #      pisco-steam (yes to app 1 only) in a copy of the hosts and of pisco, made here in out/steam/copy
-#   3. what only looks like a yes is a no: another app's, one with another exit code, none at all, no program to ask
+#   3. what only looks like a yes is a no: another app's, one with another exit code, none at all, no program to ask; and
+#      a yes given once answers one question, not the next
 #   4. a run from a folder, and a page with an image of another address, are not asked for
 #   5. nothing in the environment gives a yes: SW_ROOT and PISCO_HOST stop such an app, and a library, a script or a
 #      package that a variable names (LD_PRELOAD, NODE_OPTIONS, PISCO_NPM) does not get into the host or into the
@@ -40,10 +41,19 @@ copy() { timeout 60 "$C/bin/pisco" run $T/image ${@+-- "$@"}; }
 SteamAppId=1 SteamGameId=1 timeout 60 $P run $T/image > $T/no.txt 2>&1; [ $? = 1 ] || no "refused, the program did not end with 1"
 lines "refused, in Node," fixtures/steam/refused.txt $T/no.txt
 grep -q '^pisco: Steam: app 1: no: ' $T/no.txt || no "the log does not say that Steam was asked about app 1: $(grep Steam: $T/no.txt | head -2)"
+timeout 60 $P run $T/image -- 2014 > $T/no14.txt 2>&1; [ $? = 1 ] || no "2014, refused, the program did not end with 1"
+lines "2014, refused," fixtures/steam/refused-2014.txt $T/no14.txt
+timeout 60 $P run $T/image -- 2015 > $T/no15.txt 2>&1; [ $? = 1 ] || no "2015, refused, the program did not end with 1"
+lines "2015, refused," fixtures/steam/refused-2015.txt $T/no15.txt
 # 2. yes
 stand_in "$yes"; copy > $T/yes.txt 2>&1 || no "accepted, the program did not end with 0"
 lines "accepted, in Node," fixtures/steam/accepted.txt $T/yes.txt
-for t in "unanswered|steam_api.dll!ISteamUGC#40" "other|the interface SteamUser022 is not known here"; do
+copy 2014 > $T/yes14.txt 2>&1 || no "2014, accepted, the program did not end with 0"
+lines "2014, accepted," fixtures/steam/accepted-2014.txt $T/yes14.txt
+copy 2015 > $T/yes15.txt 2>&1 || no "2015, accepted, the program did not end with 0"
+lines "2015, accepted," fixtures/steam/accepted-2015.txt $T/yes15.txt
+for t in "unanswered|steam_api.dll!STEAMUGC_INTERFACE_VERSION020#40" "2014 unanswered|steam_api.dll!STEAMUGC_INTERFACE_VERSION002#4" \
+  "2014 nofile|the game's own file says which SteamUser it gives" "2014 two|steam\steam_api.dll names two versions, SteamUser017 and SteamUser018" "other|the interface SteamUser022 is not known here"; do
   copy ${t%%|*} > $T/stop.txt 2>&1 && no "${t%%|*}: the run did not stop"; grep -qF "${t#*|}" $T/stop.txt || no "${t%%|*}: not stopped by name: $(tail -2 $T/stop.txt)"
 done
 # 3. not a yes
@@ -51,6 +61,9 @@ n=0
 for s in 'echo "pisco-steam: accepted 2"' 'echo "pisco-steam: accepted 1"; exit 1' 'echo "pisco-steam: accepted 1"; echo more' 'exit 0' 'echo "pisco-steam: accepted 1"; kill -9 $$'; do
   stand_in "$s"; copy > $T/not.txt 2>&1; grep -q '^SteamAPI_Init: 1 ' $T/not.txt || no "taken for a yes: $s"; n=$((n + 1))
 done
+# (a yes to the first question, SteamAPI_RestartAppIfNecessary, and a no to the second, SteamAPI_Init: nothing is kept)
+stand_in "[ -e '$tmp/asked' ] && exit 1; : > '$tmp/asked'; $yes"
+copy 2015 > $T/once.txt 2>&1; [ $? = 1 ] && grep -q '^to be started again by Steam: 0;' $T/once.txt && grep -q '^SteamAPI_Init: 0' $T/once.txt && grep -q '^the four interfaces: 0' $T/once.txt || no "a yes given once was kept: $(tail -3 $T/once.txt)"
 rm "$C/bin/pisco-steam"; copy > $T/not.txt 2>&1; grep -q '^SteamAPI_Init: 1 ' $T/not.txt || no "with no program to ask, the answer was not no"
 # 4. from a folder: the module alone, with the stand-in there
 stand_in "$yes"

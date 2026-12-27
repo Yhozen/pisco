@@ -120,6 +120,16 @@ def effect(line, vec=False):
         if w in (8, 16) and n >= w:
             d.discard('C'); u.add('C')
         return e, frozenset(d), frozenset(u)
+    if m in ('rcl', 'rcr'):
+        # they read CF. By CL: a count of 0 changes nothing; OF is defined for a count of 1 only
+        w = width(ops[0])
+        if ops[1] == 'cl':
+            return frozenset('C'), e, frozenset('O')
+        n = imm(ops[1]) & (63 if w == 64 else 31)
+        n %= {8: 9, 16: 17}.get(w, 65)
+        if n == 0:
+            return frozenset('C'), e, frozenset('O')
+        return frozenset('C'), frozenset('CO' if n == 1 else 'C'), frozenset('' if n == 1 else 'O')
     if m in ('shld', 'shrd'):
         w = width(ops[0])
         if ops[2] == 'cl':
@@ -246,7 +256,7 @@ class Gen:
                 f = NAME[t][0]
                 if f not in fams:
                     fams.append(f)
-        count_cl = any(re.match(r'(sh[lr]d?|sar|ro[lr])\b', l) and l.rstrip().endswith(', cl') for l in text)
+        count_cl = any(re.match(r'(sh[lr]d?|sar|r[oc][lr])\b', l) and l.rstrip().endswith(', cl') for l in text)
         keep = {'rax', 'rdx'} | ({'rcx'} if count_cl or 'pcmp' in name else set())
         to = {}
         for f in fams:

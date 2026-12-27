@@ -1,0 +1,98 @@
+layers: a vertex shader may choose the layer: yes
+layers: a cube, D32: depth alone into 6 layers of 40x40: one pass over a strip
+layers: gpu a cube: 3768 texels drawn, 0 otherwise than the first in 39 frames
+layers: a second cube of the size, D32: depth alone into 6 layers of 40x40: one pass over a strip
+layers: gpu a second cube of the size: 4524 texels drawn, 0 otherwise than the first in 39 frames
+layers: the layer by the instance's number, D32: depth alone into 6 layers of 42x42: one pass over a strip
+layers: gpu the layer by the instance's number: 2898 texels drawn, 0 otherwise than the first in 39 frames
+layers: through a geometry shader, D32: depth alone into 6 layers of 43x43: one pass over a strip
+layers: gpu through a geometry shader: 2967 texels drawn, 0 otherwise than the first in 39 frames
+layers: slices 1 to 3 of 5, D32: depth alone into 3 layers of 44x44: one pass over a strip
+layers: gpu slices 1 to 3 of 5: 2442 texels drawn, 0 otherwise than the first in 39 frames
+layers: the second level, D32: depth alone into 6 layers of 45x45: one pass over a strip
+layers: gpu the second level: 5100 texels drawn, 0 otherwise than the first in 39 frames
+layers: eight layers, D32: depth alone into 8 layers of 46x46: one pass over a strip
+layers: gpu eight layers: 6282 texels drawn, 0 otherwise than the first in 39 frames
+layers: layers out of range, D32: depth alone into 6 layers of 47x47: one pass over a strip
+layers: gpu layers out of range: 5757 texels drawn, 0 otherwise than the first in 39 frames
+layers: over the depths of draws before, D32: depth alone into 6 layers of 48x48: one pass over a strip
+layers: gpu over the depths of draws before: 6840 texels drawn, 0 otherwise than the first in 39 frames
+layers: one face alone cleared, D32: depth alone into 6 layers of 49x49: one pass over a strip
+layers: gpu one face alone cleared: 8211 texels drawn, 0 otherwise than the first in 39 frames
+layers: the first cleared to another depth, D32: depth alone into 6 layers of 50x50: one pass over a strip
+layers: gpu the first cleared to another depth: 8190 texels drawn, 0 otherwise than the first in 39 frames
+layers: a draw without a layer first, D32: depth alone into 6 layers of 51x51: one pass over a strip
+layers: gpu a draw without a layer first: 7265 texels drawn, 0 otherwise than the first in 39 frames
+layers: D16, D16: depth alone into 6 layers of 52x52: one pass over a strip
+layers: gpu D16: 6470 texels drawn, 0 otherwise than the first in 39 frames
+layers: D16 loaded, D16: depth alone into 6 layers of 53x53: one pass over a strip
+layers: gpu D16 loaded: 8172 texels drawn, 0 otherwise than the first in 39 frames
+layers: D24S8 beside a stencil, D24S8: depth alone into 6 layers of 54x54: one pass over a strip
+layers: gpu D24S8 beside a stencil: 8304 texels drawn, 0 otherwise than the first in 39 frames
+layers: gpu D24S8 beside a stencil: the stencil of each layer: 340 340 340 340 340 340
+layers: D24S8 loaded, D24S8: depth alone into 6 layers of 55x55: one pass over a strip
+layers: gpu D24S8 loaded: 8844 texels drawn, 0 otherwise than the first in 39 frames
+layers: gpu D24S8 loaded: the stencil of each layer: 340 340 340 340 340 340
+layers: D32S8 beside a stencil, D32S8: depth alone into 6 layers of 56x56: one pass over a strip
+layers: gpu D32S8 beside a stencil: 9096 texels drawn, 0 otherwise than the first in 39 frames
+layers: gpu D32S8 beside a stencil: the stencil of each layer: 340 340 340 340 340 340
+layers: greater depths in front, D32: depth alone into 6 layers of 57x57: one pass over a strip
+layers: gpu greater depths in front: 9384 texels drawn, 0 otherwise than the first in 39 frames
+layers: a bias by the slope, D32: depth alone into 6 layers of 58x58: one pass over a strip
+layers: gpu a bias by the slope: 12408 texels drawn, 0 otherwise than the first in 39 frames
+layers: behind the eye, unclipped, D32: depth alone into 6 layers of 59x59: one pass over a strip
+layers: gpu behind the eye, unclipped: texels drawn, 0 otherwise than the first in 39 frames
+layers: two clip distances, D32: depth alone into 6 layers of 60x60: one pass over a strip
+layers: gpu two clip distances: 7452 texels drawn, 0 otherwise than the first in 39 frames
+layers: pixels left out by their place, D32: depth alone into 6 layers of 61x61: one pass over a strip
+layers: gpu pixels left out by their place: 9514 texels drawn, 0 otherwise than the first in 39 frames
+layers: by a derivative, D32: depth alone into 6 layers of 62x62: one pass over a strip
+layers: gpu by a derivative: 9792 texels drawn, 0 otherwise than the first in 39 frames
+layers: by the layer, D32: depth alone into 6 layers of 63x63: one pass over a strip
+layers: gpu by the layer: 6006 texels drawn, 0 otherwise than the first in 39 frames
+layers: a depth of the pixel shader's, D32: depth alone into 6 layers of 64x64: one pass over a strip
+layers: gpu a depth of the pixel shader's: 12624 texels drawn, 0 otherwise than the first in 39 frames
+layers: 16-bit indices, D32: depth alone into 6 layers of 65x65: one pass over a strip
+layers: gpu 16-bit indices: 12960 texels drawn, 0 otherwise than the first in 39 frames
+layers: 32-bit indices, D32: depth alone into 6 layers of 66x66: one pass over a strip
+layers: gpu 32-bit indices: 11654 texels drawn, 0 otherwise than the first in 39 frames
+layers: a triangle strip, D32: depth alone into 6 layers of 67x67: one pass over a strip
+layers: gpu a triangle strip: 13944 texels drawn, 0 otherwise than the first in 39 frames
+layers: many instances, D32: depth alone into 6 layers of 68x68: one pass over a strip
+layers: gpu many instances: 14604 texels drawn, 0 otherwise than the first in 39 frames
+layers: a range of depths a draw, D32: depth alone into 6 layers of 69x69: one pass over a strip
+layers: gpu a range of depths a draw: 14964 texels drawn, 0 otherwise than the first in 39 frames
+layers: across the edges of layers 0, 3 and 5, D32: depth alone into 6 layers of 70x70: one pass over a strip
+layers: gpu across the edges of layers 0, 3 and 5: 2844 texels drawn, 0 otherwise than the first in 39 frames
+layers: far larger than the layer, D32: depth alone into 6 layers of 71x71: one pass over a strip
+layers: gpu far larger than the layer: texels drawn, at most one in a hundred otherwise than the first in 39 frames
+layers: into half a viewport, D32: depth alone into 6 layers of 72x72: a pass a layer: a viewport or scissor other than the whole layer
+layers: gpu into half a viewport: 8364 texels drawn, 0 otherwise than the first in 39 frames
+layers: in a small scissor, D32: depth alone into 6 layers of 73x73: a pass a layer: a viewport or scissor other than the whole layer
+layers: gpu in a small scissor: 2232 texels drawn, 0 otherwise than the first in 39 frames
+layers: with a stencil test, D24S8: depth alone into 6 layers of 74x74: a pass a layer: draws of more than depth are tested against it
+layers: gpu with a stencil test: 1836 texels drawn, 0 otherwise than the first in 39 frames
+layers: gpu with a stencil test: the stencil of each layer: 340 340 340 340 340 340
+layers: seven clip distances, D32: depth alone into 6 layers of 75x75: a pass a layer: a pipeline that cannot be drawn so
+layers: gpu seven clip distances: 15480 texels drawn, 0 otherwise than the first in 39 frames
+layers: two cleared to other depths, D32: depth alone into 6 layers of 76x76: a pass a layer: its layers are cleared to different depths
+layers: gpu two cleared to other depths: 24216 texels drawn, 0 otherwise than the first in 39 frames
+layers: of 2048 pixels, D32: depth alone into 2 layers of 2048x2048: a pass a layer: a strip of them is too large
+layers: gpu of 2048 pixels: 13203 texels drawn, 0 otherwise than the first in 39 frames
+layers: one small draw, D32: depth alone into 6 layers of 78x78: a pass a layer: too little is drawn
+layers: gpu one small draw: 20184 texels drawn, 0 otherwise than the first in 39 frames
+layers: counted by a query, D32: depth alone into 6 layers of 79x79: a pass a layer, and nothing said
+layers: gpu counted by a query: 20604 texels drawn, 0 otherwise than the first in 39 frames
+layers: gpu counted by a query: samples that passed: some, 0 counts otherwise
+layers: tested for equal depth by colours, D32: depth alone into 6 layers of 80x80: a pass a layer: draws of more than depth are tested against it
+layers: gpu tested for equal depth by colours: 27324 texels drawn, 0 otherwise than the first in 39 frames
+layers: counted by its pixel shader, D32: depth alone into 6 layers of 81x81: a pass a layer, and nothing said
+layers: gpu counted by its pixel shader: 1737 texels drawn, 0 otherwise than the first in 39 frames
+layers: gpu counted by its pixel shader: samples that passed: some, 0 counts otherwise
+layers: steep from row to row, D32: depth alone into 6 layers of 82x82: one pass over a strip
+layers: gpu steep from row to row: 5760 texels drawn, 0 otherwise than the first in 39 frames
+layers: in perspective, cut at the eye, D32: depth alone into 6 layers of 83x83: one pass over a strip
+layers: gpu in perspective, cut at the eye: texels drawn, at most one in a hundred otherwise than the first in 39 frames
+layers: kept, and tested for equal depth later, D32: depth alone into 6 layers of 84x84: a pass a layer: no shader has read them
+layers: gpu kept, and tested for equal depth later: 5760 texels drawn, 0 otherwise than the first in 19 frames
+layers: done
