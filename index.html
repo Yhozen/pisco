@@ -72,6 +72,13 @@ each (POSTAL looked for its files in folders whose names ended in one). <code>fp
 <p>A file an app wrote in text mode before this has bare line feeds, which read as before. If it holds a CR LF or a Ctrl-Z
 as data, it is now read as Windows would read it: shorter, or up to the Ctrl-Z.</p>
 
+<h3>A function right behind another one's jump table is lifted <span class="d">2026-12-25</span><span class="tag">PR #602</span></h3>
+<p>In a 32-bit program, a function that only a pointer in data names was dropped when it sat right behind a jump table
+and the code before the table, also named only by a pointer, ended in a call that does not return. The table was read
+as that code's instructions, and the last of them took the function's first bytes. An app stopped when it called the
+function. The tables of the functions found are now marked as data first. POSTAL's program has two functions of this
+kind. One is still dropped when the code before the table is called directly.</p>
+
 <h3>Seven more instructions in 64-bit code <span class="d">2026-12-25</span><span class="tag">PR #594</span></h3>
 <p>The recompiler takes <code>pushfq</code>, <code>popfq</code>, <code>rcl</code>, <code>rcr</code>, <code>fsin</code>, <code>fcos</code> and <code>fsincos</code> in 64-bit code. 32-bit code had them. SDL2 looks for
 CPUID with the first two, and programs built with mingw take their sines and cosines from the last three.</p>
