@@ -75,11 +75,13 @@ back. A gamepad reaches it through XInput: tried with a scripted stand-in, not w
 SW_STRICT=1 SW_CLOCK=16667 target/release/pisco run out/images/super-meat-boy --session recipes/super-meat-boy/sessions/level1.json
 ```
 
-The session is keys and waits. The game loads on threads of its own while its frames go by, so how many frames the loading
-takes depends on the machine: 1,000 to over 2,000 were seen. The first wait (120 s of its time) is long for that. What
-says it got there is the log, which has the game's own debug lines (`Loading SMB Level: 1-1`, then `1-2`), and the save,
-`UserData/savegame.dat`, which it writes when a level is finished. No step of `tests/run.sh` runs it: the game's
-level is "builds" ([status.md](status.md#levels)).
+The session is keys and waits. The game loads on threads of its own while its frames go by, so how many frames the
+loading takes depends on the machine: 1,000 to over 2,000 were seen. The first wait (120 s of its time) is long for
+that. What says it got there is the log, which has the game's own debug lines (`Loading SMB Level: 1-1`, then `1-2`),
+and the save, `UserData/savegame.dat`, which it writes when a level is finished. (Its threads write those lines
+through one buffer, so now and then a line is lost for another's: in 1 run of 3 the first of the two was. The level
+was played and saved all the same.) No step of `tests/run.sh` runs it: the game's level is "builds"
+([status.md](status.md#levels)).
 
 | Measured on 4 cores, with no GPU | |
 |---|---|
