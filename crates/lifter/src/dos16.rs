@@ -454,7 +454,7 @@ pub fn insn(i: &Instruction) -> Option<String> {
             let mut s = String::from("{PUSH32S(R[RBP]);u32 fp=(u32)R[RSP];");
             for _ in 1..level { s.push_str("R16_SET(5,R[RBP]-4);PUSH32S(M32(c->sb[2]+(u16)R[RBP]));"); }
             if level > 0 { s.push_str("PUSH32S(fp);"); }
-            write!(s, "R16_SET(5,fp);R16_SET(4,R[RSP]-0x{size:x});}}").unwrap();
+            write!(s, "R[5]=fp;R16_SET(4,R[RSP]-0x{size:x});}}").unwrap();   // (the whole of EBP, with a 16-bit stack too)
             s
         }
         M::Enter if i.immediate(1) & 31 == 0 => format!("PUSH16S(R[RBP]);R16_SET(5,R[RSP]);R16_SET(4,R[RSP]-0x{:x});", i.immediate(0) & 0xFFFF),
