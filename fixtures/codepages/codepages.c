@@ -14,6 +14,15 @@ int main(void) {
     "\xF0\x8F\xBF\xBF" "A", "\xF4\x90\x80\x80" "A", "\xF5\x80" "A", "\xFF" "A", "\xF0\x9F\x98\x80\xE2\x82\xAC\xC3\xA9"};
   for (int i = 0; i < (int)(sizeof t / sizeof *t); i++) utf8(t[i], -1);
   utf8("caf\xE9", 4); utf8("\xE2\x82\xAC", 2); utf8("\xE2\x82\xAC", 3); utf8("\xE0\x80\x80", 2);   // the text ends before the sequence does
+  static const char *const ask[] = {"caf\xC3\xA9", "\xA9 2010", "A\xE2\x82", "\xEF\xBF\xBD"};   // MB_ERR_INVALID_CHARS: is it UTF-8?
+  for (int i = 0; i < 4; i++) {
+    WCHAR w[32]; SetLastError(7777); int need = MultiByteToWideChar(CP_UTF8, 8, ask[i], -1, 0, 0), n = MultiByteToWideChar(CP_UTF8, 8, ask[i], -1, w, 32);
+    printf("only what is UTF-8, text %d: %d %d, error %lu\n", i, need, n, GetLastError());
+  }
+  for (int i = 0; i < 2; i++) {
+    char b[32]; SetLastError(7777); int n = WideCharToMultiByte(CP_UTF8, 0x80, i ? L"A\xd83d" L"A" : L"A\xd83d\xde00", -1, b, 32, 0, 0);
+    printf("only whole pairs, text %d: %d, error %lu\n", i, n, GetLastError());
+  }
   static const WCHAR *const half[] = {L"\xd83d" L"A", L"\xde00" L"A", L"A\xd83d", L"\xd83d\xd83d\xde00"};
   for (int i = 0; i < 4; i++) {
     char b[32]; int n = WideCharToMultiByte(CP_UTF8, 0, half[i], -1, b, 32, 0, 0);
@@ -35,17 +44,18 @@ int main(void) {
   }
 #else
   // Text of a 1252 PC reads as there. "ours" lines are not Windows': UTF-8 is read as such, and nothing is lost on the way back
-  static const char *const old[] = {"\xA9 2010 caf\xE9 au lait", "\x93Hi\x94 \x96 5\x80\x85", "na\xEFve", "\xFF\xFE\x81"};
+  static const char *const old[] = {"\xA9 2010 caf\xE9 au lait", "na\xEFve", "\xFF\xFE\xBF", "\xE9t\xE9"};
   for (int i = 0; i < 4; i++) {
     WCHAR w[40]; int n = MultiByteToWideChar(1252, 0, old[i], -1, w, 40);
     printf("1252 text: %d,", n); for (int k = 0; k < n; k++) printf(" %04x", w[k]); printf("\n");
   }
-  static const UINT own[] = {CP_ACP, 1252, 932};
-  for (int i = 0; i < 3; i++) {
+  static const UINT own[] = {CP_ACP, 1252, 932, CP_UTF8};
+  for (int i = 0; i < 4; i++) {
     static const WCHAR t[] = L"caf\xe9 \x65e5 \xfffd \xd83d\xde00"; char b[40]; WCHAR w[40];
     int m = WideCharToMultiByte(own[i], 0, t, -1, b, 40, 0, 0), n = MultiByteToWideChar(own[i], 0, b, -1, w, 40);
     printf("ours: page %u, to bytes and back: %d %d, the same %d", own[i], m, n, !lstrcmpW(w, t));
-    n = MultiByteToWideChar(own[i], 0, "\xED\xA0\xBD\xED\xB8\x80", -1, w, 40); printf("; a pair as two halves: %d, %04x %04x\n", n, w[0], w[1]);
+    n = MultiByteToWideChar(own[i], 0, "\xED\xA0\xBD\xED\xB8\x80", -1, w, 40); printf("; a pair as two halves: %d, %04x %04x", n, w[0], w[1]);
+    m = WideCharToMultiByte(own[i], 0, L"\xd83d", 1, b, 40, 0, 0); n = MultiByteToWideChar(own[i], 0, b, m, w, 40); printf("; half of one %d %d %04x, 93 %04x\n", m, n, w[0], (MultiByteToWideChar(own[i], 0, "\x93", 1, w + 1, 1), w[1]));
   }
 #endif
   return 0;

@@ -17,6 +17,12 @@ UTF-8 63 61 66 e9: 4 4, 0063 0061 0066 fffd
 UTF-8 e2 82: 1 1, fffd
 UTF-8 e2 82 ac: 1 1, 20ac
 UTF-8 e0 80: 1 1, fffd
+only what is UTF-8, text 0: 5 5, error 7777
+only what is UTF-8, text 1: 0 0, error 1113
+only what is UTF-8, text 2: 0 0, error 1113
+only what is UTF-8, text 3: 2 2, error 7777
+only whole pairs, text 0: 6, error 7777
+only whole pairs, text 1: 0, error 1113
 half of a pair, to UTF-8: 5, ef bf bd 41 00
 half of a pair, to UTF-8: 5, ef bf bd 41 00
 half of a pair, to UTF-8: 5, 41 ef bf bd 00

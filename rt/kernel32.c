@@ -1088,31 +1088,16 @@ IMP(kernel32, GetCPInfo) { u64 p = ARG(1); memset((void *)GP(p), 0, 20); M32(p) 
 IMP(kernel32, SetConsoleCP) { RET(1); }
 IMP(kernel32, SetConsoleOutputCP) { RET(1); }
 IMP(kernel32, GetConsoleMode) { RET(0); }
-// The next code point, as Windows reads UTF-8: a sequence that is broken off is one U+FFFD, for its lead byte and what is
-// right after it; a byte that can start none is one too. Nothing after them is lost
-u32 rt_utf8_next(const u8 *s, s64 n, s64 *at) {
-  s64 i = *at; u32 b = s[i++]; *at = i;
-  if (b < 0x80) return b;
-  if (b < 0xC2 || b > 0xF4) return 0xFFFD;
-  int more = b >= 0xF0 ? 3 : b >= 0xE0 ? 2 : 1; u32 cp = b & (0x3F >> more);
-  u8 lo = b == 0xE0 ? 0xA0 : b == 0xF0 ? 0x90 : 0x80, hi = b == 0xED ? 0x9F : b == 0xF4 ? 0x8F : 0xBF;   // (no longer form, no surrogate, none past U+10FFFF)
-  for (; more; more--, lo = 0x80, hi = 0xBF) {
-    if (i >= n || s[i] < lo || s[i] > hi) { *at = i + (i < n && (s[i] & 0xC0) == 0x80); return 0xFFFD; }   // (a second byte that makes one of these goes with the lead)
-    cp = cp << 6 | (s[i++] & 0x3F);
+// (rt_utf8_next, but for half a surrogate pair: rt_narrow writes each half of one as three bytes, so the A functions' text has them,
+// and a 64-bit app may well name 65001 for that text, as GetACP does. Two halves that make a pair are read as one there)
+static u32 utf8_or_pair(const u8 *s, s64 n, s64 *at, int *broken) {
+  s64 i = *at; u32 cp = rt_utf8_next(s, n, at);
+  if (cp != 0xFFFD || (s[i] == 0xEF && *at == i + 3)) return cp;   // (EF BF BD is U+FFFD itself)
+  if (GUEST_BITS == 64 && s[i] == 0xED && n - i >= 6) {
+    s64 k = i; u32 high = rt_text_next(s, n, &k), low = rt_text_next(s, n, &k);
+    if (k == i + 6 && (high & 0xFC00) == 0xD800 && (low & 0xFC00) == 0xDC00) { *at = k; return 0x10000 + ((high & 0x3FF) << 10 | (low & 0x3FF)); }
   }
-  *at = i; return cp;
-}
-// The same for text in the process's own code page, or one there is no table of, in a 64-bit app. That is UTF-8 here (GetACP,
-// the A functions), but the text may be in the 1252 of the PC the app was made on: a byte that is no UTF-8 is 1252's letter,
-// and half of a surrogate pair, as rt_narrow writes it, is itself
-u32 rt_ansi_next(const u8 *s, s64 n, s64 *at) {
-  static const u16 high[32] = {   // 0x80 to 0x9F, where 1252 is not Latin-1; the five it leaves open are themselves
-    0x20AC, 0x81, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x8D, 0x017D, 0x8F,
-    0x90, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x9D, 0x017E, 0x0178};
-  s64 i = *at; u32 cp = rt_utf8_next(s, n, at), b = s[i];
-  if (cp != 0xFFFD || (b == 0xEF && *at == i + 3)) return cp;   // (EF BF BD is U+FFFD itself)
-  if (b == 0xED && n - i > 2 && (s[i + 1] & 0xE0) == 0xA0 && (s[i + 2] & 0xC0) == 0x80) { *at = i + 3; return 0xD000 | (s[i + 1] & 0x3F) << 6 | (s[i + 2] & 0x3F); }
-  *at = i + 1; return b < 0xA0 ? high[b - 0x80] : b;
+  *broken = 1; return cp;
 }
 // In a 32-bit app every page but UTF-8 is Latin-1, one byte a character, as its A functions read text (GetACP says 1252)
 static int single_byte(u32 page) { return GUEST_BITS == 32 && page != 65001; }
@@ -1125,9 +1110,11 @@ IMP(kernel32, MultiByteToWideChar) {
     if (cap && n > cap) { SET_LAST_ERROR(122); RET(0); return; }
     RET(n); return;
   }
-  s32 o = 0;
+  // UTF-8. In a 64-bit app any other page is UTF-8 too, as its A functions read and write it, and a byte that is none is a letter by itself
+  s32 o = 0; int utf8 = (u32)ARG(0) == 65001, broken = 0;
   for (s64 i = 0; i < n;) {
-    u32 cp = (u32)ARG(0) == 65001 ? rt_utf8_next(s, n, &i) : rt_ansi_next(s, n, &i);
+    u32 cp = utf8 ? utf8_or_pair(s, n, &i, &broken) : rt_text_next(s, n, &i);
+    if (broken && (ARG(1) & 8)) { SET_LAST_ERROR(1113); RET(0); return; }   // MB_ERR_INVALID_CHARS
     if (cp >= 0x10000) { if (cap) { if (o + 2 > cap) { SET_LAST_ERROR(122); RET(0); return; } out[o] = 0xD800 | ((cp - 0x10000) >> 10); out[o + 1] = 0xDC00 | (cp & 0x3FF); } o += 2; }
     else { if (cap) { if (o + 1 > cap) { SET_LAST_ERROR(122); RET(0); return; } out[o] = cp; } o++; }
   }
@@ -1147,7 +1134,10 @@ IMP(kernel32, WideCharToMultiByte) {
   for (s32 i = 0; i < n; i++) {
     u32 cp = s[i];
     if (cp >= 0xD800 && cp < 0xDC00 && i + 1 < n && (s[i + 1] & 0xFC00) == 0xDC00) cp = 0x10000 + ((cp - 0xD800) << 10) + (s[++i] - 0xDC00);
-    else if (cp >= 0xD800 && cp < 0xE000) cp = 0xFFFD;   // (half of a pair alone; the letter after it stays)
+    else if (cp >= 0xD800 && cp < 0xE000 && (u32)ARG(0) == 65001) { // half of a pair alone (in the A functions' text, any other page, it stays what it is)
+      if (ARG(1) & 0x80) { SET_LAST_ERROR(1113); RET(0); return; }   // WC_ERR_INVALID_CHARS
+      cp = 0xFFFD;
+    }
     u8 b[4]; int k = 0;
     if (cp < 0x80) b[k++] = cp;
     else if (cp < 0x800) { b[k++] = 0xC0 | cp >> 6; b[k++] = 0x80 | (cp & 0x3F); }

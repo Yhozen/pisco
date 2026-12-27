@@ -92,7 +92,7 @@ static u64 arg_at(Cpu *c, int *i, int bits) { // the next argument of the call: 
 static s64 widen(u16 *to, const u8 *s, s64 most) {
   s64 n = 0, at = 0;
   while (n < most && s[at]) {
-    u32 ch = GUEST_BITS == 32 ? s[at++] : rt_ansi_next(s, INT64_MAX, &at);   // (a zero ends a sequence too)
+    u32 ch = GUEST_BITS == 32 ? s[at++] : rt_text_next(s, INT64_MAX, &at);   // (a zero ends a sequence too)
     if (ch >= 0x10000) { if (n + 2 > most) break; to[n++] = (u16)(0xD800 | (ch - 0x10000) >> 10); ch = 0xDC00 | (ch & 0x3FF); }
     to[n++] = (u16)ch;
   }
