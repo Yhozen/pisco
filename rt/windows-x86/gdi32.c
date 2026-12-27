@@ -360,12 +360,9 @@ IMP(gdi32, GetTextExtentPoint32W) { text_extent(c, 1); }
 // height. A line is not broken at a word (DT_WORDBREAK), an "&" is measured as a letter. Nothing is drawn: 0
 IMP(user32, DrawTextW) {
   Gdi *f = font_of(ARG(0)); u64 str = ARG(1), r = ARG(3); s32 n = (s32)ARG(2), wide = 0, lines = 0; u32 flags = (u32)ARG(4), glyphs[TEXT_MAX];
-  static u32 told;   // (told once for the same flags; a strict run stops where a text would be drawn)
-  if (flags != 0x400 && told != flags) {
-    told = flags;
-    if (flags & 0x400) rt_log("user32: DrawTextW with flags 0x%x: only DT_CALCRECT (0x400) is done", flags);
-    else com_unsure("user32: DrawTextW with flags 0x%x: a text is measured (DT_CALCRECT, 0x400), not drawn", flags);
-  }
+  static int told_measure, told_draw;   // (each told once; a strict run stops where a text would be drawn)
+  if (!(flags & 0x400)) { if (!told_draw++) com_unsure("user32: DrawTextW with flags 0x%x: a text is measured (DT_CALCRECT, 0x400), not drawn", flags); }
+  else if (flags != 0x400 && !told_measure++) rt_log("user32: DrawTextW with flags 0x%x: only DT_CALCRECT (0x400) is done", flags);
   if (!f || !str || !r || !(flags & 0x400)) { RET(0); return; }
   if (n < 0) for (n = 0; M16(str + 2 * n); n++) {}
   for (s32 at = 0; at < n; lines++) {
