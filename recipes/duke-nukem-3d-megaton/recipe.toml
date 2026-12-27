@@ -17,8 +17,8 @@ notes = "Needs the Steam client running on the same computer, signed in to an ac
 [[input]]
 # The game's folder as Steam installs it. Pinned, each file by its name: these files are what says that the app asked about is
 # 225140, and the engine writes the player's saves and settings into gameroot, which stay out. steam_api.dll is not run (the
-# library `steam` answers), but it says which versions of Steam's interfaces the game was built for. Left out: steam_appid.txt,
-# the crash reporter that sends mail, the level editor, DOSBox and gameroot/classic, which is the DOS game
+# library `steam` answers), but it says which versions of Steam's interfaces the game was built for. What is left
+# out, steam_appid.txt among it, is in docs/duke-nukem-3d-megaton.md
 id = "game"
 kind = "folder"
 file = "Duke Nukem 3D Megaton Edition"

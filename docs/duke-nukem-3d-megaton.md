@@ -20,8 +20,9 @@ target/release/pisco run out/images/duke-nukem-3d-megaton
   about ([spec/recipe.md](spec/recipe.md#a-game-that-asks-steam)).
 - `steam_api.dll` is in the image and is not run: the library `steam` answers for it, and reads in it which versions of
   Steam's interfaces the game was built for ([spec/platforms/windows.md](spec/platforms/windows.md#steam)).
-- Left out: `steam_appid.txt`, the crash reporter's sender, the level editor, DOSBox and `gameroot/classic`, which is
-  the DOS game.
+- Left out: `steam_appid.txt`; the crash reporter's sender, its texts and `dbghelp.dll`; the level editor with its
+  `names.h`; `cmdtool`, which uploads to the Workshop; `SDL2_mixer.dll` and `libwinpthread-1.dll`, which nothing placed
+  imports; the debug symbols; DOSBox and `gameroot/classic`, which is the DOS game.
 - The two folders are placed as Steam has them, and the program starts as Steam starts it: `bin\duke3d.exe`, with
   `gameroot` as its current folder.
 
@@ -36,7 +37,8 @@ uses. `rt/windows-x86/steam.c` has both. The places of the methods were read in 
 `lsteamclient`: all 51 it calls are where the program calls them. After a yes the game is offline, as every game is here:
 no achievements, no cloud, no Workshop, no lobbies. Single player is what is left.
 
-Run here on 2026-12-25, on a Linux computer without Steam (`pisco run`, the program as Steam ships it):
+Run here on 2026-12-27, on a Linux computer without Steam (`pisco run`, the program as Steam ships it). The lines about
+Steam, without the crash handler's:
 
 ```
 pisco: Steam: app 225140: no: no Steam client is installed for this user
