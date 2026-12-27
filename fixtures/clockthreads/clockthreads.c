@@ -75,7 +75,9 @@ static DWORD WINAPI waits_for_it(void *p) { (void)p; WaitForSingleObject(timer, 
 static DWORD WINAPI looks_at_it(void *p) { (void)p; while (!rang) {} SetEvent(done); return 0; }
 static void a_timer_set_again(const char *what, LONGLONG first, LONGLONG then, LPTHREAD_START_ROUTINE f) {
   timer = CreateWaitableTimerW(0, TRUE, 0); rang = 0; if (first) set(first);
-  HANDLE w = CreateThread(0, 0, waits_for_it, 0, 0, 0); Sleep(1); set(then);
+  HANDLE w = CreateThread(0, 0, waits_for_it, 0, 0, 0), never = CreateEventW(0, TRUE, FALSE, 0);
+  WaitForSingleObject(never, 1); CloseHandle(never);   // (the clock moves only when the waiter waits too: it is there by now)
+  set(then);
   double s = ms(); CloseHandle(CreateThread(0, 0, f, 0, 0, 0)); DWORD r = WaitForSingleObject(done, INFINITE); double took = ms() - s;
   out("a timer set again, %s (%lu): %.3f ms\n", what, r, took);
   set(1); WaitForSingleObject(w, INFINITE); CloseHandle(w); CloseHandle(timer);
