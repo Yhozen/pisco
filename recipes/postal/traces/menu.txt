@@ -1,0 +1,3 @@
+warning 241
+menu 1321
+start-game 1479
