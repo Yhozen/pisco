@@ -3666,16 +3666,25 @@ fn discover32(img: &Image, roots: &BTreeSet<u64>, forced: &BTreeSet<u64>) -> Fou
             // an instruction of the other is a number that looked like an address (unless that other one is doubted too)
             let inside_of = |skip: &BTreeSet<u64>| -> BTreeSet<u64> {
                 let mut inner = Cover::new(img);
-                for (e, f) in funcs.iter().filter(|(e, _)| soft.contains(e) && !skip.contains(e)) {
-                    let _ = e;
-                    for (&ip, i) in f.insns.iter().filter(|(ip, _)| !f.in_data(**ip)) {
-                        (ip + 1..i.next_ip()).for_each(|a| inner.set(a, 2));
-                    }
-                    for &(a, e) in &f.data {
-                        (a..e).for_each(|x| inner.set(x, 2));   // its tables: data
+                let of: Vec<&Func> = funcs.iter().filter(|(e, _)| soft.contains(e) && !skip.contains(e)).map(|(_, f)| f).collect();
+                // the tables first, the hard functions' too: what one read past a call that does not return may be the
+                // table of another (a landing pad that ends in _Unwind_Resume, before the table of its function's switch)
+                for &(a, e) in of.iter().flat_map(|f| &f.data) {
+                    (a..e).for_each(|x| inner.set(x, 3));
+                }
+                // (a hard one's only where nothing known is code: a table whose bound was lost is read too long)
+                for &(a, e) in funcs.iter().filter(|(e, _)| hard.contains(e)).flat_map(|(_, f)| &f.data) {
+                    (a..e).filter(|&x| known.get(x) == 3).for_each(|x| inner.set(x, 3));
+                }
+                for f in &of {
+                    for (&ip, i) in &f.insns {
+                        if inner.get(ip) == 3 { continue; }
+                        for a in ip + 1..i.next_ip() {
+                            if inner.get(a) != 3 { inner.set(a, 2); }
+                        }
                     }
                 }
-                soft.iter().copied().filter(|s| inner.get(*s) == 2 && !forced.contains(s)).collect()
+                soft.iter().copied().filter(|s| inner.get(*s) >= 2 && !forced.contains(s)).collect()
             };
             let doubted = inside_of(&BTreeSet::new());
             for s in inside_of(&doubted) {
@@ -5410,6 +5419,27 @@ mod tests {
         text.resize(0x40, 0xcc);
         let found = discover32(&image32(text, vec![f + 0x11, f + 0x30]), &BTreeSet::from([f]), &BTreeSet::new());
         assert!(found.soft.contains(&(f + 0x10)));
+    }
+    /// A hard function's table whose bound is lost is read as 256 entries, over the code behind it. A function in that code
+    /// that a jump reaches and only a pointer in data names (0x401060) is found all the same: known code is no table
+    #[test]
+    fn a_table_read_too_long_hides_no_function() {
+        let (base, f) = (0x40_0000u64, 0x40_1000u64);
+        let mut text = hex("e81b000000e836000000c3");                                // call 0x401020; call 0x401040; ret
+        text.resize(0x20, 0xcc);
+        text.extend(hex("0fb6442404ff24852c104000"));                                // movzx eax,byte [esp+4]; jmp [eax*4+0x40102c]
+        for _ in 0..3 { text.extend(0x40_1038u32.to_le_bytes()); }
+        text.extend(hex("c3")); text.resize(0x40, 0xcc);
+        text.extend(hex("31c0e919000000")); text.resize(0x60, 0xcc);                 // xor eax,eax; jmp 0x401060
+        text.extend(hex("558bec5dc3")); text.resize(0x480, 0xcc);
+        let n = text.len() as u64;
+        let img = Image { bits: 32, base, entry: f, sections: vec![(f, text, n), (base + 0x2000, 0x40_1060u32.to_le_bytes().to_vec(), 4)], raw: vec![0x400, 0x1000], dirs: vec![(0, 0); 16], stack_reserve: 1 << 20,
+            fixed: true, orig_base: base, text: vec![(f, f + n)], pdata: BTreeMap::new(), unwind: BTreeMap::new(), imports: Vec::new(),
+            relocs: Vec::new(), size: 0x3000, is_dll: false, exports: Vec::new(), ranges: vec![(base, base + 0x3000)], elf: false, seeds: Vec::new(),
+            jumps: BTreeMap::new(), ordered: BTreeSet::new(), ps5: false, patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false,
+            dos_fixups: Vec::new(), dos_stack: 0 };
+        let found = discover32(&img, &BTreeSet::from([f]), &BTreeSet::new());
+        assert!(found.soft.contains(&(f + 0x60)), "soft: {:x?}", found.soft);
     }
     /// A 64-bit PE of one section, at RVA 0x1000: `text`, `n` bytes long, its code the first `text_end` of them
     fn image64(base: u64, text: Vec<u8>, n: u64, text_end: u64, pdata: BTreeMap<u64, u64>, unwind: BTreeMap<u64, u64>) -> Image {
