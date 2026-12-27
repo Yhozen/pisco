@@ -129,10 +129,18 @@ fn locate(r: &Recipe, i: &recipe::Input, yes: bool, run: &dyn Runner) -> R<PathB
     // a folder the recipe names that is not there yet: its own message, from the build (a built_by input)
     if i.folder && matches!(i.pin, Pin::BuiltBy(_)) { return Ok(beside); }
     let pin = match &i.pin { Pin::Sha256(l) => format!("sha256 {}", l.join(" or ")), Pin::BuiltBy(b) => format!("made by {b}"), Pin::Unpinned(w) => format!("any version: {w}") };
-    let steam = i.steam.as_ref().map(|s| if let Some(o) = crate::steam::others_text(s) { format!("\n  it is Steam's app {}, but {o}. Get the recipe's {}", s.app, crate::steam::how_to_get(s)) } else { format!("\n  it is Steam's app {}, and none of Steam's libraries on this computer has it{}: get it {}",
-        s.app, match crate::steam::libraries().len() { 0 => " (no Steam found: PISCO_STEAM names its folder)".to_string(), n => format!(" ({n} looked in: pisco steam lists them)") }, crate::steam::how_to_get(s)) }).unwrap_or_default();
     Err(format!("input {id}: {file} is not beside the recipe{store}. Give it: --input {id}=<path to {file}> ({pin}{wh}){steam}",
-        id = i.id, file = i.file, store = if i.folder { "" } else { ", nor in the store's inputs" }, wh = i.where_.as_ref().map(|w| format!("; where: {w}")).unwrap_or_default()))
+        id = i.id, file = i.file, store = if i.folder { "" } else { ", nor in the store's inputs" }, wh = i.where_.as_ref().map(|w| format!("; where: {w}")).unwrap_or_default(), steam = steam_text(i)))
+}
+/// For the message of an input that is not here: what Steam has in its place, and how to get the recipe's from Steam
+fn steam_text(i: &recipe::Input) -> String {
+    let Some(s) = &i.steam else { return String::new() };
+    let why = match (crate::steam::others_text(s), crate::steam::libraries().len()) {
+        (Some(o), _) => format!("but {o}. Get the recipe's"),
+        (None, 0) => "and none of Steam's libraries on this computer has it (no Steam found: PISCO_STEAM names its folder): get it".into(),
+        (None, n) => format!("and none of Steam's libraries on this computer has it ({n} looked in: pisco steam lists them): get it"),
+    };
+    format!("\n  it is Steam's app {}, {why} {}", s.app, crate::steam::how_to_get(s))
 }
 /// An input in the person's Steam libraries: the best place Steam has it (crates/pisco/src/steam.rs), said, with what
 /// Steam says of its version; None when no library has it
@@ -461,13 +469,11 @@ fn added(r: &Recipe, with: &[(String, PathBuf)]) -> R<(Vec<(String, PathBuf)>, S
     let (mut out, mut key) = (Vec::new(), String::new());
     for a in &r.source.adds {
         let var = a.from.to_ascii_uppercase().replace('-', "_");
-        let file = r.inputs.iter().find(|i| i.id == a.from).map(|i| r.dir.join(&i.file)).filter(|p| p.is_dir());
-        let its = r.inputs.iter().find(|i| i.id == a.from).and_then(|i| i.steam.as_ref());
-        let steam = || its.and_then(|s| crate::steam::best(s).filter(|f| f.path.is_dir())
-            .map(|f| { say(&format!("input: {} from Steam: {} ({})", a.from, f.path.display(), crate::steam::why(s, &f))); f.path }));
-        let dir = bound(with, &a.from).cloned().or_else(|| std::env::var_os(&var).map(PathBuf::from)).or(file).or_else(steam)
-            .ok_or_else(|| format!("input {0}: say where its folder is: pisco build --input {0}=<folder> (or the environment variable {var}){1}", a.from,
-                its.and_then(|s| Some(format!("\n  it is Steam's app {}, but {}. Get the recipe's {}", s.app, crate::steam::others_text(s)?, crate::steam::how_to_get(s)))).unwrap_or_default()))?;
+        let its = r.inputs.iter().find(|i| i.id == a.from);
+        let mut dir = bound(with, &a.from).cloned().or_else(|| std::env::var_os(&var).map(PathBuf::from)).or_else(|| its.map(|i| r.dir.join(&i.file)).filter(|p| p.is_dir()));
+        if let (None, Some(i)) = (&dir, its) { if let Some(s) = &i.steam { dir = from_steam(i, s)?; } }
+        let dir = dir.ok_or_else(|| format!("input {0}: say where its folder is: pisco build --input {0}=<folder> (or the environment variable {var}{1}){2}", a.from,
+            its.and_then(|i| i.where_.as_ref()).map(|w| format!("; where: {w}")).unwrap_or_default(), its.map(steam_text).unwrap_or_default()))?;
         check_pin(&a.pin, &folder_sha(&dir, Some(&a.files), modes(r), &a.pin)?, &format!("{} ({})", dir.display(), a.from))?;
         let to = recipe::drive_path(&a.to)?;
         let list: Vec<_> = io(std::fs::read_dir(&dir), &dir)?.filter_map(|e| e.ok()).collect();
