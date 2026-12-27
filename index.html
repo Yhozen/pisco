@@ -275,6 +275,26 @@ ends, as the original does.</p>
 <li><code>SHGetSpecialFolderPathA</code></li>
 </ul>
 
+<h3>What a stop waits for <span class="d">2026-12-25</span><span class="tag">PR #628</span></h3>
+<p>A game that runs well can still stop now and then. The page can now say why. With <code>&amp;hitches=100</code> in its address it writes
+a line to the browser's console for each frame that took 100 ms or more, with what it waited for: the shaders, their
+compilation, an answer of the graphics card, the game itself, and the files its threads were reading meanwhile. Without the
+option nothing is timed.</p>
+<p>Two waits are shorter:</p>
+<ul>
+<li><b>Shaders are translated at once.</b> A Direct3D 11 game gives the page its shaders, and the page translates those it has no translation of. It asked the server for a ready translation first, two requests a shader, and the picture waited for the answer. Now it asks only for a shader it cannot translate. In <code>fixtures/d3d11-pipes</code>, with 104 shaders and none beside the program, that is no request where it was 208.</li>
+<li><b>Compute shaders are compiled together.</b> They were compiled one after another, each when its turn came. Now the page looks ahead for them, as it does for the others. 12 new ones in one frame, with each compilation held back by 400 ms: the longest time without a new picture was 5.1 to 5.2 s, and is 0.6 s (five runs each, by turns).</li>
+</ul>
+<p>With nothing held back and the files on the same machine, that small program shows no gain from the two: 0.28 to 0.44 s
+before, 0.29 to 0.39 s now (five runs each, all of these drawn by the CPU, with SwiftShader).</p>
+<p>A longer play can be handed on, so that the next player's page compiles ahead what this one met. <code>swSavePipelines()</code> in the
+console saves the list of what the page compiled, without any of the game's shaders in it. <code>tools/pipelines-record.mjs</code>
+makes one list of several, for a recipe to ship, and names the shaders that still need a translation beside it.</p>
+<p>In Gothic 1 Remake's demo, with its files on the same machine (Apple M1), the waits for compute pipelines while it loads
+are 1.3 to 1.7 s in all, and were 2.1 to 3.3 s (6 and 8 runs). A walk through its valley is no smoother: 21 to 25 frames
+took over 90 ms, and 11 to 29 before (five runs each). There the log puts most of a long frame down to the page's own work.</p>
+<p><code>tests/run.sh stops</code> runs these in Chrome through a server that answers late.</p>
+
 <h3>A cube of shadows in one pass <span class="d">2026-12-25</span><span class="tag">PR #605</span></h3>
 <p>A Direct3D 11 game can draw the shadows around a lamp into the six faces of a cube with one draw: its vertex shader says
 which face a triangle goes to. WebGPU has no such thing, so the page drew everything six times and left out what belonged
