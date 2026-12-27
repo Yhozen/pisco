@@ -120,5 +120,6 @@ export const GPU = {
   D_UAV: 4,
   D_CBV: 5,
   D_SAMPLER: 6,
+  VIEW_REST_SHIFT: 8,
   FENCE_VALUE: 32,
 };

@@ -60,7 +60,7 @@ export function settings(config) {
   const reg = (config.registry || []).map((v) => `${v.key}\t${v.name}\t${v.type}\t${v.value}`);
   if (reg.length) env.SW_REGISTRY = reg.join('\n');
   if (linux) env.SW_EXE = `/${exe}`;
-  if ((config.os === 'windows' || config.os === 'dos') && /^[cC]:\\/.test(config.run.exe)) env.SW_EXE = config.run.exe;
+  if ((config.os === 'windows' || config.os === 'dotnet' || config.os === 'dos') && /^[cC]:\\/.test(config.run.exe)) env.SW_EXE = config.run.exe;
   const vars = Object.entries(config.run.env || {});   // (a DOS app's run.env: rt/dos/start.c)
   if (vars.length) env.SW_DOS_ENV = vars.map(([k, v]) => `${k}=${v}`).join('\n');
   if (config.run.cwd) env.SW_CWD = config.run.cwd;   // (the recipe's [run] cwd; else the runtime's C:\title)
@@ -71,8 +71,8 @@ export function settings(config) {
   const draws = linux ? false : config.os === 'windows' ? !!config.run.display : true;
   // (pool: the workers the page starts ahead of time for the app's threads. A React Native app's runtime starts none
   // (Hermes without its concurrent collector), and 32 workers starting beside it on 4 cores put its first frame
-  // 0.45 s later in Chrome)
-  const pool = config.os === 'react-native' ? 2 : undefined;
+  // 0.45 s later in Chrome; .NET's has one thread too)
+  const pool = config.os === 'react-native' || config.os === 'dotnet' ? 2 : undefined;
   // (pipelines: the recipe's [shaders] pipeline_wait, the GPU back end's policy unless the page's &pipelines= says
   // another: web/gpu/pipelines.js)
   const pipelines = config.run.pipeline_wait == null ? null : String(config.run.pipeline_wait);

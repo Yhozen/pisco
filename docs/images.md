@@ -136,7 +136,7 @@ an outside tool, on every machine a release is made for:
   demo of Prey, 471 MB, with 476 MB of memory at most.
 - `cab`: read with the [cab](https://crates.io/crates/cab) crate (stored, MSZIP and LZX), as `cabextract -F`
   gives the named files. Its `from` may be a zip archive (an id Tech pack, `.pk4`), read as the `zip` step reads one,
-  or a WiX Burn bundle (the Visual C++ redistributables since 2012): the files
+  a WiX Burn bundle (the Visual C++ redistributables since 2012) or the 2010 one's setup program: the files
   its Windows Installer packages install, by those names, read from its containers, packages and cabinets
   ([spec/recipe.md](spec/recipe.md#a-burn-bundles-files); `crates/pisco/src/msi.rs` reads the `.msi`, `condition.rs` which packages are for the PC).
 - `copy`: from a folder input (`--input <id>=<folder>`, or the environment variable `<ID>`), into the app's folder

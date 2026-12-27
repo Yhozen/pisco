@@ -245,7 +245,9 @@ impl Image {
         // first byte: it is looked at as any other address)
         let others: Vec<u64> = targets.iter().filter(|&(at, v)| !data.contains(at) && !found.contains(v)).map(|(_, &v)| v).chain([entry]).collect();
         let code = self.flood(&others);
-        FIELDS.lock().unwrap().extend(found.iter().copied().filter(|&v| !loaded.contains(&v) && code.range(..v).next_back().is_some_and(|(_, &e)| v < e)));
+        let (doubted, fields): (Vec<u64>, Vec<u64>) = found.iter().copied().filter(|&v| code.range(..v).next_back().is_some_and(|(_, &e)| v < e)).partition(|v| loaded.contains(v));
+        FIELDS.lock().unwrap().extend(fields);
+        DOUBTED.lock().unwrap().extend(doubted);
         self.patched.extend(bytes);
     }
 
@@ -384,6 +386,10 @@ pub static WRITTEN: std::sync::Mutex<BTreeMap<u64, BTreeSet<u8>>> = std::sync::M
 
 /// The written places that lie inside an instruction (Image::stores_into_code): addresses in fixups, but no entries
 pub static FIELDS: std::sync::Mutex<BTreeSet<u64>> = std::sync::Mutex::new(BTreeSet::new());
+
+/// Those that may be a routine's first byte all the same, their address loaded for something else than a store found:
+/// candidates for entries, whose calls count once they are accepted (main.rs discover32)
+pub static DOUBTED: std::sync::Mutex<BTreeSet<u64>> = std::sync::Mutex::new(BTreeSet::new());
 
 /// The other instructions the program makes of the one at `ip` (its bytes `b`) by writing the bytes at `at`, which are
 /// neither its displacement nor its immediate: Build's `settransreverse` turns `mov ah,[edi]` into `mov al,[edi]` by its

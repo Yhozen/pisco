@@ -111,6 +111,23 @@ void rt_gpu_wait_settled(u32 at) {
     __builtin_wasm_memory_atomic_wait32((int *)word, (int)now, 50000000);
   }
 }
+// A thread that asks 32 times within 100 us does nothing else: it sleeps until the back end has written more, 1 ms at
+// most (the back end stores the word without waking anyone while it has more to read: web/gpu/ring.js, run). Then the
+// count begins again: work of more than about 3 us between two asks is not slowed, and a lock that the program holds around
+// each ask is free 32 times between two sleeps (docs/ezengine.md, "Queries, without waiting", has both measured).
+int rt_gpu_asked_again(GpuAsks *a, u32 at) {
+  if (!ring) return 0;
+  if (!a->n++) { a->since = host_now_us(); return 0; }
+  if (a->n < 32) return 0;
+  double now = host_now_us(); a->n = 0;
+  if (now - a->since > 100) return 0;
+  u32 told, *word = settled_word(&told);
+  if (!past(at, told)) {
+    __builtin_wasm_memory_atomic_notify((int *)&ring[GPU_H_HEAD], 4);
+    __builtin_wasm_memory_atomic_wait32((int *)word, (int)told, 1000000);
+  }
+  return 1;
+}
 void rt_gpu_wait_read(u32 at) {
   if (!ring) return;
   for (;;) {
@@ -125,6 +142,21 @@ void rt_gpu_drain(void) {
   for (;;) {
     u32 at, *word = settled_word(&at);
     if (at == __atomic_load_n(&ring[GPU_H_HEAD], __ATOMIC_ACQUIRE)) return;
+    __builtin_wasm_memory_atomic_notify((int *)&ring[GPU_H_HEAD], 4);
+    __builtin_wasm_memory_atomic_wait32((int *)word, (int)at, 50000000);
+  }
+}
+void rt_gpu_finish(void) {
+  static int gave_up; if (!ring || gave_up) return;   // (an app of two Direct3Ds asks twice)
+  const u32 end = __atomic_load_n(&ring[GPU_H_HEAD], __ATOMIC_ACQUIRE); u32 last = ~end; double since = 0;
+  for (;;) {
+    u32 at, *word = settled_word(&at); double now = host_now_us();
+    if (past(end, at)) return;
+    if (at != last) { last = at; since = now; }
+    else {   // (a back end that has begun may take long over one record: the pipelines of a software renderer)
+      int begun = at || __atomic_load_n(&ring[GPU_H_SETTLES], __ATOMIC_ACQUIRE); double most = begun ? 60e6 : 10e6;
+      if (now - since > most) { gave_up = 1; rt_log(begun ? "gpu: the back end has got no further for 60 s: the process ends without it" : "gpu: nothing has read the ring for 10 s: the process ends without it"); return; }
+    }
     __builtin_wasm_memory_atomic_notify((int *)&ring[GPU_H_HEAD], 4);
     __builtin_wasm_memory_atomic_wait32((int *)word, (int)at, 50000000);
   }

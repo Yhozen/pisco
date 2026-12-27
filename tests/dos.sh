@@ -23,11 +23,11 @@ struct.pack_into("<I", image, 0x3C, header)
 image[header:header + 4] = b"LE\0\0"
 struct.pack_into("<H", image, header + 8, 2)
 for offset, value in {
-    0x14: 1, 0x18: 1, 0x20: 1, 0x24: 0x1000, 0x28: 0x1000,
+    0x14: 1, 0x18: 1, 0x20: 1, 0x24: 0x2000, 0x28: 0x1000,
     0x40: 0xB0, 0x44: 1, 0x48: 0xC8, 0x68: 0xCC, 0x6C: 0xD4, 0x80: data,
 }.items():
     struct.pack_into("<I", image, header + offset, value)
-struct.pack_into("<6I", image, header + 0xB0, 0x1000, 0x10000, 7, 1, 1, 0)
+struct.pack_into("<6I", image, header + 0xB0, 0x2000, 0x10000, 7, 1, 1, 0)
 image[header + 0xC8:header + 0xCC] = bytes((0, 0, 1, 0))
 
 # JNC skips the exit on the first call. STC must make the next arrival exit with 42.
@@ -41,7 +41,7 @@ for name, entry in {
     (out / (name + ".exe")).write_bytes(image + code)
 
 # The programs below: bytes in hex, `name:` a label, `<name+n>` its address (with a fixup), `>name` a 32-bit distance.
-selector = '''31c0 b901000000 cd31 89c6 89c3 b807000000 b911000000 ba00080000 cd31 b808000000 31c9 baff0f0000 cd31 89e7 8cd1'''
+selector = '''31c0 b901000000 cd31 89c6 89c3 b807000000 b911000000 ba00100000 cd31 b808000000 31c9 baff0f0000 cd31 89e7 8cd1'''
 end = " bd2a000000 fail: 89e8 b44c cd21 data: 5a000000 save: 0000000000000000 name: 542e544d5000 text: 41425a buffer: 0000"
 source = '''
   bd01000000                          ; 1: a double shift's count is written (the engine's flat sprites)
@@ -104,6 +104,30 @@ source = '''
   c705<save>00000000 b900008000 b8<stack+600> ffd0 83fe03 0f85>fail 833d<save>04 0f85>fail e9>ticked align:
   spin: 90909090 49 75fd fld: be01000000 c3 9090909090909090909090909090909090909090
   tick: 60 b901000000 e8>spin 8935<save> b020 e620 61 cf ticked:
+  bd19000000                          ; 25: two routines side by side, each copied by its own, over a third copied there before
+  be<rz> bf<stack+510> b910000000 f3a4 b8<stack+510> ffd0 83f809 0f85>fail be<ra> bf<stack+500> b910000000 f3a4
+  be<rb> bf<stack+510> b910000000 f3a4 b8<stack+500> ffd0 83f803 0f85>fail b8<stack+510> ffd0 83f804 0f85>fail e9>beside
+  align: ra: 53 90909090 b803000000 5b c3 90909090 rb: 53 90909090 b804000000 5b c3 90909090 9090909090909090
+  rz: 53 90909090 b809000000 5b c3 90909090 beside:
+  bd1a000000                          ; 26: a field whose address is also given to a routine that writes there; linked, it looks like a call
+  c705<h+1>07000000 31c9 b8<host> ffd0 83f807 0f85>fail b8<h+1> bb08000000 e8>patch 31c9 b8<host> ffd0 83f808 0f85>fail
+  e9>given align: patch: 8918 c3 align: host: 53 51 31c9 h: b8e8050000 00c9 bb909090b8 59 5b c3 90909090909090 align: given:
+  bd1b000000                          ; 27: CS after an interrupt, in code called through a selector of its own
+  b805020000 b308 8cc9 ba<beat> cd31 8ccb b80a000000 cd31 0f82>fail 66a3<fp+4> c705<fp><far> 31c0 85c0 0f84>k e8>far
+  k: c705<save>00000000 ff1d<fp> e9>back2 align: far: 53 5b 8cc8 89c6 b900008000 lp: 49 0f85>lp 833d<save>00 0f84>fail
+  8cc8 39f0 0f85>fail cb align: beat: ff05<save> 50 b020 e620 58 cf fp: 0000000000000000 back2:
+  bd1c000000                          ; 28: a routine copied in two parts, right after another one
+  c705<ph+1>03000000 be<pa> bf<stack+700> b910000000 f3a4 be<pb> bf<stack+710> b910000000 f3a4 b910000000 f3a4
+  c705<ph+1>04000000 b8<stack+710> ffd0 83f803 0f85>fail e9>after2 align: pa: 53 90909090 b803000000 5b c3 90909090
+  pb: 53 90909090 e8>ph 5b c3 90909090 ph: b801000000 c3 90909090909090909090 after2:
+  bd1d000000                          ; 29: a field that, linked, looks like a call into an instruction of a routine that is called
+  b8<cz> ffd0 83f82b 0f85>fail e8>ct 3d90909068 0f85>fail c705<ch+1>07000000 31c9 b8<cx> ffd0 83f807 0f85>fail
+  b8<ch+1> bb08000000 e8>patch 31c9 b8<cx> ffd0 83f808 0f85>fail e9>con align: cx: e8>cy c3 align:
+  cy: 53 51 31c9 ch: b8e80f0000 00c9 bb909090b8 59 5b c3 align: ct: b890909068 c3 cz: 909090 b82b000000 c3 align: con:
+  bd1e000000                          ; 30: the same, the routine reached by its address
+  b8<sz> ffd0 83f82b 0f85>fail b8<st> ffd0 3d90909068 0f85>fail c705<sh+1>07000000 31c9 b8<sx> ffd0 83f807 0f85>fail
+  b8<sh+1> bb08000000 e8>patch 31c9 b8<sx> ffd0 83f808 0f85>fail e9>son align: sx: e8>sy c3 align:
+  sy: 53 51 31c9 sh: b8e80f0000 00c9 bb909090b8 59 5b c3 align: st: b890909068 c3 sz: 909090 b82b000000 c3 align: son:
 '''.replace("SELECTOR", selector) + end
 stops = {   # what each writes is no field and no instruction lifted beside the linked one
     "stop-jump": "bd01000000 66c705<L>0f85 31c0 L: 0f84>fail",                                    # je made jne
@@ -114,7 +138,7 @@ stops = {   # what each writes is no field and no instruction lifted beside the 
 cases = " ".join(f"b1{k:02x} e9>after align:" for k in range(32))
 for program, text in {"written": source, **{name: text + end for name, text in stops.items()}}.items():
     words = [w for line in text.splitlines() for w in line.split(";")[0].replace("CASES", cases).split()]
-    code, labels, refs = bytearray(), {"stack": 0x800}, []
+    code, labels, refs = bytearray(), {"stack": 0x1000}, []
     for word in words:
         while word:
             if word == "align:":
@@ -133,7 +157,7 @@ for program, text in {"written": source, **{name: text + end for name, text in s
         target = labels[name] + int(add or "0", 16)
         struct.pack_into("<i", code, at, 0 if absolute else target - at - 4)
         if absolute: fixups += struct.pack("<BBHBH", 7, 0, at, 1, target)
-    assert header + 0xD4 + len(fixups) <= data and len(code) <= 0x800
+    assert header + 0xD4 + len(fixups) <= data and len(code) <= 0x1000
     struct.pack_into("<II", image, header + 0xCC, 0, len(fixups))
     image[header + 0xD4:data] = fixups.ljust(data - header - 0xD4, b"\0")
     struct.pack_into("<I", image, header + 0x2C, len(code))

@@ -549,30 +549,6 @@ programs passes naga had given it none without an alpha test, because a zero byt
 that names a file twice emptied the file in the user's own folder, through a link. And the draws read each array again
 for every use: a frame made like a level's took 5.9 ms of the app's thread, 1.2 after.
 
-### 3.44 NAM, a second DOS game (2026-12-25)
-
-NAM (1998) is on the Build engine, whose drawing loops are assembly that writes over its own instructions, in the code
-itself. Two faults looked alike from outside. A jump to `base + 16 * n` stopped the game with an address, and was found
-in a minute. A shift count taken from the file and not from memory drew the helicopter's rotor as dashed lines, which
-passed for barbed wire until the same view stood beside DOSBox's. The lifter now checks that what it writes for a
-patched instruction reads the patch. [The NAM guide](nam.md) has the rest.
-
-### 3.45 Arena, a DOS game in real mode (2026-12-25)
-
-The Elder Scrolls: Arena (1994) is 16-bit code, packed by PKLITE. Real-mode code returns where it likes, so a lifted
-function ends by saying where the program goes on, and its caller looks whether that is its own next instruction.
-Three things stood between the lift and the game:
-
-- **The view was black.** Arena writes the code of each row of a wall into its data and calls it. That code is not in
-  the file. The runtime runs the few forms Arena writes, and stops at any other.
-- **A rat stood in a black box.** One of those forms is an `and` whose zero flag the next jump reads. All of them now
-  keep it.
-- **There was no music.** Miles' library runs its drivers from the clock's periodic interrupt, not from the timer.
-  The runtime had only the timer.
-
-A new game goes from the intro into the first dungeon in Node and headless Chrome, and a saved game loads after the page
-is opened again. [The Arena page](arena.md) has the numbers and what has not been played.
-
 ### What we took out: the lifted Linux and Android (2026-12-21)
 
 The machine of 3.30 grew to K17: a disk, a network, programs lifted when they first ran, snapshots, a demo image. ART
@@ -598,6 +574,38 @@ a list of the few allowed ones is.
 The port has a limit no other had: the game cannot be run past the question on a machine of ours. So the runtime was
 filled from the other side. What the game and its SDL import was read off, and called by programs of ours whose
 expected lines come from Windows' and OpenGL's own documents ([shadow-warrior.md](shadow-warrior.md)).
+
+### 3.45 VVVVVV, and a tune that was only as loud as the tune (2026-12-25)
+
+An SDL 2 game ([vvvvvv.md](vvvvvv.md)) asked for 74 functions that were not there, nearly all of them SDL's,
+and then played as under Wine. Its sound was compared by loudness, as each game's before it: 0.94 correlation. A gap of
+2.4 dB made us look again, with the game's own music file beside the recording, and what we had recorded was not the
+music. On the host's clock it was, to a tenth of a dB. The virtual clock's step was longer than SDL's piece of sound.
+Loudness over a second says that something plays, not that it is right.
+
+### 3.46 NAM, a second DOS game (2026-12-25)
+
+NAM (1998) is on the Build engine, whose drawing loops are assembly that writes over its own instructions, in the code
+itself. Two faults looked alike from outside. A jump to `base + 16 * n` stopped the game with an address, and was found
+in a minute. A shift count taken from the file and not from memory drew the helicopter's rotor as dashed lines, which
+passed for barbed wire until the same view stood beside DOSBox's. The lifter now checks that what it writes for a
+patched instruction reads the patch. [The NAM guide](nam.md) has the rest.
+
+### 3.47 Arena, a DOS game in real mode (2026-12-25)
+
+The Elder Scrolls: Arena (1994) is 16-bit code, packed by PKLITE. Real-mode code returns where it likes, so a lifted
+function ends by saying where the program goes on, and its caller looks whether that is its own next instruction.
+Three things stood between the lift and the game:
+
+- **The view was black.** Arena writes the code of each row of a wall into its data and calls it. That code is not in
+  the file. The runtime runs the few forms Arena writes, and stops at any other.
+- **A rat stood in a black box.** One of those forms is an `and` whose zero flag the next jump reads. All of them now
+  keep it.
+- **There was no music.** Miles' library runs its drivers from the clock's periodic interrupt, not from the timer.
+  The runtime had only the timer.
+
+A new game goes from the intro into the first dungeon in Node and headless Chrome, and a saved game loads after the page
+is opened again. [The Arena page](arena.md) has the numbers and what has not been played.
 
 ## 4. Roadblocks
 

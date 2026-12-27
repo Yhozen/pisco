@@ -298,13 +298,18 @@ int rt_fn_index(u64 t);
 static struct { u32 dst, src, bytes; } copies[COPIES];
 static unsigned copies_noted;
 void dos_note_copy(u32 dst, u32 src, u32 bytes) {
-  // (a routine copied by more than one `rep movs`: the parts that follow the one noted last make it longer)
-  static unsigned last; if (copies[last].bytes && dst - copies[last].dst == copies[last].bytes && src - copies[last].src == copies[last].bytes) { copies[last].bytes += bytes; return; }
+  // (a routine copied by more than one `rep movs`: a part that follows makes the copies longer that end where it begins.
+  // It may be a routine of its own too, so it is noted as any other)
+  static unsigned run[16], runs; int more = 0;
+  for (unsigned k = 0; k < runs && k < 16; k++) {
+    unsigned s = run[k]; if (!copies[s].bytes || dst - copies[s].dst != copies[s].bytes || src - copies[s].src != copies[s].bytes) continue;
+    copies[s].bytes += bytes; more = 1;
+  }
   if (dst == src || rt_fn_index(src) < 0) return;
   unsigned h = (dst * 2654435761u) >> 19 & (COPIES - 1);
   for (unsigned k = 0; k < 16; k++) { unsigned s = (h + k) & (COPIES - 1); if (!copies[s].bytes || copies[s].dst == dst) { h = s; break; } }
   if (!copies_noted++) rt_log("dos: code copied and run where it is copied: %u bytes of 0x%x to 0x%x (each copy is noted)", bytes, src, dst);
-  copies[h].dst = dst; copies[h].src = src; copies[h].bytes = bytes; last = h;
+  copies[h].dst = dst; copies[h].src = src; copies[h].bytes = bytes; if (!more) runs = 0; run[runs++ % 16] = h;
 }
 int dos_call_copy(Cpu *c, u64 t) {
   unsigned h = ((u32)t * 2654435761u) >> 19 & (COPIES - 1);

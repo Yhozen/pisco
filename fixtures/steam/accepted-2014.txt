@@ -1,0 +1,11 @@
+before: a callback registered: 1, number 1021; SteamUser() NULL
+SteamAPI_Init: 1
+the eight interfaces: 8
+signed in to Steam's servers: 0; the user's id: 0, returned in place: 1
+achievement: 0; its progress: 0; stat set: 0, read: 0 (7); stored: 0
+cloud for the account: 0, for the app: 0; written: 0, there: 0, its size: 0, read: 0 (abc), removed: 0
+a packet sent: 0, one there: 0 (0 bytes), read: 0, ended: 0
+the lobbies asked for: call 0, one made: call 0
+the player's name: "", a friend's: ""
+the overlay and the callbacks: nothing; the callback: 0
+after: SteamUser() NULL

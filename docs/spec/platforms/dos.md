@@ -19,6 +19,21 @@ its folder is `C:\DAGGER`.
 [The Daggerfall guide](../../daggerfall.md) is about a program of the first kind, [the Arena guide](../../arena.md)
 about one of the second.
 
+## Code that writes over itself
+
+A program may write over its own instructions, in its code or in its data. This is what a protected-mode program may
+do; for a real-mode program see [below](#code-the-program-loads-and-code-it-writes). A displacement, an immediate or
+a shift count that it writes is read from memory each time the instruction runs. Where it writes another byte, with a constant,
+and that makes an instruction of the same kind that touches no flag, both are lifted and the byte in memory says which
+one runs. Any other written byte is compared with the one that was lifted, and the app stops when they differ. A
+routine the program copies elsewhere with `rep movs` runs there with the fields of the copy.
+
+The stores are found when the program is lifted: at an address in the instruction, or through a register loaded with
+one within the eight instructions before. A store with an index, by a string instruction, or whose address is worked
+out further away is not found: the linked instruction runs. `SW_SMC=1` shows the bytes that changed.
+
+`popf` and `popfd` set the interrupt flag, as at ring 0. A stack may lie in a selector with a base.
+
 ## The recipe
 
 A recipe's `[run]` has:
@@ -27,9 +42,8 @@ A recipe's `[run]` has:
 - `args`: its command line;
 - `env`: variables of its environment, what a player's setup would `SET`. A name is letters, digits and `_`, and is
   written in capitals, so two that differ only in case are refused; a value is printable ASCII; together they take 800
-  bytes at most. They follow the runtime's own (`COMSPEC`, `PATH`, `PROMPT`, `DOS4G`), and one of the same name takes its
-  place. `BLASTER` is not one of them (below). The host passes them as
-  `SW_DOS_ENV`;
+  bytes at most. They follow the runtime's own (`COMSPEC`, `PATH`, `PROMPT`, `DOS4G`), and one of the same name takes
+  its place. `BLASTER` is not one of them (below). The host passes them as `SW_DOS_ENV`;
 - `blaster`: [the sound card](#the-sound-card).
 
 ```toml
@@ -56,9 +70,9 @@ load = ["SBDIG.ADV", "SBFM.ADV"]
 ## The screen
 
 - **VGA mode 13h**, 320x200.
-- **VESA (VBE 2.0)**, for a protected-mode program: 256 colours, with a linear frame buffer only: 320x200, 320x240, 320x400, 320x480, 512x384,
-  640x400, 640x480, 800x600, 1024x768 and 1280x1024, in 4 MiB. The modes say they have no banked window at A000h, and
-  there is no protected-mode interface (4F0Ah). A program that needs either does not run in them.
+- **VESA (VBE 2.0)**, for a protected-mode program: 256 colours, with a linear frame buffer only: 320x200, 320x240,
+  320x400, 320x480, 512x384, 640x400, 640x480, 800x600, 1024x768 and 1280x1024, in 4 MiB. The modes say they have no
+  banked window at A000h, and there is no protected-mode interface (4F0Ah). A program that needs either does not run in them.
 
 A host shows the picture at the mode's own size, mode 13h at 640x400.
 
@@ -79,8 +93,7 @@ DOS environment, each setting once and in this order:
 
 The app's environment has the same line. An app that reads its settings from a file of its own must find the same
 ones there; the recipe's [`files`](../recipe.md) can write it. The card plays 8 and 16 bits, mono and stereo, at 4,000
-to 48,000 Hz; it does not record. Both cards have an OPL3 at 388h, which answers at the
-card's own ports too (228h).
+to 48,000 Hz; it does not record. Both cards have an OPL3 at 388h, which answers at the card's own ports too (228h).
 
 ## Files
 
@@ -95,9 +108,9 @@ its first write, not when it is opened.
   runtime knows a loaded driver by its first bytes.
 - **`[code] entries`** of a real-mode program are far pointers: CS in the high 16 bits, counted from the program's
   image, and IP in the low 16.
-- **Operands the program writes over** in its own code are read from memory where the instruction runs: numbers,
-  displacements, where a direct jump or call goes, an interrupt's number. In a real-mode program the lifter finds them
-  by the stores to a constant address through CS. It does not see a store through another segment or a register: the
+- **Operands a real-mode program writes over** in its own code are read from memory where the instruction runs: numbers,
+  displacements, where a direct jump or call goes, an interrupt's number. The lifter finds them by the
+  stores to a constant address through CS. It does not see a store through another segment or a register: the
   instruction then runs as it was in the file, and nothing says so.
 - **Any other byte of an instruction written over that way** stops the program where it runs, if it has changed.
 - **Whole routines a real-mode program writes** outside its code are run only in the forms Arena writes (`made()` in

@@ -4,7 +4,7 @@
 # tools/proofs/run.sh x86 (before the prover) and by tests/run.sh insn (alone, no prover).
 #
 #   native.sh can          says in one line why the CPU test cannot run here, and exits 1; else nothing, 0
-#   native.sh lift <out>   gen.py's 1,506 test functions assembled (as, ld) and lifted by target/release/lifter as any
+#   native.sh lift <out>   gen.py's test functions assembled (as, ld) and lifted by target/release/lifter as any
 #                          program is: <out>/forms.c, glue.h, and stub/ (what prove.py reads)
 #   native.sh test <out>   lift, then <out>/native (native.c, built with the real rt/cpu.h) runs each form's bytes on
 #                          the CPU, through x86spec.h and through the lifted C from PROOFS_VECTORS (2000) register

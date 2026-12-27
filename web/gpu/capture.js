@@ -27,6 +27,7 @@
 import { GPU } from './cmd.gen.js';
 import { Guest } from './ring.js';
 import { elementBytes, bufferClear } from './dxbc2wgsl.js';
+import { viewFrom } from './view-shape.js';
 import { parseRootSignature } from './backend.js';
 
 export const KIND = { RECORD: 1, BYTES: 2, WINDOW: 3 };
@@ -101,7 +102,7 @@ export function startCapture({ memory, wide = false, from = 0, frames = 1, shot 
       if (p + 32 > lim) return;
       const d = g.u32.subarray(p / 4, p / 4 + 8);
       if (d[0] === GPU.D_CBV) atVA(u64(d[2], d[3]), d[4] || 65536);
-      else if (d[0] >= GPU.D_RTV && d[0] <= GPU.D_UAV) { const r = res.get(d[1]); if (r?.dim === 0) { const e = elementBytes(d); buf(r, d[4] * e, d[5] ? d[5] * e : undefined); } else buf(r); }
+      else if (d[0] >= GPU.D_RTV && d[0] <= GPU.D_UAV) { const r = res.get(d[1]); if (r?.dim === 0) { const e = elementBytes(d); buf(r, viewFrom(d, e), d[5] ? d[5] * e : undefined); } else buf(r); }
     };
     if (op === GPU.R_RESOURCE) { const r = res.get(g.u32[at / 4]); if (r?.dim) buf(r); return; }
     if (op !== GPU.R_EXECUTE) return;

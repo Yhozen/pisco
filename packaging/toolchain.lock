@@ -76,6 +76,24 @@ source = { url = "https://github.com/facebook/hermes/archive/refs/tags/hermes-v2
 version = "3.2.1"
 source = { url = "https://github.com/facebook/yoga/archive/refs/tags/v3.2.1.tar.gz", sha256 = "86b399ac31fd820d8ffa823c3fae31bb690b6fc45301b2a8a966c09b5a088b55", dir = "yoga-3.2.1" }
 
+# the .NET runtime's engine (base/dotnet, docs/dotnet.md): Mono as Microsoft builds it for WASI (its interpreter as
+# static libraries) and .NET 8's assemblies, one NuGet package for every machine (a zip: its key is wasm32-wasip1).
+# pisco fetches it when a build of a .NET app first needs it. size: bytes (checked)
+[mono]
+version = "8.0.34"
+wasm32-wasip1 = { url = "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.mono.wasi-wasm/8.0.34/microsoft.netcore.app.runtime.mono.wasi-wasm.8.0.34.nupkg", sha256 = "68988f3333a932c23fed932558c6ae663f23d43bcf2034d30874f6485e0267fd", size = 23636922, dir = "mono-wasi-8.0.34" }
+# the same release's build for Linux, for one assembly: System.Security.Cryptography, whose WASI build has no hashing
+# (rt/dotnet/crypt.c answers what it calls)
+[mono-linux]
+version = "8.0.34"
+wasm32-wasip1 = { url = "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.mono.linux-x64/8.0.34/microsoft.netcore.app.runtime.mono.linux-x64.8.0.34.nupkg", sha256 = "a6cdcc481d87e48c962414ba34fb362cc492b14a0da22cc70ae0fb7ffaed058c", size = 13423348, dir = "mono-linux-8.0.34" }
+
+# the .NET 8 SDK, for its C# compiler only: fixtures/dotnet-hello (tests/run.sh dotnet) and the base's stand-in
+# assemblies (tools/build-dotnet-standins.sh). A build of an app does not need it
+[dotnet-sdk]
+version = "8.0.428"
+x86_64-linux = { url = "https://builds.dotnet.microsoft.com/dotnet/Sdk/8.0.428/dotnet-sdk-8.0.428-linux-x64.tar.gz", sha256 = "6f8b64ef9644b11bcab6748ebfec088d2ae4868df26204bb2354c3ada0f09cbe", dir = "." }
+
 # the Linux kernel's headers, as Alpine 3.20 packages them, and libdrm's (an .apk is a gzipped tar)
 [linux-headers]
 version = "6.6-r0"

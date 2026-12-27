@@ -73,9 +73,9 @@ static Out by_cpu(const struct Form *f, const Run *in) {
 }
 static Out by_lifted(const struct Form *f, const Run *in) {
   static Cpu c;   // (static: what the lifted C wrote before a stop is kept)
-  Out o = *in; memset(&c, 0, sizeof c); run_to_cpu(in, &c); o.stopped = (u32)sigsetjmp(stop, 1);
+  Out o = *in; memset(&c, 0, sizeof c); run_to_cpu(in, &c); stack_on(&c); o.stopped = (u32)sigsetjmp(stop, 1);
   if (!o.stopped) f->lifted(&c);
-  cpu_to_run(&c, &o); return o;
+  stack_off(&c, in); cpu_to_run(&c, &o); return o;
 }
 // the lifted C's run as wasm.c's build made it (native random ... <results>): the same Out
 static FILE *wasm_results;
