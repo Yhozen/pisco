@@ -7,12 +7,14 @@
 // (GetCharacterPlacement, then ExtTextOutW with glyph indices): docs/narbacular-drop.md says why.
 #include "win32.h"
 #include "font.h"
+#include "../windows/com.h"
 
 enum { T_DC = 1, T_BITMAP, T_FONT, T_BRUSH, T_PEN, T_PALETTE };
 typedef struct {
   u8 type, stock; u32 handle;
   // a bitmap: a DIB section's pixels, or the 1x1 one a new memory DC holds
   s32 width, height; u32 bits_per_pixel, pitch, compression, masks[3]; u8 *bits; int top_down;
+  u32 words;      // a bitmap that is no DIB: the bytes of a row as GetObject tells them, in whole 16-bit words. A DIB section: 0
   // a font: LOGFONTA, and the face and size it gets
   u8 logfont[60]; FontSize fs;
   // a brush or a pen
@@ -42,7 +44,7 @@ static void init_stock(void) { // GetStockObject's: brushes 0..5, pens 6..8, fon
   for (unsigned i = 0; i < 6; i++) { stock[i].type = T_BRUSH; stock[i].color = i < 5 ? gray[i] : 0; stock[i].style = i == 5; }   // BS_SOLID 0, BS_NULL 1
   for (unsigned i = 6; i < 9; i++) { stock[i].type = T_PEN; stock[i].color = i == 6 ? 0xFFFFFF : 0; stock[i].style = i == 8 ? 5 : 0; } // PS_NULL 5
   for (unsigned i = 10; i < 18; i++) if (i != 15) { stock[i].type = T_FONT; s32 h = i == 17 ? -11 : 16; memcpy(stock[i].logfont, &h, 4); strcpy((char *)stock[i].logfont + 28, i == 17 ? "Tahoma" : "System"); measure(&stock[i]); } // 17: DEFAULT_GUI_FONT
-  stock[20].type = T_BITMAP; stock[20].width = stock[20].height = 1; stock[20].bits_per_pixel = 1; stock[20].pitch = 4; stock[20].bits = calloc(1, 4);
+  stock[20].type = T_BITMAP; stock[20].width = stock[20].height = 1; stock[20].bits_per_pixel = 1; stock[20].pitch = 4; stock[20].words = 2; stock[20].bits = calloc(1, 4);
   for (unsigned i = 0; i < 32; i++) { stock[i].stock = 1; stock[i].handle = STOCK + i; }
 }
 IMP(gdi32, GetStockObject) { init_stock(); u32 n = (u32)ARG(0); RET(n < 20 && stock[n].type ? STOCK + n : 0); }
@@ -113,7 +115,7 @@ IMP(gdi32, CreateDIBSection) {
 // a bitmap of w x h, its rows from the bottom up, black; 0 with ERROR_NOT_ENOUGH_MEMORY
 static Gdi *bitmap(Cpu *c, s32 w, s32 h, u32 bpp) {
   u32 pitch = (((u32)w * bpp + 31) / 32) * 4; u8 *bits = calloc(pitch, (size_t)h); if (!bits) { SET_LAST_ERROR(8); return 0; }
-  Gdi *b = make(T_BITMAP); b->width = w; b->height = h; b->bits_per_pixel = bpp; b->pitch = pitch; b->bits = bits;
+  Gdi *b = make(T_BITMAP); b->width = w; b->height = h; b->bits_per_pixel = bpp; b->pitch = pitch; b->bits = bits; b->words = (((u32)w * bpp + 15) / 16) * 2;
   if (bpp == 16) { b->masks[0] = 0x7C00; b->masks[1] = 0x3E0; b->masks[2] = 0x1F; }
   else if (bpp >= 24) { b->masks[0] = 0xFF0000; b->masks[1] = 0xFF00; b->masks[2] = 0xFF; }
   return b;
@@ -123,7 +125,9 @@ static int bitmap_size(s32 *w, s32 *h) { if (*w < 0) *w = -*w; if (*h < 0) *h = 
 IMP(gdi32, CreateCompatibleBitmap) {
   s32 w = (s32)ARG(1), h = (s32)ARG(2); Gdi *d = get(ARG(0), T_DC), *held = d ? get(d->bitmap, T_BITMAP) : 0;
   if (!bitmap_size(&w, &h)) { RET(w && h ? 0 : STOCK + 20); return; }
-  Gdi *b = bitmap(c, w, h, held ? held->bits_per_pixel : 32); RET(b ? b->handle : 0);
+  Gdi *b = bitmap(c, w, h, held ? held->bits_per_pixel : 32);
+  if (b && held && !held->words) { b->words = 0; b->compression = held->compression; memcpy(b->masks, held->masks, sizeof b->masks); }   // a DIB section, like the one the DC holds
+  RET(b ? b->handle : 0);
 }
 // (width, height, planes, bits a pixel, bits or 0): rows from the top, each a whole number of 16-bit words
 IMP(gdi32, CreateBitmap) {
@@ -131,7 +135,7 @@ IMP(gdi32, CreateBitmap) {
   if (!bitmap_size(&w, &h)) { RET(w && h ? 0 : STOCK + 20); return; }
   if ((u32)ARG(2) != 1 || (bpp != 1 && bpp != 4 && bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32)) { SET_LAST_ERROR(87); RET(0); return; }
   Gdi *b = bitmap(c, w, h, bpp); if (!b) { RET(0); return; }
-  b->top_down = 1; u32 row = (((u32)w * bpp + 15) / 16) * 2;
+  b->top_down = 1; u32 row = b->words;
   if (in) for (s32 y = 0; y < h; y++) memcpy(b->bits + (size_t)b->pitch * (size_t)y, (void *)GP(in + (u64)row * (u64)y), row);
   RET(b->handle);
 }
@@ -145,7 +149,7 @@ IMP(gdi32, GetDIBits) {
     if (!M16(bi + 14)) {
       M32(bi + 4) = (u32)b->width; M32(bi + 8) = (u32)b->height; M16(bi + 12) = 1; M16(bi + 14) = (u16)b->bits_per_pixel;
       M32(bi + 16) = b->bits_per_pixel == 16 || b->bits_per_pixel == 32 ? 3 : 0; M32(bi + 20) = b->pitch * (u32)b->height;
-      M32(bi + 24) = M32(bi + 28) = M32(bi + 32) = M32(bi + 36) = 0;
+      M32(bi + 24) = M32(bi + 28) = M32(bi + 32) = M32(bi + 36) = 0; RET(b->height); return;   // (as Wine: the rows there are)
     } else if (M32(bi + 16) == 3) memcpy((void *)GP(bi + 40), b->masks, 12);
     RET(1); return;
   }
@@ -176,7 +180,7 @@ IMP(gdi32, CreateDIBitmap) {
     spitch = (((u32)sw * sbpp + 31) / 32) * 4;
   }
   Gdi *b = make(T_BITMAP);
-  b->width = w; b->height = h; b->bits_per_pixel = 32; b->pitch = 4 * (u32)w; b->bits = calloc(b->pitch, (size_t)h);
+  b->width = w; b->height = h; b->bits_per_pixel = 32; b->pitch = b->words = 4 * (u32)w; b->bits = calloc(b->pitch, (size_t)h);
   b->masks[0] = 0xFF0000; b->masks[1] = 0xFF00; b->masks[2] = 0xFF;
   if (init) {
     u64 pal = bi + M32(bi);   // RGBQUAD: blue, green, red, reserved
@@ -225,11 +229,11 @@ static u32 get_object(Cpu *c, int wide) {
     if (!out) return 24;
     u8 ds[84] = {0}; u32 v;   // BITMAP: type, width, height, row bytes, planes (16 bit), bits a pixel (16 bit), bits; then BITMAPINFOHEADER, the masks, section, offset
     #define PUT(off, val) (v = (u32)(val), memcpy(ds + (off), &v, 4))
-    PUT(4, o->width); PUT(8, o->height); PUT(12, o->pitch); ds[16] = 1; ds[18] = (u8)o->bits_per_pixel; PUT(20, (uptr)o->bits);
+    PUT(4, o->width); PUT(8, o->height); PUT(12, o->words ? o->words : o->pitch); ds[16] = 1; ds[18] = (u8)o->bits_per_pixel; PUT(20, o->words ? 0 : (uptr)o->bits);   // (a bitmap that is no DIB tells no address)
     PUT(24, 40); PUT(28, o->width); PUT(32, o->top_down ? -o->height : o->height); ds[36] = 1; ds[38] = (u8)o->bits_per_pixel; PUT(40, o->compression); PUT(44, o->pitch * (u32)o->height);
     memcpy(ds + 64, o->masks, 12);
     #undef PUT
-    u32 n = size >= 84 && !o->stock ? 84 : size >= 24 ? 24 : 0;
+    u32 n = size >= 84 && !o->stock && !o->words ? 84 : size >= 24 ? 24 : 0;
     memcpy((void *)GP(out), ds, n); return n;
   }
   if (o->type == T_FONT) {
@@ -343,6 +347,32 @@ static u32 text_call(Cpu *c, int wide, int ext) {   // TextOutA(dc, x, y, text, 
   static u32 glyphs[TEXT_MAX];
   n = str ? glyphs_of(f, str, n, wide, wide && (options & 0x10), glyphs) : 0;
   return (u32)text_out(c, ARG(0), (s32)ARG(1), (s32)ARG(2), options, ext ? ARG(4) : 0, glyphs, n, ext ? ARG(7) : 0);
+}
+static void text_extent(Cpu *c, int wide) { // (dc, text, characters, SIZE *)
+  Gdi *f = font_of(ARG(0)); u32 glyphs[TEXT_MAX]; s32 w = 0; if (!f || !ARG(3) || (s32)ARG(2) < 0 || (!ARG(1) && ARG(2))) { RET(0); return; }
+  u32 k = glyphs_of(f, ARG(1), (u32)ARG(2), wide, 0, glyphs); for (u32 i = 0; i < k; i++) w += font_advance(&f->fs, glyphs[i]);
+  M32(ARG(3)) = (u32)w; M32(ARG(3) + 4) = (u32)f->fs.height; RET(1);
+}
+IMP(gdi32, GetTextExtentPoint32A) { text_extent(c, 0); }
+IMP(gdi32, GetTextExtentPoint32W) { text_extent(c, 1); }
+// DrawTextW(dc, text, characters or -1, RECT *, DT_*): with DT_CALCRECT (0x400) alone, the one way it was seen asked
+// (SDL 2's message box): the rectangle is made the text's size, a line ending at each line feed, and the answer is its
+// height. A line is not broken at a word (DT_WORDBREAK), an "&" is measured as a letter. Nothing is drawn: 0
+IMP(user32, DrawTextW) {
+  Gdi *f = font_of(ARG(0)); u64 str = ARG(1), r = ARG(3); s32 n = (s32)ARG(2), wide = 0, lines = 0; u32 flags = (u32)ARG(4), glyphs[TEXT_MAX];
+  static int told_measure, told_draw;   // (each told once; a strict run stops where a text would be drawn)
+  if (!(flags & 0x400)) { if (!told_draw++) com_unsure("user32: DrawTextW with flags 0x%x: a text is measured (DT_CALCRECT, 0x400), not drawn", flags); }
+  else if (flags != 0x400 && !told_measure++) rt_log("user32: DrawTextW with flags 0x%x: only DT_CALCRECT (0x400) is done", flags);
+  if (!f || !str || !r || !(flags & 0x400)) { RET(0); return; }
+  if (n < 0) for (n = 0; M16(str + 2 * n); n++) {}
+  for (s32 at = 0; at < n; lines++) {
+    s32 end = at; while (end < n && M16(str + 2 * end) != '\n') end++;
+    s32 len = end - at, w = 0; if (len && M16(str + 2 * (end - 1)) == '\r') len--;
+    u32 k = glyphs_of(f, str + 2 * at, (u32)len, 1, 0, glyphs); for (u32 i = 0; i < k; i++) w += font_advance(&f->fs, glyphs[i]);
+    if (w > wide) wide = w;
+    at = end + 1;
+  }
+  M32(r + 8) = M32(r) + (u32)wide; M32(r + 12) = M32(r + 4) + (u32)(lines * f->fs.height); RET(lines * f->fs.height);
 }
 IMP(gdi32, TextOutA) { RET(text_call(c, 0, 0)); }
 IMP(gdi32, ExtTextOutA) { RET(text_call(c, 0, 1)); }

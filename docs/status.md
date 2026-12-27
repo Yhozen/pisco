@@ -7,7 +7,7 @@ apps, its own next steps and its own goal:
 |---|---|---|---|
 | [Xbox Series](#xbox-series) | Doom as a console app, XCL's console test app (50/50) | D3D12.X shaders from RDNA2 code | Minecraft, the Xbox Series build |
 | [Windows x64](#windows-x64) | Stockfish 19, SimpleTriangleDesktop, SimplePBR; Desire, logo to ending, in Node and headless Chrome | ezEngine's Asteroids played (EZ3) | desktop D3D12 titles |
-| [Windows x86](#windows-x86) | Narbacular Drop, playable; Tag: The Power of Paint, played through level 3; Prey (2006), played by hand from its first level into the Sphere; Grand Theft Auto: San Andreas, played by hand in its first streets; [VVVVVV](vvvvvv.md), its first rooms, a save and a load as under Wine; Thief Gold (1999), into its first mission by scripted keys | Tag's later levels; MOHAA played by hand on a real GPU; Prey's later levels against Wine's; Thief Gold played by hand | 32-bit Direct3D 9 games of the 2000s |
+| [Windows x86](#windows-x86) | Narbacular Drop, playable; Tag: The Power of Paint, played through level 3; Prey (2006), played by hand from its first level into the Sphere; Grand Theft Auto: San Andreas, played by hand in its first streets; [VVVVVV](vvvvvv.md), its first rooms, a save and a load as under Wine; Thief Gold (1999), into its first mission by scripted keys; POSTAL, into its first level ([postal.md](postal.md)) | Tag's later levels; MOHAA played by hand on a real GPU; Prey's later levels against Wine's; Thief Gold played by hand | 32-bit Direct3D 9 games of the 2000s |
 | [Linux x64](#linux-x64) | fastfetch 2.71.0; neofetch 7.1.0 (bash, busybox); cowsay 3.8.4 (perl) | threads, signals, writes | statically linked command-line programs |
 | [PS5](ps5.md) | the raymarching tech demo (CPU-drawn, AVX2): its three scenes, pad and music in the browser | more system functions, a GPU (AGC) app | PS5 homebrew |
 | [DOS](daggerfall.md) | Daggerfall through character creation and into Privateer's Hold in Node and headless Chrome, with digital effects and FM music | saving and loading in the page | 32-bit DOS extender apps |
@@ -33,6 +33,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | vvvvvv | windows-x86 | plays (its first start, the intro, two rooms, a save and back into it; not played by hand yet) | Wine | `vvvvvv` |
 | gta-san-andreas | windows-x86 | builds (played by hand on a real GPU, through its menu into the first streets; a session of scripted keys, `recipes/gta-san-andreas/sessions/start.json`, run by hand: no step runs it, and nothing is compared with Wine's yet) | none yet | none yet |
 | thief-gold | windows-x86 | builds (its menus and first mission run in Node and Chrome by a session of scripted keys, `recipes/thief-gold/sessions/start.json`, run by hand: no step runs it; its pictures beside Wine's in [thief-gold.md](thief-gold.md#against-wine)) | Wine | none yet |
+| postal | windows-x86 | starts (its menus, its first level and a saved game, each checkpoint at its frame; the pictures beside Wine's by eye) | Wine | `postal` |
 | bioshock-remastered | windows-x86 | builds (its code, from an installed folder; its image not yet made by `pisco build`) | none yet | `bioshock` |
 | shadow-warrior-classic-redux | windows-x86 | builds (its image; its menu and the first levels of both episodes run in headless Chrome on its owner's computer, past its question to Steam; not played by hand, nothing compared with Windows) | none yet | `win32sdl`, `steam` (programs of our own) |
 | duke-nukem-3d-megaton | windows-x86 | builds (locked; from the owner's Steam copy; without Steam it says so and ends, as the original; after Steam's yes not run) | none yet | none yet |
@@ -62,9 +63,9 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 duke-nukem-3d-megaton, hammerwatch, montezumas-revenge-2600, montezumas-revenge-800xl, narbacular-drop, prey, prey-demo,
 ps5-raymarch, stockfish, tag and vvvvvv are locked (narbacular-drop and tag from DigiPen's own download, ps5-raymarch
 and stockfish from their projects' GitHub releases, which their recipes name as `url`; duke-nukem-3d-megaton,
-hammerwatch, prey, prey-demo and vvvvvv from a user's own copies). daggerfall's input, Steam's folder, is not pinned:
-the player's saves are written into it. The two others whose inputs are pinned (mohaa, desire's download) are locked
-with `pisco build --lock` from the user's own copies; desire's C++ runtime input is not pinned.
+hammerwatch, prey, prey-demo and vvvvvv from a user's own copies). daggerfall's and postal's inputs, Steam's folders, are
+not pinned: the player's saves are written into them. The two others whose inputs are pinned (mohaa, desire's download)
+are locked with `pisco build --lock` from the user's own copies; desire's C++ runtime input is not pinned.
 
 ## Shared: the recompiler, the core runtime, the packages
 
