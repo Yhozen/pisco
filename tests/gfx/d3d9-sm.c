@@ -65,7 +65,11 @@ static void translate(const char *dir, const char *name, const uint32_t *t, size
   fwrite(out, 1, len, f); fclose(f); written++;
   printf("%s.wgsl %s %u.%u floats %u samplers 0x%x inputs 0x%x varyings 0x%x\n", name, info.pixel ? "ps" : "vs", info.major, info.minor, info.float_count, info.samplers, info.inputs, info.varyings);
 }
-static void run(const char *dir, const char *name, Asm *a, const SmLinkKey *link) { translate(dir, name, a->t, (size_t)a->n, link, 0); }
+static void run(const char *dir, const char *name, Asm *a, const SmLinkKey *link) {
+  memset(a->t + a->n, 0, sizeof a->t - (size_t)a->n * 4); size_t len = sm_length(a->t, 1024);   // (an app gives no length: it is read from the words)
+  if (len != (size_t)a->n) { printf("%s: %zu words long, not %d\n", name, len, a->n); failures++; }
+  translate(dir, name, a->t, (size_t)a->n, link, 0);
+}
 static void must_refuse(const char *dir, const char *name, Asm *a) { translate(dir, name, a->t, (size_t)a->n, 0, 1); }
 
 int main(int argc, char **argv) {
@@ -99,6 +103,13 @@ int main(int argc, char **argv) {
   run(dir, "vs_1_1-arith-integer-inputs", a, &link);
   // the matrix's later rows are the highest constants there are: the block's array holds them too
   begin(a, 0, 1, 1); dcl(a, usage(0, 0), D(INPUT, 0, 15)); OP(a, M4x4, D(RASTOUT, 0, 15), S(INPUT, 0), S(CONST, 0)); end(a); run(dir, "vs_1_1-matrix-last", a, 0);
+
+  // c81, whose word ends in a def's number, with the end in the five words after it; and numbers that look like the end and like a comment
+  begin(a, 0, 1, 1); dcl(a, usage(0, 0), D(INPUT, 0, 15)); OP(a, MOV, D(ATTROUT, 0, 15), S(CONST, 81)); OP(a, MOV, D(RASTOUT, 0, 15), S(INPUT, 0)); end(a); run(dir, "vs_1_1-c81", a, 0);
+  for (int major = 1; major < 3; major++) {
+    begin(a, 0, major, major == 1); dcl(a, usage(0, 0), D(INPUT, 0, 15)); def(a, 5, 0.2f, 0.4f, 0.6f, 1.0f); a->t[a->n - 4] = 0x0000FFFF; a->t[a->n - 2] = 0x3E4CFFFE;
+    OP(a, MOV, D(ATTROUT, 0, 15), S(CONST, 5)); OP(a, MOV, D(RASTOUT, 0, 15), S(INPUT, 0)); end(a); run(dir, major == 1 ? "vs_1_1-odd-numbers" : "vs_2_0-odd-numbers", a, 0);
+  }
 
   // vs_2_0: def'd integers and booleans, loops with aL indexing, rep, if / else, ifc, break, call, callnz, the new arithmetic
   begin(a, 0, 2, 0);

@@ -821,7 +821,7 @@
 #            the ground's texture on more pixels, and the display-pixel present leaves the frame as it was. The old
 #            draw and ring reader (SW_GPU_DRAWS=before) give the same lines in Node and the same shots, plain and at
 #            scale=2. Skipped without llvm-mingw
-#   d3d9pixels  tests/gfx/d3d9-pixels.sh: what Direct3D 9's state looks like once it is drawn: 296 squares of a program
+#   d3d9pixels  tests/gfx/d3d9-pixels.sh: what Direct3D 9's state looks like once it is drawn: 297 squares of a program
 #            of our own (fixtures/d3d9/pixels.c), each with one piece of state (fog, texture stages, lights, transforms,
 #            blending, the alpha, depth and stencil tests, shader instructions from vs_1_1 to ps_3_0, fans, strips,
 #            points, lines), a pixel of each read back. The colours (fixtures/d3d9/expected-pixels.txt) were worked
