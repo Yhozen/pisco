@@ -192,7 +192,7 @@ nobody is signed in, a sign-in fails, and what needs a user is refused. It says 
 
 ## Steam
 
-The library `steam` of `base/windows-x86` answers for `steam_api.dll`, for a game that will not start without it
+The library `steam` answers for `steam_api.dll` (`base/windows-x86`) and `steam_api64.dll` (`base/windows-x64`), for a game that will not start without it
 ([recipe.md](../recipe.md#a-game-that-asks-steam)).
 
 - `SteamInternal_SteamAPI_Init` (what the headers' `SteamAPI_Init` calls) asks the host ([host.md](../host.md#steam)).
@@ -209,15 +209,22 @@ The library `steam` of `base/windows-x86` answers for `steam_api.dll`, for a gam
   read for the one name of a version (`SteamUser017`), and nothing else of it is used. No such file, no name in it, or two
   names stops the run.
 - Each version of an interface has its own table, with the methods the games so far call. Another version, or another
-  method, stops the run with its name.
+  method, stops the run with its name. So does a function of the DLL the library does not have, and any function of
+  Steam's in an app without the library ([host.md](../host.md#steam)).
+- Only a program that imports the DLL gets the library. One that loads it itself (`LoadLibrary`) is told there is no such
+  DLL, and nothing is asked: what it does then is what it does on Windows without the DLL.
 
 | Game | SDK | Interfaces |
 |---|---|---|
 | Shadow Warrior Classic Redux | 1.62 | `SteamUser023`, `SteamFriends017`, `STEAMUSERSTATS_INTERFACE_VERSION013`, `STEAMREMOTESTORAGE_INTERFACE_VERSION016`, `STEAMUGC_INTERFACE_VERSION020`, `SteamUtils010` |
 | Duke Nukem 3D: Megaton Edition | of 2014 | `SteamUser017`, `SteamFriends014`, `STEAMUSERSTATS_INTERFACE_VERSION011`, `STEAMREMOTESTORAGE_INTERFACE_VERSION012`, `STEAMUGC_INTERFACE_VERSION002`, `SteamUtils007`, `SteamNetworking005`, `SteamMatchMaking009` |
+| Super Hexagon | of 2013 | `SteamUser017`, `SteamFriends014`, `STEAMUSERSTATS_INTERFACE_VERSION011`, `STEAMREMOTESTORAGE_INTERFACE_VERSION012` |
 | Volgarr the Viking | of 2015 | `SteamUser018`, `SteamFriends015`, `STEAMUSERSTATS_INTERFACE_VERSION011`, `STEAMSCREENSHOTS_INTERFACE_VERSION002` |
+| World of Goo (`base/windows-x64`) | 1.62 | `SteamUser023`, `SteamUtils010`, `STEAMUSERSTATS_INTERFACE_VERSION013`, `STEAMAPPS_INTERFACE_VERSION008` |
 
-`base/windows-x64` has no such library.
+`base/windows-x64` answers for `steam_api64.dll` in the same way, for recent SDKs only: the functions of an older DLL are not
+there. The game's language is English: Steam is not asked for it. A callback can be registered, and none comes.
+`SteamAPI_RestartAppIfNecessary` may be a game's only check there; after its no the game ends, and nothing starts it again.
 
 ## Random numbers
 
@@ -462,20 +469,34 @@ What `base/windows-x64` answers of user32, gdi32 and the DLLs beside them, besid
 - **There is no font.** `TextOutW`, `DrawTextW` and `GetTextExtentPoint32W` fail, and the log says so once.
 - **No menus, dialogs, touch screen, input method or OpenGL**: what makes one fails with Windows' error for it.
 - A hook (`SetWindowsHookExW`) is accepted and never called; the log says so.
+- **A program makes no input** (in a 32-bit app too): `SendInput` inserts none and fails with `ERROR_ACCESS_DENIED`; the log
+  says so once. There is no caret: `SetCaretPos` fails the same way.
 - The clipboard is the app's own: no other program reads or fills it.
 - `ShellExecute` starts nothing and opens no page (`SE_ERR_FNF`). The log says what was asked for, up to a `?`.
 - The window manager composes (`DwmIsCompositionEnabled`), at 60 Hz: `DwmFlush` waits for the next refresh, on a virtual
   clock too.
 
-### The pointer
+## The pointer
 
 A program that sets a cursor (`SetCursor`) has it over its window while `ShowCursor`'s count is 0 or more, as on Windows.
 A browser hides its own pointer while a page has the mouse, so the page draws one: an arrow, whatever the cursor's shape, at
 the program's cursor. The runtime says where it is in the input ring ([host.md](../host.md), `win32_input_open`, word 3).
 
-- It is drawn in `base/windows-x64` only.
-- No `WM_SETCURSOR` is sent and a class's cursor is not looked at: a program that sets its cursor nowhere else has none.
-- `SetCursor` gives the cursor before. Cursors have no picture: `LoadCursor` gives one handle for all.
+- It is drawn in `base/windows-x64` and `base/windows-x86`.
+- A window class's cursor is not looked at: a program that calls `SetCursor` nowhere has no pointer, and one that hides its
+  cursor and leaves it to `DefWindowProc` to bring the class's back has none either.
+- In `base/windows-x86` a window is sent `WM_SETCURSOR` before each message of the mouse's that its thread reads, unless the mouse
+  is captured: a program can set or hide its cursor there. In `base/windows-x64` it is not sent.
+- `SetCursor` gives the cursor before. Cursors have no picture: `LoadCursor`'s handle is a number.
+- `CreateCursor` gives each its own handle. One made blank (every AND bit 1, every XOR bit 0), as a program makes to hide
+  the pointer, has no arrow drawn for it. `DestroyCursor` leaves the pointer as it is until the next `SetCursor`.
+- In `base/windows-x86` a cursor that `CreateIconIndirect` makes blank (the mask all ones, the colours all zero), as SDL 2
+  does to hide the pointer, is one of those too. In `base/windows-x64` it is not told from another, nor is a blank one from a
+  resource, a file or `CreateIconFromResource` in either.
+- `SetCursor` of a cursor of `CreateCursor`'s, or of such a blank one, that was destroyed fails (`ERROR_INVALID_CURSOR_HANDLE`),
+  and the one that is set stays.
+- `ClipCursor`'s rectangle holds the cursor, until the display's mode changes; with none the screen does.
+- Direct3D 9's own cursor (the device's `SetCursorProperties`, `SetCursorPosition` and `ShowCursor`) is not drawn.
 - None is drawn while a DirectInput mouse is held exclusively, or where the cursor is outside the window in front.
 
 ## DLLs and controllers
@@ -549,11 +570,43 @@ or a call, the count of an MMX shift, of `shld` and of `shrd`. A store through a
 `IMAGE_FILE_LARGE_ADDRESS_AWARE` is given them up to 4 GiB, as on 64-bit Windows. The exe's flag decides, not a
 DLL's.
 
+## OpenGL
+
+The library `opengl32` of `base/windows-x86` draws with the page's WebGPU. What an app is told, and what is there:
+
+| | without a quirk | `[quirks] opengl = "2.1"` |
+|---|---|---|
+| `GL_VERSION`, `GL_SHADING_LANGUAGE_VERSION` | `1.1.0`, none (`GL_INVALID_ENUM`) | `2.1.0`, `1.20` |
+| `GL_EXTENSIONS` | the extensions id Tech 3 and id Tech 4 draw with | those, `GL_EXT_framebuffer_object`, `GL_EXT_blend_func_separate`, `GL_EXT_blend_minmax`, `GL_EXT_blend_subtract`, `GL_EXT_draw_range_elements` |
+| `wglGetProcAddress` | every function of OpenGL 1.1 to 2.1 and of these extensions | the same |
+
+- **GLSL** 1.10 and 1.20: a vertex and a fragment shader. A shader with a mistake, or with what is not done, does not
+  compile, and `glGetShaderInfoLog` says the line. Of the fixed function's variables a vertex shader has its inputs
+  (`gl_Vertex`, `gl_Normal`, `gl_Color`, `gl_MultiTexCoord0` to `7`); the matrices and `gl_TexCoord` are not there. A
+  sampler is read by the fragment shader only; 8 textures, 16 attributes, 15 rows of varyings, 1,022 rows of uniforms.
+  What a browser would refuse does not compile either: more than 40 blocks (a loop is up to 3) or 64 parentheses inside
+  each other, 250 terms or 120 `else if`s in a row. `gl_PointSize` can be written and does nothing: a point is a pixel.
+  What else is not translated is listed in `rt/windows-x86/gl_glsl.h`.
+- **A framebuffer object** has one colour buffer (a level of a 2D texture, or a renderbuffer) and one depth and stencil
+  buffer (a renderbuffer or a depth texture, whatever its format: 24 and 8 bits). `glCheckFramebufferStatusEXT` answers
+  `GL_FRAMEBUFFER_UNSUPPORTED_EXT` for a cube map's face, a 3D texture, a second colour buffer, and a depth buffer
+  alone; a draw into one that is not complete is left out, with `GL_INVALID_FRAMEBUFFER_OPERATION_EXT`.
+- **A depth texture** is only drawn into. It has one level and starts without pixels; a draw that reads one is said in
+  the log: a shader reads black, and the fixed function draws as if the unit had no texture.
+- **Texture levels** are made by `glGenerateMipmapEXT`, and by `GL_GENERATE_MIPMAP` each time level 0 is given or changed
+  (not of a cube map). Every level is made anew then, which is slow for an app that changes a large texture often.
+- **`glBegin`** with a GLSL program: each vertex has its position, colour and the coordinates of units 0 and 1. What else
+  the program reads (`gl_Normal`, other units, its own attributes) is what it was at the first vertex, for every
+  vertex; one that changed since is said in the log.
+- An occlusion query's counter has 0 bits (`GL_QUERY_COUNTER_BITS_ARB`), OpenGL's way to say there is none.
+- **Not done** (each said once in the log; `SW_STRICT` stops there): 3D textures, fog coordinates and secondary colours from arrays,
+  `glStencilFuncSeparate` and its kin, the attribute forms no app here has used (`glVertexAttrib4sv`...), and what `rt/windows-x86/opengl32.c`'s header lists.
+
 ## Direct3D 11 and DXGI
 
 `base/windows-x64` answers for `d3d11.dll` and `dxgi.dll` itself. `base/windows-x86` has them as the library
-`d3d11`: a recipe of a 32-bit Direct3D 11 app names it (`libraries = ["d3d11"]`), and an app that loads `dxgi.dll`
-by name finds it then. Both give the same Direct3D 11:
+`d3d11`: a recipe of a 32-bit Direct3D 11 app names it (`libraries = ["d3d11"]`), and an app that loads `d3d11.dll`
+or `dxgi.dll` by name finds it then. Both give the same Direct3D 11:
 
 - One adapter, a hardware one. `D3D11CreateDevice` takes the first of the app's feature levels from 9_1 to 11_1
   (11_0 when it names none).

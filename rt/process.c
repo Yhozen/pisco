@@ -166,8 +166,11 @@ static ImportFn find_import(const char *full) {
 }
 // An import nothing implements: a stub that logs its first call and returns what the DLL's functions
 // usually return (E_NOTIMPL for the console's HRESULT APIs, an error for Vulkan's, 0 otherwise), as XCL does.
-// SW_STRICT=1 stops instead.
+// SW_STRICT=1 stops instead. A function of Steam's API always stops: for several of them 0 is a yes (SteamAPI_InitFlat:
+// Steam started; UserHasLicenseForApp: the app is owned), and only the player's own Steam gives one (docs/spec/host.md#steam). By the functions' names too:
+// the DLL may have another name
 static int strict = -1;
+static int steams(const char *full) { return !strncmp(full, "steam_api", 9) || strstr(full, "!SteamAPI_") || strstr(full, "!SteamInternal_") || strstr(full, "!SteamGameServer_"); }
 static u32 stub_value(const char *full) {
   if (strstr(full, "X::#")) return 0; // a D3D12.X extension slot no one models: 0, as XCL answers them
   if (!strncmp(full, "vulkan-1.dll!", 13)) // VK_ERROR_INITIALIZATION_FAILED: a Vulkan command not implemented never says VK_SUCCESS;
@@ -289,7 +292,7 @@ static __attribute__((noinline)) void call_other(Cpu *c, u64 t) {   // an import
 #endif
     if (!import_fn[i]) {
       if (strict < 0) { const char *e = getenv("SW_STRICT"); strict = e && *e == '1'; }
-      if (strict) rt_fatal("import not implemented: %s (called from 0x%llx)", import_name_of[i], (u64)MP(R[RSP]));
+      if (strict || steams(import_name_of[i])) rt_fatal("import not implemented: %s (called from 0x%llx)", import_name_of[i], (u64)MP(R[RSP]));
       static u8 told[IMPORT_MAX];
       if (!told[i]) { told[i] = 1; rt_log("stub: %s (called from 0x%llx) returns 0x%x", import_name_of[i], (u64)MP(R[RSP]), stub_value(import_name_of[i])); }
       R[RAX] = stub_value(import_name_of[i]);
@@ -336,8 +339,8 @@ void rt_call(Cpu *c, u64 t) { if (!rt_call_found(c, t)) call_other(c, t); }
 // about to find its flag set, is not taken for an idle one. Reads of the clock by another thread count for nothing
 // (ezEngine's profiling reads it in every scope).
 // If the frame thread waits and nothing changes for a second of the host's time (a thread spins on memory or on
-// the clock, or computes without a wait), the clock moves to the earliest waker anyway: the one case decided by the
-// host's time.
+// the clock, or computes without a wait), the clock moves to the earliest waker anyway, but for waits of an
+// hour or more: the one case decided by the host's time.
 static pthread_mutex_t vc_lock = PTHREAD_MUTEX_INITIALIZER;
 static ClockWait *vc_waiters;              // every armed wait
 static u32 vc_live = 1, vc_waiting;        // the app's threads (the first one included); those counted as waiting
@@ -362,18 +365,31 @@ static void vc_unlink(ClockWait *w) {   // vc_lock held
   w->armed = 0; vc_armed--; vc_epoch++;
 }
 static void vc_arm_node(ClockWait *w, pthread_mutex_t *m, pthread_cond_t *cv, const void *key, u64 wake) {   // vc_lock held
+  // 2: a far wait, of an hour or more, as one of 2^31 - 1 ms. It stands for ever, and is not what a thread that computes or
+  // watches the clock is waiting for. Decided once for each end it has (a timer that is set again gives its waiter another);
+  // some seconds under the hour, since the clock may have moved since the caller added it up
+  int kind = w->armed && w->wake == wake ? w->armed : wake != CLOCK_NEVER && wake >= rt_clock_virtual_us() + 3590000000ull ? 2 : 1;
   w->m = m; w->cv = cv; w->key = key; w->wake = wake;
-  if (!w->armed) { w->armed = 1; w->self = pthread_self(); w->next = vc_waiters; vc_waiters = w; vc_armed++; vc_count(w); }
-  else if (w->released) vc_count(w);
+  if (!w->armed) { w->armed = kind; w->self = pthread_self(); w->next = vc_waiters; vc_waiters = w; vc_armed++; vc_count(w); return; }
+  w->armed = kind;
+  if (w->released) vc_count(w);
 }
 static void vc_arm(ClockWait *w, pthread_mutex_t *m, pthread_cond_t *cv, const void *key, u64 wake) { vc_unlink(&vc_spin); vc_arm_node(w, m, cv, key, wake); }
-// every thread waits: the earliest time one wakes at, or 0 (vc_lock held)
+// every thread waits: the earliest time one wakes at, or 0 (vc_lock held). One that sleeps 0 in a loop may be watching the
+// clock: beside a far wait it gets a millisecond at a time, one for each state of the waits (another thread may look again
+// before the clock's move has changed that)
 static u64 vc_next(void) {
   if (vc_waiting < vc_live || vc_pending) return 0;
-  u64 t = CLOCK_NEVER;
+  static u64 seen = ~0ull, step;
+  u64 t = CLOCK_NEVER; int spins = 0, far = 0;
   for (ClockWait *w = vc_waiters; w; w = w->next) if (!w->released) {
+    spins |= w->spin;
     if (w->spin && !(w->seen == vc_epoch && w->twice)) return 0;   // not twice since the last change: it may be at work
-    if (w->wake < t) t = w->wake;
+    if (w->wake < t) { t = w->wake; far = w->armed == 2; }
+  }
+  if (spins && far) {
+    if (seen != vc_epoch) { seen = vc_epoch; step = rt_clock_virtual_us() + 1000; }
+    return step < t ? step : t;
   }
   return t == CLOCK_NEVER ? 0 : t;
 }
@@ -386,7 +402,7 @@ static u64 vc_fallback(void) {
   if (now - since < 1000000) return 0;
   int frame_waits = !vc_has_frame; u64 t = CLOCK_NEVER;
   for (ClockWait *w = vc_waiters; w; w = w->next) if (!w->released) {
-    if (w->wake < t) t = w->wake;
+    if (w->wake < t && w->armed != 2) t = w->wake;   // (a far wait counts as none: a thread that computes is waited for, one that reads the clock gets its millisecond)
     if (vc_has_frame && !w->spin && pthread_equal(w->self, vc_frame)) frame_waits = 1;
   }
   if (t == CLOCK_NEVER && __atomic_load_n(&vc_readers, __ATOMIC_ACQUIRE)) t = rt_clock_virtual_us() + 1000;

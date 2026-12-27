@@ -1,0 +1,16 @@
+{
+ "schema": 1,
+ "app": "postal",
+ "about": "From the start to the main menu, with no input: the warning and the title pictures play out. Then START GAME.",
+ "steps": [
+  {"wait": 4000},
+  {"focus": true},
+  {"shot": "warning"},
+  {"wait": 18000},
+  {"shot": "menu"},
+  {"key": "Return"},
+  {"wait": 2500},
+  {"shot": "start-game"},
+  {"wait": 500}
+ ]
+}

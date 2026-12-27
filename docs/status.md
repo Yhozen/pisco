@@ -7,7 +7,7 @@ apps, its own next steps and its own goal:
 |---|---|---|---|
 | [Xbox Series](#xbox-series) | Doom as a console app, XCL's console test app (50/50) | D3D12.X shaders from RDNA2 code | Minecraft, the Xbox Series build |
 | [Windows x64](#windows-x64) | Stockfish 19, SimpleTriangleDesktop, SimplePBR; Desire, logo to ending, in Node and headless Chrome | ezEngine's Asteroids played (EZ3) | desktop D3D12 titles |
-| [Windows x86](#windows-x86) | Narbacular Drop, playable; Tag: The Power of Paint, played through level 3; Prey (2006), played by hand from its first level into the Sphere; Grand Theft Auto: San Andreas, played by hand in its first streets; [VVVVVV](vvvvvv.md), its first rooms, a save and a load as under Wine; Thief Gold (1999), into its first mission by scripted keys; [LUFTRAUSERS](luftrausers.md), its fights, missions and hangar by scripted keys | Tag's later levels; MOHAA played by hand on a real GPU; Prey's later levels against Wine's; Thief Gold played by hand | 32-bit Direct3D 9 games of the 2000s |
+| [Windows x86](#windows-x86) | Narbacular Drop, playable; Tag: The Power of Paint, played through level 3; Prey (2006), played by hand from its first level into the Sphere; Grand Theft Auto: San Andreas, played by hand in its first streets; [VVVVVV](vvvvvv.md), its first rooms, a save and a load as under Wine; Thief Gold (1999), into its first mission by scripted keys; [LUFTRAUSERS](luftrausers.md), its fights, missions and hangar by scripted keys; POSTAL, into its first level ([postal.md](postal.md)) | Tag's later levels; MOHAA played by hand on a real GPU; Prey's later levels against Wine's; Thief Gold played by hand | 32-bit Direct3D 9 games of the 2000s |
 | [Linux x64](#linux-x64) | fastfetch 2.71.0; neofetch 7.1.0 (bash, busybox); cowsay 3.8.4 (perl) | threads, signals, writes | statically linked command-line programs |
 | [PS5](ps5.md) | the raymarching tech demo (CPU-drawn, AVX2): its three scenes, pad and music in the browser | more system functions, a GPU (AGC) app | PS5 homebrew |
 | [DOS](daggerfall.md) | Daggerfall through character creation and into Privateer's Hold in Node and headless Chrome, with digital effects and FM music | saving and loading in the page | 32-bit DOS extender apps |
@@ -33,9 +33,12 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | vvvvvv | windows-x86 | plays (its first start, the intro, two rooms, a save and back into it; not played by hand yet) | Wine | `vvvvvv` |
 | gta-san-andreas | windows-x86 | builds (played by hand on a real GPU, through its menu into the first streets; a session of scripted keys, `recipes/gta-san-andreas/sessions/start.json`, run by hand: no step runs it, and nothing is compared with Wine's yet) | none yet | none yet |
 | thief-gold | windows-x86 | builds (its menus and first mission run in Node and Chrome by a session of scripted keys, `recipes/thief-gold/sessions/start.json`, run by hand: no step runs it; its pictures beside Wine's in [thief-gold.md](thief-gold.md#against-wine)) | Wine | none yet |
+| super-hexagon | windows-x86 | builds (from an installed folder; it asks the person's Steam client at its start, and has not run past that yet: [super-hexagon.md](super-hexagon.md#steam)) | Wine | `fna3d` (its libraries, in a program of our own) |
+| postal | windows-x86 | starts (its menus, its first level and a saved game, each checkpoint at its frame; the pictures beside Wine's by eye) | Wine | `postal` |
 | bioshock-remastered | windows-x86 | builds (its code, from an installed folder; its image not yet made by `pisco build`) | none yet | `bioshock` |
 | shadow-warrior-classic-redux | windows-x86 | builds (its image; its menu and the first levels of both episodes run in headless Chrome on its owner's computer, past its question to Steam; not played by hand, nothing compared with Windows) | none yet | `win32sdl`, `steam` (programs of our own) |
 | luftrausers | windows-x86 | starts (the tutorial, fights, missions, the hangar and flights with new parts, by scripted keys in Node and headless Chrome; its pictures and sound beside Wine's) | Wine | `luftrausers` |
+| duke-nukem-3d-megaton | windows-x86 | builds (locked; from the owner's Steam copy; without Steam it says so and ends, as the original; after Steam's yes not run) | none yet | none yet |
 | hello64 | windows-x64 | starts | Wine | `images` |
 | simple-triangle-desktop | windows-x64 | starts | Wine | `st` |
 | simple-pbr | windows-x64 | starts | Wine | `pbr` |
@@ -59,12 +62,12 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | expo-counter | react-native (experimental) | plays (0, then 1 and 2 after two taps; the same frames in Node and Chrome) | none yet (its frames as first recorded, not against Android's) | `expocounter` |
 | hammerwatch | dotnet (experimental) | builds (locked; a session through its menus and the first floor, the draws at its checkpoints as first recorded; seen in Chrome by eye) | none yet | `hammerwatch`; the runtime alone, `dotnet` |
 
-hammerwatch, montezumas-revenge-2600, montezumas-revenge-800xl, narbacular-drop, prey, prey-demo, ps5-raymarch, stockfish,
-tag and vvvvvv are locked (narbacular-drop and tag from DigiPen's own download, ps5-raymarch and stockfish from their projects'
-GitHub releases, which their recipes name as `url`; hammerwatch, prey, prey-demo and vvvvvv from a user's own copies). daggerfall's input,
-Steam's folder, is not pinned: the player's saves are written into it. The two others whose inputs are pinned (mohaa,
-desire's download) are locked with `pisco build --lock` from the user's own copies; desire's C++ runtime input is not
-pinned.
+duke-nukem-3d-megaton, hammerwatch, montezumas-revenge-2600, montezumas-revenge-800xl, narbacular-drop, prey, prey-demo,
+ps5-raymarch, stockfish, tag and vvvvvv are locked (narbacular-drop and tag from DigiPen's own download, ps5-raymarch
+and stockfish from their projects' GitHub releases, which their recipes name as `url`; duke-nukem-3d-megaton,
+hammerwatch, prey, prey-demo and vvvvvv from a user's own copies). daggerfall's and postal's inputs, Steam's folders, are
+not pinned: the player's saves are written into them. The two others whose inputs are pinned (mohaa, desire's download)
+are locked with `pisco build --lock` from the user's own copies; desire's C++ runtime input is not pinned.
 
 ## Shared: the recompiler, the core runtime, the packages
 
@@ -317,11 +320,11 @@ Wine at run time). Wine is the oracle it is compared with. What the game needs, 
   installer by sha256, CPU features, registry values, DLL choices) built into an OCI image layout: ordered
   file layers that map onto `rt/vfs.c`'s overlay, the module, content-addressed so lifting and compiling are
   cached. An app's own layers are built locally and never published.
-- **A game that asks Steam** (the library `steam`, `rt/windows-x86/steam.c`): the Steam client on the player's computer is
+- **A game that asks Steam** (the library `steam`, `rt/windows-x86/steam.c`, `rt/windows-x64/steam.c`): the Steam client on the player's computer is
   asked and its answer passed on, in Node and in `pisco open`'s page ([research/steam.md](research/steam.md#a-game-that-asks-steam);
-  `tests/run.sh steam`). It answers a recent SDK (1.62) and the DLLs of 2014 and 2015, whose functions give the
-  interfaces; no game with those has run after a yes yet. `pisco-steam` itself was run on a signed-in Steam on Linux
-  (one yes, one no, both right). Next: on a Mac; the same for `base/windows-x64`.
+  `tests/run.sh steam steam64`). It answers a recent SDK (1.62), and for 32 bits the DLLs of 2013 to 2015, whose functions
+  give the interfaces; no game with those has run after a yes yet. `pisco-steam` itself was run on a signed-in Steam on Linux
+  (one yes, one no, both right). Next: on a Mac.
 
 M0 to M7 are done (2026-11-24 to 2026-11-25): the census and the Wine oracle, the 32-bit lifter, the Win32 process,
 the session on a virtual clock in Node, Direct3D 9 on WebGPU and GDI text, FMOD 3 with input and saves, the image
@@ -383,6 +386,11 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
   textures read back (`glGetTexImage`), a window that changes its size. `tests/gfx/opengl.sh` draws with each in a program of our own and
   reads the pixels back in Chrome: the ones OpenGL's rules give. Not yet: lighting, display lists; vertices kept on
   the GPU ([prey-demo.md](prey-demo.md#not-done)).
+- **OpenGL 2.1**, for an app whose recipe asks for it (`[quirks] opengl = "2.1"`):
+  GLSL 1.10 and 1.20 as WGSL (`gl_glsl.c`, every stage validated by naga in `tests/gfx/gl-glsl-x86.sh`), programs with
+  their uniforms and attributes (`opengl21.c`), framebuffer objects, blend equations, generated levels, texels packed
+  in 16 and 32 bits. `tests/gfx/opengl.sh` reads their pixels too. What is not done is on
+  [the platform's page](spec/platforms/windows.md#opengl).
 - **DirectSound** (`[libraries.dsound]`): software buffers on the runtime's mixer (no hardware buffers). For a 32-bit
   program its 3D sound is mixed too (`DSBCAPS_CTRL3D`, `IDirectSound3DBuffer`, the primary buffer's
   `IDirectSound3DListener`): distance, the cone, the side as stereo panning, the Doppler shift, deferred settings.
@@ -592,6 +600,9 @@ What it brought to the runtime so far:
   what Chrome answered to `Page.navigate` and which address the page is at: the next hang's log has both.
 - A movie Bink 2 plays through DirectSound loses about a second of its sound on a virtual clock, at other places in
   each run; on the host's clock it is whole. Cause not known ([spec/sessions.md](spec/sessions.md), Time).
+- A malformed cabinet can stop `pisco` with a panic of the `cab` library (0.6.0) where an error should be said: a file
+  whose place is past its folder's data. Seen with cabinets made for it, in a recipe's `cab` step. An input's sha256 is
+  checked first, so it takes a recipe that names such a file, or an `unpinned` input that is one.
 - 64-bit exceptions resume at the landing pads the lifter finds: GCC / LLVM LSDA, C scope tables, MSVC FH3 catch
   and cleanup funclets and catch continuations, and FH4's compressed tables (handlers named by a local
   `__GSHandlerCheck_EH4` too).

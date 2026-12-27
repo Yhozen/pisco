@@ -20,6 +20,7 @@
 //   arb.c     a pixel for each instruction of the two program extensions
 //   textures.c what a texture is given, stores and gives back: parts, S3TC, levels, formats, copies
 //   records.c the texture environment's functions, the alpha test at its reference, the stencil test's operations
+//   glsl.c    what OpenGL 2.1 and GL_EXT_framebuffer_object add: GLSL programs, textures drawn into, blend equations
 //   copy      glCopyTexImage2D of a part of the window, drawn: its rows are not turned over; glCopyTexSubImage2D
 //             into a texture that had pixels: the part copied, and a texel it kept
 #include "scene.h"
@@ -228,6 +229,8 @@ void start(void) {   // (the entry point: build.sh)
   glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 16, 16, 0, 64, 16, 16);
   quad(64, 64, 128, 128);
   sprintf(line, ", into a part %06x %06x\n", px(84, 84), px(68, 68)); out(line);
+
+  glsl(mistake);
 
   SwapBuffers(dc);
   wglMakeCurrent(0, 0); wglDeleteContext(rc);

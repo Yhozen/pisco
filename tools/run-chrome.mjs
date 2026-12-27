@@ -106,6 +106,8 @@ if (chromeTmp) fs.mkdirSync(chromeTmp);
 const foreground = ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'];
 const chrome = spawn(chromeBin, ['--headless=new', `--remote-debugging-port=${dbg}`, `--user-data-dir=${profile}`, '--no-first-run', '--no-sandbox', '--window-size=1100,720', ...foreground, ...gpuFlags, ...(process.env.CHROME_LOG ? ['--enable-logging=stderr', '--v=0'] : []), ...(process.env.CHROME_ARGS ? process.env.CHROME_ARGS.split(' ') : []), 'about:blank'], { env: chromeTmp ? { ...process.env, TMPDIR: chromeTmp } : process.env, stdio: process.env.CHROME_LOG ? ['ignore', 'ignore', 'inherit'] : 'ignore' });
 const chromeEnded = new Promise((r) => chrome.once('exit', r));
+// (no such program: it never started, so nothing ends but the server)
+chrome.on('error', (e) => { if (chrome.pid) return; console.error(`run-chrome: Chrome did not start: ${e.message}`); server?.kill(); removeProfile(); process.exit(1); });
 const OPENED = 'the page was opened';
 const fetched = { requests: 0, bytes: 0 };   // (NET)
 const live = { started: 0, now: 0, most: 0 };   // (WORKERS: the page's workers)
