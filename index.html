@@ -219,6 +219,13 @@ games.</p>
 </ul>
 <p><code>tests/gfx/d3d11-pipes.sh</code> runs the first case in Chrome, and fails without the change.</p>
 
+<h3>VVVVVV, from your own Steam copy <span class="d">2026-12-25</span><span class="tag">PR #577</span></h3>
+<p>A recipe for VVVVVV 2.4.4 from your own Steam copy (the Windows version). It plays from its first screen through the
+intro, saves and loads, in Node and headless Chrome, and its pictures are Wine's at 14 checkpoints but for what moves.
+32-bit programs now see the browser's gamepad through XInput 1.3, also one connected after the start. Not yet played by
+hand on a real graphics card. What was measured is in
+<a href="https://github.com/Yhozen/pisco/blob/main/docs/vvvvvv.md">docs/vvvvvv.md</a>.</p>
+
 <h3>Less work for waits on no handle and for small memory regions <span class="d">2026-12-25</span><span class="tag">PR #585</span></h3>
 <p>Three changes made for Gothic 1 Remake cost other apps something. That is taken back.</p>
 <p>A wait on no handle fails at once, and some programs do it in a loop: Rise of the Tomb Raider polls so. Such a wait took the
