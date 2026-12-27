@@ -49,8 +49,8 @@ redistributable of June 2010, which the recipe pins. They are lifted with the ga
 
 A fault of ours that was not the game's: on a virtual clock, 3 runs of 27 stopped answering. When the frame thread waits
 and another thread computes for a second, the clock goes to the earliest time a thread waits for. With all the others
-waiting for ever, that was 24 days away. A sleep of an hour or more no longer counts
-([sessions.md](spec/sessions.md#time)). 30 runs of 30 ended after that.
+waiting for ever, that was 24 days away. A wait of an hour or more no longer counts
+([sessions.md](spec/sessions.md#time); a pull request of its own, #607). 30 runs of 30 ended after that.
 
 A second one stopped it in Chrome only, just after the title: 3 runs of 3 of one session, where an earlier one had got to
 level 1-2. The game starts some 45 loaders at once. The page keeps 32 workers ready and refused 6 of the game's

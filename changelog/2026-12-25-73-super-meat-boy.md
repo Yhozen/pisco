@@ -15,7 +15,4 @@ What the runtime for 32-bit Windows gained:
 - `EnumDisplaySettings` lists the modes that fit the recipe's `display`, not always up to 1600x1200
 - DirectInput lists the mouse and the keyboard; registered waits, timer queues, event tracing and `xinput9_1_0.dll`
 
-And on a virtual clock (`SW_CLOCK`), a program whose other threads all wait for ever no longer sees its clock jump by days
-while one of them computes.
-
 [docs/super-meat-boy.md](https://github.com/Yhozen/pisco/blob/main/docs/super-meat-boy.md) has what was measured.

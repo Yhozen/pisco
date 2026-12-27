@@ -79,8 +79,7 @@ first thread until one has. On the Windows platforms:
 - The one case decided by the host's time: the frame thread waits, another thread waits for the clock or reads it,
   and nothing changes for a second of the host's time (a thread spins on memory or on the clock, or computes
   without waiting). Then the clock moves to the earliest time a thread waits for (by a millisecond when none
-  does), unless that is an hour away or more: such a wait stands for ever, and the thread that computes is waited for.
-  The run's log must say so; that run may differ from the next.
+  does). The run's log must say so; that run may differ from the next.
 
 A known limit: a movie that Bink 2 plays through DirectSound loses sound on a virtual clock. Measured on 2026-12-21
 with a movie of Rise of the Tomb Raider: about a second was missing, at other places in each run, also when the app

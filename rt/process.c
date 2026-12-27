@@ -343,9 +343,7 @@ static u64 vc_fallback(void) {
     if (vc_has_frame && !w->spin && pthread_equal(w->self, vc_frame)) frame_waits = 1;
   }
   if (t == CLOCK_NEVER && __atomic_load_n(&vc_readers, __ATOMIC_ACQUIRE)) t = rt_clock_virtual_us() + 1000;
-  // (a wait of an hour or more is nobody's next step, as one of 2^31 - 1 ms that stands for ever: a thread computes, and is
-  // waited for. Super Meat Boy's loaders took over a second on a busy machine, and its clock went 24 days on)
-  if (!frame_waits || t == CLOCK_NEVER || t > rt_clock_virtual_us() + 3600000000ull) return 0;
+  if (!frame_waits || t == CLOCK_NEVER) return 0;
   since = now;
   rt_log("virtual clock: the frame thread has waited a second of the host's time with nothing changing: the clock moves to %llu ms, the next sleeper's time (a run may differ from the next from here)", (unsigned long long)(t / 1000));
   return t;
