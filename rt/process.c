@@ -336,8 +336,8 @@ void rt_call(Cpu *c, u64 t) { if (!rt_call_found(c, t)) call_other(c, t); }
 // about to find its flag set, is not taken for an idle one. Reads of the clock by another thread count for nothing
 // (ezEngine's profiling reads it in every scope).
 // If the frame thread waits and nothing changes for a second of the host's time (a thread spins on memory or on
-// the clock, or computes without a wait), the clock moves to the earliest waker anyway: the one case decided by the
-// host's time.
+// the clock, or computes without a wait), the clock moves to the earliest waker anyway, if it is less than an hour
+// away: the one case decided by the host's time.
 static pthread_mutex_t vc_lock = PTHREAD_MUTEX_INITIALIZER;
 static ClockWait *vc_waiters;              // every armed wait
 static u32 vc_live = 1, vc_waiting;        // the app's threads (the first one included); those counted as waiting
@@ -389,6 +389,9 @@ static u64 vc_fallback(void) {
     if (w->wake < t) t = w->wake;
     if (vc_has_frame && !w->spin && pthread_equal(w->self, vc_frame)) frame_waits = 1;
   }
+  // (a wait of an hour or more, as one of 2^31 - 1 ms, stands for ever and is nobody's next step: as if there were none, the
+  // thread that computes is waited for, and one that reads the clock gets its millisecond)
+  if (t != CLOCK_NEVER && t > rt_clock_virtual_us() + 3600000000ull) t = CLOCK_NEVER;
   if (t == CLOCK_NEVER && __atomic_load_n(&vc_readers, __ATOMIC_ACQUIRE)) t = rt_clock_virtual_us() + 1000;
   if (!frame_waits || t == CLOCK_NEVER) return 0;
   since = now;
