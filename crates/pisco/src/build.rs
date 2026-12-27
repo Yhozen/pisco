@@ -129,8 +129,8 @@ fn locate(r: &Recipe, i: &recipe::Input, yes: bool, run: &dyn Runner) -> R<PathB
     // a folder the recipe names that is not there yet: its own message, from the build (a built_by input)
     if i.folder && matches!(i.pin, Pin::BuiltBy(_)) { return Ok(beside); }
     let pin = match &i.pin { Pin::Sha256(l) => format!("sha256 {}", l.join(" or ")), Pin::BuiltBy(b) => format!("made by {b}"), Pin::Unpinned(w) => format!("any version: {w}") };
-    let steam = i.steam.as_ref().map(|s| format!("\n  it is Steam's app {}, and none of Steam's libraries on this computer has it{}: get it {}",
-        s.app, match crate::steam::libraries().len() { 0 => " (no Steam found: PISCO_STEAM names its folder)".to_string(), n => format!(" ({n} looked in: pisco steam lists them)") }, crate::steam::how_to_get(s))).unwrap_or_default();
+    let steam = i.steam.as_ref().map(|s| if let Some(o) = crate::steam::others_text(s) { format!("\n  it is Steam's app {}, but {o}. Get the recipe's {}", s.app, crate::steam::how_to_get(s)) } else { format!("\n  it is Steam's app {}, and none of Steam's libraries on this computer has it{}: get it {}",
+        s.app, match crate::steam::libraries().len() { 0 => " (no Steam found: PISCO_STEAM names its folder)".to_string(), n => format!(" ({n} looked in: pisco steam lists them)") }, crate::steam::how_to_get(s)) }).unwrap_or_default();
     Err(format!("input {id}: {file} is not beside the recipe{store}. Give it: --input {id}=<path to {file}> ({pin}{wh}){steam}",
         id = i.id, file = i.file, store = if i.folder { "" } else { ", nor in the store's inputs" }, wh = i.where_.as_ref().map(|w| format!("; where: {w}")).unwrap_or_default()))
 }
@@ -141,7 +141,7 @@ fn from_steam(i: &recipe::Input, s: &recipe::SteamRef) -> R<Option<PathBuf>> {
     if i.folder != f.path.is_dir() { return Err(format!("input {}: Steam's app {} has {} at {}: a {}, the recipe wants a {}", i.id, s.app, s.path, f.path.display(), if f.path.is_dir() { "folder" } else { "file" }, if i.folder { "folder" } else { "file" })); }
     if f.how == "installed" && !f.complete { say(&format!("warning: Steam has not finished installing or updating app {} (its StateFlags): its files may not all be there", s.app)); }
     let build = f.build.as_ref().map(|b| format!(", Steam's build {b}")).unwrap_or_default();
-    say(&format!("input: {} from Steam ({} app {}{build}): {}", i.id, if f.how == "depot" { "the downloaded depot of" } else { "installed" }, s.app, f.path.display()));
+    say(&format!("input: {} from Steam ({} app {}{build}): {} ({})", i.id, if f.how == "depot" { "the downloaded depot of" } else { "installed" }, s.app, f.path.display(), crate::steam::why(s, &f)));
     if let (Some(want), Some(has)) = (&s.manifest, &f.manifest) { if want != has { say(&format!("input: {}: Steam has manifest {has} of depot {}, the recipe was checked with {want}: another version of the game, checked as any input is", i.id, s.depot.unwrap_or(0))); } }
     Ok(Some(f.path))
 }
@@ -461,10 +461,12 @@ fn added(r: &Recipe, with: &[(String, PathBuf)]) -> R<(Vec<(String, PathBuf)>, S
     for a in &r.source.adds {
         let var = a.from.to_ascii_uppercase().replace('-', "_");
         let file = r.inputs.iter().find(|i| i.id == a.from).map(|i| r.dir.join(&i.file)).filter(|p| p.is_dir());
-        let steam = || r.inputs.iter().find(|i| i.id == a.from).and_then(|i| i.steam.as_ref()).and_then(crate::steam::best).filter(|f| f.path.is_dir())
-            .map(|f| { say(&format!("input: {} from Steam: {}", a.from, f.path.display())); f.path });
+        let its = r.inputs.iter().find(|i| i.id == a.from).and_then(|i| i.steam.as_ref());
+        let steam = || its.and_then(|s| crate::steam::best(s).filter(|f| f.path.is_dir())
+            .map(|f| { say(&format!("input: {} from Steam: {} ({})", a.from, f.path.display(), crate::steam::why(s, &f))); f.path }));
         let dir = bound(with, &a.from).cloned().or_else(|| std::env::var_os(&var).map(PathBuf::from)).or(file).or_else(steam)
-            .ok_or(format!("input {0}: say where its folder is: pisco build --input {0}=<folder> (or the environment variable {var})", a.from))?;
+            .ok_or_else(|| format!("input {0}: say where its folder is: pisco build --input {0}=<folder> (or the environment variable {var}){1}", a.from,
+                its.and_then(|s| Some(format!("\n  it is Steam's app {}, but {}. Get the recipe's {}", s.app, crate::steam::others_text(s)?, crate::steam::how_to_get(s)))).unwrap_or_default()))?;
         check_pin(&a.pin, &folder_sha(&dir, Some(&a.files), modes(r), &a.pin)?, &format!("{} ({})", dir.display(), a.from))?;
         let to = recipe::drive_path(&a.to)?;
         let list: Vec<_> = io(std::fs::read_dir(&dir), &dir)?.filter_map(|e| e.ok()).collect();
