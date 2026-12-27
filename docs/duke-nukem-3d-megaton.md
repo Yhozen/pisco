@@ -20,8 +20,8 @@ target/release/pisco run out/images/duke-nukem-3d-megaton
   about ([spec/recipe.md](spec/recipe.md#a-game-that-asks-steam)).
 - `steam_api.dll` is in the image and is not run: the library `steam` answers for it, and reads in it which versions of
   Steam's interfaces the game was built for ([spec/platforms/windows.md](spec/platforms/windows.md#steam)).
-- Left out: `steam_appid.txt`; the crash reporter's sender, its texts and `dbghelp.dll`; the level editor with its
-  `names.h`; `cmdtool`, which uploads to the Workshop; `SDL2_mixer.dll` and `libwinpthread-1.dll`, which nothing placed
+- Left out: `steam_appid.txt`; the crash reporter's sender, `CrashRptProbe1402.dll`, its texts and `dbghelp.dll`; the level
+  editor with its `names.h`; `cmdtool`, which uploads to the Workshop; `SDL2_mixer.dll` and `libwinpthread-1.dll`, which nothing placed
   imports; the debug symbols; DOSBox and `gameroot/classic`, which is the DOS game.
 - The two folders are placed as Steam has them, and the program starts as Steam starts it: `bin\duke3d.exe`, with
   `gameroot` as its current folder.

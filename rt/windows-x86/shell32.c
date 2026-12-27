@@ -33,8 +33,8 @@ IMP(shell32, SHGetFolderPathA) {
   if (!f) { if (ARG(4)) M8(ARG(4)) = 0; RET(0x80070057u); return; }
   strcpy(GSTR(ARG(4)), f); RET(0);
 }
-// (window, path[MAX_PATH], CSIDL, make it): whether it is known; of no such folder the path stays as
-// it was (Windows; Wine empties it)
+// (window, path[MAX_PATH], CSIDL, make it): whether it is known. Of a number no folder has, 0x7F, Windows
+// leaves the path as it was (fixtures/win32sdl)
 IMP(shell32, SHGetSpecialFolderPathW) {
   const char *f = folder_made((u32)ARG(2)); if (!f || !ARG(1)) { RET(0); return; }
   for (size_t i = 0; i <= strlen(f); i++) M16(ARG(1) + 2 * i) = (u8)f[i];
