@@ -18,7 +18,7 @@ chrome=${CHROME:-}; [ -n "$chrome" ] || { [ "$(uname)" = Darwin ] && chrome="/Ap
 if [ ! -x "$chrome" ] && ! command -v "$chrome" > /dev/null; then echo "skipped: no $chrome"; exit 0; fi
 fixtures/rawinput/build.sh $d > $d/build.log 2>&1 || fail "fixtures/rawinput did not compile ($d/build.log)"
 BASE=windows-x64 tools/build-app.sh $d/rawinput.exe $d/wasm > $d/lift.log 2>&1 || fail "fixtures/rawinput did not build ($d/lift.log)"
-rm -f $d/page.png
+rm -f $d/page.png; : > $d/run.log   # (else the loop can read an earlier run's lines before this one's shell has emptied the file)
 CHROME="$chrome" STEER=1 TIMEOUT=150 node tools/run-chrome.mjs $d/wasm/app.wasm $d/rawinput.exe > $d/run.log 2>&1 & pid=$!
 for i in $(seq 1 450); do grep -q '^RegisterRawInputDevices: 1' $d/run.log && grep -q '^steer: DevTools port ' $d/run.log && break; kill -0 $pid 2>/dev/null || break; sleep 0.2; done
 port=$(sed -n 's/^steer: DevTools port \([0-9][0-9]*\)$/\1/p' $d/run.log | head -1)
