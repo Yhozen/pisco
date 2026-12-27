@@ -658,7 +658,8 @@
 #            back and a ResizeBuffers while answers are due, a count and a copy in the first part of a batch sent in
 #            parts (there before the last part's; an event there done only with the whole batch). Strict in Node, the
 #            null back end answering 0, 5 and 40 ms late (SW_GPU_COUNTS): the lines of
-#            fixtures/d3d11-queries/expected.txt, at most 16 answers owed at once.
+#            fixtures/d3d11-queries/expected.txt, at most 16 answers owed at once. A loop that asks until the answer is
+#            there asks 20,000 times at most (the thread sleeps between the asks), and asks made once each or 10 us apart never sleep.
 #            And buffers read back (reads.c, expected-reads.txt), whose bytes come so late too: mapped at once, frames
 #            later, copied into twice, without waiting, written by the CPU or let go meanwhile
 #   d3d11queriesgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host), with its read backs held so that
@@ -860,9 +861,10 @@
 #            frames) in Node, strict, on the virtual clock: the times it prints are the frames times 16.667 ms plus
 #            what the main thread waited and slept (fixtures/clockthreads/expected.txt), twice
 #   threadsend  tests/threads-end.sh: what a guest thread held goes with it and what it did last is kept, on
-#            fixtures/threads-end (320 threads started and ended, up to eight at once, then 64 at once): in Node its numbers, lines and
+#            fixtures/threads-end (320 threads started and ended, up to eight at once, then 64 at once, then 40, none of them refused): in Node its numbers, lines and
 #            files; in headless Chrome (skipped without) the same, the files stored by the page, and Chrome's count
-#            of the page's workers, which must be back at the pool's and the main thread's at the end
+#            of the page's workers, which must be back at the pool's and the main thread's at the end; and in a page
+#            that gives no more workers, one refusal after some 10 s and the next at once; and none by a page that is busy for 12 s
 #   waits    tests/waits.sh: what a signal does to the threads that wait, on fixtures/waits (a program of our own, at 32
 #            and 64 bits), strict in Node on the host's clock and a virtual one: a thread that waits goes on when
 #            SetEvent is followed at once by ResetEvent, one of four for an auto-reset event and all four for a
