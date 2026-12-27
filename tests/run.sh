@@ -12,7 +12,8 @@
 #            is a hook to copy into .git/hooks. First tests/guard.mjs: the check's cases in temporary repositories.
 #            A few seconds
 #   steps    tests/steps.sh: tests/step.sh, which runs each step here: a script that breaks fails its step, also when
-#            its exit status is 0 (macOS's bash 3.2 does that) or when it goes on after the error
+#            its exit status is 0 (macOS's bash 3.2 does that) or when it goes on after the error; and the parts CI runs
+#            are the default steps, each once, and tests.yml runs every part
 #   build    pisco's and the lifter's unit tests; hello, threads, bench (cargo) and cxx, dll, switch (llvm-mingw), where tests/regress.sh looks for them;
 #            the 32-bit apps: hello again for i686, and fixtures/x87; fixtures/crt64 (64-bit, its C from msvcrt.dll alone)
 #   layout   tests/layout.sh: the runtime's files are listed only by the bases, and every one is in some base
@@ -945,9 +946,15 @@
 #            frame (the official image, pulled), the server it starts stopped on quit. Skipped without
 #            launcher/shell/node_modules (npm ci there). Not a default step
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
+# tests/run.sh part <n>: the n-th part of them, in the same order. CI runs the parts side by side (.github/workflows/tests.yml).
+#   A part begins at a step of `cuts` and goes to the next, so a step added to `default` is in one part by itself. A part
+#   without `build` first makes what `build` makes (its unit tests aside). tests/run.sh parts: each part's steps, a line each
 # Exit status 1 if a step fails.
 set -uo pipefail
 default="guard steps build layout gen pagebuild spec store steam steam64 bigapp bigfile servecache pagereads node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 pointer win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput smallcalls steer chromeends clockthreads threadsend waits slots regions ioport polls dos atari2600 atari800xl linux dotnet avx ffp glffp glarb glglsl32 opengl fna3d sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
+# where CI's parts 2, 3 and 4 begin: about 16 minutes each on its runner (2026-12-27). A step may stand behind a cut from
+# the one that made its fixture, or from a `...gfx` step's twin in Node: each makes what is missing
+cuts="win32 dos d3d11queries"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -955,7 +962,12 @@ MINGW=${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}; CXX=$M
 R=target/x86_64-pc-windows-msvc/release
 MUSL=${MUSL:-$HOME/tools/musl-1.2.5}
 fail=0
-. tests/step.sh   # step, can
+. tests/step.sh   # step, can, part_of
+case ${1:-} in
+  parts) n=1; for s in "" $cuts; do p=$(part_of $n "$default" "$cuts") || { echo "$p"; exit 1; }; echo "$n $p"; n=$((n + 1)); done; exit 0 ;;
+  part) p=$(part_of "${2:-}" "$default" "$cuts") || { echo "part ${2:-}: $p"; exit 1; }; set -- $p ;;
+  *) p= ;;
+esac
 dllfixture() { # compiler, folder: fixtures/dll's exe, the DLL it ships, a plugin it loads itself, a DLL only the plugin imports, one linked with --delayload
   mkdir -p "$2"
   "$1" -O2 -static -shared fixtures/dll/lib.cpp -o "$2/gamelib.dll" -Wl,--out-implib,"$2/libgamelib.a" || return 1
@@ -966,7 +978,7 @@ dllfixture() { # compiler, folder: fixtures/dll's exe, the DLL it ships, a plugi
 }
 build() {
   cargo build -q --release -p pisco-lifter -p pisco-shaders -p pisco || return 1
-  cargo test -q --release -p pisco -p pisco-lifter > out/test-pisco-unit.log 2>&1 || { tail -20 out/test-pisco-unit.log; return 1; }   # their own (the zip reader; what the lifter reads as code)
+  [ -n "${BUILD_ONLY:-}" ] || cargo test -q --release -p pisco -p pisco-lifter > out/test-pisco-unit.log 2>&1 || { tail -20 out/test-pisco-unit.log; return 1; }   # their own (the zip reader; what the lifter reads as code)
   for t in hello threads bench bench-native; do (cd "fixtures/$t" && cargo build -q --release) || return 1; done
   # one C++ runtime inside each image (-static): nothing but the app's own DLL is shipped beside it
   "$CXX" -O2 -static fixtures/cxx/eh.cpp -o fixtures/cxx/eh.exe || return 1
@@ -1624,6 +1636,8 @@ PS5_ZIP=${PS5_ZIP:-out/ps5-raymarch/raymarch-techdemo-1.4.zip}
 POSTAL=${POSTAL:-$HOME/games/postal}
 DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
 VC110=${VC110:-$HOME/games/vc110}
+case " $p " in "  "|*" build "*) ;; *)   # a part whose steps need what `build` makes
+  BUILD_ONLY=1 step made build ;; esac
 for s in ${*:-$default}; do case $s in
   guard)  LINES_SHOWN=2 step guard guard ;;
   steps)  step steps tests/steps.sh ;;
