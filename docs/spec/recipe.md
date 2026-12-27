@@ -498,7 +498,9 @@ files' sha256 and the tools'. What a DXBC shader's translation is: [shaders.md](
 a run of the app drew with (`node tools/run-chrome.mjs` with `PIPELINES=<file>` writes one; the page keeps one of
 each app's runs in its own storage). It goes into the same layer as `shaders/pipelines.txt`, beside the
 translations. It holds shader digests and pipeline state only. A host may make its pipelines when the app starts,
-before the app asks for them; one whose shaders are not in the image is passed over. A Direct3D 9 app's has another
+before the app asks for them; one whose shaders are not in the image is passed over. `node tools/pipelines-record.mjs
+<record>... --shaders <folder>` makes one record of several runs' and names the shaders it needs that the folder has no
+translation of. A page gives its record out as a download when asked in its console (`swSavePipelines()`). A Direct3D 9 app's has another
 form ([shaders.md](shaders.md#direct3d-9s-record)), and `node tools/d3d9-record.mjs <log>...` writes it.
 
 Each form has one reader. The page reads its own when the app sends its first pipeline state, and only Direct3D 11,
