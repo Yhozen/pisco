@@ -27,6 +27,15 @@ IMP(winmm, midiOutShortMsg) { RET(MMSYSERR_BADDEVICEID); }
 IMP(winmm, midiOutLongMsg) { RET(MMSYSERR_BADDEVICEID); }
 IMP(winmm, midiOutPrepareHeader) { RET(MMSYSERR_BADDEVICEID); }
 IMP(winmm, midiOutUnprepareHeader) { RET(MMSYSERR_BADDEVICEID); }
+// (a MIDI stream: events with their times, played by the device)
+IMP(winmm, midiStreamOpen) { if (ARG(0)) MP(ARG(0)) = 0; RET(MMSYSERR_BADDEVICEID); }   // (&stream, &device, 1, callback, its value, flags)
+IMP(winmm, midiStreamClose) { RET(MMSYSERR_INVALHANDLE); }   // no stream was ever given out
+IMP(winmm, midiStreamOut) { RET(MMSYSERR_INVALHANDLE); }
+IMP(winmm, midiStreamPause) { RET(MMSYSERR_INVALHANDLE); }
+IMP(winmm, midiStreamPosition) { RET(MMSYSERR_INVALHANDLE); }
+IMP(winmm, midiStreamProperty) { RET(MMSYSERR_INVALHANDLE); }
+IMP(winmm, midiStreamRestart) { RET(MMSYSERR_INVALHANDLE); }
+IMP(winmm, midiStreamStop) { RET(MMSYSERR_INVALHANDLE); }
 IMP(winmm, auxGetNumDevs) { RET(0); }
 IMP(winmm, auxGetDevCapsA) { RET(MMSYSERR_BADDEVICEID); }
 IMP(winmm, auxGetVolume) { RET(MMSYSERR_BADDEVICEID); }
@@ -370,6 +379,14 @@ static void wave_caps(Cpu *c, int wide) {
 }
 IMP(winmm, waveOutGetDevCapsA) { wave_caps(c, 0); }
 IMP(winmm, waveOutGetDevCapsW) { wave_caps(c, 1); }
+// (MMRESULT, buffer, characters): the error as text, for a log; cut to the buffer
+IMP(winmm, waveOutGetErrorTextW) {
+  u64 to = ARG(1); u32 n = (u32)ARG(2); char t[64];
+  if (!to || !n) { RET(MMSYSERR_INVALPARAM); return; }
+  if ((u32)ARG(0)) snprintf(t, sizeof t, "The wave device answered with the error %u.", (u32)ARG(0)); else strcpy(t, "The specified command was carried out.");
+  u32 i = 0; for (; t[i] && i + 1 < n; i++) M16(to + 2 * i) = (u8)t[i];
+  M16(to + 2 * i) = 0; RET(MMSYSERR_NOERROR);
+}
 
 // A virtual clock's wait on a stream's event (CALLBACK_EVENT's, or the thread of CALLBACK_FUNCTION's): the time, in
 // microseconds, until the mixer is at the end of the header playing, when it may set the event (a loop's headers are

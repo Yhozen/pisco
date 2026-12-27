@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# fixtures/steam/steam.c as an app image (tests/run.sh steam): a program that asks Steam at its start. The host asks the
+# Steam client on this computer about app 1, which is no game
+schema = 1
+name = "steam-fixture"
+from = "base/windows-x86:1"
+libraries = ["steam"]
+
+[about]
+display_name = "steam"
+revision = 1
+
+[[input]]
+# built from source in this repository, so no sha256
+id = "program"
+file = "../../out/steam/steam.exe"
+built_by = "fixtures/steam/build.sh"
+
+[[input]]
+# what stands for the game's own files: pinned, and the Steam app named beside the sha256
+id = "game"
+kind = "folder"
+file = "game"
+files = ["game.txt", "sdk-2014.txt", "sdk-2015.txt", "steam_appid.txt"]
+sha256 = "de7a58490d76ef2a719435140baa1d2e85f8a29dc6f437b41863cef9de58c140"
+where = "beside this recipe"
+steam = { app = 1 }
+
+[[extract]]
+kind = "file"
+input = "program"
+
+[[extract]]
+kind = "copy"
+input = "game"
+to = 'C:\Program Files\steam'
+
+[run]
+exe = 'C:\Program Files\steam\steam.exe'
+
+[dll]
+"steam_api.dll" = "builtin"

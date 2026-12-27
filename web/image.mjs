@@ -58,19 +58,22 @@ export function settings(config) {
   const reg = (config.registry || []).map((v) => `${v.key}\t${v.name}\t${v.type}\t${v.value}`);
   if (reg.length) env.SW_REGISTRY = reg.join('\n');
   if (linux) env.SW_EXE = `/${exe}`;
-  if (config.os === 'windows' && /^[cC]:\\/.test(config.run.exe)) env.SW_EXE = config.run.exe;
+  if ((config.os === 'windows' || config.os === 'dotnet') && /^[cC]:\\/.test(config.run.exe)) env.SW_EXE = config.run.exe;
+  if (config.run.cwd) env.SW_CWD = config.run.cwd;   // (the recipe's [run] cwd; else the runtime's C:\title)
   // (text: a Linux app has no screen of its own, what it shows is what it prints.
   // draws: it needs WebGPU. A Windows app draws when it has a display (a console program does not); the consoles'
   // and the PS5's apps always draw, with no display of their own: docs/player.md)
   const draws = linux ? false : config.os === 'windows' ? !!config.run.display : true;
   // (pool: the workers the page starts ahead of time for the app's threads. A React Native app's runtime starts none
   // (Hermes without its concurrent collector), and 32 workers starting beside it on 4 cores put its first frame
-  // 0.45 s later in Chrome)
-  const pool = config.os === 'react-native' ? 2 : undefined;
+  // 0.45 s later in Chrome; .NET's has one thread too)
+  const pool = config.os === 'react-native' || config.os === 'dotnet' ? 2 : undefined;
   // (pipelines: the recipe's [shaders] pipeline_wait, the GPU back end's policy unless the page's &pipelines= says
   // another: web/gpu/pipelines.js)
   const pipelines = config.run.pipeline_wait == null ? null : String(config.run.pipeline_wait);
-  return { name: config.name, text: linux, draws, exe, folder, exeName: exe.slice(folder.length ? folder.length + 1 : 0), args: config.run.args || [], display: config.run.display || null, env, pool, pipelines };
+  // (steamApp: the app a host asks the local Steam client about when the app does, docs/spec/host.md#steam)
+  const steamApp = config.run.steam_app ?? 0;
+  return { name: config.name, steamApp, text: linux, draws, exe, folder, exeName: exe.slice(folder.length ? folder.length + 1 : 0), args: config.run.args || [], display: config.run.display || null, env, pool, pipelines };
 }
 // A name the runtime asks its host for (rt/vfs.c): "c:/<path>" is on the drive, anything else is in the app's folder
 export function driveName(name, folder) {

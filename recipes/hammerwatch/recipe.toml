@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The recipe for Hammerwatch (2013, Crackshell), a .NET Framework 4 game (docs/hammerwatch.md):
+#   pisco build recipes/hammerwatch --input game=<hammerwatch.zip>
+schema = 1
+name = "hammerwatch"
+from = "base/dotnet:1"
+
+[about]
+display_name = "Hammerwatch"
+revision = 1
+
+[[input]]
+# the user's own copy, its Steam folder as a zip: never stored in the repository, nor in an image that leaves the machine
+id = "game"
+file = "hammerwatch.zip"
+sha256 = "be98939c37a6340ad0e8992a1e6809f3d54d92974c0256940265b621c9bebc55"
+where = "the files of the game's folder in Steam (Hammerwatch.exe, assets.bin, levels, ...), as a zip"
+
+[[extract]]
+kind = "zip"
+input = "game"
+app = 'C:\Game'
+
+[run]
+exe = 'C:\Game\Hammerwatch.exe'

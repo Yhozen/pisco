@@ -7,13 +7,14 @@ apps, its own next steps and its own goal:
 |---|---|---|---|
 | [Xbox Series](#xbox-series) | Doom as a console app, XCL's console test app (50/50) | D3D12.X shaders from RDNA2 code | Minecraft, the Xbox Series build |
 | [Windows x64](#windows-x64) | Stockfish 19, SimpleTriangleDesktop, SimplePBR; Desire, logo to ending, in Node and headless Chrome | ezEngine's Asteroids played (EZ3) | desktop D3D12 titles |
-| [Windows x86](#windows-x86) | Narbacular Drop, playable; Tag: The Power of Paint, played through level 3; Prey (2006), played by hand from its first level into the Sphere; Grand Theft Auto: San Andreas, played by hand in its first streets; Super Meat Boy, its first level by scripted keys | Tag's later levels; MOHAA played by hand on a real GPU; Prey's later levels against Wine's | 32-bit Direct3D 9 games of the 2000s |
+| [Windows x86](#windows-x86) | Narbacular Drop, playable; Tag: The Power of Paint, played through level 3; Prey (2006), played by hand from its first level into the Sphere; Grand Theft Auto: San Andreas, played by hand in its first streets; [VVVVVV](vvvvvv.md), its first rooms, a save and a load as under Wine; Thief Gold (1999), into its first mission by scripted keys; Super Meat Boy, its first level by scripted keys | Tag's later levels; MOHAA played by hand on a real GPU; Prey's later levels against Wine's; Thief Gold played by hand | 32-bit Direct3D 9 games of the 2000s |
 | [Linux x64](#linux-x64) | fastfetch 2.71.0; neofetch 7.1.0 (bash, busybox); cowsay 3.8.4 (perl) | threads, signals, writes | statically linked command-line programs |
 | [PS5](ps5.md) | the raymarching tech demo (CPU-drawn, AVX2): its three scenes, pad and music in the browser | more system functions, a GPU (AGC) app | PS5 homebrew |
 | [DOS](daggerfall.md) | Daggerfall through character creation and into Privateer's Hold in Node and headless Chrome, with digital effects and FM music | saving and loading in the page | 32-bit DOS extender apps |
 | [Atari 2600](montezumas-revenge.md) (experimental) | Montezuma's Revenge, playable in the page: its RAM and picture Stella's at every frame through two games to their end | its sound against Stella's | 2600 cartridges of the bank-switching schemes |
 | [Atari 800XL](montezumas-revenge.md) (experimental) | Montezuma's Revenge's cartridge starts, draws and plays in the page, with no OS ROM; its recipe's session against atari800: 19 of 595 pictures equal | ANTIC's DMA, then pictures equal to atari800's | 8-bit cartridges |
 | [React Native](react-native.md) (experimental) | the Expo counter, in Node and headless Chrome: its frames recorded, a touch to a frame in about 9 ms | images, `ScrollView`, `TextInput` | React Native apps without native code of their own |
+| [.NET Framework](dotnet.md) (experimental) | Hammerwatch: its menus and first floor, in Node and headless Chrome, on Mono's interpreter | Mono's ahead-of-time compiler; Hammerwatch on a real GPU | .NET Framework games of the early 2010s |
 
 ## Levels
 
@@ -29,15 +30,19 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | mohaa | windows-x86 | plays (menus and the level) | Wine | `mohaa`, `mohaagfx` |
 | prey-demo | windows-x86 | builds (locked; its menu and first level run; against Wine by eye only) | Wine | `preydemo` |
 | prey | windows-x86 | builds (locked; its key dialog and first levels run; the first level's view beside Wine's) | Wine | `prey` |
+| vvvvvv | windows-x86 | plays (its first start, the intro, two rooms, a save and back into it; not played by hand yet) | Wine | `vvvvvv` |
 | gta-san-andreas | windows-x86 | builds (played by hand on a real GPU, through its menu into the first streets; a session of scripted keys, `recipes/gta-san-andreas/sessions/start.json`, run by hand: no step runs it, and nothing is compared with Wine's yet) | none yet | none yet |
 | super-meat-boy | windows-x86 | builds (locked; a session of scripted keys plays its first level to the end and saves, `recipes/super-meat-boy/sessions/level1.json`, run by hand: no step runs it, and nothing is compared with Wine's yet) | none yet | none yet |
+| thief-gold | windows-x86 | builds (its menus and first mission run in Node and Chrome by a session of scripted keys, `recipes/thief-gold/sessions/start.json`, run by hand: no step runs it; its pictures beside Wine's in [thief-gold.md](thief-gold.md#against-wine)) | Wine | none yet |
 | bioshock-remastered | windows-x86 | builds (its code, from an installed folder; its image not yet made by `pisco build`) | none yet | `bioshock` |
+| shadow-warrior-classic-redux | windows-x86 | builds (its image; its menu and the first levels of both episodes run in headless Chrome on its owner's computer, past its question to Steam; not played by hand, nothing compared with Windows) | none yet | `win32sdl`, `steam` (programs of our own) |
 | hello64 | windows-x64 | starts | Wine | `images` |
 | simple-triangle-desktop | windows-x64 | starts | Wine | `st` |
 | simple-pbr | windows-x64 | starts | Wine | `pbr` |
 | desire | windows-x64 | plays | Wine | `desireplay`, `desire` |
 | rise-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`), and runs in Node with no GPU | none yet | `rottr` |
 | shadow-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`); and runs in Node with no GPU | none yet | `sottr` |
+| crimsonland | windows-x64 | starts (its title beside Wine's; its menu and first quest, played by scripted keys in headless Chrome, by eye only) | Wine | `crimsonland` |
 | ez-mesh-render | windows-x64 | builds | Wine | none yet |
 | ez-asteroids | windows-x64 | builds | Wine | none yet |
 | ez-testing-chambers | windows-x64 | builds | Wine | none yet |
@@ -52,10 +57,11 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | montezumas-revenge-2600 | atari-2600 (experimental) | plays (its session and two games, RAM and picture at every frame) | Stella (ale-py) | `montezuma2600` |
 | montezumas-revenge-800xl | atari-800xl (experimental) | starts (its session to its end; 19 of its 595 pictures atari800's) | atari800 (libatari800, AltirraOS) | `montezuma800xl` |
 | expo-counter | react-native (experimental) | plays (0, then 1 and 2 after two taps; the same frames in Node and Chrome) | none yet (its frames as first recorded, not against Android's) | `expocounter` |
+| hammerwatch | dotnet (experimental) | builds (locked; a session through its menus and the first floor, the draws at its checkpoints as first recorded; seen in Chrome by eye) | none yet | `hammerwatch`; the runtime alone, `dotnet` |
 
-montezumas-revenge-2600, montezumas-revenge-800xl, narbacular-drop, prey, prey-demo, ps5-raymarch, stockfish,
-super-meat-boy and tag are locked (narbacular-drop and tag from DigiPen's own download, ps5-raymarch and stockfish from their projects'
-GitHub releases, which their recipes name as `url`; prey, prey-demo and super-meat-boy from a user's own copies). daggerfall's input,
+hammerwatch, montezumas-revenge-2600, montezumas-revenge-800xl, narbacular-drop, prey, prey-demo, ps5-raymarch, stockfish,
+super-meat-boy, tag and vvvvvv are locked (narbacular-drop and tag from DigiPen's own download, ps5-raymarch and stockfish from their projects'
+GitHub releases, which their recipes name as `url`; hammerwatch, prey, prey-demo, super-meat-boy and vvvvvv from a user's own copies). daggerfall's input,
 Steam's folder, is not pinned: the player's saves are written into it. The two others whose inputs are pinned (mohaa,
 desire's download) are locked with `pisco build --lock` from the user's own copies; desire's C++ runtime input is not
 pinned.
@@ -286,6 +292,11 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   from the save in a new page. At 1920x1080 it draws 4.6 to 5 frames a second at the settings it picks by itself and 8 to
   13 at medium: the graphics card is the limit. Nothing past the first camp was seen, `pisco build` has not made its image,
   and its pictures were not compared with Windows'.
+- **Crimsonland** ([crimsonland.md](crimsonland.md)), Steam's version 1.3.5.2: its four images build (796,814
+  instructions, 6 not lifted) into a module of 13.7 MB, and `pisco build` makes its image from an installed copy. In
+  headless Chrome with no graphics card its first quest was played to its end, and the profile is kept; Steam's library
+  runs as shipped and finds no Steam. `tests/run.sh crimsonland` plays its session in Node. It was not run on a graphics
+  card, and nothing past the first quest was seen.
 - **Files' times**: a zip step's files keep their times in the image (the `app` layer's tar mtimes, not in the tree
   digest), and the runtime reports them (`host_mtime`; GetFileAttributesExW, FindFirstFile,
   GetFileInformationByHandle, `_stat64`). MeshRenderSample's shader cache stores its sources' times: with every
@@ -306,6 +317,11 @@ Wine at run time). Wine is the oracle it is compared with. What the game needs, 
   installer by sha256, CPU features, registry values, DLL choices) built into an OCI image layout: ordered
   file layers that map onto `rt/vfs.c`'s overlay, the module, content-addressed so lifting and compiling are
   cached. An app's own layers are built locally and never published.
+- **A game that asks Steam** (the library `steam`, `rt/windows-x86/steam.c`): the Steam client on the player's computer is
+  asked and its answer passed on, in Node and in `pisco open`'s page ([research/steam.md](research/steam.md#a-game-that-asks-steam);
+  `tests/run.sh steam`). It answers a recent SDK (1.62) and the DLLs of 2014 and 2015, whose functions give the
+  interfaces; no game with those has run after a yes yet. `pisco-steam` itself was run on a signed-in Steam on Linux
+  (one yes, one no, both right). Next: on a Mac; the same for `base/windows-x64`.
 
 M0 to M7 are done (2026-11-24 to 2026-11-25): the census and the Wine oracle, the 32-bit lifter, the Win32 process,
 the session on a virtual clock in Node, Direct3D 9 on WebGPU and GDI text, FMOD 3 with input and saves, the image
@@ -347,7 +363,7 @@ The first OpenGL game, on id Tech 3 (Ritual's version of the Quake III engine), 
 loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What it brought to the runtime:
 
 - **The lifter**: MMX (eight registers of their own, `c->mm[]`; each operation the SSE2 one on the low half, the
-  high unpacks and the packs arranged to agree; `fixtures/mmx` prints Wine's 63 lines, and two of `cvtpi2ps` added later), `push`/`pop` of DS, ES and SS
+  high unpacks and the packs arranged to agree; `fixtures/mmx` prints Wine's 63 lines, two of `cvtpi2ps` added later, and 28 of SSSE3's on MMX registers, which a real CPU gave), `push`/`pop` of DS, ES and SS
   in a flat address space, and Miles' hand-written mixer found as code (balanced segment saves are not data).
 - **Images**: a `wise` extract step (a Wise installer and the InstallShield 5 / 6 cabinets inside it, read without
   running either), `[code] load` (DLLs an app loads itself from its folder or below it, lifted with it), `[files]`
@@ -363,7 +379,8 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
   formats and `SwapBuffers` in gdi32. For id Tech 4 ([Prey](prey.md)): the combine environment, cube maps, texture
   coordinate generation, S3TC (kept as blocks where the GPU has them), buffer objects, ARB vertex and fragment
   programs as WGSL (`gl_arb.c`, every stage validated by naga in `tests/gfx/gl-arb.sh`), the stencil test with two
-  sides, and copies of the window into a texture. `tests/gfx/opengl.sh` draws with each in a program of our own and
+  sides, and copies of the window into a texture. For Shadow Warrior: the state put aside and back (`glPushAttrib`),
+  textures read back (`glGetTexImage`), a window that changes its size. `tests/gfx/opengl.sh` draws with each in a program of our own and
   reads the pixels back in Chrome: the ones OpenGL's rules give. Not yet: lighting, display lists; vertices kept on
   the GPU ([prey-demo.md](prey-demo.md#not-done)).
 - **DirectSound** (`[libraries.dsound]`): software buffers on the runtime's mixer (no hardware buffers). For a 32-bit
@@ -418,6 +435,16 @@ Direct3D 9's shader model 3, XAudio2 2.7 with ADPCM, the display's modes, and re
 keys play level 1-1 to its end in strict mode, and its save is read back at the next start. Still to do: played by hand on
 a real GPU, a real gamepad, and a comparison with Wine.
 
+### Shadow Warrior Classic Redux (2013), a game that asks Steam
+
+The Build engine on OpenGL 1.1 and SDL 2, from the folder Steam installs ([shadow-warrior.md](shadow-warrior.md)). Its
+image builds, and it starts in Node, strict, through its crash reporter and both of Microsoft's C++ runtimes to its
+question to Steam ([research/steam.md](research/steam.md#a-game-that-asks-steam)). There it ends on a computer without
+Steam. With its owner's Steam signed in it was accepted, and in headless Chrome its films, its menu and the first levels
+of both episodes ran. A game saved in a level was there after the page was loaded again, and went on. Its effects and
+its music are in the sound Node records. No stand-in's yes is used with the game. What it imports was checked with
+programs of our own (`tests/run.sh win32sdl`, `rawinput`, `opengl`). Still to do: played by hand; game controllers.
+
 ### BioShock Remastered (2016), the first Direct3D 11 game
 
 A 32-bit Unreal Engine 2.5 game on Direct3D 11, GOG's build: 22 GB installed, with Havok, FMOD Ex, Bink and a Flash
@@ -438,7 +465,7 @@ What it brought to the runtime so far:
 - **user32**: the wide forms of the window functions, 64 window classes, class and window data, properties, the
   system's colours, posted messages, the focus and the parent functions; dialogs answer that they are not made.
 - **Others**: the user's folders (`SHGetFolderPath`), `CreateDIBitmap`, global atoms, `lstrlen` and `lstrcmp`,
-  XInput 1.3 (no pad), DirectInput's Unicode interfaces, `COMCTL32`, `IMM32` and `ole32`'s small functions for
+  XInput 1.3 (the host's gamepad since [VVVVVV](vvvvvv.md)), DirectInput's Unicode interfaces, `COMCTL32`, `IMM32` and `ole32`'s small functions for
   32-bit apps too (`rt/windows/`), a library `galaxy`; the video adapter's memory through Windows Management
   (`rt/windows-x86/wmi.c`). `fixtures/win32api` calls them (`tests/run.sh win32api`).
 - **Pipelines as a game meets them** ([rendering.md](rendering.md#pipelines)): the page asks for the rest of a
@@ -595,6 +622,6 @@ What it brought to the runtime so far:
   `fbld` and `fbstp` are not lifted. `fnstenv` writes a tag word made from the stack's top (empty or valid: no
   zero or special tags), which is what an engine reads to see that the stack is empty (fixtures/x87, Wine's line).
 - Memory protection, guard pages and write watches do not exist; the VFS keeps S:\ and (Windows desktop apps) what an
-  app writes in its own folder and under its user's folders ([what is kept](spec/platforms/windows.md#what-is-kept)), not
+  app writes in its own folder, in the one it is started in and under its user's folders ([what is kept](spec/platforms/windows.md#what-is-kept)), not
   deletions of the image's files.
 - One wait list serves all waits (events, semaphores, mutexes, address waits): correct, not fast with many threads.

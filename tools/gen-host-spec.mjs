@@ -54,9 +54,10 @@ const SW = {
   SW_D3D9_PIPELINES: ['debug', '`1`: a run logs the [record](shaders.md#direct3d-9s-record) of the Direct3D 9 pipelines it drew with, as it ends'],
   SW_D3D9_SHADERS: ['debug', 'each Direct3D 9 shader bytecode\'s length and hash'],
   SW_D3D9_STATS: ['debug', 'Direct3D 9\'s calls between checkpoints'],
-  SW_D3D11_STATS: ['debug', '`1`: what Direct3D 11\'s buffers take of guest memory (their own, the slabs of slots) and where the rest of guest memory is, how often dynamic vertex and index buffers are written, how often the context waited for the GPU, and which frame\'s copy a buffer mapped to read holds, at the end and each 1,000 frames'],
+  SW_D3D11_STATS: ['debug', '`1`: what Direct3D 11\'s buffers take of guest memory (their own, the slabs of slots) and where the rest of guest memory is, how often dynamic vertex and index buffers are written, how often the context waited for the GPU, how often `GetData` was asked before the answer was there and slept for it, and which frame\'s copy a buffer mapped to read holds, at the end and each 1,000 frames'],
   SW_DEBUG_READ: ['debug', 'Node: every file read that finds nothing or less than asked'],
   SW_DUMP_RAW: ['debug', 'Node: every presented frame as packed RGBA, to this file'],
+  SW_MONO_LOG: ['debug', 'a .NET app: the level of Mono\'s own log (`error`, `warning`, `info`, `debug`), which goes to the run\'s'],
   SW_FILES: ['debug', 'every file the app opens'],
   SW_FMOD_TRACE: ['debug', 'every FMOD call, to set against Wine\'s +snoop'],
   SW_GL_STATS: ['debug', 'OpenGL\'s calls between checkpoints, and each frame that took longer than 100 ms with what it did'],
@@ -87,11 +88,13 @@ const NOTES = {
   fault: 'the module stops: a fault of this kind (a table rt/rt.h has) at this address',
   frame_dump: 'a presented frame, for SW_DUMP_RAW',
   log: 'a line for the host\'s log',
+  steam_app: 'the image\'s Steam app when the Steam client on this computer accepts it, else 0 ([Steam](#steam))',
   now_us: 'the host\'s clock, in microseconds',
   proc_ppid: 'the number of the process that started this one',
   store_read: 'the bytes of stored file `index`',
   store_remove: 'what the app wrote at a path is gone',
   store_save: 'what the app wrote at a path: kept by the host, apart from the image',
+  win32_input_open: 'the ring the page writes its keyboard and mouse to: words [0] events written (by the page), [1] events read (by the app), [2] how many it holds, [3] the pointer the page draws over the picture while it has the mouse (written by the app: 0 for none, else bit 31, y in bits 14 to 27 and x in bits 0 to 13, each in 16384ths of the picture); from word 4, four words an event: kind, a, b, 0. Kinds: 1 key (a: DirectInput scan code, b: down), 2 motion (a: dx, b: dy, in pixels), 3 button (a: 0 left, 1 right, 2 middle, 3 / 4 the side buttons; b: down), 4 wheel (a: 120 a notch, positive away from the user). Node has no page: its ring stays empty',
 };
 
 // ---- the host functions: HOST("name") in rt/
@@ -107,7 +110,7 @@ for (const f of walk(path.join(root, 'rt')).filter((f) => /\.(c|h)$/.test(f)).so
     host.push({ name: m[1], sig: m[2].replace(/__attribute__\(\(noreturn\)\)\s*/, '').trim(), note, file: rel(f) });
   });
 }
-const byName = new Map(); for (const h of host) { if (!byName.has(h.name)) byName.set(h.name, { ...h, files: [] }); byName.get(h.name).files.push(h.file); }
+const byName = new Map(); for (const h of host) { if (!byName.has(h.name)) byName.set(h.name, { ...h, files: [] }); const b = byName.get(h.name); b.files.push(h.file); b.note ||= h.note; }
 const folder = (f) => { const p = f.split('/'); return p.length > 2 ? p[1] : 'core'; };
 
 // ---- the WASI functions the Node host answers
@@ -133,7 +136,10 @@ runs the same images as the browser and Node.
 
 A module is WebAssembly with threads: it imports \`env.memory\` (shared, up to 4 GiB), \`wasi.thread-spawn\`, the
 WASI functions below (\`wasi_snapshot_preview1\`) and the \`host\` functions below, and exports \`wasi_thread_start\`,
-\`rt_last_pc\` and \`__heap_base\`.
+\`rt_last_pc\` and \`__heap_base\`. A host with no thread ready when \`wasi.thread-spawn\` asks for one makes the caller
+wait for it, without needing the app's own code to go on meanwhile (the caller may hold a lock of the app's; the C
+library holds its lock of the thread list, so no thread ends until the answer), and answers a negative number only when
+none will come: an app may not ask twice.
 
 A module built for wasm64 (a recipe's \`[hints.pisco] width = "wasm64"\`, or \`tools/build-app.sh\` with
 \`WIDTH=wasm64\`: a 64-bit Windows app on \`windows-x64\` only; [docs/memory.md](../memory.md)) imports a 64-bit
@@ -160,6 +166,31 @@ whole file for a read of a part of it, and not a request for each read. (A file 
 has hashes by piece above 64 MiB only, [image.md](image.md#an-image-over-http): up to that size it is fetched whole.)
 A Windows app's threads read at the same time: \`read_file\` is called on several, for one file too, and one that waits
 keeps no other from its files.
+
+## Steam
+
+A game made for Steam asks Steam's API at its start whether it may run, and ends when it may not. An older one may first
+ask whether Steam has to start it again (\`SteamAPI_RestartAppIfNecessary\`): that is a question too. \`steam_app\` passes
+that question to the one who can answer it: the Steam client running on the same computer. A host:
+
+- asks about the app the image's config names (\`run.steam_app\`, [image.md](image.md#the-config)), never one the app or its
+  files name;
+- answers with that app only when the client accepted it for the account signed in to it. No Steam, nobody signed in, a
+  refusal, an error, an answer about another app and no reply in time are all 0;
+- keeps no answer: each call asks again;
+- has no option, variable or file that gives an answer or names another program to ask, and starts the one it asks with
+  an empty environment;
+- asks only on the player's own computer. A page of a web site has nobody to ask, and answers 0; so does a run from a
+  folder, which has no config;
+- says in its log what the answer was, and nothing of the account.
+
+A host that knows no Steam answers 0. \`pisco run\`'s hosts start \`pisco-steam\` ([web/steam-node.mjs](../../web/steam-node.mjs));
+\`pisco open\`'s page asks the local server, which starts it ([local.md](local.md#steams-answer)). A host tells the app
+what Steam said, so \`pisco\` runs and serves such an image with the hosts and pages it came with, and refuses when
+\`SW_ROOT\`, \`PISCO_HOST\`, \`PISCO_LAUNCHER\`, \`PISCO_STORE_PAGES\` or the current folder names others. The Node host gets the
+\`SW_*\` variables and the few any program needs (\`HOME\`, \`PATH\`, \`LANG\`, ...), and no others: many put code into a program
+(\`LD_PRELOAD\`, \`NODE_OPTIONS\`, \`PISCO_NPM\`). \`PATH\` still says which \`node\` runs. Why it is so, and what it cannot prevent:
+[research/steam.md](../research/steam.md#a-game-that-asks-steam).
 
 ## \`host\` functions
 
@@ -206,7 +237,10 @@ before it reads the first record and then keeps \`GPU_H_SETTLED\`: never past th
 with at most \`GPU_ANSWERS_DUE\` (16) segments of lists owed at once; at either bound it waits before it reads on. Counts and
 bytes are written in the order they were asked for; the bytes of a buffer destroyed since are not, and a host whose
 device is lost moves the word on without them. The runtime answers every Direct3D 11 query, every Map of such a buffer,
-and every wait for the ring to be empty, by that word.
+and every wait for the ring to be empty, by that word. So it does a Map that reads a texture: its texels are
+there when the tail has passed its \`GPU_R_READ_TEXTURE\`, the answers of the queries before it when this word has (until
+2026-12-25 it went by the tail, and those answers were there or not as the threads happened to run). A Map that writes a
+texture waits in the same way for a read of it that is still due.
 
 A host that sends such a list to the GPU in parts may move the word into the list's record while it reads it: to the
 first word of one of the list's commands, once everything the commands before it ask is written. What a list asks early

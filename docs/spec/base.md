@@ -92,6 +92,7 @@ When a base gets a new version, the old one stays (its folder in `bases/`) until
 | `base/atari-2600:1` | `atari-2600` | experimental | an Atari 2600: a cartridge's 6507 code lifted, its banks, the RIOT and the TIA |
 | `base/atari-800xl:1` | `atari-800xl` | experimental | an Atari 800XL: a 16 KB cartridge's 6502 code lifted, ANTIC, GTIA, POKEY, the PIA and what the OS does for it |
 | `base/react-native:1` | `react-native` | experimental | React Native 0.88's native side for an app's JavaScript (Hermes bytecode): its views, texts and touches |
+| `base/dotnet:1` | `dotnet` | experimental | .NET Framework 4 for a program of IL alone: Mono's interpreter on .NET 8's libraries, with SDL2, OpenGL 2 and FMOD 5 for its P/Invokes |
 
 ### The video memory a Windows program sees
 

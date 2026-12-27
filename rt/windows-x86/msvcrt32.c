@@ -27,6 +27,19 @@ IMP(msvcrt, _CIatan2) { double y = ST(0), x = ST(1); fpop(c); ST(0) = atan2(x, y
 IMP(msvcrt, _CIpow) { double y = ST(0), x = ST(1); fpop(c); ST(0) = pow(x, y); }   // pow(ST1, ST0)
 IMP(msvcrt, _CIfmod) { double y = ST(0), x = ST(1); fpop(c); ST(0) = fmod(x, y); }   // fmod(ST1, ST0)
 
+// ---- the functions Visual C++ 2015's compiler calls for the same maths with SSE2: XMM0 (and XMM1) in, XMM0 out ----
+IMP(ucrtbase, _libm_sse2_sin_precise) { X[0].pd[0] = sin(X[0].pd[0]); }
+IMP(ucrtbase, _libm_sse2_cos_precise) { X[0].pd[0] = cos(X[0].pd[0]); }
+IMP(ucrtbase, _libm_sse2_tan_precise) { X[0].pd[0] = tan(X[0].pd[0]); }
+IMP(ucrtbase, _libm_sse2_asin_precise) { X[0].pd[0] = asin(X[0].pd[0]); }
+IMP(ucrtbase, _libm_sse2_acos_precise) { X[0].pd[0] = acos(X[0].pd[0]); }
+IMP(ucrtbase, _libm_sse2_atan_precise) { X[0].pd[0] = atan(X[0].pd[0]); }
+IMP(ucrtbase, _libm_sse2_exp_precise) { X[0].pd[0] = exp(X[0].pd[0]); }
+IMP(ucrtbase, _libm_sse2_log_precise) { X[0].pd[0] = log(X[0].pd[0]); }
+IMP(ucrtbase, _libm_sse2_log10_precise) { X[0].pd[0] = log10(X[0].pd[0]); }
+IMP(ucrtbase, _libm_sse2_sqrt_precise) { X[0].pd[0] = sqrt(X[0].pd[0]); }
+IMP(ucrtbase, _libm_sse2_pow_precise) { X[0].pd[0] = pow(X[0].pd[0], X[1].pd[0]); }
+
 // ---- the floating-point environment and classes ----
 IMP(msvcrt, _clearfp) { u32 s = c->fsw & 0x3F; c->fsw &= ~0x3Fu; // the x87's exception flags, in float.h's bits
   RET((s & 1 ? 0x10 : 0) | (s & 2 ? 0x80000 : 0) | (s & 4 ? 0x08 : 0) | (s & 8 ? 0x04 : 0) | (s & 16 ? 0x02 : 0) | (s & 32 ? 0x01 : 0)); }

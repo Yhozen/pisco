@@ -12,7 +12,8 @@ import { aheadOfReads } from './ahead.js';
 const bus = { postMessage: (m, transfer) => postMessage({ app: m }, transfer) };
 const gone = new Error('the process has ended');   // (thrown out of the app's code: kernel.mjs's end and exec, below)
 const kinds = ['trap', 'instruction not lifted', 'import not implemented', 'indirect call to unknown code', 'image does not fit', 'fatal'];
-// A pooled worker waits on its slot of `ctl` (state, tid, start argument): 1 = idle, 2 = claimed.
+// A pooled worker waits on its slot of `ctl` (state, tid, start argument): 1 = idle, 3 = claimed, 2 = to start;
+// the page makes it 0 when it starts the slot's next worker (main.js, startPooled).
 onmessage = (e) => {
   const { pool } = e.data;
   if (pool && pool.slot >= 0) {
@@ -26,7 +27,7 @@ onmessage = (e) => {
   } else run(e.data);
 };
 function run(d) {
-  const { module, memory, dir, drive = null, driveIndex = null, files: filesAt = null, folder = null, rooted = null, tids, tid, args, env, start, pool, store = [], t0 = 0, kernel = null, programs = null, pid = 1, mode = 'start', wide = false } = d;
+  const { module, memory, dir, drive = null, driveIndex = null, files: filesAt = null, folder = null, rooted = null, steam = null, tids, tid, args, env, start, pool, store = [], t0 = 0, kernel = null, programs = null, pid = 1, mode = 'start', wide = false } = d;
   // one monotonic clock for every thread: each worker's performance.now() counts from its own start
   const clock = () => performance.timeOrigin + performance.now() - t0;
   const u8 = () => new Uint8Array(memory.buffer), dv = () => new DataView(memory.buffer);
@@ -214,6 +215,17 @@ function run(d) {
     input_open: (block) => bus.postMessage({ input: A(block) }), // and writes the keyboard and gamepad here
     win32_input_open: (ring) => bus.postMessage({ win32input: A(ring) }), // a desktop title's keyboard and mouse events (rt/windows-x86/input.c)
     android_input_open: (ring) => bus.postMessage({ androidInput: ring >>> 0 }), // a React Native app's touches, keys and text (rt/react-native/host.c)
+    // the image's Steam app, when the Steam client on this computer accepts it: asked through `pisco open`'s local server
+    // (docs/spec/local.md), which is why `steam` is set on a page of that server only (main.js). 0: no, whatever went wrong
+    steam_app: () => {
+      const say = (s) => bus.postMessage({ out: `pisco: Steam: ${s}\n` });
+      if (!steam) { say('not asked: this page is not of a PISCO on this computer, or the image names no app'); return 0; }
+      try {
+        const call = (method, at, token) => { const x = new XMLHttpRequest(); x.open(method, new URL(at, location.origin).href, false); if (token) x.setRequestHeader('Authorization', `Bearer ${token}`); x.send(); if (x.status !== 200) throw new Error(`${at}: ${x.status}`); return JSON.parse(x.responseText); };
+        const r = call('POST', `/v1/apps/${encodeURIComponent(steam.name)}/steam`, call('GET', '/v1/token').token), yes = r.accepted === true && r.app === steam.app;
+        say(`app ${steam.app}: ${yes ? 'accepted' : `no: ${r.why || 'another app answered for'}`}`); return yes ? steam.app : 0;
+      } catch (e) { say(`app ${steam.app}: no: ${e.message}`); return 0; }
+    },
     exit: (code) => exit(code),
   };
   // a Linux app's process (web/kernel.mjs): the page starts the workers of a fork and of an execve, and makes their
@@ -225,19 +237,34 @@ function run(d) {
     fork: (child) => asked({ fork: { pid: child, pages: memory.buffer.byteLength / 65536, module } }),
     exec: (what) => { if (asked({ exec: what })) throw gone; return false; },
     program: (name) => { const p = '/' + name.replace(/^c:\//i, ''); return programs && programs[p] ? { blob: programs[p] } : null; } }), pid === 1 ? { exit: host.exit } : {});
-  // a new guest thread: claim an idle pooled worker (the page cannot start one for us while we block)
+  // a new guest thread: claim an idle pooled worker (the page cannot start one for us while we block). With none idle, as
+  // when an app starts more at once than the pool holds, this waits for the next one the page has ready (some 20 ms):
+  // Windows refuses no thread for that, and an app may not ask twice. No lock of the app's can hold the next one up: the
+  // worker that took a slot asks the page for it before it runs the app's code. When the page has answered for every slot
+  // and none is ready for 10 s, it has no more to give: refused, and so are the next at once (ctl's last word) until one
+  // is taken again. (A slot at 2 or 3: the page is too busy to answer yet, which is not a no. One nap counts for 100 ms
+  // at most: the clock may go on while a computer sleeps.) The C library holds its lock of the thread list meanwhile, so
+  // no thread ends: where only an ended thread's worker would make room, this waits in vain, and is refused
+  const nap = new Int32Array(new SharedArrayBuffer(4));   // (never notified: a wait on it is a sleep)
   const spawn = (arg) => {
-    const { ctl } = pool;
-    for (let i = 0; i < ctl.length / 4; i++) {
-      if (Atomics.compareExchange(ctl, 4 * i, 1, 3) === 1) {
+    const { ctl } = pool, none = ctl.length - 1;
+    for (let waited = 0; ;) {
+      let asked = 0;
+      for (let i = 0; i < none / 4; i++) {
+        const state = Atomics.compareExchange(ctl, 4 * i, 1, 3);
+        if (state > 1) asked++;
+        if (state !== 1) continue;
         const t = Atomics.add(tids, 0, 1);
         ctl[4 * i + 1] = t;
         if (wide) { ctl[4 * i + 2] = Number(BigInt.asUintN(32, arg)); ctl[4 * i + 3] = Number(arg >> 32n); } else ctl[4 * i + 2] = arg;
-        Atomics.store(ctl, 4 * i, 2); Atomics.notify(ctl, 4 * i);
+        Atomics.store(ctl, none, 0); Atomics.store(ctl, 4 * i, 2); Atomics.notify(ctl, 4 * i);
         return t;
       }
+      if (Atomics.load(ctl, none)) return -6; // EAGAIN: no idle worker
+      if (waited > 10000) { Atomics.store(ctl, none, 1); continue; }   // (and looks once more)
+      const since = performance.now(); Atomics.wait(nap, 0, 0, 1);
+      if (!asked) waited += Math.min(performance.now() - since, 100);
     }
-    return -6; // EAGAIN: no idle worker
   };
   // a wasm64 build: its pointers and sizes come as BigInts, numbers here (fault's address is the guest's)
   if (wide) for (const o of [wasi, host]) for (const [k, f] of Object.entries(o)) if (k !== 'fault') o[k] = (...a) => f(...a.map((x) => (typeof x === 'bigint' ? Number(x) : x)));

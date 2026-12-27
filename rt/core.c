@@ -87,7 +87,8 @@ int rt_memory_past(u64 top) {   // an image lies below `top`: nothing handed out
 #endif
 #if defined(__wasm64__) || (defined(__wasm__) && GUEST_BITS == 64)
 #define RT_SPANS 1
-// A 64-bit app's region of 64 KiB or more, or at a multiple of that as VirtualAlloc's are (docs/memory.md), comes
+// A 64-bit app's region of 64 KiB or more (a Linux app's: of 1 MiB or more), or at a multiple of that as VirtualAlloc's
+// are (docs/memory.md), comes
 // straight from rt_memory_take, in units of 64 KiB (malloc's sbrk takes a signed size: in wasm32 it could not give
 // 2 GiB or more at once; and malloc lays a header before each block, so between two blocks of 64 KiB at multiples of
 // 64 KiB it leaves nearly as much again). New pages are zero already, and cost no memory until they are touched: a
@@ -136,8 +137,13 @@ static u32 units_find(u32 n) {   // the lowest run of n free units, or ~0
   for (u32 i = 1; i < n; i++) w &= w >> 1;
   return at + (u32)__builtin_ctzll(w);
 }
-static u64 units_take(u32 at, u32 n) {   // free ones
-  for (u32 i = at; i < at + n; i++) if (unit_used[i >> 6] >> (i & 63) & 1) { rt_memory_seen(i * UNIT, UNIT); rt_zero_pages(i * UNIT, UNIT); }   // (another thread may have added it since this one last looked)
+// n free units for `size` bytes that end in the last of them. Only the pages asked for are made zero there: nobody is given
+// the rest of a unit that holds a region, and released, all of the region's units count as used again (span_release)
+static u64 units_take(u32 at, u32 n, u64 size) {
+  for (u32 i = at; i < at + n; i++) if (unit_used[i >> 6] >> (i & 63) & 1) {
+    u64 left = size - (i - at) * UNIT;
+    rt_memory_seen(i * UNIT, UNIT); rt_zero_pages(i * UNIT, left < UNIT ? left : UNIT);   // (another thread may have added it since this one last looked)
+  }
   units_set(at, n, 0, 0);
   return at * UNIT;
 }
@@ -145,7 +151,7 @@ static u64 span_take(u64 size, u64 align) {   // under mem_lock
   if (size > UNIT_WORDS * 64 * UNIT) return 0;
   if (align < UNIT) align = UNIT;
   u32 n = (u32)((size + UNIT - 1) / UNIT), more = align > UNIT ? (u32)(align / UNIT) - 1 : 0, at = units_find(n + more);
-  if (at != ~0u) return units_take((at + more) & ~more, n);
+  if (at != ~0u) return units_take((at + more) & ~more, n, size);
   // the free units at the memory's end, and what is missing after them
   u64 end = rt_memory_end(), from; u32 e = (u32)(end / UNIT), tail = 0;
   if (!more) while (tail < e && unit_free[(e - 1 - tail) >> 6] >> ((e - 1 - tail) & 63) & 1) tail++;   // (fewer than n)
@@ -153,7 +159,7 @@ static u64 span_take(u64 size, u64 align) {   // under mem_lock
   if (tail && a && a != end) { units_set((u32)(a / UNIT), n - tail, 1, 0); tail = 0; a = rt_memory_take(n * UNIT, align, &from); }   // (malloc took what was there)
   if (!a) return 0;
   if (a > from) units_set((u32)(from / UNIT), (u32)((a - from) / UNIT), 1, 0);
-  return tail ? units_take(e - tail, tail) : a;
+  return tail ? units_take(e - tail, tail, tail * UNIT) : a;   // (tail < n: the region goes on past them)
 }
 // The C library's sbrk, which malloc grows its heap with, for apps whose regions grow the memory too (who may grow it:
 // docs/memory.md). wasi-libc's malloc (dlmalloc, sys_alloc) starts out believing that nobody else does: it asks for
@@ -194,7 +200,13 @@ u64 rt_valloc(u64 size, u64 align) {
   if (align < 4096) align = 4096;
   size = (size + 4095) & ~4095ull;
 #ifdef RT_SPANS
+#ifdef GUEST_LINUX
+  // A Linux app's of less than 1 MiB are malloc's, and so from the 64 MiB a process starts with while there is room: its
+  // mmap asks for a multiple of 4 KiB only, so malloc loses little between two, and each fork copies the memory whole
+  if (size >= 1u << 20) return rt_span_alloc(size, align);
+#else
   if (size >= UNIT || align >= UNIT) return rt_span_alloc(size ? size : 4096, align);
+#endif
 #endif
   if (size != (size_t)size) return 0;   // (wasm32: 4 GiB or more cannot be, and must not wrap to a small block)
   pthread_mutex_lock(&mem_lock);

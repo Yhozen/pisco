@@ -311,7 +311,10 @@ contexts; deferred contexts came on 2026-12-18, [below](#deferred-contexts).)
   buffer, from its first element: the view's words are first element, count, element bytes (the structure's, 4 for
   raw, else the format's), flags, as Direct3D 12's front end writes them. Before, only root views were bound.
 - **Slots.** A structured buffer's slots are a whole number of elements, so a view of a dynamic one written with
-  `DISCARD` points at the slot in use: its table is written again when the slot moves.
+  `DISCARD` points at the slot in use: its table is written again when the slot moves. The slots of any other buffer are a
+  multiple of 256 bytes apart, which elements of 12 bytes (`R32G32B32_FLOAT`, `_UINT`, `_SINT`) do not divide. A view of
+  those carries the bytes left beside its first element (`GPU_VIEW_REST_SHIFT` in `rt/d3d12_cmd.h`). Until 2026-12-25
+  they were cut off, and in two of three slots the view began 4 or 8 bytes early. `tests/run.sh d3d11typedgfx` checks it.
 
 Measured: in Chrome the compute fixture prints what it prints under Wine, its 64 items, their sum (49184) and its
 frame's checksum (`tests/run.sh d3d11`). Node runs it strict; the null back end runs no shaders, so its numbers
@@ -355,7 +358,13 @@ there are zeros and are not compared.
   parts, where its targets change (2026-12-20), and the ring says how far the parts' answers are written (2026-12-25).
   An event is done when its whole batch has run, as before: a program takes it as a fence and then writes the buffers
   used before it without waiting, and a write goes by the batch. A timestamp is the
-  GPU's time since 2026-12-24 ([below](#timestamps)). An occlusion query or predicate
+  GPU's time since 2026-12-24 ([below](#timestamps)). Since 2026-12-25 a thread that asks for one query's answer in a loop
+  sleeps until the back end has written more, 1 ms at most, and looks again (`rt_gpu_asked_again`, `rt/gpu_ring.c`):
+  after 32 asks within 100 us, and then after the next 32. Before, it asked on without a pause. The count is the query's
+  own and begins again at its `End`. A program that asks once a frame, asks many queries once each, or does more than
+  about 3 us of work between two asks is not put to sleep, and neither is one that
+  asks with `D3D11_ASYNC_GETDATA_DONOTFLUSH` for a batch that is not sent. What it does to a game is in
+  [gothic.md](gothic.md#the-speed); what it slows is [below](#short-work-between-two-asks). An occlusion query or predicate
   counts for real: `Begin` and `End` are Direct3D 12's `L_QUERY_BEGIN` / `L_QUERY_END` around the draws, and `End`
   resolves the count into a 16-byte buffer of the query's in guest memory. The back end keeps the counts across
   submissions now (a fourth word on `L_QUERY_BEGIN` says "go on counting": a query still open when a batch is
@@ -363,6 +372,15 @@ there are zeros and are not compared.
   query used twice in one batch answered with the sum of both until 2026-12-20. When the device is lost, every draw in a
   query counts as one sample seen and the program goes on. `tests/run.sh d3d11queries d3d11queriesgfx`. Pipeline
   statistics answer zeros. `SetPredication` is still ignored.
+- <a id="short-work-between-two-asks"></a>**What the sleep between two asks slows.** Measured on 2026-12-25 with a probe
+  that is not in the repository (Node, answers 5 ms late, on an M1, the 64-bit build; the 32-bit build is alike).
+  - Work between two asks: steps of 5 us have 97 % of the wait (99 % without the sleep), of 10 us and more 100 %. A first
+    rule, from the 64th ask within a millisecond on and then at every ask within 100 us of the last sleep, left steps of
+    5 to 14 us 5 to 10 % of the wait, and was not kept.
+  - A lock held around each ask (`EnterCriticalSection`, `GetData`, `LeaveCriticalSection` in a loop). The thread sleeps
+    with the lock held, so another thread that wants it waits longer. In 100 waits of about 9 ms each a second thread
+    that took the lock every 200 us got it 4,586 times without the sleep, after 0 us on average and 68 us at worst; with
+    it 324 times, after 2.4 ms on average and 19.5 ms at worst. No game is known to do this.
 - <a id="timestamps"></a>**Timestamps.** Until 2026-12-24 a timestamp was the CPU's time at `End`. An engine that measures
   the card with them saw almost nothing between two: Unreal Engine's benchmark at a game's first start gave 10,331 on an
   M1, where a card has some 50 to 500, and chose the highest settings. `End` is now a record in the list
@@ -560,7 +578,8 @@ dynamic buffer mapped once; each draw's vertex shader constants by `Map` with `D
   the buffer's last report. `pools.c --late` writes a vertex of the buffer mapped once with no `Map`; it is said.
 - **`DO_NOT_WAIT` on a staging texture.** `Map` for reading waited for the GPU in every case. Now a read back is asked
   for (`GPU_R_READ_TEXTURE`) and the place in the ring after it kept; without waiting, `Map` answers
-  `DXGI_ERROR_WAS_STILL_DRAWING` until the back end has passed it. A texture mapped so once has its read back asked for
+  `DXGI_ERROR_WAS_STILL_DRAWING` until the back end has passed it and
+  the answers of the queries before it are written. A texture mapped so once has its read back asked for
   at each copy into it, so a game that copies a frame's measurement and maps it a frame later finds it there; one that
   maps it right after the copy waits, as on Windows.
 
@@ -811,7 +830,7 @@ buffers that move to the slabs"):
 #### One copy of a buffer written once
 
 Since 2026-12-24 a default buffer has one slot, not two. The first write that finds the GPU still reading it moves a small
-vertex or index buffer to the slabs, as above; any other gets its second slot then (`second_slot`): new memory for two, a
+vertex or index buffer to the slabs, as above; any other gets its second slot then (`more_slots`): new memory for two, a
 new resource for the back end, and the old one let go as a destroyed buffer's is. Gothic 1 Remake, an Unreal Engine 5 game,
 makes 13,602 default buffers in the first minutes of its world, 380 MiB by their sizes: they take 384 MiB of the module's
 memory instead of 766, and as much less on the GPU. The runtime's line (`SW_D3D11_STATS=1`) says how many got a second slot;
@@ -826,6 +845,19 @@ The tab's footprint there was 3.5 to 4.1 GB in five runs of 150 s with this, aga
 JavaScript heap gave 0.7 GB of that back at once; for the 8 minutes after it the footprint stayed at 4.05 to 4.13 GB. The
 page allocates 175 MB a second in this scene, and its thread is almost never idle now (1 % of the time, 13 to 19 before).
 That V8 collects later for that reason is a guess.
+
+#### More than two slots
+
+Two slots are too few for a buffer that shaders read through a view and that is written many times a frame: every second
+write waited for the back end, and sent the batch for it. Since 2026-12-25 such a buffer gets twice as many each time a
+write finds all of them in use (`more_slots`), up to 2 MiB of them (`SLOTS_MOST`): 32 slots of 64 KiB. At the limit it
+waits for the slot used longest ago. A buffer of more than 512 KiB keeps its two. Dynamic buffers have the slots they
+had. What it gave Gothic 1 Remake is in [gothic.md](gothic.md#the-speed). The runtime's line says how many times a buffer
+got more than two. `stays.c` writes three buffers of 64 bytes with another use 16 times a frame each, and one of 64 KiB 64
+times: with two slots a buffer its four frames wait 279 times to write a buffer, with more 64 times. Of the 16 a
+frame that are left, one is the large buffer's, at its limit. What it costs: the GPU's buffer grows with the guest's
+memory (the page makes it the same size), a buffer keeps its slots until it is released, and the limit is each buffer's:
+nothing limits the sum over all of them.
 
 A frame of a game can be captured and drawn again without the game (`SW_GPU_CAPTURE`, `tools/gpu-replay.mjs`:
 [rendering.md](rendering.md#a-frame-captured-and-drawn-again)), in Node and in the page, to measure what it costs each
@@ -1042,7 +1074,7 @@ answered. They are answered now, without building either image (each takes the m
   app reads the base's and the recipe's `[registry]` too; an `HKEY` is pointer-sized there. A key's subkeys are
   the keys of the values below it.
 - **XInput** (`ezGameEngine.dll`), `rt/windows-x64/xinput.c`: `XInputGetState` reads controller 0 from the host's
-  first gamepad, the block GameInput reads (`rt/gdk/gameinput.c` opens it once for both), as XInput's buttons,
+  first gamepad, the block GameInput reads (`rt/pad.c` opens it once for all), as XInput's buttons,
   triggers and sticks; without a gamepad, or for controllers 1 to 3, `ERROR_DEVICE_NOT_CONNECTED`.
   `XInputSetState` accepts a vibration and plays nothing. Nothing loads XInput by name, so it has no module handle.
 - **The CRT**: `_open`, `_wopen` and `_close` (zlib's `gzopen`), with descriptors from 3 up that `_read`, `_write`,

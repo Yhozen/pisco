@@ -10,4 +10,8 @@ MINGW=${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}
 "$MINGW/bin/x86_64-w64-mingw32-clang" -O1 "$here/ucrt.c" -o "$out/ucrt.exe"
 "$MINGW/bin/x86_64-w64-mingw32-clang" -O1 "$here/start.c" -o "$out/start.exe"
 "$MINGW/bin/i686-w64-mingw32-clang" -O1 "$here/start.c" -o "$out/start32.exe"
+# text.exe and text32.exe: text-mode streams; what they print under Wine is expected-text.txt
+# (tools/oracle-wine/oracle.sh run fixtures out/ucrt/text.exe | tr -d '\r')
+"$MINGW/bin/x86_64-w64-mingw32-clang" -O1 "$here/text.c" -o "$out/text.exe"
+"$MINGW/bin/i686-w64-mingw32-clang" -O1 "$here/text.c" -o "$out/text32.exe"
 echo "$out/ucrt.exe"
