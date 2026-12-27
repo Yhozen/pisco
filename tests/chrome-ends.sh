@@ -14,8 +14,9 @@
 #   missing   CHROME names no program: said in a line, status 1
 #   beside    each has its Chrome's processes in a group of its own; one is ended by SIGTERM, the other's browser lives
 #             and its page prints on, until it is ended too
-#   same      two at once with one PORT, as two that drew the same port had: each prints its own page's lines, no other's
-#   kept      a kept profile that holds an older DevToolsActivePort, which names another run's Chrome: its own page still
+#   same      two at once with one PORT, which was their Chrome's too (plus 1000): each prints its own page's lines alone
+#   kept      two at once on one kept profile, which one Chrome alone can have: neither prints the other's lines, and one
+#             of them ends by itself, status 133
 #   taken     PORT is another program's: said, status 1, without waiting for the time limit; that program gets no request
 # Each run has a TMPDIR of its own: after it no process may have that folder in its command line, and the folder must be
 # empty (hidden files and the folders Chrome makes there itself on Linux count too). Another Chrome, started here with a
@@ -76,13 +77,19 @@ kill -TERM $stays; wait $stays 2>/dev/null; check stays
 # each run's own page: these print a word of theirs
 page() { echo "data:text/html,<script>setInterval(() => console.log(\"line $1\"), 20)</script>"; }
 own() { [ "$(grep '^line ' "$d/$1.txt" | sort -u)" = "line $1" ] || { echo "$1: not its own page's lines alone: $(grep '^line ' "$d/$1.txt" | sort | uniq -c | tr -s ' ' | tr '\n' ';')"; wrong=1; }; }
-mkdir "$d/one" "$d/two" "$d/kept" "$d/taken" "$d/profile"; port=$((8000 + RANDOM % 1000))
-TMPDIR=$d/one PORT=$port STEER=1 URL=$(page one) node tools/run-chrome.mjs > "$d/one.txt" 2>&1 & one=$!
-TMPDIR=$d/two PORT=$port DURATION=3 URL=$(page two) node tools/run-chrome.mjs > "$d/two.txt" 2>&1 & two=$!
-lines "$d/one.txt" one; lines "$d/two.txt" two; within $two two; own two
-printf '%s\n/devtools/browser/0' "$(sed -n 's/^steer: DevTools port //p' "$d/one.txt")" > "$d/profile/DevToolsActivePort"
-TMPDIR=$d/kept CHROME_PROFILE=$d/profile DURATION=3 URL=$(page kept) node tools/run-chrome.mjs > "$d/kept.txt" 2>&1; own kept
-kill -TERM $one; wait $one 2>/dev/null; own one; check one; check two
+mkdir "$d/one" "$d/two" "$d/kept" "$d/taken"; port=$((8000 + RANDOM % 1000))
+TMPDIR=$d/one PORT=$port URL=$(page one) node tools/run-chrome.mjs > "$d/one.txt" 2>&1 & one=$!
+TMPDIR=$d/two PORT=$port URL=$(page two) node tools/run-chrome.mjs > "$d/two.txt" 2>&1 & two=$!
+lines "$d/one.txt" one; lines "$d/two.txt" two
+for w in one:$one two:$two; do kill -TERM ${w#*:}; wait ${w#*:} 2>/dev/null; own ${w%:*}; check ${w%:*}; done
+for wait in 0.2 0.3; do rm -rf "$d/profile"
+  TMPDIR=$d/kept CHROME_PROFILE=$d/profile URL=$(page kept1) node tools/run-chrome.mjs > "$d/kept1.txt" 2>&1 & one=$!; sleep $wait
+  TMPDIR=$d/kept CHROME_PROFILE=$d/profile URL=$(page kept2) node tools/run-chrome.mjs > "$d/kept2.txt" 2>&1 & two=$!
+  for i in $(seq 1 300); do kill -0 $one 2>/dev/null && kill -0 $two 2>/dev/null || break; sleep 0.1; done
+  if kill -0 $one 2>/dev/null; then stays=1 pid=$one ends=$two; else stays=2 pid=$two ends=$one; fi; within $ends "kept, $wait s apart"; code=$?
+  lines "$d/kept$stays.txt" "kept, $wait s apart"; kill -TERM $pid; wait $pid 2>/dev/null; own kept$stays
+  { [ $code = 133 ] && ! grep -q '^line ' "$d/kept$((3 - stays)).txt"; } || { echo "kept, $wait s apart: the run without the profile ended with $code, not 133, or printed a page's lines: $(tail -2 "$d/kept$((3 - stays)).txt" | tr '\n' ';')"; wrong=1; }
+done
 node -e 'let n = 0; const s = require("http").createServer((q, r) => { console.log(q.url); r.end(); }); s.listen(0, "127.0.0.1", () => console.log(s.address().port))' > "$d/server.txt" & server=$!
 for i in $(seq 1 100); do [ -s "$d/server.txt" ] && break; sleep 0.1; done
 TMPDIR=$d/taken PORT=$(head -1 "$d/server.txt") TIMEOUT=20 URL= node tools/run-chrome.mjs "$d/none.wasm" "$d/none.exe" > "$d/taken.txt" 2>&1; code=$?; kill $server; wait $server 2>/dev/null

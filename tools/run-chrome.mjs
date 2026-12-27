@@ -95,10 +95,6 @@ const keepProfile = !!process.env.CHROME_PROFILE;
 for (const [signal, code] of [['SIGTERM', 143], ['SIGINT', 130], ['SIGHUP', 129], ['SIGQUIT', 131]]) process.on(signal, () => done(code));
 const profile = keepProfile ? path.resolve(process.env.CHROME_PROFILE) : fs.mkdtempSync(path.join(os.tmpdir(), 'pisco-chrome-'));
 fs.mkdirSync(profile, { recursive: true });
-// Chrome's DevTools port is one the system gives Chrome, which writes it into its profile: so it is this Chrome's and no
-// other's. A kept profile has the last run's file: it goes first
-const portFile = path.join(profile, 'DevToolsActivePort'); fs.rmSync(portFile, { force: true });
-let dbg = 0;
 // GPU=host: the machine's own GPU (Metal on a Mac, as a person's browser has it), not SwiftShader: for frames a second
 const gpuFlags = process.env.GPU === 'host' ? ['--enable-unsafe-webgpu', '--autoplay-policy=no-user-gesture-required']
   : ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--use-gl=angle', '--autoplay-policy=no-user-gesture-required'];
@@ -113,7 +109,15 @@ if (chromeTmp) fs.mkdirSync(chromeTmp);
 // worker's loop at a third of its speed, a game at 8 frames a second where it had 38, with no line about it anywhere).
 // The first flag keeps the page visible, the second keeps the priority if something else hides it.
 const foreground = ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'];
-const chrome = spawn(chromeBin, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-sandbox', '--window-size=1100,720', ...foreground, ...gpuFlags, ...(process.env.CHROME_LOG ? ['--enable-logging=stderr', '--v=0'] : []), ...(process.env.CHROME_ARGS ? process.env.CHROME_ARGS.split(' ') : []), 'about:blank'], { detached: true, env: chromeTmp ? { ...process.env, TMPDIR: chromeTmp } : process.env, stdio: process.env.CHROME_LOG ? ['ignore', 'ignore', 'inherit'] : 'ignore' });
+const chrome = spawn(chromeBin, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-sandbox', '--window-size=1100,720', ...foreground, ...gpuFlags, ...(process.env.CHROME_LOG ? ['--enable-logging=stderr', '--v=0'] : []), ...(process.env.CHROME_ARGS ? process.env.CHROME_ARGS.split(' ') : []), 'about:blank'], { detached: true, env: chromeTmp ? { ...process.env, TMPDIR: chromeTmp } : process.env, stdio: ['ignore', 'ignore', 'pipe'] });
+// Chrome's DevTools port is one the system gives it, and Chrome says it on its error output: so it is this Chrome's and no
+// other's. (It is in the profile too, but there a second run on a kept profile found the first one's.)
+let dbg = 0, errors = '';
+chrome.stderr?.on('data', (b) => {
+  if (process.env.CHROME_LOG) process.stderr.write(b);
+  if (dbg) return;
+  errors += b; dbg = +(/^DevTools listening on ws:\/\/[^/]*:(\d+)\//m.exec(errors)?.[1] ?? 0); errors = errors.slice(-500);
+});
 // Chrome is a process group of its own (detached), its zygotes, GPU process, services and pages in it: what this program
 // started, and nothing else's. (Its crash handler leaves the group, and ends by itself with Chrome.) A helper still
 // starting when the browser ends made the profile's folder again after it was removed, so the group is ended with the
@@ -171,7 +175,7 @@ if (process.env.DURATION) setTimeout(() => { console.log(`stopping after ${proce
 let page;
 for (let i = 0; i < 300 && !page; i++) {
   await new Promise((r) => setTimeout(r, 200));
-  if (!dbg) { try { dbg = +(/^(\d+)\n\/devtools\//.exec(fs.readFileSync(portFile, 'utf8'))?.[1] ?? 0); } catch {} if (!dbg) continue; }
+  if (!dbg) continue;
   try { const targets = await (await fetch(`http://127.0.0.1:${dbg}/json`)).json(); stage = 'Chrome has no page'; page = targets.find((t) => t.type === 'page'); } catch {}
 }
 if (!page) { console.error(`run-chrome: ${stage} after 60 s`); await done(1); }
