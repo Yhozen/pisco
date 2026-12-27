@@ -106,7 +106,7 @@ jobs:
             fixtures/*/target
           key: ${{ steps.cargo.outputs.cache-primary-key }}
       - name: logs
-        if: failure()
+        if: failure() || cancelled()   # (a part that reached its time limit is cancelled)
         uses: actions/upload-artifact@v4
         with: { name: "test-logs-${{ matrix.part }}", path: "out/*.log", if-no-files-found: ignore }
   tests:

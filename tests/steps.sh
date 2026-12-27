@@ -44,5 +44,8 @@ default=$(sed -n 's/^default="\(.*\)"$/\1/p' "$root/tests/run.sh"); parts=$("$ro
 twice=$(tr ' ' '\n' <<<"$default" | sort | uniq -d); n=$((n + 1)); [ -z "$twice" ] || { bad=$((bad + 1)); echo "twice in default:" $twice; }
 jobs=$(sed -n "s/^ *part: .*'\(\[[0-9, ]*\]\)'.*/\1/p" "$root/.github/workflows/tests.yml"); want="[$(cut -d' ' -f1 <<<"$parts" | tr '\n' ',' | sed 's/,$//; s/,/, /g')]"; n=$((n + 1))
 [ "$jobs" = "$want" ] || { bad=$((bad + 1)); echo "tests.yml runs the parts $jobs, not $want"; }
+# (each job its own part, and none taken from the list again)
+yml=$(grep -v '^ *#' "$root/.github/workflows/tests.yml"); n=$((n + 1))
+grep -qxF '        run: tests/run.sh part ${{ matrix.part }}' <<<"$yml" && ! grep -qE '(exclude|include):' <<<"$yml" || { bad=$((bad + 1)); echo "tests.yml: a job does not run its own part, or the parts have an exclude or include"; }
 echo "$((n - bad)) of $n cases as they must be (bash ${BASH_VERSION%%(*}: $zero of the scripts that break end with status 0)"
 [ $bad = 0 ]
