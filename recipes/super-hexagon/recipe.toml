@@ -21,7 +21,9 @@ file = "Super Hexagon"
 files = ["SuperHexagon.exe", "SDL2.dll", "steam_api.dll", "data/"]
 sha256 = "099777368be6af926d429111b490f87cc158cf286682d3466d7c6b2df78a0aa5"
 where = "Super Hexagon on Steam: the folder Steam installs, steamapps/common/Super Hexagon (Windows)"
-steam = { app = 221640 }
+# Steam's app and its Windows depot (221642 is the Mac's, 221643 Linux's), with the public manifest on 2026-12-27:
+# api.steamcmd.net. The files here have together the size that list gives for the depot, 22,708,311 bytes
+steam = { app = 221640, depot = 221641, manifest = "3466647956312300491" }
 
 # Microsoft's C and C++ runtimes, which Steam installs apart from the game: lifted with it
 [[input]]

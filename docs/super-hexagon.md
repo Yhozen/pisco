@@ -13,8 +13,9 @@ the game's own shaders too ([the stand-in](#the-stand-in)).
 
 ## The files
 
-Steam's app 221640: 40 files, 22.7 MB. The recipe pins the ones it takes by one copy; no second copy, and no list of
-Steam's, was at hand to compare it with.
+Steam's app 221640: 40 files, 22.7 MB. The recipe pins the ones it takes by one copy. No second copy was at
+hand to compare it with. Its 22,708,311 bytes are the size a public list gives for Steam's Windows depot, 221641
+(api.steamcmd.net, 2026-12-27).
 
 | | |
 |---|---|
@@ -99,5 +100,15 @@ different ways, so the three lists of pixels differ.
 
 ```sh
 target/release/pisco build recipes/super-hexagon --input hlsl=<folder of d3dcompiler_47.dll>   # the game from Steam's library
-target/release/pisco run out/images/super-hexagon    # with Steam running and signed in
+SW_STRICT=1 target/release/pisco run out/images/super-hexagon   # draws nothing: the first function without an answer names itself
+target/release/pisco open out/images/super-hexagon              # in the browser, to see and play it
 ```
+
+Steam has to run, signed in, on the same computer (Linux or a Mac). One from Flatpak or Snap is not found, and the
+answer is then no. `pisco run` is the Node host: it draws nothing. `pisco open` needs a browser with WebGPU; a click on
+the page gives it the keyboard.
+
+Steam has the game in three versions: Windows (depot 221641), Mac (221642) and Linux (221643). The recipe takes the
+Windows one. On Linux, Steam installs the Linux version. The Windows files come with `download_depot 221640 221641` in
+Steam's console, or with a Proton version chosen for the game (Properties, Compatibility). We have tried neither. The
+numbers are from a public list of Steam's apps (api.steamcmd.net, 2026-12-27).
