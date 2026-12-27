@@ -66,7 +66,8 @@ GetWindowInfo of a window with a caption: 1, error 7777; size 60; its rectangle 
 GetWindowInfo of a plain one: 1, error 7777; size 60; its rectangle GetWindowRect's 1, its client area GetClientRect's 1; styles GetWindowLong's 1 1; active 0; borders those of its client area 1; its class's atom 1; made for Windows 5 or later 1; nothing written after it 1
 GetWindowInfo with the keyboard at a child: the window active 1, the child 0
   the child's place on the screen: 7 9 from its parent's client area, 60 x 45
-GetWindowInfo's WS_VISIBLE: made hidden 0, shown 1, hidden again 0; GetWindowLong's 0; set with SetWindowLong 1, taken away 0
+GetWindowInfo's WS_VISIBLE: made hidden 0, shown 1, hidden 0; the style set with it 1, without it 0; shown and the style set without it 0, shown again 1; hidden and set with it, hidden again 0
+  in WM_CREATE of a window made visible 0, in its CREATESTRUCT 1
 GetWindowInfo of the desktop: 1, the screen's size 1, no borders 1
 GetWindowInfo with cbSize 0: 1, error 87, cbSize then 0
 GetWindowInfo of no window: 0, error 1400
