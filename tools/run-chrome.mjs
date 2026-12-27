@@ -104,8 +104,17 @@ if (chromeTmp) fs.mkdirSync(chromeTmp);
 // worker's loop at a third of its speed, a game at 8 frames a second where it had 38, with no line about it anywhere).
 // The first flag keeps the page visible, the second keeps the priority if something else hides it.
 const foreground = ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'];
-const chrome = spawn(chromeBin, ['--headless=new', `--remote-debugging-port=${dbg}`, `--user-data-dir=${profile}`, '--no-first-run', '--no-sandbox', '--window-size=1100,720', ...foreground, ...gpuFlags, ...(process.env.CHROME_LOG ? ['--enable-logging=stderr', '--v=0'] : []), ...(process.env.CHROME_ARGS ? process.env.CHROME_ARGS.split(' ') : []), 'about:blank'], { env: chromeTmp ? { ...process.env, TMPDIR: chromeTmp } : process.env, stdio: process.env.CHROME_LOG ? ['ignore', 'ignore', 'inherit'] : 'ignore' });
-const chromeEnded = new Promise((r) => chrome.once('exit', r));
+const chrome = spawn(chromeBin, ['--headless=new', `--remote-debugging-port=${dbg}`, `--user-data-dir=${profile}`, '--no-first-run', '--no-sandbox', '--window-size=1100,720', ...foreground, ...gpuFlags, ...(process.env.CHROME_LOG ? ['--enable-logging=stderr', '--v=0'] : []), ...(process.env.CHROME_ARGS ? process.env.CHROME_ARGS.split(' ') : []), 'about:blank'], { detached: true, env: chromeTmp ? { ...process.env, TMPDIR: chromeTmp } : process.env, stdio: process.env.CHROME_LOG ? ['ignore', 'ignore', 'inherit'] : 'ignore' });
+// Chrome is a process group of its own (detached), its helpers in it: what this program started, and nothing else's. A
+// helper still starting when the browser ends made the profile's folder again after it was removed, so the group is ended
+// with the browser, however that ended. A kept profile's helpers have 2 s to write what they hold. (Ctrl-C in a terminal
+// reaches this program only, which ends Chrome: `done` below)
+const group = (signal) => { try { process.kill(-chrome.pid, signal); return true; } catch { return false; } };   // false: nobody is in it
+const chromeEnded = new Promise((r) => chrome.once('exit', async (status, signal) => {
+  for (let i = 0; keepProfile && i < 100 && group(0); i++) await new Promise((r) => setTimeout(r, 20));
+  group('SIGKILL'); r();
+  if (!ending) { console.error(`Chrome ended by itself (${signal ?? `status ${status}`})`); done(133); }   // (as for a page that crashed)
+}));
 // (no such program: it never started, so nothing ends but the server)
 chrome.on('error', (e) => { if (chrome.pid) return; console.error(`run-chrome: Chrome did not start: ${e.message}`); server?.kill(); removeProfile(); process.exit(1); });
 const OPENED = 'the page was opened';
@@ -124,7 +133,7 @@ const done = async (code) => {
   await chromeEnded; clearTimeout(slow); removeProfile();
   leave(code);
 };
-// Its helpers end a moment after it, and may still write: tried again until the folder is gone, 2 s at most. (Not with
+// A helper being ended may still write: tried again until the folder is gone, 2 s at most. (Not with
 // rmSync's own maxRetries: it gave up at times while another process made and took away files there)
 const removeProfile = () => {
   for (const end = Date.now() + 2000; !keepProfile;) {
@@ -134,8 +143,8 @@ const removeProfile = () => {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
   }
 };
-// However this program ends (an error nobody caught, say), its Chrome does not outlive it: this one, by its handle, no other
-process.on('exit', () => { if (chrome.exitCode === null && chrome.signalCode === null) { chrome.kill('SIGKILL'); removeProfile(); } });
+// However this program ends (an error nobody caught, say), its Chrome does not outlive it: this one, by its group, no other
+process.on('exit', () => { if (chrome.exitCode === null && chrome.signalCode === null) { group('SIGKILL'); removeProfile(); } });
 // Nobody reads the output any more (`| head`): the next line is an error, and the run ends as at a signal
 for (const out of [process.stdout, process.stderr]) out.on('error', () => done(141));
 // how far the run got, for one that TIMEOUT ends: a page that hangs otherwise leaves nothing to look at

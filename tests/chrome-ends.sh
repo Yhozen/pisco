@@ -1,13 +1,16 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tests/run.sh chromeends: tools/run-chrome.mjs leaves no Chrome and no temporary profile behind, however it ends. A page
-# that prints a line every 20 ms (a data: address, so nothing is built and no server runs) is ended in five ways, and
-# one run has no Chrome to start:
+# that prints a line every 20 ms (a data: address, so nothing is built and no server runs) is ended in seven ways,
+# one run has no Chrome to start, and two run side by side:
 #   duration  by itself, after DURATION
 #   head      its output is closed after three lines (`| head -3`): a line written after that is an error, EPIPE
-#   term, hup by SIGTERM and by SIGHUP (a closed terminal)
-#   chrome    its Chrome is ended first, by a signal
+#   limit     by its time limit, TIMEOUT: status 124
+#   term, hup, int  by SIGTERM, by SIGHUP (a closed terminal) and by SIGINT (Ctrl-C)
+#   chrome    its Chrome is ended first, by a signal: said, status 133, without waiting for the time limit
 #   missing   CHROME names no program: said in a line, status 1
+#   beside    each has its Chrome's processes in a group of its own; one is ended by SIGTERM, the other's browser lives
+#             and its page prints on, until it is ended too
 # Each run has a TMPDIR of its own: after it no process may have that folder in its command line, and the folder must be
 # empty (hidden files and the folders Chrome makes there itself on Linux count too). Another Chrome, started here with a
 # profile outside that folder, must be alive at the end: run-chrome ends its own only. Skipped without Chrome. Environment: CHROME.
@@ -26,19 +29,31 @@ check() { # check <way>: what is left a moment after run-chrome has ended (Chrom
   local left files; for i in 1 2 3 4 5 6 7 8 9 10; do left=$(of "$d/$1/" | wc -l | tr -d ' '); [ "$left" = 0 ] && break; sleep 0.2; done
   files=$(ls -A "$d/$1" | wc -l | tr -d ' ')
   if [ "$left$files" = 00 ]; then said="$said${said:+, }$1"; else echo "$1: $left processes of its Chrome are left, and $files files or folders: $(cd "$d/$1" && find . -mindepth 1 -maxdepth 2 | sort | head -12 | tr '\n' ' ')"; wrong=1; fi; }
-mkdir "$d/duration" "$d/head" "$d/term" "$d/hup" "$d/chrome" "$d/missing"
+mkdir "$d/duration" "$d/head" "$d/term" "$d/hup" "$d/chrome" "$d/missing" "$d/limit" "$d/int" "$d/beside" "$d/stays"
 TMPDIR=$d/duration DURATION=1 node tools/run-chrome.mjs > "$d/duration.txt" 2>&1; code=$?
 [ $code = 0 ] || { echo "duration: status $code, not 0"; wrong=1; }; check duration
 TMPDIR=$d/head node tools/run-chrome.mjs 2> "$d/head.err" | head -3 > "$d/head.txt"; check head; grep '^run-chrome: ' "$d/head.err"
-for way in term:TERM:143 hup:HUP:129; do IFS=: read -r w sig want <<< "$way"
+TMPDIR=$d/limit TIMEOUT=2 node tools/run-chrome.mjs > "$d/limit.txt" 2>&1; code=$?
+[ $code = 124 ] || { echo "limit: status $code, not 124"; wrong=1; }; check limit
+for way in term:TERM:143 hup:HUP:129 int:INT:130; do IFS=: read -r w sig want <<< "$way"
   TMPDIR=$d/$w node tools/run-chrome.mjs > "$d/$w.txt" 2>&1 & pid=$!; lines "$d/$w.txt" $w; kill -$sig $pid; wait $pid 2>/dev/null; code=$?
   [ $code = $want ] || { echo "$w: status $code, not $want"; wrong=1; }; check $w; done
-TMPDIR=$d/chrome DURATION=5 node tools/run-chrome.mjs > "$d/chrome.txt" 2>&1 & pid=$!; lines "$d/chrome.txt" chrome
-main=$(ps -axww -o pid=,ppid=,command= | grep -F -- "--user-data-dir=$d/chrome/" | awk -v p=$pid '$2 == p { print $1 }'); [ -n "$main" ] && kill -9 $main
-for i in $(seq 1 250); do kill -0 $pid 2>/dev/null || break; sleep 0.1; done; kill -9 $pid 2>/dev/null; wait $pid 2>/dev/null; code=$?
-[ $code != 137 ] || { echo "chrome: run-chrome still waited 20 s after its DURATION"; wrong=1; }; check chrome
+browser() { ps -axww -o pid=,ppid=,command= | grep -F -- "--user-data-dir=$d/$1/" | awk -v p=$2 '$2 == p { print $1 }'; }   # the Chrome that run-chrome <pid> started
+TMPDIR=$d/chrome node tools/run-chrome.mjs > "$d/chrome.txt" 2>&1 & pid=$!; lines "$d/chrome.txt" chrome
+main=$(browser chrome $pid); [ -n "$main" ] && kill -9 $main; t=$SECONDS; wait $pid 2>/dev/null; code=$?
+{ [ $code = 133 ] && [ $((SECONDS - t)) -lt 20 ] && grep -q '^Chrome ended by itself (SIGKILL)' "$d/chrome.txt"; } || { echo "chrome: status $code, not 133, after $((SECONDS - t)) s"; wrong=1; }; check chrome
 TMPDIR=$d/missing CHROME=$d/no-chrome node tools/run-chrome.mjs > "$d/missing.txt" 2>&1; code=$?
 { [ $code = 1 ] && [ "$(grep -c . "$d/missing.txt")" = 1 ]; } || { echo "missing: status $code, not 1, or more than a line: $(head -3 "$d/missing.txt" | tr '\n' ' ')"; wrong=1; }; check missing
+# two at once
+TMPDIR=$d/stays node tools/run-chrome.mjs > "$d/stays.txt" 2>&1 & stays=$!; TMPDIR=$d/beside node tools/run-chrome.mjs > "$d/beside.txt" 2>&1 & pid=$!
+lines "$d/stays.txt" stays; lines "$d/beside.txt" beside
+main=$(browser stays $stays); for w in stays:$main beside:$(browser beside $pid); do
+  groups=$(ps -axww -o pgid=,command= | grep -F -- "--user-data-dir=$d/${w%:*}/" | grep -v -e grep -e run-chrome | awk '{ print $1 }' | sort -u | tr '\n' ' ')
+  [ "$groups" = "${w#*:} " ] || { echo "beside: the Chrome of ${w%:*} is ${w#*:}, and its processes are in the groups $groups"; wrong=1; }; done
+kill -TERM $pid; wait $pid 2>/dev/null; check beside; n=$(grep -c '^line ' "$d/stays.txt")
+for i in $(seq 1 100); do [ "$(grep -c '^line ' "$d/stays.txt")" -gt $((n + 5)) ] && break; sleep 0.1; done
+{ [ -n "$main" ] && kill -0 $main 2>/dev/null && [ "$i" -lt 100 ]; } || { echo "beside: the other run's Chrome ended too, or its page stopped at line $n"; wrong=1; }
+kill -TERM $stays; wait $stays 2>/dev/null; check stays
 kill -0 $other 2>/dev/null || { echo "another Chrome, not run-chrome's, was ended"; wrong=1; }
 [ $wrong = 0 ] || exit 1
 echo "no Chrome and no profile left after: $said; another Chrome lives on"
