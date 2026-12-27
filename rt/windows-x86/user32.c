@@ -92,7 +92,7 @@ IMP(user32, GetClassInfoW) {
   if (!k || !p) { SET_LAST_ERROR(1411); RET(0); return; }
   M32(p) = k->style; M32(p + 4) = k->proc; M32(p + 8) = 0; M32(p + 12) = k->wnd_extra; M32(p + 16) = k->instance;
   M32(p + 20) = k->icon; M32(p + 24) = k->cursor; M32(p + 28) = k->brush; M32(p + 32) = 0; M32(p + 36) = (u32)ARG(1);
-  RET(1);
+  RET(k->atom);
 }
 IMP(user32, GetClassInfoExA) { class_info(c, 0); }
 IMP(user32, GetClassInfoExW) { class_info(c, 1); }

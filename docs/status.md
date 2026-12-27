@@ -34,7 +34,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | gta-san-andreas | windows-x86 | builds (played by hand on a real GPU, through its menu into the first streets; a session of scripted keys, `recipes/gta-san-andreas/sessions/start.json`, run by hand: no step runs it, and nothing is compared with Wine's yet) | none yet | none yet |
 | thief-gold | windows-x86 | builds (its menus and first mission run in Node and Chrome by a session of scripted keys, `recipes/thief-gold/sessions/start.json`, run by hand: no step runs it; its pictures beside Wine's in [thief-gold.md](thief-gold.md#against-wine)) | Wine | none yet |
 | bioshock-remastered | windows-x86 | builds (its code, from an installed folder; its image not yet made by `pisco build`) | none yet | `bioshock` |
-| shadow-warrior-classic-redux | windows-x86 | builds (its image; and runs in Node to its question to Steam, which no computer of ours answers yes) | none yet | `win32sdl`, `steam` (programs of our own) |
+| shadow-warrior-classic-redux | windows-x86 | builds (its image; its menu and the first levels of both episodes run in headless Chrome on its owner's computer, past its question to Steam; not played by hand, nothing compared with Windows) | none yet | `win32sdl`, `steam` (programs of our own) |
 | hello64 | windows-x64 | starts | Wine | `images` |
 | simple-triangle-desktop | windows-x64 | starts | Wine | `st` |
 | simple-pbr | windows-x64 | starts | Wine | `pbr` |
@@ -318,8 +318,9 @@ Wine at run time). Wine is the oracle it is compared with. What the game needs, 
   cached. An app's own layers are built locally and never published.
 - **A game that asks Steam** (the library `steam`, `rt/windows-x86/steam.c`): the Steam client on the player's computer is
   asked and its answer passed on, in Node and in `pisco open`'s page ([research/steam.md](research/steam.md#a-game-that-asks-steam);
-  `tests/run.sh steam`). `pisco-steam` itself was run on a signed-in Steam on Linux (one yes, one no, both right). Next: on a Mac; the same for
-  `base/windows-x64`.
+  `tests/run.sh steam`). It answers a recent SDK (1.62) and the DLLs of 2014 and 2015, whose functions give the
+  interfaces; no game with those has run after a yes yet. `pisco-steam` itself was run on a signed-in Steam on Linux
+  (one yes, one no, both right). Next: on a Mac; the same for `base/windows-x64`.
 
 M0 to M7 are done (2026-11-24 to 2026-11-25): the census and the Wine oracle, the 32-bit lifter, the Win32 process,
 the session on a virtual clock in Node, Direct3D 9 on WebGPU and GDI text, FMOD 3 with input and saves, the image
@@ -431,9 +432,10 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
 The Build engine on OpenGL 1.1 and SDL 2, from the folder Steam installs ([shadow-warrior.md](shadow-warrior.md)). Its
 image builds, and it starts in Node, strict, through its crash reporter and both of Microsoft's C++ runtimes to its
 question to Steam ([research/steam.md](research/steam.md#a-game-that-asks-steam)). There it ends on a computer without
-Steam. Past it the game has not been run: that is for a computer whose Steam has it, and no stand-in's
-yes is used with the game. What it imports for later was checked with programs of our own (`tests/run.sh win32sdl`,
-`rawinput`, `opengl`). Still to do: its menus, a level, sound, saves; game controllers.
+Steam. With its owner's Steam signed in it was accepted, and in headless Chrome its films, its menu and the first levels
+of both episodes ran. A game saved in a level was there after the page was loaded again, and went on. Its effects and
+its music are in the sound Node records. No stand-in's yes is used with the game. What it imports was checked with
+programs of our own (`tests/run.sh win32sdl`, `rawinput`, `opengl`). Still to do: played by hand; game controllers.
 
 ### BioShock Remastered (2016), the first Direct3D 11 game
 
@@ -612,6 +614,6 @@ What it brought to the runtime so far:
   `fbld` and `fbstp` are not lifted. `fnstenv` writes a tag word made from the stack's top (empty or valid: no
   zero or special tags), which is what an engine reads to see that the stack is empty (fixtures/x87, Wine's line).
 - Memory protection, guard pages and write watches do not exist; the VFS keeps S:\ and (Windows desktop apps) what an
-  app writes in its own folder and under its user's folders ([what is kept](spec/platforms/windows.md#what-is-kept)), not
+  app writes in its own folder, in the one it is started in and under its user's folders ([what is kept](spec/platforms/windows.md#what-is-kept)), not
   deletions of the image's files.
 - One wait list serves all waits (events, semaphores, mutexes, address waits): correct, not fast with many threads.

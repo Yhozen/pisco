@@ -68,7 +68,7 @@ typedef struct { D11 o; Res *res; u32 w[8]; u32 format, dim; u64 first, count; }
 typedef struct { D11 o; u8 *code; u32 size, pso, n_t, n_s, told, prim; } Shader; // pso: a compute shader's pipeline state, once made; prim: a geometry shader's input primitive (3: triangles); told: the calls a skipped draw with it was said for (a geometry shader, a vertex shader of patches); n_t, n_s: its highest t and s register + 1
 typedef struct { D11 o; u8 *elems; u32 n, bytes; } Layout;                            // D3D11_INPUT_ELEMENT_DESCs, names copied (bytes: theirs)
 typedef struct State { D11 o; u8 desc[328]; struct State *next; } State;             // the D3D12 form of a blend, rasterizer or depth state; a sampler's descriptor; next: in its list of the states alive (state_made)
-typedef struct Query { D11 o; u32 type, misc, done, at; u64 t; struct Res *buf; } Query; // done: the batch of its End, at: that batch's words up to it (~0u: all of them); t: a timestamp's time, when it is the CPU's; buf: an occlusion count's, or the GPU's time
+typedef struct Query { D11 o; u32 type, misc, done, at; u64 t; struct Res *buf; GpuAsks asks; } Query; // done: the batch of its End, at: that batch's words up to it (~0u: all of them); t: a timestamp's time, when it is the CPU's; buf: an occlusion count's, or the GPU's time; asks: GetData's before the answer
 
 // (SW_D3D11_STATS) guest memory by kind, now: buffers' own by usage (default, immutable, dynamic, staging) and their
 // slots' bytes, constant buffers' initial data kept until their first slot, shaders' bytecode, input layouts,
@@ -1252,12 +1252,14 @@ static void cbv_words(u32 *w, Stage *st, u32 i) {
   w[0] = GPU_D_CBV; w[2] = (u32)va; w[3] = (u32)(va >> 32); w[4] = size;
 }
 // a view's words in a table; a buffer's with the number it has now (more_slots gives it another than the view was made
-// with) and the first element moved to the slot it is at now (Map's DISCARD renames)
+// with) and the first element moved to the slot it is at now (Map's DISCARD renames). A slot need not begin at a whole
+// element: 12 bytes (R32G32B32) do not divide a multiple of 256. The bytes left go beside it (GPU_VIEW_REST_SHIFT)
 static void view_words(u32 *t, View *v) {
   if (!v) { memset(t, 0, 32); return; }
   memcpy(t, v->w, 32);
-  Res *r = v->res; if (r->dim == 0) t[1] = r->o.id;
-  if (r->dim == 0 && r->cur && t[6]) t[4] += (u32)((u64)r->cur * r->slot_bytes / t[6]);
+  Res *r = v->res; if (r->dim) return;
+  t[1] = r->o.id; t[7] &= (1u << GPU_VIEW_REST_SHIFT) - 1;
+  if (r->cur && t[6]) { u64 at = (u64)r->cur * r->slot_bytes; t[4] += (u32)(at / t[6]); t[7] |= (u32)(at % t[6]) << GPU_VIEW_REST_SHIFT; }
 }
 // which slots the buffers a stage's views show are at: their table is written again when one moves
 static u32 slots_sig(Stage *st, View **uav, u32 uavs) {
@@ -1809,9 +1811,8 @@ static u64 tex_bytes(Res *r) {   // (SW_D3D11_STATS) a texture's texels on the G
 }
 static u32 subs_of(Res *r) { return r->mips * (r->dim == 3 ? 1 : r->depth); }
 // A subresource read back into its memory (GPU_R_READ_TEXTURE: a 2D one of uncompressed texels), after the work
-// recorded so far: it is there once the back end has moved past the record. Its place in the ring and the batch after
-// it are kept (r->reads: head, batch, asked), so a Map can tell whether it is done and whether work since used the
-// texture (r->last: then it asks again).
+// recorded so far. Its place in the ring and the batch after it are kept (r->reads: head, batch, asked), so a Map can
+// tell whether it is done (read_due) and whether work since used the texture (r->last: then it asks again).
 static void ask_read(Ctx *x, Res *r, u32 sub) {
   Sub s = sub_of(r, sub);
   if (!r->reads) r->reads = calloc(subs_of(r), 12);
@@ -1819,18 +1820,30 @@ static void ask_read(Ctx *x, Res *r, u32 sub) {
   if (r->dim == 2 && s.block == 1) { u32 wd[8] = {r->o.id, s.mip, s.layer, s.w, s.h, s.pitch, (u32)r->maps[sub], (u32)(r->maps[sub] >> 32)}; rec_words(GPU_R_READ_TEXTURE, wd, 8); }
   u32 *rd = r->reads + 3 * sub; rd[0] = __atomic_load_n(&ring[GPU_H_HEAD], __ATOMIC_ACQUIRE); rd[1] = x->batch; rd[2] = 1;
 }
+// The texels are there once the back end has moved past the record, but a Map is done only when all that was asked of
+// guest memory before it is settled too: the GPU has then run the work before the copy, and a program finds the answers
+// of the queries that ended there. (It went by the texels alone. The answers were there when the app had to wait, and not
+// when the back end had passed the record before the app looked, as on a machine with other work.) A place between the
+// settled word and the head is still to come; any other is behind, one from 4 GiB of the ring ago too.
+static int read_due(u32 at) { u32 now = rt_gpu_settled(); return at - now - 1u < __atomic_load_n(&ring[GPU_H_HEAD], __ATOMIC_ACQUIRE) - now; }
+// A Map of the subresource while a read of it is due: it waits for that read, or (no_wait) says 1. One that only writes
+// does so too: the read's bytes would land on what the program writes.
+static int texture_due(Res *r, u32 sub, int no_wait) {
+  u32 *rd = r->reads ? r->reads + 3 * sub : 0;
+  if (!rd || !rd[2] || !read_due(rd[0])) return 0;
+  if (no_wait) { rt_clock_host_busy(); return 1; }
+  rt_gpu_wait_settled(rd[0]); waits++;
+  return 0;
+}
 // Map for reading: the read asked for before, if no work used the texture since, else one asked now. Waiting: until
-// the back end has done it. Without waiting (D3D11_MAP_FLAG_DO_NOT_WAIT, as a game polls a measurement of a frame
+// it is done. Without waiting (D3D11_MAP_FLAG_DO_NOT_WAIT, as a game polls a measurement of a frame
 // before): 1 (DXGI_ERROR_WAS_STILL_DRAWING) until then. A texture mapped so once has its read asked for at each copy
 // into it (copied_into): a game that copies a frame's measurement and maps it a frame later finds it there.
 static int texture_read(Ctx *x, Res *r, u32 sub, int no_wait) {
   u32 *rd = r->reads ? r->reads + 3 * sub : 0;
-  if (!rd || !rd[2] || (s32)(r->last - rd[1]) >= 0) { ask_read(x, r, sub); rd = r->reads + 3 * sub; }
+  if (!rd || !rd[2] || (s32)(r->last - rd[1]) >= 0) ask_read(x, r, sub);
   if (no_wait) r->polled = 1;
-  if (ring_passed(rd[0])) return 0;
-  if (no_wait) { rt_clock_host_busy(); return 1; }
-  rt_gpu_drain(); waits++;
-  return 0;
+  return texture_due(r, sub, no_wait);
 }
 static void copied_into(Ctx *x, Res *r, int sub) {
   if (!r || r->dim == 0 || !r->polled) return;
@@ -1869,7 +1882,8 @@ IMP(d3d11, Context_Map) {
   // a texture: memory of its own for the subresource; reading it back from the GPU first
   if (sub >= subs_of(r)) { RET(E_INVALIDARG); return; }
   Sub s = sub_of(r, sub);
-  if ((type == 1 || type == 3) && texture_read(x, r, sub, ARG(4) & 0x100000)) { RET(DXGI_ERROR_WAS_STILL_DRAWING); return; }
+  int no_wait = (ARG(4) & 0x100000) != 0;   // D3D11_MAP_FLAG_DO_NOT_WAIT
+  if (type == 1 || type == 3 ? texture_read(x, r, sub, no_wait) : texture_due(r, sub, no_wait)) { RET(DXGI_ERROR_WAS_STILL_DRAWING); return; }
   if (out) { MP(out) = r->maps[sub]; M32(out + PTR_SIZE) = s.pitch; M32(out + PTR_SIZE + 4) = s.pitch * s.rows; }
   RET(S_OK);
 }
@@ -1907,13 +1921,22 @@ IMP(d3d11, Context_End) {
   // one (a fence: an event query with nothing drawn since the last flush) waits for what was sent before it;
   // otherwise GetData would answer S_FALSE for ever (ezEngine's fence did, polling it in a loop)
   // (an event waits for all of its batch: see answer_at)
-  q->done = x->words.n ? x->batch : x->batch - 1; q->at = x->words.n && q->type != 0 ? x->words.n : ~0u;
+  q->done = x->words.n ? x->batch : x->batch - 1; q->at = x->words.n && q->type != 0 ? x->words.n : ~0u; q->asks = (GpuAsks){0};
 }
+static u64 early_asks, ask_sleeps;   // (SW_D3D11_STATS) GetData before the answer was there; those that slept for it
 IMP(d3d11, Context_GetData) { // (query, data, size, flags): D3D11_ASYNC_GETDATA_DONOTFLUSH is 1
   CTX; Query *q = (Query *)obj(ARG(1)); u64 d = ARG(2); u32 n = (u32)ARG(3);
   if (!q) { RET(E_INVALIDARG); return; }
   // not done: on a virtual clock the thread that asks again in a loop waits for the host, not for time (process.c)
-  if (answer_due(x, q->done, q->at)) { if (q->done == x->batch && !(ARG(4) & 1)) ctx_flush(x); rt_clock_host_busy(); RET(S_FALSE); return; }
+  if (answer_due(x, q->done, q->at)) {
+    if (q->done == x->batch && !(ARG(4) & 1)) ctx_flush(x);
+    rt_clock_host_busy(); early_asks++;
+    // (a loop that only asks sleeps here. In a batch not sent, with DONOTFLUSH, nothing is on its way to sleep for)
+    if (q->done == x->batch || !rt_gpu_asked_again(&q->asks, answer_at(x, q->done, q->at))) { RET(S_FALSE); return; }
+    ask_sleeps++;
+    if (answer_due(x, q->done, q->at)) { RET(S_FALSE); return; }
+  }
+  q->asks = (GpuAsks){0};
   if (d && n) {
     memset((void *)GP(d), 0, n);
     u64 count = q->buf ? *(u64 *)(uptr)q->buf->mem : 0;
@@ -1962,6 +1985,7 @@ static void stats_line(void) {
          "%.1f a frame in the last %u frames, %llu in the most", (unsigned long long)dvb.made, (unsigned long long)dvb.again, (unsigned long long)w,
          (unsigned long long)dvb.maps[0], (unsigned long long)dvb.maps[1], window ? (double)(w - dvb.window_at) / window : 0.0, window, (unsigned long long)dvb.most);
   if (frames % 1000 == 0) dvb.window_at = w;
+  if (early_asks) rt_log("d3d11: queries: asked %llu times before the answer was there, slept %llu times for it", (unsigned long long)early_asks, (unsigned long long)ask_sleeps);
   u64 n = reads.age[0] + reads.age[1] + reads.age[2] + reads.age[3] + reads.age[4];
   if (n + reads.never + reads.no_wait)
     rt_log("d3d11: buffers mapped to read: %llu, of a copy of the same frame %llu, 1 frame before %llu, 2 %llu, 3 %llu, more %llu, never copied into %llu; %.2f ms from the copy to the Map, %.2f ms waited, on average; "

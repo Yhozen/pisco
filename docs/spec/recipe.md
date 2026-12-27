@@ -93,11 +93,11 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `extract.language` | string | no | `innosetup`: which language's files a GOG Galaxy installer gives, as it names them (default `en-US`; [below](#gog-galaxy-installers)) |
 | `extract.root` | string | no | `zip`: only the files under this folder of the archive, without it |
 | `extract.groups` | table of strings | `installshield` | where each file group goes, below `{app}` (`''` the folder itself, `'-'` not installed) |
-| `extract.from` | string | `cab`, or `input` | the cabinet, the zip archive, or a [WiX Burn bundle](#a-burn-bundles-files), a file an earlier step placed |
+| `extract.from` | string | `cab`, or `input` | the cabinet, the zip archive, a [WiX Burn bundle](#a-burn-bundles-files) or a [setup program of 2010](#a-setup-program-of-2010), a file an earlier step placed |
 | `extract.files` | list of strings | `cab`; no for `zip` | `cab`: the files taken out of it, found without regard to case (of a bundle: by the names its packages install them as); a folder is not taken. `zip`: only these files and folders of the archive (paths below `root`, `/` between names; a folder takes everything below it), each where the archive has it; one that is not in the archive is an error |
 | `extract.to` | string | `cab`, `copy` | the folder the files go to (`cab`: a file in a folder of the archive keeps that folder below it, and the archive's name) |
 | `run.exe` | string | windows, linux | the program the app starts with |
-| `run.cwd` | string | no | Windows: the current folder at the start, a folder of `C:` (default: `C:\title`, the folder of `run.exe`), for a game its shop starts in another folder than its program's |
+| `run.cwd` | string | no | Windows: the current folder at the start, a folder of `C:` (default: `C:\title`, the folder of `run.exe`), for a game its shop starts in another folder than its program's. What it writes there is kept ([platforms/windows.md](platforms/windows.md#what-is-kept)) |
 | `run.display` | string | no | windows: the screen, `<width>x<height>` or `<width>x<height>@<hz>`: its size, and its refresh rate in Hz (1 to 1000; 60 when not said), which a Direct3D 9 present that waits for the display waits for ([Windows](platforms/windows.md#a-present-and-the-display)). Its size is the largest mode a DXGI output offers ([Windows](platforms/windows.md)) |
 | `run.args` | list of strings | no | its arguments (a host's own arguments replace them, as a container's command does) |
 | `cpu.features` | list of strings | no | the virtual CPU's features: [the list](#cpu-features). Default: the base's |
@@ -253,6 +253,10 @@ an official recipe names the app Steam ships those files in, which its review ch
 library when no pinned input names an app (an `unpinned` or `built_by` one does not count), or when the pinned inputs name
 two. The app goes into the image's config (`run.steam_app`). Nothing on the command line sets it.
 
+A game with an older SDK, whose program imports `SteamUser` and its like, must keep its own `steam_api.dll` beside the exe
+in the image. It is not run, but only that file says which versions of the interfaces the game was built for
+([windows.md](platforms/windows.md#steam)).
+
 ## Extract steps
 
 The `[[extract]]` steps run in order and place the app's files on its drive. Each reads an input or the files earlier
@@ -270,7 +274,7 @@ steps placed. What the steps place, with `[files]` after them, is the app's file
 | `installshield` | the InstallShield setup a `wise` or `installshield-setup` step just unpacked (`data1.hdr`, `data<N>.cab`; the header's version 5 to 9. Read so far: a 6, and InstallShield 11's, which says 9) | instead of those files, its file groups, each where `groups` says. Every group must be placed |
 | `file` | a file | the file, as `run.exe` |
 | `folder` | a folder | its files, as they are, at `app` (`app = "/"`: the drive's root). With the input's `files`, only those files and their parent folders are placed, under the recipe's names for them. Other files, including keys and saves, are left out |
-| `cab` | a file input (`input`), or in place of it a file by its path on the drive (`from`): a cabinet placed by an earlier step, a zip archive placed by one (an id Tech pack, `.pk4`: read when it starts as a zip does, `PK\x03\x04`), or a [WiX Burn bundle](#a-burn-bundles-files) (a Visual C++ redistributable since 2012, `vcredist_x86.exe`) | `files` of it, in `to` |
+| `cab` | a file input (`input`), or in place of it a file by its path on the drive (`from`): a cabinet placed by an earlier step, a zip archive placed by one (an id Tech pack, `.pk4`: read when it starts as a zip does, `PK\x03\x04`), a [WiX Burn bundle](#a-burn-bundles-files) (a Visual C++ redistributable since 2012, `vcredist_x86.exe`), or a [setup program of 2010](#a-setup-program-of-2010) (that year's) | `files` of it, in `to` |
 | `copy` | a folder input | its `files`, in `to` |
 <!-- /extract-kinds -->
 
@@ -366,6 +370,21 @@ install is left out when both are.
 The `.msi` is read as Windows Installer writes it: a compound file ([MS-CFB](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-cfb/)); its tables are streams named as
 Windows Installer encodes them, written column by column (`_Columns` gives each column's type), their strings in
 `_StringPool` and `_StringData`.
+
+### A setup program of 2010
+
+The Visual C++ 2010 redistributable (`vcredist_x86.exe`, `vcredist_x64.exe`) is no Burn bundle but a program of
+Microsoft's own that carries one cabinet, and a `cab` step reads it too, `files` named as its package installs them:
+
+- The cabinet is in the file's bytes of the program's last section, past those the section has in memory: it starts at
+  the section's place in the file plus its virtual size, rounded up to the file's alignment.
+- It holds a Windows Installer package (`vc_red.msi`) and the cabinet that package's `Media` table names (`vc_red.cab`),
+  under names with `.` folders (`.\.\.\.\vc_red.msi`), which are left out. The package is read as a Burn bundle's are.
+- The PC of the app's platform is not asked, as a bundle's conditions ask it: `vcredist_x64.exe` gives its 64-bit files
+  to a 32-bit app too.
+- The patch beside them (`.msp`) is not applied: the files are the package's own. Those of the program Microsoft gives
+  today (version 10.0.40219.325) are of version 10.0.40219.1; on a PC the patch brings later ones.
+- The redistributable of 2008 SP1 is made the same way, and its files are read too. That of 2005 is refused.
 
 ## CPU features
 

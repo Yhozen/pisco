@@ -1,10 +1,25 @@
 LIBRARY steam_api.dll
 EXPORTS
 SteamAPI_GetHSteamUser
+SteamAPI_Init
 SteamAPI_RegisterCallResult
+SteamAPI_RegisterCallback
+SteamAPI_RestartAppIfNecessary
 SteamAPI_RunCallbacks
+SteamAPI_SetMiniDumpComment
 SteamAPI_Shutdown
 SteamAPI_UnregisterCallResult
+SteamAPI_UnregisterCallback
+SteamAPI_WriteMiniDump
+SteamFriends
 SteamInternal_ContextInit
 SteamInternal_FindOrCreateUserInterface
 SteamInternal_SteamAPI_Init
+SteamMatchmaking
+SteamNetworking
+SteamRemoteStorage
+SteamScreenshots
+SteamUGC
+SteamUser
+SteamUserStats
+SteamUtils
