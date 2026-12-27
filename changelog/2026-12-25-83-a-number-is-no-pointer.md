@@ -11,5 +11,5 @@ Windows gets a list of every address in a DLL that can be moved. For a DLL that 
 in a `push` or `mov`, now counts as a pointer into it only if that list names it.
 
 Found with Super Hexagon. With its DLLs it has 142 functions fewer: 147 are gone, and five of SDL2 are there that were
-missing. Tag has 83 fewer. The list names none of the functions that are gone. Programs and DLLs that stay where they
+missing. Tag has 146 fewer. The list names none of the functions that are gone. Programs and DLLs that stay where they
 were linked are read as before.
