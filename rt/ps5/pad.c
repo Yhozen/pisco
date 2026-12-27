@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // libScePad: the DualSense, from the host's input block (the page writes the first gamepad and the keys held into
-// it: web/browser/main.js; rt/gdk/gameinput.c reads the same block). A standard gamepad maps button for button; on
+// it: web/browser/main.js; rt/pad.c is the other runtimes' reader). A standard gamepad maps button for button; on
 // the keyboard: WASD the left stick, the arrow keys the right stick, Space R2, Enter Circle, C Cross, X Square,
 // T Triangle, Q / E L1 / R1, Z / V the d-pad left / right, H L3, M Options, P the touchpad.
 #include "ps5.h"
