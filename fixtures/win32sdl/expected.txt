@@ -13,6 +13,7 @@ GetClassInfoW: the atom 1, style 0x20, extra 4, procedure 1; of none 0
 GetClassInfoA: the atom 1, style 0x20, extra 4; of none 0
 PostThreadMessageA: 1, read 1 (0x8001 2 3, a window 0), to no thread 0
 CreateNamedPipeA: a handle, or INVALID_HANDLE_VALUE 1
+SetWindowRgn: 12000 taken, none 1, one deleted 0
 GetWindowTextLengthW 5; EnumWindows 1 (1), stopped at the first 0 (1)
 TrackMouseEvent 1, of no window 0
 IsRectEmpty 1 0; the clipboard has text 0, its number the same twice 1; double click 500 ms; extra information 0

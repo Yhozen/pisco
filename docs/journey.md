@@ -616,8 +616,6 @@ pixels in Chrome are Wine's.
   written from what we thought Windows does. A review doubted them, Wine was asked, and it answers otherwise.
 - **A clean merge is not a right one.** Two ports had written `DrawTextW` at the same time. Git put both in without a word.
 
-## 4. Roadblocks
-
 ### 3.49 SteamWorld Dig, and OpenGL 2.1 (2026-12-27)
 
 SteamWorld Dig (2013) is a small game in its files and asks for a lot: SDL 2, OpenAL Soft, and OpenGL 2.1 with GLSL
@@ -631,6 +629,8 @@ before the game met them. The recipe named the four until the lifter ended such 
 The test program of our own found what the game did not show. A uniform that a shader declares and never reads was
 said to be there; by OpenGL's rules it is not. The expected line had been written by hand from the rules, before the
 first run.
+
+## 4. Roadblocks
 
 ### Resolved
 | # | Roadblock | What it was | Resolution |

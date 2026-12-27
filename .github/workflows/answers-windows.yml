@@ -57,7 +57,7 @@ jobs:
           done
           # win32sdl: pixels in and out, icons, a class, .ini files, a special folder, the C runtime, UUIDs, shared memory, the maths with SSE2,
           # the words of a command line
-          same='^(  with a wrong size|GetDIBits|CreateIconIndirect|LoadImageW|GetClassInfo[AW]|regions|PostThreadMessageA|CreateNamedPipeA|TrackMouseEvent|MapVirtualKeyW|an \.ini file|_sopen_s|_findfirst64i32|_strupr|UuidToStringA|OpenFileMappingW|SHGetSpecialFolderPathA|SSE2 maths|CommandLineToArgvW|  [0-9])'
+          same='^(  with a wrong size|GetDIBits|CreateIconIndirect|LoadImageW|GetClassInfo[AW]|regions|SetWindowRgn|PostThreadMessageA|CreateNamedPipeA|TrackMouseEvent|MapVirtualKeyW|an \.ini file|_sopen_s|_findfirst64i32|_strupr|UuidToStringA|OpenFileMappingW|SHGetSpecialFolderPathA|SSE2 maths|CommandLineToArgvW|  [0-9])'
           tr -d '\r' < fixtures/win32sdl/expected.txt | grep -E "$same" > sdl.txt
           exe/win32sdl.exe > sdl.all || echo "win32sdl: exit status $?"; tr -d '\r' < sdl.all | grep -E "$same" > sdl.got || true
           if [ -s sdl.txt ] && diff sdl.got sdl.txt; then echo "ok    win32sdl: $(wc -l < sdl.txt) lines on Windows"; else echo "FAIL  win32sdl: Windows (<) against the expected (>)"; fail=1; fi

@@ -665,7 +665,13 @@ IMP(user32, TrackMouseEvent) {
   if (!window_of(M32(t + 8))) { SET_LAST_ERROR(1400); RET(0); return; }
   RET(1);
 }
-IMP(user32, SetWindowRgn) { RET(window_of(ARG(0)) != 0); }   // (window, region, redraw): the page shows the whole client area whatever its shape
+// (window, region, redraw): the page shows the whole client area whatever its shape. The region is the system's from then on
+int rt_region_taken(u64 h);   // gdi32.c
+IMP(user32, SetWindowRgn) {
+  if (!window_of(ARG(0))) { SET_LAST_ERROR(1400); RET(0); return; }
+  if (ARG(1) && !rt_region_taken(ARG(1))) { SET_LAST_ERROR(6); RET(0); return; }
+  RET(1);
+}
 IMP(user32, GetTopWindow) { Window *w = focus_window(); RET(!ARG(0) && w ? w->hwnd : 0); }
 IMP(user32, GetWindow) { RET(0); }   // no window has another next to it, above it or inside it
 IMP(user32, GetParent) { Window *w = window_of(ARG(0)); RET(w ? w->parent : 0); }   // the parent or the owner the window was made with

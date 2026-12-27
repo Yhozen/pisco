@@ -58,12 +58,14 @@ u32 gdi_system_brush(u32 color) {
   return o->handle;
 }
 IMP(gdi32, CreateSolidBrush) { Gdi *o = make(T_BRUSH); o->color = (u32)ARG(0) & 0xFFFFFF; RET(o->handle); }
+static void drop(Gdi *o) { free(o->boxes); free(o->bits); objects[(o->handle - FIRST) / 4] = 0; free(o); }
 IMP(gdi32, DeleteObject) {
   Gdi *o = get(ARG(0), 0);
   if (!o || o->type == T_DC) { RET(0); return; }
   if (o->stock) { RET(1); return; }
-  free(o->boxes); free(o->bits); objects[(o->handle - FIRST) / 4] = 0; free(o); RET(1);
+  drop(o); RET(1);
 }
+int rt_region_taken(u64 h) { Gdi *g = get(h, T_REGION); if (g) drop(g); return g != 0; }   // SetWindowRgn: the region is the system's from then on (user32.c)
 
 // ---- device contexts: only memory ones (there is no screen to draw on with GDI) ----
 IMP(gdi32, CreateCompatibleDC) {

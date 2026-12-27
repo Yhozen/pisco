@@ -9,7 +9,7 @@ only.
 ## Build
 
 ```sh
-target/release/pisco build recipes/steamworld-dig --input game="<Steam>/steamapps/common/SteamWorld Dig"
+target/release/pisco build recipes/steamworld-dig --input game="<Steam>/steamapps/common/SteamWorld Dig"   # Windows' Steam: on Linux or a Mac see below
 target/release/pisco run out/images/steamworld-dig
 target/release/pisco open out/images/steamworld-dig
 ```
@@ -18,7 +18,7 @@ target/release/pisco open out/images/steamworld-dig
   recipe was checked with this one only. A game Steam has installed here is found without `--input game=`.
 - **Microsoft's `msvcp100.dll` and `msvcr100.dll`** (Visual C++ 2010, 32-bit) are lifted with it. Steam installs them
   apart from the game, so the recipe takes them from Microsoft's redistributable, which `pisco` asks to fetch (9 MB).
-- The image is 104 MB: 81 MB are the game's files, 26 MB the module.
+- The image is 108 MB: 81 MB are the game's files, 26 MB the module.
 
 ### From Steam, and on a computer that has it
 
@@ -48,7 +48,7 @@ Steam is needed for the files only. It does not have to run when the game does.
 |---|---|
 | `SteamWorldDig.exe` | 3,138,560 bytes, Visual C++ 2010, linked in September 2014, sha256 `cd180f99...69e5e54e`; 692,023 instructions |
 | Beside it | `SDL2.dll` (the window, the keyboard, the pads), `OpenAL32.dll` (OpenAL Soft: the sound), `steam_api.dll` |
-| Lifted | 36,440 functions of six images, 1.2 million instructions; 310 are not lifted (none was reached) |
+| Lifted | 36,434 functions of six images, 1.29 million instructions; 283 instructions are not lifted (none was reached) |
 | Data | `BundlePC`: 73 MB of PNG, OGG, WAV, XML and text, and 11 GLSL shaders |
 
 The game asks for OpenGL 2.1 through GLEW, and does not start without framebuffer objects. It has no Direct3D path.
@@ -66,7 +66,8 @@ game goes on by itself. Nobody is signed in; there are no achievements and no le
   from one: its light and its bloom.
 - **What SDL 2 asks of Windows**: nearly all of it came with [Shadow Warrior Classic Redux](shadow-warrior.md) and
   [VVVVVV](vvvvvv.md). New are regions (`CreateRectRgn`, `CombineRgn`), `GetClassInfoA`, `PostThreadMessageA` and
-  `CreateNamedPipeA`, which makes no pipe. `tests/run.sh win32sdl` calls each; Wine prints the same lines.
+  `CreateNamedPipeA`, which makes no pipe. `SetWindowRgn` takes the region it is given, as Windows does: before, each
+  one stayed. `tests/run.sh win32sdl` calls each; Wine prints the same lines.
 - **The picture's shape**: the game takes the desktop's size, and the base's desktop is 4:3. The recipe writes the
   game's own setting (`Screen.FullscreenSize`, 1280x720) into its settings file. A size chosen in the game stays.
 
@@ -102,7 +103,13 @@ and the recipe names none.
   shaders pass it.
 
 The recipe has two sessions, `menu.json` and `first-mine.json`. The second is for `SW_CLOCK=33333`: its jumps are timed
-for 30 frames a second. In Node a virtual clock runs ahead of the thread that loads the level, so the host's clock is
+for 30 frames a second, and it took 12 minutes here:
+
+```sh
+SW_STRICT=1 SW_CLOCK=33333 target/release/pisco run out/images/steamworld-dig --chrome --session recipes/steamworld-dig/sessions/first-mine.json
+```
+
+In Node a virtual clock runs ahead of the thread that loads the level, so the host's clock is
 the one to use there.
 
 ## Not done

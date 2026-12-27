@@ -217,7 +217,8 @@
 #   win32sdl fixtures/win32sdl, a 32-bit program (llvm-mingw) that calls what SDL 2 asks of Windows before the first
 #            frame (docs/shadow-warrior.md): display modes, cursors and icons from bits, a window's class and title,
 #            .ini files, a UUID as text, the C runtime's descriptors and searches, the maths Visual C++ calls with SSE2
-#            registers, a window with OpenGL that changes its size. What it prints in Node, strict, must be
+#            registers, a window with OpenGL that changes its size; and what SteamWorld Dig's libraries ask: regions, a class
+#            in the narrow form, a message posted to a thread, a named pipe. What it prints in Node, strict, must be
 #            fixtures/win32sdl/expected.txt (Windows' documented answers, checked by hand; the lines that do not depend on
 #            the PC are compared with Windows' own: .github/workflows/answers-windows.yml)
 #   desktop32  fixtures/desktop32, a 32-bit program (llvm-mingw) that asks what SDL 2 asks of the desktop before its
