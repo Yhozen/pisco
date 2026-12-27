@@ -152,10 +152,6 @@ static void window_buffers(void) {   // the context's window's, as large as the 
   gl->color = s->color; gl->depth = s->depth; gl->width = w; gl->height = h; pthread_mutex_unlock(&surfaces_lock);
   if (!gl->vp_set) { gl->vp_set = 1; gl->vp[2] = gl->sc[2] = (s32)w; gl->vp[3] = gl->sc[3] = (s32)h; }   // (OpenGL: the window's size when the context is first made current)
 }
-void gl_window_gone(u64 window) {   // DestroyWindow's (gdi32.c)
-  pthread_mutex_lock(&surfaces_lock); Surface **at = &surfaces; while (*at && (*at)->window != window) at = &(*at)->next;
-  Surface *s = *at; if (s) { *at = s->next; destroy(&s->color); destroy(&s->depth); free(s); } pthread_mutex_unlock(&surfaces_lock);
-}
 enum { KEEPS_ALL = 0, KEEPS_ALPHA, KEEPS_RGB, KEEPS_LUMINANCE, KEEPS_LUMINANCE_ALPHA };
 static void drawable(Tex *t);
 static u32 fbo_status(void) {
@@ -857,6 +853,11 @@ IMP(opengl32, glRenderbufferStorageMultisample) { CURRENT; UNSURE_ONCE("OpenGL: 
 static struct { Gl *at[64]; } contexts; static pthread_mutex_t contexts_lock = PTHREAD_MUTEX_INITIALIZER;
 enum { HANDLE = 0x00020000 };
 static int interval = 1; static u64 presents;
+void gl_window_gone(u64 window) {   // DestroyWindow's (gdi32.c). A context that is still on it draws into no window's buffers, which are shown nowhere
+  pthread_mutex_lock(&contexts_lock); for (int i = 0; i < 64; i++) if (contexts.at[i] && contexts.at[i]->window == window) contexts.at[i]->window = 0; pthread_mutex_unlock(&contexts_lock);
+  pthread_mutex_lock(&surfaces_lock); Surface **at = &surfaces; while (*at && (*at)->window != window) at = &(*at)->next;
+  Surface *s = *at; if (s) { *at = s->next; destroy(&s->color); destroy(&s->depth); free(s); } pthread_mutex_unlock(&surfaces_lock);
+}
 static Gl *context_of(u64 h) { return h > HANDLE && h <= HANDLE + 64 ? contexts.at[h - HANDLE - 1] : 0; }
 IMP(opengl32, wglCreateContext) {   // (dc)
   Gl *g = ARG(0) ? calloc(1, sizeof *g) : 0; u32 i = 0; if (!g) { SET_LAST_ERROR(6); RET(0); return; }
@@ -910,7 +911,7 @@ IMP(opengl32, wglGetExtensionsStringARB) { RET((uptr)"WGL_ARB_extensions_string 
 IMP(opengl32, wglGetExtensionsStringEXT) { RET((uptr)"WGL_ARB_extensions_string WGL_EXT_extensions_string WGL_EXT_swap_control WGL_EXT_swap_control_tear"); }
 // gdi32's SwapBuffers: the window's picture is shown. 0: no context draws into this window on this thread
 int gl_swap_buffers(u64 dc) {
-  if (!gl || gdi_dc_window(dc) != gl->window) return 0;
+  if (!gl || !gl->window || gdi_dc_window(dc) != gl->window) return 0;
   window_buffers(); Target t = {gl->color, gl->depth, DXGI_BGRA8, gl->width, gl->height, 0, 0, 15};
   turn(); pass_on(&t, 0); turn_over();   // (a texture that was never drawn into is given its first pixels)
   gl->frames++; rt_desktop_present(gl->color, ++presents, (u32)(interval < 0 ? -interval : interval));

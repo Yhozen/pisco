@@ -475,7 +475,8 @@ What `base/windows-x64` answers of user32, gdi32 and the DLLs beside them, besid
   done is said in the log, and stops a strict run; a function that is not there at all has no address (`wglGetProcAddress` gives 0; `SW_GL_STATS` logs each):
   - **OpenGL's**: a draw without a program (the fixed-function pipeline), the stencil test, `glBlitFramebuffer`, renderbuffers with
     samples, textures that are not 2D or whose first level is not 0, `GL_CLAMP_TO_BORDER` (`GL_CLAMP` repeats the edge), buffers that pixels are read from
-    or written to. Not there: copies from the screen into a texture, `glGetTexImage`, a constant blend colour, `glDrawBuffers`, `glUniform2i` to `4i`. A framebuffer whose texture is of a luminance or an alpha format is
+    or written to. Not there: copies from the screen into a texture, `glGetTexImage`, a constant blend colour, `glDrawBuffers`, `glUniform2i` to `4i`, compressed textures, `glPolygonMode`, and
+    much of what only asks for state. A framebuffer whose texture is of a luminance or an alpha format is
     not supported (`GL_FRAMEBUFFER_UNSUPPORTED`). Lines and points are a pixel wide, whatever is asked: the only width `glGet` names.
   - **One draw** brings at most 256 MiB of vertices (16 bytes for each attribute of each) and as much of indices. A larger one is left out, with `GL_OUT_OF_MEMORY`.
   - **GLSL's**: functions other than `main`, arrays, structures, `ivec` and `bvec` types, samplers but `sampler2D`, `do` loops, `++`, `--` and `=` within

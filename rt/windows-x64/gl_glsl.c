@@ -29,10 +29,9 @@ static void put(Text *t, const char *fmt, ...) {
 enum { S_LOCAL, S_CONST, S_UNIFORM, S_ATTRIBUTE, S_VARYING, S_BUILTIN };
 enum { SYMS = 256, ARENA = 1 << 17, DEPTH = 64 };
 // at: a uniform's or a sampler's number in the program; -1: a varying the vertex stage does not make, which only its use is a mistake.
-// lit, value: Expr's
-typedef struct { char name[GL_GLSL_NAME]; uint8_t type, kind, lit; int at; double value; } Sym;
+typedef struct { char name[GL_GLSL_NAME]; uint8_t type, kind; int at; } Sym;
 // lvalue: may be assigned; 2: a swizzle of several components. of, parts: a swizzle is parts of that.
-// lit: 1 a constant as WGSL has them, 2 a number of the known value
+// lit: 1 a constant as WGSL has them (a name is none here: a `const` becomes a variable), 2 a number of the known value
 typedef struct { const char *s; uint8_t type, lvalue, lit; double value; const char *of; char parts[5]; } Expr;
 typedef struct { int kind; const char *s; int n; } Tok;         // 0 the end, 'i' a name, 'n' an int, 'f' a float, else the operator (its characters)
 typedef struct {
@@ -225,6 +224,7 @@ static int is_float(int t) { return t >= GLSL_FLOAT && t <= GLSL_VEC4; }
 static Expr made(const char *s, int type) { return (Expr){.s = s, .type = (uint8_t)type}; }
 static Expr lit(Expr e, int is) { e.lit = (uint8_t)(is != 0); return e; }   // a constant when what it was made of is
 static Expr later(Ctx *c, Expr e) { return made(side(e.type) ? str(c, "(%s * (1.0 + zero_))", e.s) : e.type == GLSL_INT ? str(c, "(%s + i32(zero_))", e.s) : str(c, "(%s + zero_)", e.s), e.type); }   // the same, worked out when the stage runs
+static int divides(Expr b) { return b.lit == 2 && (float)b.value != 0 && 1 / b.value >= -FLT_MAX && 1 / b.value <= FLT_MAX; }   // a known number that is not zero as a float, nor its reciprocal past the largest
 static Expr to_float(Ctx *c, Expr e) { if (e.type != GLSL_INT) return e; Expr f = made(str(c, "f32(%s)", e.s), GLSL_FLOAT); f.lit = e.lit; f.value = e.value; return f; }   // (the one conversion GLSL 1.20 makes by itself)
 static Expr as(Ctx *c, Expr e, int type) {
   if (type == GLSL_FLOAT) e = to_float(c, e);
@@ -272,7 +272,7 @@ static Expr call(Ctx *c, const char *fn, Expr *a, int n) {
     for (int k = 0; k < n; k++) { a[k] = to_float(c, a[k]); if (!is_float(a[k].type)) { fail(c, "%s of a %s", fn, type_names[a[k].type]); return a[0]; } if (a[k].type > t) t = a[k].type; }
     if (builtins[i].kind == F_CROSS && t != GLSL_VEC3) { fail(c, "cross takes two vec3"); return a[0]; }
     for (int k = 0; k < n; k++) a[k] = builtins[i].kind == F_GEN ? widen(c, a[k], t) : as(c, a[k], t);
-    if (!builtins[i].wgsl) return made(str(c, "(%s - %s * floor(%s / %s))", a[0].s, a[1].s, a[0].s, a[1].lit && !(a[1].lit == 2 && a[1].value != 0) ? later(c, a[1]).s : a[1].s), t);   // mod: WGSL's % takes the dividend's sign
+    if (!builtins[i].wgsl) return made(str(c, "(%s - %s * floor(%s / %s))", a[0].s, a[1].s, a[0].s, a[1].lit && !divides(a[1]) ? later(c, a[1]).s : a[1].s), t);   // mod: WGSL's % takes the dividend's sign
     // (of a scalar: WGSL has no normalize, reflect or dot of one)
     if (t == GLSL_FLOAT && !strcmp(fn, "dot")) return made(str(c, "(%s * %s)", a[0].s, a[1].s), t);
     if (t == GLSL_FLOAT && !strcmp(fn, "normalize")) return made(str(c, "sign(%s)", a[0].s), t);
@@ -308,7 +308,7 @@ static Expr construct(Ctx *c, int t, Expr *a, int n) {
     if (have >= want) { fail(c, "%s: too many arguments", type_names[t]); return a[0]; }
     int k = width(a[i].type), over = have + k - want;
     if (over > 0) { if (!split) a[i].s = str(c, "%s.%.*s", a[i].s, k - over, "xyzw"); k -= over; }   // (the last one's components past the vector's are not used)
-    if (split && k > 1) { for (int j = 0; j < k; j++) s = str(c, "%s%s%s.%c", s, i || j ? ", " : "", a[i].s, "xyzw"[j]); have += k; continue; }
+    if (split && width(a[i].type) > 1) { for (int j = 0; j < k; j++) s = str(c, "%s%s%s.%c", s, i || j ? ", " : "", a[i].s, "xyzw"[j]); have += k; continue; }
     have += k; s = str(c, "%s%s%s", s, i ? ", " : "", a[i].s);
   }
   if (have == 1) {   // one scalar: every component of a vector, a matrix's diagonal
@@ -326,7 +326,7 @@ static Expr variable(Ctx *c, const char *n) {
   if (s->kind == S_BUILTIN) { Expr e = made(str(c, "%s", n), s->type); e.lvalue = 1; return e; }
   if (s->kind == S_VARYING && s->at < 0) { fail(c, "the varying '%s' is not in the vertex shader", n); return made("0.0", GLSL_FLOAT); }
   if (s->kind == S_ATTRIBUTE) c->read |= 1u << s->at;
-  if (s->kind != S_UNIFORM) { Expr e = made(str(c, "g_%s", n), s->type); e.lvalue = s->kind == S_LOCAL || (s->kind == S_VARYING && c->stage == GL_GLSL_VERTEX); e.lit = s->lit; e.value = s->value; return e; }
+  if (s->kind != S_UNIFORM) { Expr e = made(str(c, "g_%s", n), s->type); e.lvalue = s->kind == S_LOCAL || (s->kind == S_VARYING && c->stage == GL_GLSL_VERTEX); return e; }
   if (s->type == GLSL_SAMPLER2D) return made(str(c, "%d", s->at), s->type);
   int at = c->p->uniforms[s->at].place, w = side(s->type);
   if (w) {
@@ -402,7 +402,7 @@ static Expr numbers(Expr e, int op, Expr a, Expr b) {
 }
 static Expr arithmetic(Ctx *c, int op, Expr a, Expr b) {
   // (a divisor that is zero, or a constant whose value is not known here; numbers whose result is past the largest)
-  if (op == '/' && b.lit && !(b.lit == 2 && b.value != 0) && !side(b.type) && b.type != GLSL_BOOL && b.type != GLSL_SAMPLER2D) b = later(c, b);
+  if (op == '/' && b.lit && !divides(b) && !side(b.type) && b.type != GLSL_BOOL && b.type != GLSL_SAMPLER2D) b = later(c, b);
   if (a.lit && b.lit && a.type != GLSL_BOOL && a.type != GLSL_SAMPLER2D && !(a.lit == 2 && b.lit == 2 && fits(numbers(made("", a.type == GLSL_INT ? b.type : a.type), op, a, b)))) a = later(c, a);
   if (a.type == GLSL_INT && b.type == GLSL_INT) return numbers(made(str(c, "(%s %c %s)", a.s, op, b.s), GLSL_INT), op, a, b);
   a = to_float(c, a); b = to_float(c, b);
@@ -429,8 +429,8 @@ static Expr binary(Ctx *c, int least) {
   for (int k, l; !c->failed && (l = level_of(k = c->tok.kind)) >= least && l; ) {
     next(c); Expr b = binary(c, l + 1);
     if (l >= 6) { a = arithmetic(c, k, a, b); continue; }
-    int lits = a.lit && b.lit;   // (WGSL works these out too)
-    if (l <= 3) { a = made(str(c, "(%s %s %s)", as(c, a, GLSL_BOOL).s, l == 1 ? "||" : l == 2 ? "!=" : "&&", as(c, b, GLSL_BOOL).s), GLSL_BOOL); a.lit = lits; continue; }
+    int lits = a.lit && b.lit, first = a.lit != 0;   // (WGSL works these out too, && and || when the left side alone decides)
+    if (l <= 3) { a = made(str(c, "(%s %s %s)", as(c, a, GLSL_BOOL).s, l == 1 ? "||" : l == 2 ? "!=" : "&&", as(c, b, GLSL_BOOL).s), GLSL_BOOL); a.lit = first; continue; }
     if (a.type != b.type) { a = to_float(c, a); b = to_float(c, b); }
     if (a.type != b.type || !width(a.type) || (l == 5 && (width(a.type) > 1 || a.type == GLSL_BOOL))) { fail(c, "a comparison of a %s and a %s", type_names[a.type], type_names[b.type]); break; }
     char op[3] = {(char)(k > 255 ? k >> 8 : k), (char)(k > 255 ? k & 255 : 0), 0};
@@ -483,9 +483,8 @@ static void declaration(Ctx *c, Text *o, int ind, int constant, int outside) {  
     if (constant && !v) { fail(c, "the constant '%s' has no value", n); return; }
     add(c, n, t, constant ? S_CONST : S_LOCAL, 0); if (c->failed) return;   // (after its value: that may read the name of an outer one)
     // (WGSL gives a variable outside a function a constant value only: it is set when main starts)
-    int fixed = outside && constant && e.lit; if (fixed) { Sym *s = &c->syms[c->nsyms - 1]; s->lit = e.lit; s->value = e.value; }   // (a `let` within a function is none of WGSL's constants)
-    int late = outside && !fixed && v; if (late) put(&c->init, "  g_%s = %s;\n", n, v);
-    put(o, "%*s%s g_%s: %s%s%s;\n", ind, "", outside ? fixed ? "const" : "var<private>" : constant ? "let" : "var", n, wgsl_types[t], v && !late ? " = " : "", v && !late ? v : "");
+    int late = outside && v; if (late) put(&c->init, "  g_%s = %s;\n", n, v);
+    put(o, "%*s%s g_%s: %s%s%s;\n", ind, "", outside ? "var<private>" : constant ? "let" : "var", n, wgsl_types[t], v && !late ? " = " : "", v && !late ? v : "");
   } while (accept(c, ','));
   expect(c, ';');
 }
