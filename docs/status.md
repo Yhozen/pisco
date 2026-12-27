@@ -605,7 +605,7 @@ What it brought to the runtime so far:
   masked moves, non-temporal moves, gathers and `vfmaddsub` / `vfmsubadd` among them. A VEX instruction `avx.rs` does
   not handle still traps, and so do FMA4 and XOP (AMD's), AVX-512 (EVEX) and AES-NI. CPUID still does not report AVX, so apps that check it take their SSE paths; a PS5 app does not ask.
 - A 32-bit Windows app that writes over a byte the lifted code does not read (a jump's target, an instruction's first
-  byte) runs the old instruction; the lifter says so when it lifts. A DOS app is stopped there
+  byte) runs the old instruction; the lifter says so when it lifts, where it sees the store. A DOS app is stopped there
   ([Daggerfall](daggerfall.md)). The same stop for Windows apps would change the C of Thief Gold, so it needs its session run.
 - A 64-bit `jmp reg` the lifter finds no table for is a call through the runtime: right for a tail call through a
   pointer, a stop (`no lifted function`) for a switch it did not recognise. `LIFTER_LIST_JMP=1` lists them; in
