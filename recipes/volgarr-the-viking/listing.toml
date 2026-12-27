@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "Volgarr the Viking"
+year = 2013
+maker = "Crazy Viking Studios"
+blurb = "A 2013 action game. PISCO builds it from your own copy; nobody has seen it start yet."
+about = """
+A side-scrolling action game in the manner of the arcades, in the 32-bit Windows version that Steam installs.
+
+It has not been seen running yet. When it starts, the game asks Steam whether it may, and PISCO passes that question to the Steam you are signed in to on the same computer. Without a yes from it, the game closes. After one it runs offline, without achievements and leaderboards.
+
+We may not give it to you. The files never leave your computer.
+"""
+devices = ["keyboard"]
+
+[get.game]
+how = "Your own copy, installed by Steam."
+page = "https://store.steampowered.com/app/247240/"
+
+# How the launcher draws its title card (docs/spec/catalogue.md#card): a gradient, the title's ink and type, a motif.
+[card]
+colours = ["#4a1f16", "#140a0a"]
+ink = "#e8c07a"
+motif = "stripes"
+face = "wide"

@@ -32,6 +32,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | prey | windows-x86 | builds (locked; its key dialog and first levels run; the first level's view beside Wine's) | Wine | `prey` |
 | gta-san-andreas | windows-x86 | builds (played by hand on a real GPU, through its menu into the first streets; a session of scripted keys, `recipes/gta-san-andreas/sessions/start.json`, run by hand: no step runs it, and nothing is compared with Wine's yet) | none yet | none yet |
 | thief-gold | windows-x86 | builds (its menus and first mission run in Node and Chrome by a session of scripted keys, `recipes/thief-gold/sessions/start.json`, run by hand: no step runs it; its pictures beside Wine's in [thief-gold.md](thief-gold.md#against-wine)) | Wine | none yet |
+| volgarr-the-viking | windows-x86 | builds (it asks the person's Steam client at its start and exits without its yes; not run beside a signed-in Steam yet, [volgarr-the-viking.md](volgarr-the-viking.md#steam)) | none yet | none yet |
 | bioshock-remastered | windows-x86 | builds (its code, from an installed folder; its image not yet made by `pisco build`) | none yet | `bioshock` |
 | shadow-warrior-classic-redux | windows-x86 | builds (its image; and runs past its question to Steam on its owner's computer, to its first film; no menu seen yet) | none yet | `win32sdl`, `steam` (programs of our own) |
 | hello64 | windows-x64 | starts | Wine | `images` |
