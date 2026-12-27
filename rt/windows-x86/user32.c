@@ -445,6 +445,7 @@ IMP(user32, PostThreadMessageW) {
   if (!post(0, (u32)ARG(1), (u32)ARG(2), (u32)ARG(3))) { SET_LAST_ERROR(1816); RET(0); return; }   // ERROR_NOT_ENOUGH_QUOTA
   RET(1);
 }
+IMP(user32, PostThreadMessageA) { imp_user32_PostThreadMessageW(c); }
 IMP(user32, SetTimer) { // (window, id, ms, procedure): the id (a new one for a window of 0)
   u32 hwnd = (u32)ARG(0), id = (u32)ARG(1);
   int k = -1; for (int i = 0; i < 16; i++) if (timers[i].used && timers[i].hwnd == hwnd && timers[i].id == id && hwnd) k = i;
@@ -601,8 +602,6 @@ IMP(user32, TrackMouseEvent) {
   RET(1);
 }
 IMP(user32, SetWindowRgn) { RET(window_of(ARG(0)) != 0); }   // (window, region, redraw): the page shows the whole client area whatever its shape
-// (thread, message, wParam, lParam): there is one queue, the thread's that reads messages
-IMP(user32, PostThreadMessageA) { post(0, (u32)ARG(1), (u32)ARG(2), (u32)ARG(3)); RET(1); }
 IMP(user32, GetTopWindow) { Window *w = focus_window(); RET(!ARG(0) && w ? w->hwnd : 0); }
 IMP(user32, GetWindow) { RET(0); }   // no window has another next to it, above it or inside it
 IMP(user32, GetParent) { Window *w = window_of(ARG(0)); RET(w ? w->parent : 0); }   // the parent or the owner the window was made with
