@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "Thief Gold"
+year = 1999
+maker = "Looking Glass Studios"
+publisher = "Eidos Interactive"
+blurb = "A 1999 game of stealth, in its Windows version. It builds from your own copy."
+about = """
+A first-person game of stealth of 1999, in the 32-bit Windows version on Direct3D 6 that Steam installs.
+
+We may not give it to you. If you own it on Steam, PISCO builds it from the folder Steam installed, on your computer.
+The files never leave your computer.
+"""
+devices = ["keyboard", "mouse"]
+
+[get.game]
+how = "Your own copy, installed by Steam: the folder steamapps/common/Thief Gold."
+
+# How the launcher draws its title card (docs/spec/catalogue.md#card): a gradient, the title's ink and type, a motif.
+[card]
+colours = ["#2c2413", "#0a0906"]
+ink = "#d8b45c"
+motif = "moon"
+face = "serif"

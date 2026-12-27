@@ -312,7 +312,13 @@
 #define GPU_D_UAV 4
 #define GPU_D_CBV 5
 #define GPU_D_SAMPLER 6
+#define GPU_VIEW_REST_SHIFT 8
 // view words: kind, resource id, format, view dimension, first mip, mip count, first slice, slice count
+// a buffer's view (dimension 1): kind, resource id, format, 1, first element, element count, bytes an element (0: the
+// format's), then the API's flags in the low 8 bits (1: raw) and, from bit GPU_VIEW_REST_SHIFT on, the rest: bytes to add
+// to the first element's place, which is the first element times the bytes an element, plus the rest. Direct3D 11's
+// front end sets it: a buffer's copies (slots) are a multiple of 256 bytes apart, and elements of 12 bytes do not divide
+// that. It is 0 from the others, and in a view that GPU_L_CLEAR_UAV names
 // CBV: kind, 0, va lo, va hi, size
 // sampler: kind, filter, address u, address v, address w, max anisotropy, comparison, max lod (float bits)
 
