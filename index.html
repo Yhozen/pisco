@@ -245,6 +245,17 @@ in Chrome what it draws under Wine. So do both shaders of the game.</p>
 <li><b><code>msvcrt.dll</code></b> has what Microsoft's 32-bit HLSL compiler asks of it</li>
 </ul>
 
+<h3>Strife, from your own Steam copy <span class="d">2026-12-25</span><span class="tag">PR #627</span></h3>
+<p>A recipe for Strife (S2 Games, 2015; Steam's version 1.1.3.0), from your own installed copy, unmodified. It starts the practice
+match that ships with the game: you and nine bots, with no server and no account. In headless Chrome the match is drawn as
+under Wine, the hero walks where you click and learns abilities. Its sound is Wine's where the two were compared,
+in Node. It was not run on a real graphics card yet, and nobody has played it by hand. The build takes about half an hour, and three 32-bit DLLs of Microsoft's that you bring. What was
+measured and what is not known is in <a href="https://github.com/Yhozen/pisco/blob/main/docs/strife.md">docs/strife.md</a>.</p>
+<ul>
+<li><b>A program that talks to itself over the network</b> (UDP on <code>127.0.0.1</code>, as a game that is both server and client does) is heard.</li>
+<li><b>Arguments with quotes</b> and backslashes reach a Windows program as they were given, from a recipe and in Node. In the page's address (<code>?args=</code>) quotes hold words together, and <code>\"</code> is a quote; <code>pisco open &lt;app&gt; -- ...</code> writes them so.</li>
+</ul>
+
 <h3>POSTAL, from your own copy, its program from its source <span class="d">2026-12-25</span><span class="tag">PR #612</span></h3>
 <p>POSTAL (1997) runs from its first screen into its first level, in Node and Chrome. The game is free on Steam. Its data
 comes from your copy; its program is built from the source its publisher released under the GPL, because the one Steam
