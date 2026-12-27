@@ -177,8 +177,7 @@ IMP(user32, GetWindowInfo) {
   s32 px = 0, py = 0;   // a child's place is kept within its parent's client area
   Window *up = w; for (int i = 0; i < 16 && up->style & 0x40000000 && (up = window_of(up->parent)); i++) { s32 ux, uy; client_origin(up, &ux, &uy); px += ux; py += uy; }
   put_rect(p + 4, px + w->x, py + w->y, px + w->x + w->w, py + w->y + w->h); put_rect(p + 20, px + x, py + y, px + x + cw, py + y + ch);
-  M32(p + 36) = (w->style & ~0x10000000u) | (w->visible ? 0x10000000u : 0);   // WS_VISIBLE as it is now
-  M32(p + 40) = w->exstyle; M32(p + 44) = front == w;
+  M32(p + 36) = w->style; M32(p + 40) = w->exstyle; M32(p + 44) = front == w;
   M32(p + 48) = M32(p + 52) = w->has_frame ? FRAME : 0; M16(p + 56) = (u16)w->cls->atom; RET(1);
 }
 IMP(user32, GetWindowRect) {
@@ -254,7 +253,8 @@ void rt_window_fullscreen_mode(u64 hwnd, int on, u32 w, u32 h) {
 static void show(Cpu *c, Window *w, int visible) {
   if (w->visible == visible) return;
   send(c, w, WM_SHOWWINDOW, (u64)visible, 0);
-  w->visible = visible; w->needs_paint = visible;
+  w->visible = visible; w->style = (w->style & ~0x10000000u) | (visible ? 0x10000000u : 0);   // (WS_VISIBLE)
+  w->needs_paint = visible;
   if (visible) { // it becomes the active window with the keyboard focus
     focus_hwnd = w->hwnd;
     send(c, w, WM_ACTIVATEAPP, 1, 0); send(c, w, WM_NCACTIVATE, 1, 0); send(c, w, WM_ACTIVATE, 1, 0); send(c, w, WM_SETFOCUS, 0, 0);
