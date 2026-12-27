@@ -29,6 +29,26 @@ fixture() {
   grep -q '; 0 of the records were inconsistent' $d/node.log || { echo "the GPU records are not consistent ($d/node.log)"; return 1; }
   hashes=$(cd $d/saves && find . -type f | sort | paste -sd' ')
   [ "$hashes" = "./@game/kept/c.txt ./@game/kept/deep/a.txt ./@game/kept/open.txt" ] || { echo "kept: ${hashes:-nothing}"; return 1; }
+  # with a file out of an archive that is an input of its own: the image says which bytes that was (source.inputs)
+  rm -rf $d/second; mkdir -p $d/second; echo "a note" > $d/second/note.txt; touch -t 202601020304 $d/second/note.txt; (cd $d/second && python3 -I -m zipfile -c more.zip note.txt) || return 1
+  { sed 's|^file = .*|file = "../root"|' fixtures/dotnet-hello/recipe.toml; cat <<'EOF'; } > $d/second/recipe.toml
+[[input]]
+id = "more"
+file = "more.zip"
+built_by = "tests/dotnet.sh"
+[[extract]]
+kind = "cab"
+input = "more"
+files = ["note.txt"]
+to = 'C:\Hello'
+EOF
+  image $d/second $d/second/image $d/second.log --input more=$d/second/more.zip || return 1
+  node --input-type=module -e 'import fs from "node:fs"; import { createHash } from "node:crypto"; import { openImageDir } from "./web/image.mjs";
+const [one, two, zip] = process.argv.slice(1), a = await openImageDir(one), b = await openImageDir(two), sha = createHash("sha256").update(fs.readFileSync(zip)).digest("hex");
+const no = (t) => { console.log(t); process.exit(1); };
+if (a.config.source.inputs) no("an image made from one input names others");
+if (JSON.stringify(b.config.source.inputs) !== JSON.stringify({ more: sha })) no(`an archive that is an input of its own: the image names ${JSON.stringify(b.config.source.inputs)}, not ${sha}`);
+if (!b.drive.node("Hello/note.txt")) no("an archive that is an input of its own: its file is not in the image");' out/images/dotnet-hello $d/second/image $d/second/more.zip || return 1
   # in Chrome: the same checks, and every frame the picture first recorded (hello.cs draws the same each time)
   PAGE='hash=1' TIMEOUT=90 node tools/run-chrome.mjs out/images/dotnet-hello > $d/chrome.log 2>&1
   grep -q 'all ok' $d/chrome.log || { echo "in Chrome: not every check is ok ($d/chrome.log):"; tail -3 $d/chrome.log; return 1; }
@@ -52,7 +72,8 @@ game() {
 }
 case ${1:-} in
   can) [ -x "$dotnet" ] || { echo "no .NET SDK at $dotnet (tools/setup-toolchain.sh dotnet)"; exit 1; }
-       command -v "${CC:-cc}" > /dev/null || { echo "no C compiler for this machine (cc, or CC)"; exit 1; } ;;
+       command -v "${CC:-cc}" > /dev/null || { echo "no C compiler for this machine (cc, or CC)"; exit 1; }
+       command -v python3 > /dev/null || { echo "no python3, which writes an archive"; exit 1; } ;;
   fixture | game) "$1" ;;
   *) echo "usage: tests/dotnet.sh fixture | game"; exit 2 ;;
 esac
