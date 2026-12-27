@@ -44,9 +44,9 @@ download_depot 225160 225162 1469159180937875544
 ```
 
 Then `pisco install` finds it in Steam's folders (`.../steamapps/content/app_225160/depot_225162/bin`). `pisco` prints
-the line itself only when Steam has finished installing the game. With no install, or while an update waits, it stops at
-the input `engine` without it. This was tried with folders laid out as Steam's, not yet with a Steam on Linux or a Mac.
-With Steam Play on Linux, Steam installs the Windows program itself.
+the line itself where it finds no Windows program. While Steam installs or updates the game, `pisco` says that it has not
+finished, and stops: wait for Steam, or use the line. This was tried with folders laid out as Steam's, not yet with a
+Steam on Linux or a Mac. With Steam Play on Linux, Steam installs the Windows program itself.
 
 Folders elsewhere: `--input data=<folder> --input engine=<folder>`. `data` is the folder with `gameroot/` in it, `engine`
 is `bin/` itself, with `sw.exe` in it.

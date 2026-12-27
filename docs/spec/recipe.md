@@ -233,6 +233,7 @@ Where a builder looks, as Steam lays its files out:
 folder it took and why. **An install without the recipe's depot is not taken**: when the recipe names a `depot` and the
 app's `InstalledDepots` lists others but not that one, its files are another platform's (Steam installs a game's own Linux
 or Mac build there) or another edition's. With no downloaded depot beside it, `pisco` says so and gives the console's line.
+All this is the same for an input that a `copy` step places.
 An app that Steam still installs or updates counts as unfinished then, and one that lists no depot is taken as before.
 It says when the installed depot's manifest is not the recipe's. `PISCO_STEAM` (folders, `:` between them) names
 Steam's folders in place of those places. `pisco steam` lists the libraries it found and the apps of the recipes it
