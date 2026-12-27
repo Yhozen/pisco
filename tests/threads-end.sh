@@ -32,12 +32,12 @@ same() {
 }
 said=
 case ",$parts," in *,node,*)
-  SW_STRICT=1 node web/run-node.mjs $app $d/threads-end.exe > $d/node.txt 2>&1 & pid=$!; peak=0; begun=$(date +%s)
+  SW_STRICT=1 node web/run-node.mjs $app $d/threads-end.exe > $d/node.txt 2>&1 & pid=$!; peak=0; begun=$(date +%s); trap 'kill $pid 2> /dev/null' EXIT
   while kill -0 $pid 2> /dev/null; do
     n=$(sed -n 's/^Threads:[^0-9]*//p' /proc/$pid/status 2> /dev/null); [ "${n:-0}" -gt $peak ] && peak=$n; sleep 0.1
-    [ $(( $(date +%s) - begun )) -lt 120 ] || { kill $pid; fail "node: did not end in 120 s ($d/node.txt)"; }
+    [ $(( $(date +%s) - begun )) -lt 120 ] || fail "node: did not end in 120 s ($d/node.txt)"
   done
-  wait $pid || fail "node: did not end well ($d/node.txt)"
+  trap - EXIT; wait $pid || fail "node: did not end well ($d/node.txt)"
   same $d/node.txt; [ $peak -le 160 ] || fail "node: the workers of ended threads stay: the process had $peak threads at once"
   said="node: 424 threads ended, the right sum, 40 files and lines"; [ $peak = 0 ] || said="$said, $peak threads of the process at once at most";; esac
 case ",$parts," in *,chrome,*)

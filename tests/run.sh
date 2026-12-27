@@ -874,7 +874,7 @@
 #            what the main thread waited and slept (fixtures/clockthreads/expected.txt), twice
 #   threadsend  tests/threads-end.sh: what a guest thread held goes with it and what it did last is kept, on
 #            fixtures/threads-end (320 threads started and ended, up to eight at once, then 64 at once, then 40, none of them refused): in Node its numbers, lines and
-#            files; in headless Chrome (skipped without) the same, the files stored by the page, and Chrome's count
+#            files, and on Linux how many threads the process had at once (an ended thread's worker goes); in headless Chrome (skipped without) the same, the files stored by the page, and Chrome's count
 #            of the page's workers, which must be back at the pool's and the main thread's at the end; and in a page
 #            that gives no more workers, one refusal after some 10 s and the next at once; and none by a page that is busy for 12 s
 #   waits    tests/waits.sh: what a signal does to the threads that wait, on fixtures/waits (a program of our own, at 32

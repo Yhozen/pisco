@@ -44,7 +44,8 @@ export async function startState({ say, store, saves, app }) {
 }
 
 // ---- a worker: an app's saves handed to the main thread, which holds the file ----
-// { memory, log } -> host functions; the thread waits until each save is written
+// { memory, log } -> host functions; the thread waits until each save is written. close: the thread has ended (an open channel
+// keeps its worker)
 export function workerState({ memory, log }) {
   const bus = new BroadcastChannel(STORE);
   const toState = (m) => {
@@ -52,7 +53,7 @@ export function workerState({ memory, log }) {
     if (Atomics.wait(done, 0, 0, 60000) === 'timed-out') log(`state: ${m.save?.name || m.remove} not written after 60 s`);
   };
   const text = (p, n) => Buffer.from(memory.buffer, p >>> 0, n >>> 0).toString();
-  return { host: {
+  return { close: () => bus.close(), host: {
     store_save: (name, len, data, n) => toState({ save: { name: text(name, len), data: new Uint8Array(memory.buffer, data >>> 0, n).slice() } }),
     store_remove: (name, len) => toState({ remove: text(name, len) }),
   } };
