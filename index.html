@@ -44,6 +44,11 @@ another, held 1.6 GB and holds 0.1 GB now. Strife starts about four threads a se
 a second until a computer with 8 GB had none left.</p>
 <p>A thread that started another still keeps its worker until that one ends.</p>
 
+<h3>A Windows program that asks about a file it has closed is told so <span class="d">2026-12-27</span><span class="tag">PR #620</span></h3>
+<p>A Windows program can ask for the size and the date of a file it has open. PISCO answered "all is well" for a file that
+was not open, with a size of 0, and gave every open file the date of 1970. It now says that the file is not open, and
+gives the file's own date.</p>
+
 <h3>Four tests do not read an earlier run's lines <span class="d">2026-12-27</span><span class="tag">PR #616</span></h3>
 <p><code>tests/steam.sh</code>, <code>tests/bigapp.sh</code>, <code>tests/steer.sh</code> and <code>tests/registry-kept.sh</code> start a program and wait for a line
 in the file it prints to, such as a server's address. That file could still hold the line of an earlier run or round,
