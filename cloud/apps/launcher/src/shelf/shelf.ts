@@ -3,6 +3,7 @@
 // has. Only games (`type` "game"), and nothing said of one game that is not said of all.
 import { Schema } from "effect";
 import type { InstalledApp, Steam } from "@pisco-cloud/local/Local";
+import { SteamApp } from "@pisco-cloud/local/Local";
 import type { CatalogueApp } from "@pisco-cloud/store/catalogue/app";
 import { CatalogueApp as CatalogueAppSchema } from "@pisco-cloud/store/catalogue/app";
 
@@ -10,11 +11,22 @@ export const Game = Schema.Struct({
   app: CatalogueAppSchema,
   // Installed: the player's address for it (null when PISCO did not give one).
   installed: Schema.NullOr(Schema.Struct({ play: Schema.NullOr(Schema.String) })),
-  // Steam has the file it needs, on this computer.
-  inSteam: Schema.Boolean,
+  // Its inputs that Steam ships, and whether Steam has each here. Steam can ship a game in parts, each an input.
+  steam: Schema.Array(SteamApp),
 });
 
 export type Game = typeof Game.Type;
+
+const yours = ({ app }: Game) => app.inputs.filter(({ how }) => how === "yours");
+
+// What the person still has to get: the inputs of theirs that Steam does not have here.
+export const missing = (game: Game) =>
+  yours(game).filter(({ id }) => !game.steam.some(({ found, input }) => input === id && found !== null));
+
+export const hasPart = (game: Game) => missing(game).length < yours(game).length;
+
+// What its makers give to anybody, and PISCO downloads from them once the person says yes.
+export const fromMakers = ({ app }: Game) => app.inputs.filter(({ how }) => how === "publisher");
 
 export const Shelf = Schema.Array(Game);
 
@@ -36,7 +48,7 @@ export const shelve = (
       {
         app,
         installed: here === undefined ? null : { play: here.play ?? null },
-        inSteam: steam.apps.some((s) => s.app === app.name && s.found !== null),
+        steam: steam.apps.filter((s) => s.app === app.name),
       },
     ];
   });
@@ -61,7 +73,7 @@ export const groupOf = (game: Game): GroupId | null => {
   const needs: Record<CatalogueApp["needs"], GroupId | null> = {
     pull: "ready",
     publisher: "free",
-    yours: game.inSteam ? "steam" : "yours",
+    yours: missing(game).length === 0 ? "steam" : "yours",
     checkout: null,
   };
 
