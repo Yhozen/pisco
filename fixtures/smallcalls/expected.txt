@@ -67,6 +67,7 @@ wsprintfA [%+d] [% d] [%*d]: 14 "[+d] [ d] [*d]"
 wsprintfA %k %z %hhd %d%: 8 "k z hd 5"
 wsprintfA %S and %ls of other letters: as WideCharToMultiByte 1
 wsprintfA [%C] [%3lc]: 9 "[\xe9] [  \xe9]"
+wsprintfA %.7S of letters with an accent: at most 7 1, nothing after the zero 1
 wsprintfA of 700 letters with an accent: some 1, a zero after them 1
 wsprintfA of a file's name with an accent: opened 1
 wsprintfA of 1200 characters: 1024, 1024 written, a zero after them 1

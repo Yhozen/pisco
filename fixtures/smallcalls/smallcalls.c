@@ -221,6 +221,7 @@ static void prints_a(void) {
     printf("wsprintfA %%S and %%ls of other letters: as WideCharToMultiByte %d\n", n == k - 1 && !memcmp(b, m, k)); }
 #endif
   A("[%C] [%3lc]", 0xE9, 0xE9);
+  { char b[32]; memset(b, '#', sizeof b); int n = wsprintfA(b, "%.7S", L"\xe9\xe9\xe9\xe9\xe9\xe9\xe9\xe9"); printf("wsprintfA %%.7S of letters with an accent: at most 7 %d, nothing after the zero %d\n", n <= 7, b[n] == 0 && b[8] == '#'); }
   { char b[1100]; WCHAR e[701]; for (int i = 0; i < 700; i++) e[i] = 0xE9; e[700] = 0;
     int n = wsprintfA(b, "%S", e); printf("wsprintfA of 700 letters with an accent: some %d, a zero after them %d\n", n >= 700, b[n] == 0); }
   { char b[1100]; HANDLE h = CreateFileW(L"small caf\xe9.tmp", GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0); CloseHandle(h);

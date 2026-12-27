@@ -68,7 +68,7 @@ static void format(Cpu *c, int wide) { // (buffer, format, ...): the characters 
       union { u16 w[1025]; u8 b[1024]; } text; s64 most = !s ? 0 : precision < 0 || precision > 1025 ? 1025 : precision, room = 1023 - (s64)o.len;
       if (wide && !units) n = s ? widen(text.w, (const u8 *)GP(s), most) : 0; else while (n < most && (units ? M16(s + 2 * n) : M8(s + n))) n++;
       if (wide != units && n > room) break;   // (converted text that does not fit, with a zero, is left out, and ends all of it: Windows counts a letter as one)
-      if (!wide && units) n = narrow(text.b, s, n, room);
+      if (!wide && units) n = narrow(text.b, s, n, precision >= 0 && precision < room ? precision : room);   // (a precision guards the program's buffer: it counts bytes too)
       if (!left) pad(&o, width - n, ' ');
       for (s64 i = 0; i < n; i++) put(&o, wide == units ? CH(s + step * i) : wide ? text.w[i] : text.b[i]);
       if (left) pad(&o, width - n, ' ');
