@@ -16,6 +16,7 @@
 // clock until it has moved 2 ms; one that does so and calls Sleep(0) between two reads; and one that looks at a flag in
 // memory, which a thread that sleeps 500 ms sets. Last it calls Sleep(0) itself until the clock has moved 2 ms (as a
 // program that holds its frames to a rate does). And once more beside a wait of an hour.
+// At the end the same with a waitable timer whose time is changed while a thread waits for it.
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -66,6 +67,19 @@ static DWORD WINAPI reads(void *p) { (void)p; double s = ms(); while (ms() < s +
 static DWORD WINAPI yields(void *p) { (void)p; double s = ms(); while (ms() < s + 2) Sleep(0); SetEvent(done); return 0; }
 static DWORD WINAPI sleeps(void *p) { (void)p; Sleep(500); flag = 1; return 0; }
 static DWORD WINAPI looks(void *p) { (void)p; CloseHandle(CreateThread(0, 0, sleeps, 0, 0, 0)); while (!flag) {} SetEvent(done); return 0; }
+// a timer set again while a thread waits for it: from two hours to 10 ms, beside a thread that looks at the waiter's flag;
+// and from no time to 24 days, beside one that computes
+static HANDLE timer; static volatile LONG rang;
+static void set(LONGLONG ms_from_now) { LARGE_INTEGER t; t.QuadPart = -ms_from_now * 10000; SetWaitableTimer(timer, &t, 0, 0, 0, FALSE); }
+static DWORD WINAPI waits_for_it(void *p) { (void)p; WaitForSingleObject(timer, INFINITE); rang = 1; return 0; }
+static DWORD WINAPI looks_at_it(void *p) { (void)p; while (!rang) {} SetEvent(done); return 0; }
+static void a_timer_set_again(const char *what, LONGLONG first, LONGLONG then, LPTHREAD_START_ROUTINE f) {
+  timer = CreateWaitableTimerW(0, TRUE, 0); rang = 0; if (first) set(first);
+  HANDLE w = CreateThread(0, 0, waits_for_it, 0, 0, 0); Sleep(1); set(then);
+  double s = ms(); CloseHandle(CreateThread(0, 0, f, 0, 0, 0)); DWORD r = WaitForSingleObject(done, INFINITE); double took = ms() - s;
+  out("a timer set again, %s (%lu): %.3f ms\n", what, r, took);
+  set(1); WaitForSingleObject(w, INFINITE); CloseHandle(w); CloseHandle(timer);
+}
 static void beside_a_far_wait(DWORD length, const char *what, LPTHREAD_START_ROUTINE f) {   // (f 0: the main thread's own loop)
   HANDLE far_one = CreateThread(0, 0, far_wait, (void *)(ULONG_PTR)length, 0, 0);
   Sleep(1);   // (the clock moves: what another thread read of it before counts no more)
@@ -136,5 +150,7 @@ int main(void) {
   beside_a_far_wait(0x7fffffff, "waited for a thread that looks at a flag set after 500 ms", looks);
   beside_a_far_wait(0x7fffffff, "slept 0 until the clock had moved 2 ms", 0);
   beside_a_far_wait(3600000, "waited for a thread that reads it and sleeps 0", yields);
+  a_timer_set_again("from two hours to 10 ms", 7200000, 10, looks_at_it);
+  a_timer_set_again("from never to 24 days, beside a thread that computes", 0, 0x7fffffff, computes);
   return 0;
 }

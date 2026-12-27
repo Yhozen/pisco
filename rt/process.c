@@ -362,11 +362,14 @@ static void vc_unlink(ClockWait *w) {   // vc_lock held
   w->armed = 0; vc_armed--; vc_epoch++;
 }
 static void vc_arm_node(ClockWait *w, pthread_mutex_t *m, pthread_cond_t *cv, const void *key, u64 wake) {   // vc_lock held
+  // 2: a far wait, of an hour or more, as one of 2^31 - 1 ms. It stands for ever, and is not what a thread that computes or
+  // watches the clock is waiting for. Decided once for each end it has (a timer that is set again gives its waiter another);
+  // some seconds under the hour, since the clock may have moved since the caller added it up
+  int kind = w->armed && w->wake == wake ? w->armed : wake != CLOCK_NEVER && wake >= rt_clock_virtual_us() + 3590000000ull ? 2 : 1;
   w->m = m; w->cv = cv; w->key = key; w->wake = wake;
-  // (armed 2: a far wait, of an hour or more, as one of 2^31 - 1 ms. It stands for ever, and is not what a thread that
-  // computes or watches the clock is waiting for)
-  if (!w->armed) { w->armed = wake != CLOCK_NEVER && wake >= rt_clock_virtual_us() + 3600000000ull ? 2 : 1; w->self = pthread_self(); w->next = vc_waiters; vc_waiters = w; vc_armed++; vc_count(w); }
-  else if (w->released) vc_count(w);
+  if (!w->armed) { w->armed = kind; w->self = pthread_self(); w->next = vc_waiters; vc_waiters = w; vc_armed++; vc_count(w); return; }
+  w->armed = kind;
+  if (w->released) vc_count(w);
 }
 static void vc_arm(ClockWait *w, pthread_mutex_t *m, pthread_cond_t *cv, const void *key, u64 wake) { vc_unlink(&vc_spin); vc_arm_node(w, m, cv, key, wake); }
 // every thread waits: the earliest time one wakes at, or 0 (vc_lock held). One that sleeps 0 in a loop may be watching the
