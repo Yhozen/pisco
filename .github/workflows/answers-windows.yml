@@ -68,11 +68,11 @@ jobs:
             if [ -s expected$w.small ] && diff small.all.small expected$w.small; then echo "ok    smallcalls$w: $(wc -l < expected$w.small) lines on Windows"; else echo "FAIL  smallcalls$w: Windows (<) against the expected (>)"; fail=1; fi
             cat small.all
           done
-          # codepages: every line; the 32-bit program has not the last two
-          tr -d '\r' < fixtures/codepages/expected.txt > pages.txt
+          # codepages: every line but "ours"
           for w in "" 32; do
-            exe/codepages$w.exe > pages.all || echo "codepages$w: exit status $?"; tr -d '\r' < pages.all > pages.got; [ -z "$w" ] || { head -n -2 pages.txt > pages.32; mv pages.32 pages.txt; }
-            if [ -s pages.txt ] && diff pages.got pages.txt; then echo "ok    codepages$w: $(wc -l < pages.txt) lines on Windows"; else echo "FAIL  codepages$w: Windows (<) against the expected (>)"; fail=1; cat pages.got; fi
+            tr -d '\r' < fixtures/codepages/expected$w.txt | grep -v '^ours' > pages.txt
+            exe/codepages$w.exe > pages.all || echo "codepages$w: exit status $?"; tr -d '\r' < pages.all | grep -v '^ours' > pages.got
+            if [ -s pages.txt ] && diff pages.got pages.txt; then echo "ok    codepages$w: $(wc -l < pages.txt) lines on Windows"; else echo "FAIL  codepages$w: Windows (<) against the expected (>)"; fail=1; cat pages.all; fi
           done
           echo "win32sdl, all of it on this PC:"; cat sdl.all
           exit $fail

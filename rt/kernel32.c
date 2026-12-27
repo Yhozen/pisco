@@ -1102,38 +1102,32 @@ u32 rt_utf8_next(const u8 *s, s64 n, s64 *at) {
   }
   *at = i; return cp;
 }
-// How a code page is read. In a 32-bit app every one but UTF-8 is Latin-1, as its A functions read text (GetACP says 1252). In
-// a 64-bit app 1252 and 28591 are themselves when they are named, and any other is UTF-8: that is the process's own page
-// (CP_ACP 0 to CP_THREAD_ACP 3), and a page there is no table of loses no letter on its way there and back
-enum { PAGE_UTF8, PAGE_LATIN1, PAGE_1252 };
-static int page_kind(u32 page) {
-  if (page == 65001) return PAGE_UTF8;
-  if (GUEST_BITS == 32) return PAGE_LATIN1;
-  if (page == 1252 || page == 28591) return page == 1252 ? PAGE_1252 : PAGE_LATIN1;
-  static u8 said; if (page > 3 && !__atomic_exchange_n(&said, 1, __ATOMIC_RELAXED)) rt_log("kernel32: text in code page %u is read and written as UTF-8: there is no table of it here", page);
-  return PAGE_UTF8;
+// The same for text in the process's own code page, or one there is no table of, in a 64-bit app. That is UTF-8 here (GetACP,
+// the A functions), but the text may be in the 1252 of the PC the app was made on: a byte that is no UTF-8 is 1252's letter,
+// and half of a surrogate pair, as rt_narrow writes it, is itself
+u32 rt_ansi_next(const u8 *s, s64 n, s64 *at) {
+  static const u16 high[32] = {   // 0x80 to 0x9F, where 1252 is not Latin-1; the five it leaves open are themselves
+    0x20AC, 0x81, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x8D, 0x017D, 0x8F,
+    0x90, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x9D, 0x017E, 0x0178};
+  s64 i = *at; u32 cp = rt_utf8_next(s, n, at), b = s[i];
+  if (cp != 0xFFFD || (b == 0xEF && *at == i + 3)) return cp;   // (EF BF BD is U+FFFD itself)
+  if (b == 0xED && n - i > 2 && (s[i + 1] & 0xE0) == 0xA0 && (s[i + 2] & 0xC0) == 0x80) { *at = i + 3; return 0xD000 | (s[i + 1] & 0x3F) << 6 | (s[i + 2] & 0x3F); }
+  *at = i + 1; return b < 0xA0 ? high[b - 0x80] : b;
 }
-static const u16 high1252[32] = {   // 0x80 to 0x9F, where 1252 is not Latin-1; the five it leaves open are themselves
-  0x20AC, 0x81, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x8D, 0x017D, 0x8F,
-  0x90, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x9D, 0x017E, 0x0178};
-static int page_byte(int kind, u32 ch) {   // the byte a character is there, -1 for one it lacks
-  if (ch < 0x80 || (ch < 0x100 && (kind == PAGE_LATIN1 || ch >= 0xA0))) return (int)ch;
-  if (kind == PAGE_1252) for (int i = 0; i < 32; i++) if (high1252[i] == ch) return 0x80 + i;
-  return -1;
-}
+// In a 32-bit app every page but UTF-8 is Latin-1, one byte a character, as its A functions read text (GetACP says 1252)
+static int single_byte(u32 page) { return GUEST_BITS == 32 && page != 65001; }
 // UTF-8 or ASCII <-> UTF-16
 IMP(kernel32, MultiByteToWideChar) {
   const u8 *s = (const u8 *)GP(ARG(2)); s32 n = (s32)ARG(3); wchar16 *out = GWSTR(ARG(4)); s32 cap = (s32)ARG(5);
   if (n < 0) n = (s32)strlen((const char *)s) + 1;
-  int kind = page_kind((u32)ARG(0));
-  if (kind != PAGE_UTF8) { // one character a byte; a buffer that is too short is filled first
-    if (cap) for (s32 i = 0; i < n && i < cap; i++) out[i] = kind == PAGE_1252 && s[i] >= 0x80 && s[i] < 0xA0 ? high1252[s[i] - 0x80] : s[i];
+  if (single_byte((u32)ARG(0))) { // one character a byte; a buffer that is too short is filled first
+    if (cap) for (s32 i = 0; i < n && i < cap; i++) out[i] = s[i];
     if (cap && n > cap) { SET_LAST_ERROR(122); RET(0); return; }
     RET(n); return;
   }
   s32 o = 0;
   for (s64 i = 0; i < n;) {
-    u32 cp = rt_utf8_next(s, n, &i);
+    u32 cp = (u32)ARG(0) == 65001 ? rt_utf8_next(s, n, &i) : rt_ansi_next(s, n, &i);
     if (cp >= 0x10000) { if (cap) { if (o + 2 > cap) { SET_LAST_ERROR(122); RET(0); return; } out[o] = 0xD800 | ((cp - 0x10000) >> 10); out[o + 1] = 0xDC00 | (cp & 0x3FF); } o += 2; }
     else { if (cap) { if (o + 1 > cap) { SET_LAST_ERROR(122); RET(0); return; } out[o] = cp; } o++; }
   }
@@ -1142,10 +1136,9 @@ IMP(kernel32, MultiByteToWideChar) {
 IMP(kernel32, WideCharToMultiByte) {
   const wchar16 *s = GWSTR(ARG(2)); s32 n = (s32)ARG(3); u8 *out = (u8 *)GP(ARG(4)); s32 cap = (s32)ARG(5);
   if (n < 0) n = (s32)rt_wcslen(s) + 1;
-  int kind = page_kind((u32)ARG(0));
-  if (kind != PAGE_UTF8) { // one byte a character; for one the page lacks the caller's own or '?', and the caller is told
+  if (single_byte((u32)ARG(0))) { // one byte a character; for one the page lacks the caller's own or '?', and the caller is told
     u8 lacks = ARG(6) ? M8(ARG(6)) : '?'; u32 lost = 0;
-    for (s32 i = 0; i < n && (!cap || i < cap); i++) { int b = page_byte(kind, s[i]); if (b < 0) lost = 1; if (cap) out[i] = b < 0 ? lacks : (u8)b; }
+    for (s32 i = 0; i < n && (!cap || i < cap); i++) { int has = s[i] < 0x100; if (!has) lost = 1; if (cap) out[i] = has ? (u8)s[i] : lacks; }
     if (ARG(7)) M32(ARG(7)) = lost;
     if (cap && n > cap) { SET_LAST_ERROR(122); RET(0); return; }
     RET(n); return;

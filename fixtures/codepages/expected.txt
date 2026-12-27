@@ -17,19 +17,14 @@ UTF-8 63 61 66 e9: 4 4, 0063 0061 0066 fffd
 UTF-8 e2 82: 1 1, fffd
 UTF-8 e2 82 ac: 1 1, 20ac
 UTF-8 e0 80: 1 1, fffd
-code page 1252: 10, 00a9 0020 0063 0061 0066 00e9 0020 00c3 00a9 0000; back 10, the same 1
-  the first 4 bytes: 4, the last 00e9; a letter it lacks: 4, a?b
-  into 3 characters: 0, error 122, there 00a9 0020 0063 0000
-  into 3 bytes: 0, error 122, there vik
-  with a letter of the caller's: 4, a_b, lost 1; the size alone 4, lost 1; none lacking 5, lost 0
-code page 28591: 10, 00a9 0020 0063 0061 0066 00e9 0020 00c3 00a9 0000; back 10, the same 1
-  the first 4 bytes: 4, the last 00e9; a letter it lacks: 4, a?b
-  into 3 characters: 0, error 122, there 00a9 0020 0063 0000
-  into 3 bytes: 0, error 122, there vik
-  with a letter of the caller's: 4, a_b, lost 1; the size alone 4, lost 1; none lacking 5, lost 0
 half of a pair, to UTF-8: 5, ef bf bd 41 00
 half of a pair, to UTF-8: 5, ef bf bd 41 00
 half of a pair, to UTF-8: 5, 41 ef bf bd 00
 half of a pair, to UTF-8: 8, ef bf bd f0 9f 98 80 00
-1252 from 80 to 9f: 33, 20ac 0081 201a 0192 201e 2026 2020 2021 02c6 2030 0160 2039 0152 008d 017d 008f 0090 2018 2019 201c 201d 2022 2013 2014 02dc 2122 0161 203a 0153 009d 017e 0178 0000; back 33, the same 1, lost 0
-  no letters of it: 4, ___, lost 1
+1252 text: 20, 00a9 0020 0032 0030 0031 0030 0020 0063 0061 0066 00e9 0020 0061 0075 0020 006c 0061 0069 0074 0000
+1252 text: 11, 201c 0048 0069 201d 0020 2013 0020 0035 20ac 2026 0000
+1252 text: 6, 006e 0061 00ef 0076 0065 0000
+1252 text: 4, 00ff 00fe 0081 0000
+ours: page 0, to bytes and back: 19 12, the same 1; a pair as two halves: 3, d83d de00
+ours: page 1252, to bytes and back: 19 12, the same 1; a pair as two halves: 3, d83d de00
+ours: page 932, to bytes and back: 19 12, the same 1; a pair as two halves: 3, d83d de00

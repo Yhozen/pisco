@@ -94,10 +94,11 @@ Latin-1, though Windows changes those. The C runtime's `_mbspbrk` goes byte by b
 code page is 1252 in `base/windows-x86` and 65001 (UTF-8) in the 64-bit bases, and the C runtime takes no byte of
 either for the first of two.
 
-`MultiByteToWideChar` and `WideCharToMultiByte` read UTF-8 as Windows does: what is broken is U+FFFD, and what follows it
-stays. In a 64-bit base 1252 and 28591 are their own code pages when they are named; any other number is read and written
-as UTF-8, and the log says so once. In `base/windows-x86` every page but UTF-8 is Latin-1. A letter the page lacks is
-`?` or the caller's own, never a similar one (Windows puts `A` for U+0100 there). The flags are not looked at.
+`MultiByteToWideChar` and `WideCharToMultiByte` read UTF-8 (65001) as Windows does: what is broken is U+FFFD, and what
+follows it stays. In a 64-bit base every other page is written as UTF-8, also one named by its number, as the A functions
+write text; read, a byte that is no UTF-8 is 1252's letter. Windows gives a named page's own bytes there. In
+`base/windows-x86` every other page is Latin-1, one byte a letter; one it lacks is `?` or the caller's own, never a similar
+one (Windows puts `A` for U+0100). The flags are not looked at.
 
 `base/windows-x64` has one locale, US English, for the user and the system (`GetUserPreferredUILanguages`,
 `LCIDToLocaleName`, `LocaleNameToLCID`), and the invariant one. Any other name or id is one it does not know
