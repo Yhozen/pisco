@@ -73,8 +73,8 @@ first thread until one has. On the Windows platforms:
   waits for a sound thread by going over its sounds. Another thread's reads never move it, and do not count the thread as waiting.
 - The sound is mixed as the clock moves, by the thread that moves it. XAudio2 2.9 then calls no callback, neither its
   engine's nor a voice's: a program that submits its sound from one plays nothing on this clock. XAudio2 2.7
-  (`base/windows-x86`'s `xaudio2`) calls them, on the thread that moved the clock,
-  which counts as at work from then on.
+  (`base/windows-x86`'s `xaudio2`) calls them, on the thread that moved the clock, which
+  counts as at work until it waits again.
 - When the frame thread ends, every sleep moves the clock at once, whichever thread sleeps, and a wait's time-out
   is the host's, until a thread presents a frame.
 - The one case decided by the host's time: the frame thread waits, another thread waits for the clock or reads it,
