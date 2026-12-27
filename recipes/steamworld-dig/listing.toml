@@ -30,8 +30,8 @@ saves = "Your settings and saves are kept in this browser, or on your computer w
 [get.game]
 how = "Your own copy from Steam, installed: the folder steamapps/common/SteamWorld Dig (Windows, version 1.10b)."
 
-[get.redist]
-how = "A folder with Microsoft's Visual C++ 2010 runtime for 32-bit programs (msvcp100.dll, msvcr100.dll), from a Windows PC's SysWOW64."
+[get.vc2010]
+how = "Microsoft's Visual C++ 2010 runtime: PISCO fetches it from Microsoft"
 
 [card]
 colours = ["#7a3b17", "#1d0f0a"]

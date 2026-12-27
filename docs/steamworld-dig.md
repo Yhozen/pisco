@@ -9,15 +9,15 @@ only.
 ## Build
 
 ```sh
-target/release/pisco build recipes/steamworld-dig --input game="<Steam>/steamapps/common/SteamWorld Dig" --input redist=<folder>
+target/release/pisco build recipes/steamworld-dig --input game="<Steam>/steamapps/common/SteamWorld Dig"
 target/release/pisco run out/images/steamworld-dig
 target/release/pisco open out/images/steamworld-dig
 ```
 
 - **The game** is the installed folder, all of it, pinned by the digest of its files. Another version is refused: the
   recipe names places in this one's code. A game Steam has installed here is found without `--input game=`.
-- **`redist`** is a folder with Microsoft's `msvcp100.dll` and `msvcr100.dll` (Visual C++ 2010, 32-bit), which Steam
-  installs apart from the game. They are lifted with it.
+- **Microsoft's `msvcp100.dll` and `msvcr100.dll`** (Visual C++ 2010, 32-bit) are lifted with it. Steam installs them
+  apart from the game, so the recipe takes them from Microsoft's redistributable, which `pisco` asks to fetch (9 MB).
 - The image is 104 MB: 81 MB are the game's files, 26 MB the module.
 
 ## The program
@@ -55,12 +55,10 @@ table by reading the bytes at the address: if they do not decode as code, there 
 call that does not return, and its switch's table is right behind the call. The table's bytes were read as code, and
 the function was turned down.
 
-`LIFTER_DEBUG=1` lists the addresses turned down. Of those in the six images, four are functions: three of the game's
-(`0x4aaa00`, `0x4e8e60`, `0x50e180`), and `_except_handler4` in `msvcr100.dll`. The recipe names them (`[code]
-entries`).
-
-Not done: the same in the lifter. It would find such functions in every app, and lift every app again: a change of its
-own, through the speed gate.
+`LIFTER_DEBUG=1` lists the addresses turned down. Of those in the six images, four were functions: three of the game's
+(`0x4aaa00`, `0x4e8e60`, `0x50e180`), and `_except_handler4` in `msvcr100.dll`, behind a text. The recipe named them at
+first. The lifter finds all four by itself now ([its change](../changelog/2026-12-25-81-functions-behind-jump-tables.md)),
+and the recipe names none.
 
 ## Checked
 

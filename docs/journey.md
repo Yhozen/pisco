@@ -585,7 +585,7 @@ that is told more takes another path, so 2.1 is a recipe's option and the earlie
 
 Its first mine stopped at a function the lifter had turned down: it ends in a call that does not return, and the bytes
 behind the call are a table. The log of what was turned down, read against the disassembly, gave three more like it
-before the game met them.
+before the game met them. The recipe named the four until the lifter ended such a function where its table starts.
 
 The test program of our own found what the game did not show. A uniform that a shader declares and never reads was
 said to be there; by OpenGL's rules it is not. The expected line had been written by hand from the rules, before the

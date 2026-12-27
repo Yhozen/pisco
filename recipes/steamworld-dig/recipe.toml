@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # The recipe for SteamWorld Dig (2013, Image & Form; the PC version 1.10b as Steam ships it, 32-bit, SDL 2, OpenGL 2
-# with GLSL, OpenAL Soft): `pisco build recipes/steamworld-dig --input game=<folder> --input redist=<folder>`
-# makes its image (docs/images.md). What is known of the game on PISCO: docs/steamworld-dig.md.
+# with GLSL, OpenAL Soft): `pisco build recipes/steamworld-dig --input game=<folder>` makes its image
+# (docs/images.md). What is known of the game on PISCO: docs/steamworld-dig.md.
 schema = 1
 name = "steamworld-dig"
 from = "base/windows-x86:1"
@@ -25,13 +25,13 @@ steam = { app = 252410 }
 
 [[input]]
 # Microsoft's C and C++ runtime the exe and OpenAL32.dll are built against (Visual C++ 2010), which Steam installs
-# from its own redistributables: beside the exe, lifted with it
-id = "redist"
-kind = "folder"
-file = "REDIST"
-files = ["msvcp100.dll", "msvcr100.dll"]
-unpinned = "Microsoft's x86 Visual C++ 2010 redistributable: any version of it"
-where = "the user's copy: pisco build --input redist=<folder> (or the environment variable REDIST)"
+# apart from the game: lifted with it
+id = "vc2010"
+file = "vcredist_x86.exe"
+sha256 = "99dce3c841cc6028560830f7866c9ce2928c98cf3256892ef8e6cf755147b0d8"
+size = 8993744
+url = "https://download.microsoft.com/download/1/6/5/165255E7-1014-4D0A-B094-B6A430A6BFFC/vcredist_x86.exe"
+where = "Microsoft's Visual C++ 2010 SP1 redistributable, x86 (10.0.40219.325)"
 
 [[extract]]
 kind = "folder"
@@ -39,9 +39,10 @@ input = "game"
 app = 'C:\Program Files\SteamWorld Dig'
 
 [[extract]]
-kind = "copy"
-input = "redist"
-to = 'C:\Program Files\SteamWorld Dig'
+kind = "cab"
+input = "vc2010"
+files = ["msvcp100.dll", "msvcr100.dll"]
+to = 'C:\WINDOWS\system32'
 
 [run]
 exe = 'C:\Program Files\SteamWorld Dig\SteamWorldDig.exe'
@@ -55,13 +56,6 @@ display = "1280x720@60"
 	<Setting Key="Screen.FullscreenSize" Value="1280,720" />
 </Settings>
 """
-
-[code]
-# function starts the lifter's discovery turns down: three of the exe's that end in a call that does not return, with
-# their switch's table right behind it, which read as code is none; and msvcr100.dll's _except_handler4 (0x78b2b65a as
-# linked, 10.0's), behind a text that decodes as code into its first byte. The scan that found them, and that there are
-# no more: docs/steamworld-dig.md
-entries = [0x4aaa00, 0x4e8e60, 0x50e180, 0x88b65a]
 
 [quirks]
 opengl = "2.1"   # it asks for OpenGL 2.1 (GLEW) and draws with GLSL programs into framebuffer objects
