@@ -316,13 +316,13 @@ static void cursor_clamp(void) {
 // window in front, while SetCursor's last cursor is one, ShowCursor's count is 0 or more and no DirectInput mouse is
 // exclusive. A class's cursor is not looked at. What it is told is what the log says: whether it is drawn, and where in the
 // window (each place with SW_TRACE=2)
-static u32 cursor_now; static s32 cursor_count;   // SetCursor's last; ShowCursor's count
-static pthread_mutex_t cursor_lock = PTHREAD_MUTEX_INITIALIZER;   // those two, ClipCursor's rectangle, and what the page is told of them
+static u32 cursor_now; static int cursor_drawn; static s32 cursor_count;   // SetCursor's last, and whether it shows anything; ShowCursor's count
+static pthread_mutex_t cursor_lock = PTHREAD_MUTEX_INITIALIZER;   // those, ClipCursor's rectangle, and what the page is told of them
 static void cursor_tell(void) {
   pthread_mutex_lock(&cursor_lock); cursor_clamp();
   Window *w = focus_window(); s32 ox = 0, oy = 0, cw = 0, ch = 0;
   if (w) { client_origin(w, &ox, &oy); client_size(w, &cw, &ch); }
-  static u32 told; u32 p = input_pointer(cursor_now && cursor_count >= 0 && !input_mouse_exclusive, cursor_x - ox, cursor_y - oy, (u32)cw, (u32)ch), was = told;
+  static u32 told; u32 p = input_pointer(cursor_drawn && cursor_count >= 0 && !input_mouse_exclusive, cursor_x - ox, cursor_y - oy, (u32)cw, (u32)ch), was = told;
   told = p; pthread_mutex_unlock(&cursor_lock);
   if (!rt_trace || p == was) return;
   if (!p) rt_log("the pointer is not drawn");   // (the word's two parts of 14 bits: x and y of 16384 of the window's size)
@@ -813,8 +813,11 @@ IMP(user32, SystemParametersInfoA) { // (action, uint, pointer, flags): what is 
 }
 IMP(user32, SystemParametersInfoW) { imp_user32_SystemParametersInfoA(c); }   // (none of these answers is text)
 // ---- icons and cursors made by the app: handles, as LoadIcon's and LoadCursor's, that nothing draws ----
-static u32 made_icon(void) { static u32 next = 0x00060000; return next += 4; }
-IMP(user32, CreateIconIndirect) { u64 i = ARG(0); if (!i || !M32(i + 12)) { SET_LAST_ERROR(87); RET(0); return; } RET(made_icon()); }   // (ICONINFO *: icon or cursor, the hot spot, the mask (+12), the colours (+16))
+// (BLANK, a bit of the handle: a cursor that shows nothing)
+enum { MADE = 0x00060000, MADE_END = 0x00080000, BLANK = 2 };
+static u32 made_icon(void) { static u32 next = MADE; return next += 4; }
+int win32_cursor_shows(u32 cursor) { return cursor && !(cursor >= MADE && cursor < MADE_END && (cursor & BLANK)); }
+IMP(user32, CreateIconIndirect) { u64 i = ARG(0); if (!i || !M32(i + 12)) { SET_LAST_ERROR(87); RET(0); return; } RET(made_icon() | (gdi_cursor_blank(M32(i + 12), M32(i + 16)) ? BLANK : 0)); }   // (ICONINFO *: icon or cursor, the hot spot, the mask (+12), the colours (+16))
 IMP(user32, CreateIconFromResource) { if (!ARG(0) || !(u32)ARG(1)) { SET_LAST_ERROR(87); RET(0); return; } RET(made_icon()); }   // (bits, size, icon, version)
 IMP(user32, DestroyIcon) { RET(ARG(0) != 0); }
 // (module, name, IMAGE_BITMAP 0, _ICON 1 or _CURSOR 2, width, height, LR_* flags): as LoadBitmap, LoadIcon and LoadCursor;
@@ -897,7 +900,7 @@ IMP(user32, EnumDisplayDevicesA) {
   RET(1);
 }
 // (cursor, 0 for none): the cursor before. The page draws an arrow for any
-IMP(user32, SetCursor) { pthread_mutex_lock(&cursor_lock); u32 old = cursor_now; cursor_now = (u32)ARG(0); pthread_mutex_unlock(&cursor_lock); cursor_tell(); RET(old); }
+IMP(user32, SetCursor) { pthread_mutex_lock(&cursor_lock); u32 old = cursor_now; cursor_now = (u32)ARG(0); cursor_drawn = win32_cursor_shows(cursor_now); pthread_mutex_unlock(&cursor_lock); cursor_tell(); RET(old); }
 IMP(user32, MessageBeep) { RET(1); }   // no sound is made for it
 // the same in UTF-16 (DISPLAY_DEVICEW: 840 bytes, the name at 4, the description at 68, the flags at 324, the id at 328)
 IMP(user32, EnumDisplayDevicesW) {

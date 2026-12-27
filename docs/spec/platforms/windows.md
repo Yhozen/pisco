@@ -485,6 +485,9 @@ the program's cursor. The runtime says where it is in the input ring ([host.md](
 - In `base/windows-x86` a window is sent `WM_SETCURSOR` before each message of the mouse's that its thread reads, unless the mouse
   is captured: a program can set or hide its cursor there. In `base/windows-x64` it is not sent.
 - `SetCursor` gives the cursor before. Cursors have no picture: `LoadCursor`'s handle is a number.
+- In `base/windows-x86` a cursor that `CreateIconIndirect` makes blank (the mask all ones, the colours all zero) hides the
+  pointer, as SDL 2 does it. A blank one from a resource, a file or `CreateIconFromResource` is not told from another, nor is
+  any in `base/windows-x64`.
 - `ClipCursor`'s rectangle holds the cursor, until the display's mode changes; with none the screen does.
 - Direct3D 9's own cursor (the device's `SetCursorProperties`, `SetCursorPosition` and `ShowCursor`) is not drawn.
 - None is drawn while a DirectInput mouse is held exclusively, or where the cursor is outside the window in front.

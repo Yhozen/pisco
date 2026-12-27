@@ -9,6 +9,7 @@ every shape of cursor.
 
 - A game that draws its own pointer may hide Windows' when Windows asks for the cursor (`WM_SETCURSOR`). It is now
   asked, so that it can.
+- A game that hides the pointer with a blank cursor of its own, as SDL 2 does, has none drawn.
 - A game that keeps the mouse inside a rectangle (`ClipCursor`) has it kept there.
 
 Found with Strife. A game that gives a cursor only to its window class, or only to Direct3D 9, still has none.

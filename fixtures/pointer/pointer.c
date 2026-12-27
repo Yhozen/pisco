@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // fixtures/pointer/pointer.c: when and where the page draws the mouse pointer, as a 32-bit Windows program of our own
-// (tests/pointer.sh). First each call that shows, hides or places the cursor, over a window without a frame. Then a
+// (tests/pointer.sh). First each call that shows, hides or places the cursor, over a window without a frame, blank cursors among them. Then a
 // window with a frame and four motions of the mouse (sessions/motion.json): one free, one into ClipCursor's corner, one with
 // which the program hides the cursor as Windows asks for it (WM_SETCURSOR), as games do that draw their own, and one with
 // the mouse captured, when Windows does not ask. Last, a motion the program posts itself, and another display mode.
@@ -10,6 +10,7 @@
 #include <windows.h>
 #include <d3d11.h>
 #include <stdio.h>
+#include <string.h>
 
 static int asked, wrong, hide, moved, captured; static HWND framed; static HCURSOR arrow;
 static void say(const char *name) { fflush(stdout); fprintf(stderr, "step: %s\n", name); fflush(stderr); }
@@ -21,6 +22,14 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     SetCursor(hide ? 0 : arrow); return TRUE;
   }
   return DefWindowProcA(w, msg, wp, lp);
+}
+// a cursor of 20x20: its mask keeps every pixel, its colours (or the mask's lower half) are zero, but for one pixel when asked
+static HCURSOR made(int colours, int pixel) {
+  static BYTE mask[4 * 40]; static DWORD colour[20 * 20]; memset(mask, 0, sizeof mask); memset(colour, 0, sizeof colour);
+  for (int y = 0; y < 20; y++) { mask[4 * y] = mask[4 * y + 1] = 0xFF; mask[4 * y + 2] = 0xF0; }   // (the bits past the 20th are no pixels)
+  if (pixel) { colour[399] = 0xFF00FF00; mask[4 * 39 + 2] = 0x10; }
+  ICONINFO i = {FALSE, 0, 0, CreateBitmap(20, colours ? 20 : 40, 1, 1, mask), colours ? CreateBitmap(20, 20, 1, 32, colour) : 0};
+  HCURSOR h = CreateIconIndirect(&i); DeleteObject(i.hbmMask); if (i.hbmColor) DeleteObject(i.hbmColor); return h;
 }
 int main(void) {
   WNDCLASSA k = {0}; k.lpfnWndProc = proc; k.hInstance = GetModuleHandleA(0); k.lpszClassName = "pointer"; k.hCursor = arrow = LoadCursorA(0, (LPCSTR)IDC_ARROW);
@@ -35,6 +44,10 @@ int main(void) {
   SetCursorPos(20, 30); GetCursorPos(&p); step("SetCursorPos inside again");
   HCURSOR was = SetCursor(0); step("SetCursor of none");
   HCURSOR none = SetCursor(cross); step("SetCursor of the cross");
+  SetCursor(made(1, 0)); step("a blank cursor made of a mask and colours");
+  SetCursor(made(1, 1)); step("one with a pixel in it");
+  SetCursor(made(0, 0)); step("a blank cursor made of a mask alone");
+  HCURSOR dot = made(0, 1); SetCursor(dot); step("one with a pixel in it, of a mask alone");
   DestroyWindow(w); say("the window destroyed, before any message is read");
   printf("before the first cursor: none %d; ShowCursor %d, then %d; the cursor at %ld,%ld; before none: the arrow %d; before the cross: none %d\n",
          first == 0, hidden, shown, p.x, p.y, was == arrow, none == 0);

@@ -888,7 +888,7 @@
 #            in this thread and in one that lived meanwhile; a program reads its slots in the thread's block; FlsFree
 #            calls the callback with each thread's value
 #   pointer  tests/pointer.sh: when and where the page draws the mouse pointer for a 32-bit Windows program, on fixtures/pointer (a
-#            program of our own), strict in Node: SetCursor, ShowCursor, SetCursorPos, ClipCursor, a window with a frame,
+#            program of our own), strict in Node: SetCursor, ShowCursor, SetCursorPos, ClipCursor, blank cursors, a window with a frame,
 #            four motions of the mouse, a cursor hidden as WM_SETCURSOR asks; each place as the runtime tells it the page
 #   regions  tests/widths.sh regions: what VirtualAlloc and VirtualFree refuse, on fixtures/regions (a program of our own, at 32
 #            and 64 bits), strict in Node: a place reserved twice, a release with a size or by an address inside, a decommit
