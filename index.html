@@ -32,6 +32,15 @@ showed a map of twelve early programs, last brought up to date on 2026-11-27. Th
 of them is still looked at: a busy runner said 99, and the step failed. It now asks that none was compiled ahead, and that at least 90
 were passed over.</p>
 
+<h3>The bytes a frame sends, through mapped buffers <span class="d">2026-12-27</span><span class="tag">PR #632</span></h3>
+<p>A game sends the graphics card hundreds of small pieces of data a frame. The page handed each to the browser's <code>writeBuffer</code>,
+which copies it more than once. Now it copies them into buffers of its own that stay mapped, and the graphics card takes them
+from there, in the same order.</p>
+<ul>
+<li>In Gothic 1 Remake's demo (360 to 400 writes, 6 MiB a frame, on an M1) sending took 2.8 to 3.3 ms of a frame and takes 1.0 to 1.2. The page's work in a frame fell by about 2 ms, by 3.5 in the frames with most draws.</li>
+<li>The frames were not shorter there: the graphics card is the limit at those views. It helps where the page is.</li>
+</ul>
+
 <h3>What slows a port down <span class="d">2026-12-27</span><span class="tag">PR #630</span></h3>
 <p>A new page says what held up the work on Gothic 1 Remake, with figures from its logs: runs that go one at a time, runs that
 are lost, two wrong guesses about speed, checks that wait in one line, and scripts made again for each game. It ends
