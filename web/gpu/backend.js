@@ -24,6 +24,7 @@ import { startExplicit } from './explicit.js';
 import { viewShape, viewFrom, wrongNumbers } from './view-shape.js';
 import { viewFormats } from './view-formats.js';
 import { uploads } from './uploads.js';
+import { piecesOf, encoderOf } from './pieces.js';
 import { isExplicit } from './records.js';
 import { translate, isDxbc, withoutClipDistances, typedView, typedFault, smallWritten, smallStores, typedBytes, elementBytes, bufferClear, texelWords, texelSize, earlyDepth, layered, severalLayers, overStrip as stripShader, inItsRow, pitchOf, ROOM, primitiveIdFrom, primitiveOf, viewsAnywhere, rangeFrom, readingVertices, FETCH, FIRST_SHIFT, EARLY_DEPTH, ROW_TEXELS } from './dxbc2wgsl.js';
 import { isSpirv, shaderDigest, psoTrailer, specValue } from './spirv.js';
@@ -194,8 +195,9 @@ for (const what of ['setPipeline', 'setVertexBuffer', 'setIndexBuffer', 'setView
 // and then with this run's record, the given records' pipelines with it (the page keeps it in its own storage);
 // `shaderStore` { get(digest), put(digest, { code, info }) }: where the shaders translated here are kept for later runs
 // `hitches`: each frame of at least so many ms is logged with what it waited for (stops.js); 0: none, and nothing is timed
+// `pieces`: a segment is sent in pieces of so many passes (pieces.js); 0: in one, null: as the device and the app need it
 export async function startBackend({ memory, ring: ringAddr, wide = false, device, canvas, dir, log = console.log, onFrame = null, keepAll = false, onShot = null, onPresent = null, fetchFile = fetch, passProbe = null, floatScan = null, scale = 1, aniso = 0, displaySize = null, before = false, verify = false, capture = null,
-  pipelines = 'wait', records = [], warm = true, foresight = true, savePipelines = null, shaderStore = null, hitches = 0 }) {
+  pipelines = 'wait', records = [], warm = true, foresight = true, savePipelines = null, shaderStore = null, hitches = 0, pieces = null }) {
   scale = Math.max(1, Math.min(4, Math.floor(+scale || 1))); aniso = Math.max(0, Math.min(16, Math.floor(+aniso || 0)));
   const ring = new Ring(memory, ringAddr, wide, (device.features.has('texture-compression-bc') ? GPU.FEATURE_BC : 0) | (device.features.has('timestamp-query') ? GPU.FEATURE_TIMESTAMP : 0)), g = ring.g;
   // The log of long frames (stops.js). answered(p): the ring waits for something the GPU gives back. The waits it does not
@@ -424,6 +426,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
   const isGuest = (va) => { if (wide) return va < 2 ** 40; const hi = Math.floor(va / 4294967296); return hi === 0 || (hi >= 4 && hi < 8); };
   const guestBytes = (a, n) => { g.refresh(); return new Uint8Array(g.buf, g.gp(a), n); };
   const sending = uploads({ device, spent: stops ? (ms) => stops.spent('buffers', ms) : null }); stats.uploads = sending.stats;   // (buffers' bytes through mapped buffers of our own: every submit here is its, and a buffer is destroyed after its settle)
+  stats.pieces = piecesOf(device, pieces);   // (a list's work in pieces: pieces.js. passes: may be changed as it runs)
   let writeShared = true; // writeBuffer / writeTexture straight from shared memory, until the browser refuses
   const writeBuf = (buf, off, src) => {
     if (writeShared) { try { device.queue.writeBuffer(buf, off, src); return; } catch (e) { writeShared = false; log(`gpu: writeBuffer from shared memory refused (${e.message}): copying`); } }
@@ -516,6 +519,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
   };
   // (what a pipeline is made for of the views bound: view-formats.js, texelFormatsOf)
   const boundFormats = viewFormats({ g, res, locate }); stats.viewFormats = boundFormats.stats;
+  stats.piecesLine = () => { const p = stats.pieces; return p.cut ? `gpu pieces: ${p.cut} of ${stats.segments} submits of lists sent in pieces of ${p.passes} passes, ${p.sent} pieces` : ''; };
   stats.uploadsLine = () => { const u = stats.uploads; return u.writes ? `gpu uploads: ${u.writes} writes of buffers, ${(u.bytes / 1048576).toFixed(1)} MiB, through ${u.parts} mapped buffers${u.full ? `; ${u.full} times none was free` : ''}` : ''; };
   stats.viewFormatsLine = () => { const v = stats.viewFormats; return v.asked ? `gpu view formats: ${v.asked} views asked for their formats before draws and dispatches, ${v.worked} worked out` : ''; };
   const viewFormat = (r, dxgi) => { const f = dxgi ? FORMATS[dxgi] : r.format; return f && (f === r.format || SRGB[r.format] === f) ? f : r.format; };
@@ -1856,7 +1860,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
     let passRead = false;   // (whether the pass only reads its depth)
     let enc, uniforms, uniformAt, uploads, written, holding, temps, pass, passKey, passSize, passFormats, passDepth, passSamples, qs, qn, rowsMade;   // (rowsMade: how many of argRow this segment used)
     const begin = () => {
-      enc = times.encoder(device.createCommandEncoder()); uniforms = false; uploads = []; segment++; useR = null; written = new Map(); holding = new Map(); temps = [];
+      enc = times.encoder(encoderOf(device, stats.pieces, stats.presents)); uniforms = false; uploads = []; segment++; useR = null; written = new Map(); holding = new Map(); temps = [];
       pass = null; passKey = ''; passSize = null; passFormats = null; passDepth = null; passSamples = 1; qs = null; qn = 0; rowsMade = 0;
     };
     begin();
@@ -3240,11 +3244,11 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
         if (cur) take();
       }
       let qAt = -1;
-      if (qn) { const qb = device.createBuffer({ size: 8 * qn, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }); enc.resolveQuerySet(qs, 0, qn, qb, 0); temps.push(qb); qAt = total; total += 8 * qn; back.push([{ gpu: qb }, 0, 8 * qn, qAt]); }
+      if (qn) { stats.pieces.counted = stats.presents; const qb = device.createBuffer({ size: 8 * qn, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }); enc.resolveQuerySet(qs, 0, qn, qb, 0); temps.push(qb); qAt = total; total += 8 * qn; back.push([{ gpu: qb }, 0, 8 * qn, qAt]); }
       let staging = null, seen = null;
       if (total) { staging = device.createBuffer({ size: total, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }); for (const [r, a, s, to] of back) enc.copyBufferToBuffer(r.gpu, a, staging, to, s); }
       const timed = times.take(enc);
-      sending.submit([enc.finish()]);
+      const work = [enc.finish()].flat(); sending.submit(work); if (work.length > 1) { stats.pieces.cut++; stats.pieces.sent += work.length; }
       const clocked = timed && times.read(timed);   // (a promise: the times of this segment's timestamps are known)
       if (timed) { const t = times.room(); if (t) await answered(t); }
       stats.segments++;

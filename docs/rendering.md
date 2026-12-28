@@ -305,6 +305,54 @@ a texture's copy that a shader reads. The page says it at the end of a run: `gpu
 A captured frame of Shadow of the Tomb Raider's menu, drawn again both ways, is the same byte for byte. What it gives in
 frames a second is not measured alone.
 
+### A list in pieces
+
+On Apple's GPUs a list's work is sent in pieces of 20 passes, each by a submit of its own (`web/gpu/pieces.js`), while the app
+asks for occlusion counts: when it did within the last 8 frames.
+
+On a Mac, Chrome gives a new picture of a canvas to the screen only once the work submitted last is scheduled, and the main
+thread of its GPU process waits for that. Until then the page is told of no work that is done and gets no bytes it reads
+back. An app that waits for a frame's occlusion counts before it draws the next frame then waits too, and the GPU has nothing
+to do. In a trace of Gothic 1 Remake's demo in its mine (an M1, 1280x720, medium settings) that thread waited so for
+49 % of the time, 34 ms at the longest, and about 22 of 60 answers came more than 10 ms late. With the picture drawn into a
+texture in place of the canvas none did, and the game ran at 24.4 to 25.4 frames a second, not 21.5 to 21.8.
+
+What decides is how many passes a submit has. A small page of our own draws 88 passes and reads a count back early in the
+frame. In one submit, or with 44 passes a submit, the answer came 10 to 11 ms before the frame's end; with 22, 12 or 6 passes
+a submit about 32 ms before it. 8 long passes in one submit were not held back either (23 ms). Drawing the picture earlier in the frame, or laying the canvas under another element of
+the page, did not help the game.
+
+Measured on an M1 on battery (1280x720, medium settings), in one run in and around the mine and one at the first camp, the page
+switched between the two ways two or three times at each view, frames a second:
+
+| | in one submit | in pieces of 20 passes | |
+|---|---|---|---|
+| the mouth of the mine | 21.6, 22.3 | 23.6, 24.3 | +9 % |
+| turned there | 21.0, 20.8 | 22.0, 23.0 | +8 % |
+| further in | 24.7, 24.1 | 28.0, 28.3 | +15 % |
+| in the tunnel | 24.6, 25.8 | 27.5, 28.2 | +10 % |
+| the way back | 23.2, 23.3 | 24.6, 24.8 | +6 % |
+| the first camp | 21.2, 21.5, 21.5 | 21.9, 22.5, 22.2 | +4 % |
+| turned there | 15.7, 16.0, 16.0 | 16.8, 16.7, 17.0 | +6 % |
+
+With heavier settings, at 14 and 10 frames a second, the same two views of the camp gained 2 and 8 %. The GPU was mostly busy a little
+longer in pieces, 1.7 ms a frame at the most.
+
+So it costs where an app does not wait for counts. Shadow of the Tomb Raider's menu has about 108 passes a frame and asks for
+none: 38.0 to 38.3 frames a second in one submit, 37.5 to 37.6 in pieces, four times each by turns. The menu of Gothic 1
+Remake's demo with the heavier settings went from 97 to 95. Such an app is not cut: with this rule Shadow's menu sends no piece, and
+the mine's first two views gained 8 % in one more run.
+
+The number 20 is from a trial at one view, three rounds: 23.5 to 24.1 frames a second in one submit, 24.2 to 24.5 with 40
+passes, 25.4 to 25.8 with 20, 25.5 to 25.8 with 10, and 25.8 to 26.3 with no canvas at all.
+
+A list of up to 20 passes is one submit, as before, and so are Direct3D 9's and OpenGL's draws, which have an encoder of their
+own (`web/gpu/explicit.js`). The pieces are kept until the list's part ends and are sent then one after the other, so the
+bytes that the work reads are there before the first of them, as before. `&pieces=<n>` sets the number for every list, with
+counts or without, and 0 turns it off. On other GPUs it is off, as nothing was measured there. The page says at the end of a
+run how many it sent (`gpu pieces:`). `tests/run.sh uploads` compares the commands and their order with those of one encoder
+and checks the rule, and `d3d11queriesgfx` runs its queries, timestamps among them, with each pass in a piece of its own.
+
 ### Constants
 
 A Direct3D 11 game writes a draw's constants to a new place nearly every time: a buffer written while the GPU may still
