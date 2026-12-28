@@ -1,13 +1,20 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-# The tests that need no game files and no SDK (tests/run.sh with no step named: its default steps, listed once, in
-# `default` right after its header; a step whose inputs are missing says so and is skipped) and `reuse lint`, on
-# every pull request. pagebuild drives the runner's google-chrome (the builder in a page) with clang-wasm
-# (packaging/toolchain.lock; COMPILER=yowasp, which fetches into out/npm-cache, is not run here). The steps with a
-# game, the oracle or Chrome's GPU run on a developer's machine (docs/plan.md, rule 3); here they are not asked for.
+# What a pull request must pass (docs/merging.md): the tests that need no game files and no SDK (tests/run.sh's default steps,
+# listed once, in `default` right after its header; a step whose inputs are missing says so and is skipped) and `reuse lint`.
+#   gate    which gate, by the files the pull request changes: tests/gates.json and tools/gate.mjs as main has them, not as the
+#           pull request does. Without them on main, or when anything is in doubt: full
+#   parts   the full gate: every default step, in four parts side by side (parts.yml)
+#   fast    the fast gate: the steps every gate runs and those that cover the files, on one runner
+#   tests   the name to look for: green when the jobs of the gate are, and only then. Its log says which gate and why, a line
+#           for each part, and each line with FAIL
+# After a merge main.yml runs the full gate on main. By hand (workflow_dispatch, on a branch): as for a pull request from it.
+# pagebuild drives the runner's google-chrome (the builder in a page) with clang-wasm (packaging/toolchain.lock;
+# COMPILER=yowasp, which fetches into out/npm-cache, is not run here). The steps with a game, the oracle or Chrome's GPU run
+# on a developer's machine (docs/plan.md, rule 3); here they are not asked for.
 #
 # The caches: a pull request's own caches are read by no other pull request, and main's are read by all. So only main
 # saves (the toolchains, and cargo's target/ and registry after `tests/run.sh build`); pull requests only restore.
-# On main the job only builds, to fill the caches: the pull request's run tested the merge already.
+# On a push to main the job `caches` builds and saves, and nothing else runs here.
 #
 # The checkout is the whole history: tests/run.sh guard reads the pull request's commits, from the merge's first
 # parent (GUARD_BASE) to the merge, so a file added and removed again within them is still found.
@@ -22,80 +29,125 @@ permissions:
 # (main's runs are never cancelled: a cancelled run saves nothing)
 concurrency: { group: "tests-${{ github.ref }}", cancel-in-progress: "${{ github.event_name == 'pull_request' }}" }
 jobs:
-  tests:
+  gate:
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 120
-    env:
-      SAVE: ${{ github.ref == 'refs/heads/main' }}
+    timeout-minutes: 5
+    outputs:
+      gate: ${{ steps.gate.outputs.gate }}
+      why: ${{ steps.gate.outputs.why }}
+      steps: ${{ steps.gate.outputs.steps }}
+      main: ${{ steps.gate.outputs.main }}
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }   # the pull request's commits, for tests/run.sh guard
+        with: { fetch-depth: 0, persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - name: toolchains (cached)
-        id: toolchain
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ~/tools
-            ~/.cargo/bin/naga
-          # (a set is saved only under a key that is new: a step added to `setup` below that changes neither file needs
-          # another name here, and in proofs.yml, or every run makes what it adds again)
-          key: toolchain-tests-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock') }}
-      - name: setup
+      - name: the gate, by main's rules
+        id: gate
+        shell: bash
         run: |
-          # lld-link: the Rust fixtures' linker; glslangValidator, Vulkan's headers and loader: tests/run.sh vulkan (without
-          # the recommended packages: a driver of Mesa's; Chrome's SwiftShader is the step's oracle here)
-          sudo apt-get install -y -q --no-install-recommends lld glslang-tools libvulkan-dev
-          tools/setup-toolchain.sh wasi mingw rust naga reuse musl spirv
-      - name: toolchains saved (main)
-        if: env.SAVE == 'true' && steps.toolchain.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ~/tools
-            ~/.cargo/bin/naga
-          key: ${{ steps.toolchain.outputs.cache-primary-key }}
-      - name: cargo cache
-        id: cargo
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            target
-            fixtures/*/target
-          # one entry per state of the sources cargo builds, not per commit: a merge that changes no Rust saves nothing
-          key: cargo-${{ hashFiles('**/Cargo.lock') }}-${{ hashFiles('crates/**', 'fixtures/**') }}
-          restore-keys: cargo-${{ hashFiles('**/Cargo.lock') }}-
-      - name: licences
-        if: github.event_name != 'push'
-        run: ~/tools/reuse-venv/bin/reuse lint
-      - name: caches saved on main only
-        if: github.event_name != 'push'
-        # actions/cache saves from any ref; a pull request's or a tag's cache is read by nothing else (caches.yml)
-        run: |
-          if grep -nE '^ *(- )?uses: actions/cache@' .github/workflows/*.yml; then
-            echo "use actions/cache/restore, and actions/cache/save only on main (see caches.yml)"; exit 1
+          # (nothing of the pull request is run here; its files are only named, and no name can end a line: tools/gate.mjs)
+          main=$(git merge-base origin/main HEAD); r=$RUNNER_TEMP/rules; mkdir -p "$r/tools" "$r/tests"
+          answer='{"gate":"full","why":"main has no rules yet (tests/gates.json)","steps":[],"owner":false}'
+          if git show origin/main:tools/gate.mjs > "$r/tools/gate.mjs" 2> /dev/null && git show origin/main:tests/gates.json > "$r/tests/gates.json" 2> /dev/null; then
+            answer=$(node "$r/tools/gate.mjs" --json origin/main HEAD)
           fi
-      - name: tests/run.sh (the default steps)
-        if: github.event_name != 'push'
+          jq -r --arg main "$main" '"gate=\(.gate)", "why=\(.why)\(if .owner then ". It also needs the owner'"'"'s approval" else "" end)", "steps=\(.steps | join(" "))", "main=\($main)"' <<< "$answer" | tee -a "$GITHUB_OUTPUT"
+  parts:
+    needs: gate
+    if: needs.gate.outputs.gate == 'full'
+    uses: ./.github/workflows/parts.yml
+  fast:
+    needs: gate
+    if: needs.gate.outputs.gate == 'fast'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: ./.github/actions/tests-setup
+      - name: licences
+        run: ~/tools/reuse-venv/bin/reuse lint
+      - name: tests/run.sh, the steps of the fast gate
+        shell: bash
         env:
-          # guard's base: the merge's first parent, main as the pull request found it (run by hand: origin/main)
+          STEPS: ${{ needs.gate.outputs.steps }}
           GUARD_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
-        run: tests/run.sh
-      - name: tests/run.sh build (main, for the caches)
-        if: github.event_name == 'push'
+        run: |
+          mkdir -p out
+          tests/run.sh $STEPS | tee out/steps.txt
+      - name: what it said
+        if: always()
+        env: { RESULT: "${{ job.status }}" }
+        run: |
+          mkdir -p out; { echo "fast: $RESULT"; cat out/steps.txt 2> /dev/null || true; } > out/fast.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: said-fast, path: out/fast.txt, overwrite: true, retention-days: 7 }
+      - name: logs
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v4
+        with: { name: test-logs-fast, path: "out/*.log", if-no-files-found: ignore, overwrite: true }
+  tests:
+    needs: [gate, parts, fast]
+    if: always() && github.event_name != 'push'   # (else a job that failed would leave this one skipped, which counts as passed)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: what the jobs said
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { pattern: said-*, path: said, merge-multiple: true }
+      - name: the gate passed
+        shell: bash
+        env:
+          GATE_JOB: ${{ needs.gate.result }}
+          GATE: ${{ needs.gate.outputs.gate }}
+          WHY: ${{ needs.gate.outputs.why }}
+          MAIN: ${{ needs.gate.outputs.main }}
+          PARTS: ${{ needs.parts.result }}
+          FAST: ${{ needs.fast.result }}
+        run: |
+          echo "gate: ${GATE:-none} (${WHY:-the job gate: $GATE_JOB}), against main at ${MAIN:-?}"
+          # A line for each job of the gate, and under it its lines with the word of a failed step. (The word is put together
+          # here: GitHub prints this script in the log, and who looks for the word there must find failures only)
+          bad=FA''IL
+          case $GATE in full) jobs="part 1,part 2,part 3,part 4" ;; *) jobs=fast ;; esac
+          IFS=,; for j in $jobs; do
+            if [ -f "said/$j.txt" ]; then head -1 "said/$j.txt"; grep -a "$bad" "said/$j.txt" || true; else echo "$j: said nothing"; fi
+          done
+          # success only when every job of the gate is; the other gate's were not to run
+          case "$GATE_JOB $GATE $PARTS $FAST" in
+            "success full success skipped"|"success fast skipped success") echo "passed: the $GATE gate" ;;
+            *) echo "$bad  the gate: ${GATE:-none} (gate $GATE_JOB, parts $PARTS, fast $FAST)"; exit 1 ;;
+          esac
+
+  caches:
+    name: build (caches)
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - id: setup
+        uses: ./.github/actions/tests-setup
+      - name: toolchains saved
+        if: steps.setup.outputs.toolchain-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/tools
+            ~/.cargo/bin/naga
+          key: ${{ steps.setup.outputs.toolchain-key }}
+      - name: tests/run.sh build
         run: tests/run.sh build
-      - name: cargo cache saved (main)
-        if: env.SAVE == 'true' && steps.cargo.outputs.cache-hit != 'true'
+      - name: cargo's folders saved
+        if: steps.setup.outputs.cargo-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
             ~/.cargo/registry
             target
             fixtures/*/target
-          key: ${{ steps.cargo.outputs.cache-primary-key }}
-      - name: logs
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with: { name: test-logs, path: "out/*.log", if-no-files-found: ignore }
+          key: ${{ steps.setup.outputs.cargo-key }}

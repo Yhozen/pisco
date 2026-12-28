@@ -59,7 +59,8 @@ A new runtime is a new folder and a new base; a new app of an existing runtime i
    keeps its licence and has a row in `THIRD_PARTY.md`.
 6. **One pull request per milestone, none straight to `main`;** the docs (this file, `status.md`, `journey.md`, the
    app's page, the progress map) change in the same pull request as the code, and so does its entry in the
-   changelog (`changelog/README.md`): a file there, a video only as a release.
+   changelog (`changelog/README.md`): a file there, a video only as a release. What a pull request must pass before it
+   is merged, and what happens when `main` is red: [merging.md](merging.md).
 7. **The specification changes with what it describes.** A new recipe key, config field, layer role, base key, host
    function or `SW_*` variable lands with its text in [spec/](spec/README.md), in the same pull request
    (`tests/run.sh spec` checks the lists). What an app depends on is written as the spec's, not as `pisco`'s.

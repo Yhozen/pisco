@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a runner needs for tests/run.sh: Node, the toolchains and cargo's folders from main's caches, and what is not in them.
+# For the jobs of tests.yml, parts.yml and main.yml, after actions/checkout. It only restores; tests.yml's job `caches` saves
+# (main's; its header says why), under the keys that are this action's outputs. proofs.yml and caches.yml restore the same keys.
+name: tests-setup
+description: Node, the toolchains and cargo's folders for tests/run.sh
+outputs:
+  toolchain-key: { description: the toolchains' key, value: "${{ steps.toolchain.outputs.cache-primary-key }}" }
+  toolchain-hit: { description: "true: they were in the cache", value: "${{ steps.toolchain.outputs.cache-hit }}" }
+  cargo-key: { description: cargo's key, value: "${{ steps.cargo.outputs.cache-primary-key }}" }
+  cargo-hit: { description: "true: cargo's folders of these sources were in the cache", value: "${{ steps.cargo.outputs.cache-hit }}" }
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with: { node-version: 24 }
+    - name: toolchains (cached)
+      id: toolchain
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          ~/tools
+          ~/.cargo/bin/naga
+        # (a set is saved only under a key that is new: a step added to `setup` below that changes neither file needs
+        # another name here, and in proofs.yml, or every run makes what it adds again)
+        key: toolchain-tests-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock') }}
+    - name: setup
+      shell: bash
+      run: |
+        # lld-link: the Rust fixtures' linker; glslangValidator, Vulkan's headers and loader: tests/run.sh vulkan (without
+        # the recommended packages: a driver of Mesa's; Chrome's SwiftShader is the step's oracle here)
+        sudo apt-get install -y -q --no-install-recommends lld glslang-tools libvulkan-dev
+        tools/setup-toolchain.sh wasi mingw rust naga reuse musl spirv
+    - name: cargo (cached)
+      id: cargo
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          ~/.cargo/registry
+          target
+          fixtures/*/target
+        # one entry per state of the sources cargo builds, not per commit: a merge that changes no Rust saves nothing
+        key: cargo-${{ hashFiles('**/Cargo.lock') }}-${{ hashFiles('crates/**', 'fixtures/**') }}
+        restore-keys: cargo-${{ hashFiles('**/Cargo.lock') }}-
