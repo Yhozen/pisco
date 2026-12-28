@@ -7,6 +7,8 @@
 // screen of 1024x768 (tools/oracle-wine/oracle.sh run), but for two answers that are Windows's as Microsoft documents
 // them: an extended key's scan code has 0xE0 above it (VK_LEFT: e04b; Wine 4b), and a message to a thread there is not
 // is ERROR_INVALID_THREAD_ID (1444; Wine 87).
+// The line of two threads that each read their own messages is by Microsoft's pages for GetMessage, PostThreadMessage,
+// SetTimer and PostQuitMessage: Wine was not asked.
 // With the argument "pad" it does one other thing: it asks for notices of HID devices for two windows and of disks for
 // a third, and a gamepad comes, goes, comes and goes: once with the queue full, once with room for one window's notice
 // only, and at the end one notice is given up while its message is in the queue. It prints what each window was told and
@@ -104,6 +106,30 @@ static void crt(void) {
   printf("; _memicmp %d %d\n", _memicmp("aBc", "AbC", 3), _memicmp("abc", "abd", 3) < 0);
   static const double x[] = {2.9, -2.9, 5e9, 1e30}; printf("_ftol2:"); for (int i = 0; i < 4; i++) { DWORD lo, hi; __asm__ volatile("fldl %2; call *%3" : "=a"(lo), "=d"(hi) : "m"(x[i]), "c"(_ftol2) : "cc", "memory"); printf(" %lx:%lx", hi, lo); } printf("\n");
 }
+// Two threads with a queue each: `other` hears its own timer and what is posted to it, and closes the first thread's
+// window, whose procedure posts WM_QUIT: that one is the first thread's
+static HWND second; static HANDLE ready, go; static char heard[200];
+static LRESULT CALLBACK ends(HWND w, UINT m, WPARAM wp, LPARAM lp) { if (m == WM_DESTROY) PostQuitMessage(9); return DefWindowProcW(w, m, wp, lp); }
+static DWORD WINAPI other(void *p) {
+  MSG m; (void)p; SetEvent(ready); WaitForSingleObject(go, INFINITE);
+  UINT_PTR t = SetTimer(0, 0, 10, 0); BOOL g = GetMessageW(&m, 0, 0, 0); KillTimer(0, t);
+  int n = sprintf(heard, "its timer %d", g && m.message == WM_TIMER && m.wParam == t && !m.hwnd);
+  while (PeekMessageW(&m, 0, 0, 0, PM_REMOVE)) {} SetEvent(ready);
+  g = GetMessageW(&m, 0, 0, 0); n += sprintf(heard + n, ", a message posted to it %d", g && m.message == WM_APP + 5 && !m.hwnd);
+  Sleep(50); SendMessageW(second, WM_CLOSE, 0, 0); n += sprintf(heard + n, ", a WM_QUIT %d", PeekMessageW(&m, 0, 0, 0, PM_NOREMOVE));
+  return 0;
+}
+static void two_threads(void) {
+  WNDCLASSW wc; memset(&wc, 0, sizeof wc); wc.lpfnWndProc = ends; wc.lpszClassName = L"desktop32 ends"; wc.hInstance = GetModuleHandleW(0); RegisterClassW(&wc);
+  second = CreateWindowExW(0, L"desktop32 ends", L"second", WS_OVERLAPPEDWINDOW, 0, 0, 200, 100, 0, 0, 0, 0);
+  ready = CreateEventW(0, FALSE, FALSE, 0); go = CreateEventW(0, FALSE, FALSE, 0); DWORD id; HANDLE t = CreateThread(0, 0, other, 0, 0, &id);
+  WaitForSingleObject(ready, INFINITE); SetLastError(0); BOOL early = PostThreadMessageW(id, WM_APP + 4, 0, 0); DWORD e = GetLastError();
+  SetEvent(go); WaitForSingleObject(ready, INFINITE); BOOL then = PostThreadMessageW(id, WM_APP + 5, 0, 0);
+  MSG m; int strange = 0; while (GetMessageW(&m, 0, 0, 0)) { strange += m.message == WM_APP + 5 || m.message == WM_TIMER; DispatchMessageW(&m); }
+  DWORD ended = WaitForSingleObject(t, 5000);
+  printf("two threads: a message to one that has no queue yet %d, error %lu, once it has %d; it hears %s; the first gets WM_QUIT(%d), and of the other's %d; ended %d\n",
+    early, e, then, heard, m.message == WM_QUIT ? (int)m.wParam : -1, strange, ended == WAIT_OBJECT_0);
+}
 int main(int argc, char **argv) {
   setvbuf(stdout, 0, _IONBF, 0); if (argc > 1 && !strcmp(argv[1], "pad")) return pad();
   // the monitor and its mode
@@ -151,6 +177,7 @@ int main(int argc, char **argv) {
   printf("; PostThreadMessageW %d", PostThreadMessageW(GetCurrentThreadId(), WM_APP + 1, 2, 3)); printf(", a message waits 0x%lx", MsgWaitForMultipleObjects(1, &ev, FALSE, 1000, QS_ALLINPUT));
   ok = PeekMessageW(&msg, 0, 0, 0, PM_REMOVE); printf(", it is %x %u %ld, window %d", msg.message - WM_APP, (unsigned)msg.wParam, (long)msg.lParam, msg.hwnd != 0); SetEvent(ev); printf("; the event 0x%lx\n", MsgWaitForMultipleObjects(1, &ev, FALSE, 1000, QS_ALLINPUT));
   SetLastError(0); ok = PostThreadMessageW(0x7FFFFFF0, WM_APP, 0, 0); printf("PostThreadMessageW to no thread: %d, error %lu\n", ok, GetLastError());
+  two_threads();
   // devices: a notice asked for and given up; none of HID's; a file is none
   DEV_BROADCAST_DEVICEINTERFACE_W f; memset(&f, 0, sizeof f); f.dbcc_size = sizeof f; f.dbcc_devicetype = DBT_DEVTYP_DEVICEINTERFACE;
   HDEVNOTIFY dn = RegisterDeviceNotificationW(w, &f, DEVICE_NOTIFY_WINDOW_HANDLE | DEVICE_NOTIFY_ALL_INTERFACE_CLASSES); printf("RegisterDeviceNotificationW: a handle %d", dn != 0); printf(", given up %d\n", UnregisterDeviceNotification(dn));
