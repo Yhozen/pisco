@@ -10,6 +10,8 @@
 #   (another sha256 than the recipe's is refused), started in the recipe's run.cwd; started in another folder than the
 #   exe's, twice with SW_SAVES: what it writes there is kept as well, and nothing below the root but that; not when that
 #   is C:\. An exe that is not below the root, and an SW_EXE that ends otherwise, are refused.
+#   A program that loads a DLL from a folder that is not below its own (fixtures/below-root/loads), as an image whose
+#   recipe names it by its whole path ([code] load), and that recipe's census. One that is not there is refused.
 #   Chrome, twice with one profile (skipped without it): the page's &root=.
 # Environment: MINGW, CHROME.
 set -uo pipefail
@@ -88,7 +90,19 @@ recipe $zip 'C:\Games\Below\Below\Binaries\Win64'; build || fail "pisco build fa
 # (a drive's root is no such folder: it would be the whole drive)
 SW_CWD='C:\' SW_SAVES=$d/saves-root timeout 60 node web/run-node.mjs $d/image > $d/root.txt 2>&1; grep -qxF 'the folder it started in: run 1' $d/root.txt || fail "started in C:\\, it does not write there: $(tail -3 $d/root.txt)"
 [ -z "$(find $d/saves-root -name start.ini)" ] && [ -n "$(find $d/saves-root -name kept.ini)" ] || fail "started in C:\\: $(cd $d/saves-root && find . -type f | tr '\n' ' ')"
-line="belowroot: $(wc -l < $want | tr -d ' ') lines as expected in Node, twice (what is kept is found again), at another place on the drive and as an image (folders by name, an archive as an input, run.cwd, whose folder's files are kept); two wrong roots refused"
+# DLLs in a folder that is neither the exe's nor below it: [code] load by whole paths
+l=$d/loads; rm -rf $l; b=$l/app/Below/Binaries/Win64 p=$l/app/Engine/Plugins/Sound s=fixtures/below-root/loads cc=$MINGW/bin/x86_64-w64-mingw32-clang; mkdir -p $b $p $l/recipe
+$cc -O2 -shared $s/part.c -o $p/part.dll -Wl,--out-implib,$l/part.lib && $cc -O2 -shared $s/sound.c $l/part.lib -o $p/sound.dll && $cc -O2 $s/loads.c -o $b/loads.exe || fail "fixtures/below-root/loads does not compile"
+loads() { printf '%s\n' 'schema = 1' 'name = "below-loads"' 'from = "base/windows-x64:1"' '[[input]]' 'id = "app"' 'kind = "folder"' 'file = "../app"' 'built_by = "tests/below-root.sh"' '[[extract]]' 'kind = "folder"' 'input = "app"' \
+  "app = 'C:\Games\Below'" '[run]' "exe = 'C:\Games\Below\Below\Binaries\Win64\loads.exe'" '[code]' "load = ['$1', 'C:\Games\Below\Engine\Plugins\Sound\part.dll']" > $l/recipe/recipe.toml
+  target/release/pisco build $l/recipe --out $l/image --cache $d/cache > $l/build.log 2>&1; }
+if loads 'C:\Games\Below\Engine\sound.dll'; then fail "[code] load: a DLL that is not there is taken"; fi; grep -q "sound.dll: not on the app's drive" $l/build.log || fail "[code] load: a DLL that is not there: $(tail -1 $l/build.log)"
+if loads 'sound.dll'; then fail "[code] load: a DLL that is not beside the exe is taken by its name"; fi; grep -q "given by its whole path" $l/build.log || fail "[code] load: a DLL that is not beside the exe: $(tail -1 $l/build.log)"
+loads 'C:\Games\Below\Engine\Plugins\Sound\sound.dll' || fail "[code] load: pisco build failed ($l/build.log)"
+timeout 60 node web/run-node.mjs $l/image > $l/got.txt 2>&1; same $l/got.txt <(printf '%s\n' 'play(5): 11' 'sound.dll is where it was loaded from: 1' 'part.dll is beside it: 1' 'the same by another name: 1') "DLLs loaded from another folder"
+target/release/pisco census $b/loads.exe --recipe $l/recipe > $l/census.txt 2>&1 || fail "[code] load: pisco census failed: $(tail -1 $l/census.txt)"
+grep -q "part.dll!" $l/census.txt && fail "[code] load: pisco census does not know a listed DLL: $(grep "part.dll!" $l/census.txt)"
+line="belowroot: $(wc -l < $want | tr -d ' ') lines as expected in Node, twice (what is kept is found again), at another place on the drive and as an image (folders by name, an archive as an input, run.cwd, whose folder's files are kept); DLLs of another folder loaded; two wrong roots refused"
 
 chrome=${CHROME:-}; [ -n "$chrome" ] || { [ "$(uname)" = Darwin ] && chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || chrome=$(command -v google-chrome || true); }
 if [ -z "$chrome" ] || [ ! -x "$chrome" ]; then echo "$line; the page not run: no Chrome"; exit 0; fi

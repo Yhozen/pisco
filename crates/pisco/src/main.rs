@@ -452,7 +452,9 @@ fn census(root: &Path, a: &Args) -> R<()> {
         std::fs::write(tmp.join("lifter.log"), [&o.stdout[..], &o.stderr[..]].concat()).map_err(|e| e.to_string())?;
         if !o.status.success() { return Err(format!("the lifter failed: {}", tmp.join("lifter.log").display())); }
         let dir = target.parent().unwrap_or(Path::new("."));
-        let shipped = std::fs::read_dir(dir).map(|d| d.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_ascii_lowercase()).filter(|n| n.ends_with(".dll") && !builtin.contains(n)).collect()).unwrap_or_default();
+        // (the DLLs lifted with it: those beside the exe, and the list's, which may be elsewhere)
+        let listed = loads.iter().filter_map(|l| l.rsplit(['/', '=']).next()).map(str::to_ascii_lowercase);
+        let shipped = std::fs::read_dir(dir).map(|d| d.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_ascii_lowercase()).filter(|n| n.ends_with(".dll") && !builtin.contains(n)).chain(listed).collect()).unwrap_or_default();
         let libs = if let Some(r) = &rec { r.libraries.clone() } else { a.get("libraries").map(|l| l.to_string_lossy().split(',').filter(|s| !s.is_empty()).map(String::from).collect()).unwrap_or_default() };
         let from = rec.as_ref().map(|r| r.from.clone()).or(a.get("from").map(|p| p.to_string_lossy().into_owned())).unwrap_or("base/windows-x86:1".into());
         (build::lifted_imports(&tmp.join("app.c"))?, from, libs, shipped)
