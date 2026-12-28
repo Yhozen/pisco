@@ -615,6 +615,9 @@ containers copied, the vertex shader's kept; nothing was ever let go.
   1 to 2 ms, about 600 without (`tests/run.sh stops`, part `ahead`). A record from before has none: it is good as it is, and
   the page's own gets them at the next run. In Gothic 1 Remake 129 of 1,647 recorded pipelines are compute ones; on a first
   visit the frames longer than a quarter of a second went from 13 and 15 to 1 and 2 ([gothic.md](gothic.md#the-speed)).
+- **A pair's translation can be shipped** (2026-12-28): a vertex shader joined to a geometry shader. Before, the warm-up
+  looked for it in the page's own store alone, so on a first visit its pipelines were made at their draws
+  (`tests/run.sh d3d11geometrygfx`, start 3).
 - **The views bound are read ahead too** (2026-12-25). A pipeline depends on them where a shader reads a typed buffer
   (its format), where a pixel shader writes a texture or has more textures than a stage takes, and in a SPIR-V shader
   with texel buffers. Before, a draw of the last three was left to its own time, and one of the first had a pipeline

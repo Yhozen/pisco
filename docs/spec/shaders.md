@@ -155,6 +155,8 @@ strip may have. M is the shader's greatest number of vertices (`dcl_maxOutputVer
   (`D3D12_SHADER_VISIBILITY_GEOMETRY`): the host takes them from the tables of that stage.
 - **The names.** The translation is named `<vertex shader's digest>+<geometry shader's>`, and its JSON has `points`: M.
   A builder makes none, as it does not know the pairs. A host translates a pair at its first pipeline and may keep it.
+  An image may hold what a host kept, as the two files of any shader (`shaders/<name>.wgsl` and `.json`): a host reads
+  them where it has not the app's bytes yet, which is when it makes a record's pipelines at the start.
 - **The cost.** The geometry shader runs M times where Direct3D runs it once.
 - **Another geometry shader of points** is drawn as [one that makes triangles](#a-geometry-shader-that-makes-triangles):
   one with an emit after a cut, with instances (`[instance(n)]`), one that writes a slice of the target, or reads or

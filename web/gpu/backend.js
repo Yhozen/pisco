@@ -568,7 +568,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
   // ({ why } when it cannot be had). Each asked once at a time, for a pipeline state's and the warm-up's both
   const onceAtATime = (f) => { const asked = new Map(); return (digest) => { let p = asked.get(digest); if (!p) { asked.set(digest, p = f(digest)); p.finally(() => asked.delete(digest)); } return p; }; };
   const fromStore = onceAtATime(async (digest) => { const t = shaderStore && await shaderStore.get(digest).catch(() => null); if (t) pipeStats.stored++; return t || null; });
-  const fromFiles = onceAtATime(async (digest) => (digest.includes('+') ? { why: 'joined to a geometry shader, it is only in the page\'s store, and not there' } : shaderFiles(fileAt, digest)));
+  const fromFiles = onceAtATime((digest) => shaderFiles(fileAt, digest));   // (a pair's too, `<vertex shader's>+<geometry shader's>`)
   // What gives a translation made here again (info: what it says of the shader): the store, and when it no longer has it
   // the image's files, if theirs says the same of the shader. One that says another thing is another translator's
   const fromEither = (info) => async (digest) => {

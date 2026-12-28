@@ -205,7 +205,18 @@ Continue to the end of the walk:
 
 The walk ran at 23.5 and 22.9 frames a second with them, 18.2 and 19.8 without; the ways differed by a few steps, so these four
 say less than the table. Making the pipelines ahead took 109 and 113 s with them, 103 and 105 without, while the game
-started. 88 recorded pipelines have a shader that has no translation beside the game.
+started. 88 recorded pipelines had a shader without a translation beside the game: 77 were not used in these places (they
+came from a run with other settings), and 11 need a vertex shader joined to a geometry shader, two pairs, whose translations could not be
+shipped. They can since ([rendering.md](rendering.md#pipelines)). Four more first visits, by turns, the frame in which
+the world appears:
+
+| | that frame | of it for pipelines |
+|---|---|---|
+| without the pairs | 1,715 and 1,556 ms | 523 and 319 ms |
+| with them | 1,343 and 1,417 ms | none |
+
+What is left of it is the game's own work and the page's. The two runs with the pairs also stopped for 0.4 to 1.5 s twice each, near the end of
+the walk, for compute pipelines that neither record had: the walk that made the record did not pass there.
 
 The game does its benchmark again at each start until its settings file says `IsInstallationInitialized=True`. Whether the
 game sets that by itself after a normal first start was not seen yet.

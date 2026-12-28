@@ -8,7 +8,8 @@
 # node    strict, in Node (the null back end, which draws nothing): the lines without " gpu ", exit 0 (119 where a record
 #         is inconsistent), its seven pairs translated at run time, and the one that makes points refused with the reason.
 # chrome  in headless Chrome (WebGPU): all the lines of fixtures/d3d11-geometry/expected.txt, no WebGPU error, the three
-#         draws left out named once each with the reason; and a second start from the first one's record of pipelines, none failed.
+#         draws left out named once each with the reason; and a second start from the first one's record of pipelines, none failed;
+#         and a third one, in a new profile, with that record and the first one's translations as files beside the program.
 # D3D11GEOMETRY_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL.
 # Environment: MINGW (see build.sh), JOBS (compiles, default 2), CHROME, GPU.
 set -uo pipefail
@@ -42,9 +43,14 @@ if has chrome; then
   chrome=${CHROME:-}; [ -n "$chrome" ] || { [ "$(uname)" = Darwin ] && chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || chrome=google-chrome; }
   if [ ! -x "$chrome" ] && ! command -v "$chrome" > /dev/null; then echo "chrome: skipped (no $chrome)"
   else
-    rm -rf "$d/profile"
-    for n in 1 2; do
-      o=$d/chrome$n.txt; CHROME="$chrome" CHROME_PROFILE=$d/profile PORT=${PORT:-8684} PIPELINES=$d/pipelines$n.txt SW_STRICT=1 SW_CLOCK=16667 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $app $d/geometry.exe > $o 2>&1; rc=$?
+    rm -rf "$d/profile" "$d/shaders"
+    keep='{ const f = Cache.prototype.put; Cache.prototype.put = function (k, r) { r.clone().text().then((t) => console.log(`kept ${String(k).split("/").pop()} ${t}`)); return f.call(this, k, r); }; }'
+    for n in 1 2 3; do
+      if [ $n = 3 ]; then
+        rm -rf "$d/profile"; mkdir -p $d/shaders; cp $d/pipelines1.txt $d/shaders/pipelines.txt
+        node -e 'const fs = require("fs"); for (const l of fs.readFileSync(process.argv[1], "utf8").split("\n")) { const m = /^kept (\S+) (\{.*\})\r?$/.exec(l); if (!m) continue; const t = JSON.parse(m[2]), f = `${process.argv[2]}/${decodeURIComponent(m[1])}`; fs.writeFileSync(`${f}.wgsl`, t.code); fs.writeFileSync(`${f}.json`, JSON.stringify(t.info)); }' $d/chrome1.txt $d/shaders
+      fi
+      o=$d/chrome$n.txt; CHROME="$chrome" CHROME_PROFILE=$d/profile INIT_SCRIPT="$([ $n = 1 ] && echo "$keep")" PORT=${PORT:-8684} PIPELINES=$d/pipelines$n.txt SW_STRICT=1 SW_CLOCK=16667 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $app $d/geometry.exe > $o 2>&1; rc=$?
       bad=$(grep -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu: pipeline ' -e '^page exception' $o | grep -v "$no" | head -1 | cut -c1-200)
       if [ $rc != 0 ]; then result chrome "start $n" FAIL "exit $rc: $o"
       elif [ -n "$bad" ]; then result chrome "start $n" FAIL "$bad"
@@ -55,10 +61,12 @@ if has chrome; then
         # (made: by the warm-up; before: a draw asked for one first, which is as good)
         w=$(grep -o 'warm-up: [0-9]* of [0-9]* recorded made.*; foresight' $o); k=$(grep -c '"vertex"' $d/pipelines1.txt)
         made=$(sed -n 's/^warm-up: \([0-9]*\) of.*/\1/p' <<< "$w"); before=$(sed -n 's/.*, \([0-9]*\) drawn with before.*/\1/p' <<< "$w")
-        if [ "$k" = 0 ] || [ "$((made + before))" != "$k" ] || grep -q failed <<< "$w" || ! grep -q '|g=' $d/pipelines1.txt || ! grep -q '|p=2:x' $d/pipelines1.txt; then result chrome "start 2" FAIL "$w, $k in the record: $o"
-        else result chrome "start 2" PASS "the first's $k recorded pipelines made, none failed; the same slices"; fi
+        if [ "$k" = 0 ] || [ "$((made + before))" != "$k" ] || grep -q failed <<< "$w" || ! grep -q '|g=' $d/pipelines1.txt || ! grep -q '|p=2:x' $d/pipelines1.txt; then result chrome "start $n" FAIL "$w, $k in the record: $o"
+        elif [ $n = 3 ] && [ "$(ls $d/shaders | grep -c '+.*wgsl$')" != 7 ]; then result chrome "start 3" FAIL "not the seven pairs in $d/shaders"
+        else result chrome "start $n" PASS "the first's $k recorded pipelines made, none failed$([ $n = 3 ] && echo ', seven pairs from their files'); the same slices"; fi
       fi
     done
+    rm -rf "$d/shaders"
     ran=1
   fi
 fi
