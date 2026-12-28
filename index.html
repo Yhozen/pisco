@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>A Mac's GPU has less to do for pictures no shader writes into <span class="d">2026-12-28</span><span class="tag">PR #638</span></h3>
+<p>A Mac's GPU can keep the pictures it draws into compressed, unless a shader may write into them too. Games say that of many
+pictures and then never do it. Such a picture is made without that permission now, and gets it when a shader first writes
+into it. In Gothic 1 Remake's demo the GPU's work on a frame is 1 to 8 % shorter for it.</p>
+
 <h3>A frame is sent to a Mac's GPU in smaller pieces <span class="d">2026-12-28</span><span class="tag">PR #637</span></h3>
 <p>On a Mac, Chrome waits for the work sent last before it shows a new picture, and until then a game gets no answer
 from the GPU. A long frame of a game that waits for such answers is sent in pieces of 20 passes now, so the wait is short.
