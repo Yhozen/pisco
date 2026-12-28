@@ -218,6 +218,25 @@ the world appears:
 What is left of it is the game's own work and the page's. The two runs with the pairs also stopped for 0.4 to 1.5 s twice each, near the end of
 the walk, for compute pipelines that neither record had: the walk that made the record did not pass there.
 
+Two whole builds were compared the same way the same day, by turns: main at `e7c9ffd6` with 1,079 shaders and a record of
+1,391 pipelines, all of them draws', and main at `926bea3e` with what longer walks recorded, 1,261 shaders and
+1,606 pipelines, 155 of them compute pipelines:
+
+| | frames over 250, 500 and 1,000 ms | the longest | waited for pipelines | frames a second in the walk |
+|---|---|---|---|---|
+| `926bea3e` | 3, 1, 1 | 1.3 s | 0.3 s | 23.7 |
+| `e7c9ffd6` | 26, 12, 4 | 5.8 s | 21.0 s | 9.5 |
+| `926bea3e` | 1, 1, 1 | 1.5 s | none | 24.0 |
+| `e7c9ffd6` | 15, 8, 4 | 5.9 s | 16.4 s | 13.8 |
+
+Making the pipelines ahead took 117 s at that first start, and 86 s with the older record; about 16 s where the system
+had compiled the shaders before. A place that no recorded walk passed can still stop a first visit.
+
+When a draw meets a pipeline state for the first time, the page looks through the rest of the frame's list for pipelines to
+ask for ahead ([rendering.md](rendering.md#pipelines)), also when nothing is missing. In a walk into the mine and two
+turns of the camera there, 40 s, it did so 203 times, each time with nothing missing: 138 ms in all, 3.7 ms at the
+most in one go. That is too little to change.
+
 The game does its benchmark again at each start until its settings file says `IsInstallationInitialized=True`. Whether the
 game sets that by itself after a normal first start was not seen yet.
 
