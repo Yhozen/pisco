@@ -609,8 +609,11 @@ containers copied, the vertex shader's kept; nothing was ever let go.
   point (a storage texture's format is a part of the pipeline). A dispatch works its own pipeline out from its own state
   when it comes, so a wrong look ahead costs a pipeline, not a result. A dispatch always waits, whatever `&pipelines=`
   says: later work reads what it writes. 12 new compute shaders in one list, each pipeline held back 400 ms by the test:
-  the frame waits for about one of them, not for 12 (`tests/run.sh stops`). They are not in the record, and nothing
-  makes them before their list comes.
+  the frame waits for about one of them, not for 12 (`tests/run.sh stops`).
+- **Compute pipelines are in the record** (2026-12-28), as the draws' are, and the warm-up makes them too. Before,
+  nothing made one before its list came. The same 12, each held back 400 ms, with a record of an earlier run: a dispatch waits
+  1 to 2 ms, about 600 without (`tests/run.sh stops`, part `ahead`). A record from before has none: it is good as it is, and the page's own
+  gets them at the next run.
 - **The views bound are read ahead too** (2026-12-25). A pipeline depends on them where a shader reads a typed buffer
   (its format), where a pixel shader writes a texture or has more textures than a stage takes, and in a SPIR-V shader
   with texel buffers. Before, a draw of the last three was left to its own time, and one of the first had a pipeline

@@ -7,7 +7,8 @@
 // A pipeline's key is its WebGPU descriptor as JSON, each stage's module given by its name: the shader's digest, then
 // what was changed of its translation for this pipeline (`|s`: its bindings moved up by 500, the pixel stage's own;
 // `|a=17=8,...`: registers that read another's view). The same key is the same pipeline, so a key from a record is
-// made into the pipeline a draw asks for, whatever its pipeline state's number in this run.
+// made into the pipeline a draw asks for, whatever its pipeline state's number in this run. A compute pipeline's is its
+// descriptor too, with `compute` where a draw's has `vertex`.
 //
 // The record ("pisco pipelines 1"): a line a pipeline, `<frames> <first> <key>`: the frames it was drawn in, the
 // first of them, and its key. Shader digests and the state words of a descriptor only: no shader, no name of the app.
@@ -86,10 +87,10 @@ export function fromKey(key, modules) {
   for (const st of [d.vertex, d.fragment]) if (st) { const m = modules.get(st.module); if (!m) return null; st.module = m; }
   return d;
 }
-// a module's name: the digest and what was done to its translation, as [digest, {shift, alias, formats, early, kinds, lacks, read, stored, anywhere, layered, strip, fetch, primitiveId}] (all but the first two only where the name has them; layered: true, or for a pass of several layers what `l=` says; strip: what `t=` says, '' for `t`)
+// a module's name: the digest and what was done to its translation, as [digest, {shift, alias, formats, early, kinds, lacks, read, stored, anywhere, layered, strip, fetch, primitiveId, small}] (all but the first two only where the name has them; layered: true, or for a pass of several layers what `l=` says; strip: what `t=` says, '' for `t`)
 export function parseName(name) {
   const [digest, ...parts] = String(name).split('|'), out = { shift: false, alias: '' };
-  for (const p of parts) { if (p === 's') out.shift = true; else if (p === 'b') out.anywhere = true; else if (p === 'l') out.layered = true; else if (p.startsWith('l=')) out.layered = p.slice(2); else if (p === 't') out.strip = ''; else if (p.startsWith('t=')) out.strip = p.slice(2); else if (p.startsWith('a=')) out.alias = p.slice(2); else if (p.startsWith('f=')) out.formats = p.slice(2); else if (p.startsWith('e=')) out.early = p.slice(2); else if (p.startsWith('o=')) out.kinds = p.slice(2); else if (p.startsWith('i=')) out.lacks = p.slice(2); else if (p.startsWith('m=')) out.read = p.slice(2); else if (p.startsWith('p=')) out.primitiveId = p.slice(2); else if (p.startsWith('g=')) out.fetch = p.slice(2); else if (p.startsWith('c=')) out.stored = p.slice(2); }
+  for (const p of parts) { if (p === 's') out.shift = true; else if (p === 'b') out.anywhere = true; else if (p === 'l') out.layered = true; else if (p.startsWith('l=')) out.layered = p.slice(2); else if (p === 't') out.strip = ''; else if (p.startsWith('t=')) out.strip = p.slice(2); else if (p.startsWith('a=')) out.alias = p.slice(2); else if (p.startsWith('f=')) out.formats = p.slice(2); else if (p.startsWith('e=')) out.early = p.slice(2); else if (p.startsWith('o=')) out.kinds = p.slice(2); else if (p.startsWith('i=')) out.lacks = p.slice(2); else if (p.startsWith('m=')) out.read = p.slice(2); else if (p.startsWith('p=')) out.primitiveId = p.slice(2); else if (p.startsWith('g=')) out.fetch = p.slice(2); else if (p.startsWith('c=')) out.stored = p.slice(2); else if (p.startsWith('n=')) out.small = p.slice(2); }
   return [digest, out];
 }
 

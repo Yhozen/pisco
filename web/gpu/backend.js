@@ -1341,6 +1341,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
     return want && m && m[1] !== want ? want + (m[2] ?? '') : format;
   };
   const viewsOf = (texels, slot) => Object.fromEntries((texels ? texels.split(',') : []).map((kv) => kv.split('=')).filter(([k]) => k.startsWith(`${slot}.`) && k[2] !== '~').map(([k, f]) => [k.slice(2), +f]));   // (the overrides of a stage's typed buffers)
+  const named = (sh) => ({ module: sh.name, info: sh.info, digest: sh.digest });   // (programmable's shader, for a key)
   const programmable = (p, sh, slot, stage, ysign = -1, texels = '') => {
     const out = { module: sh.module, entryPoint: 'main' }, constants = viewsOf(texels, slot);
     if (Object.keys(constants).length) out.constants = constants;
@@ -1374,23 +1375,39 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
     if (!m) { if (ahead) stats.compute.ahead++; computing.set(key, m = makeCompute(p, formats, texels).then((pl) => { pipelineCache.set(key, pl); return pl; }).finally(() => computing.delete(key))); }
     return m;
   };
-  const makeCompute = async (p, formats, texels) => {
-    let cs = p.cs ? await p.cs : null, pl; if (!cs) return null;
+  // the form of a compute shader that its pipeline is made of (null: its WGSL cannot be had again). twelve: Direct3D 12's,
+  // placed; smallOf(cs): its buffers with small stores (storesSmall); formats: storageFormatsOf's
+  const computeForm = async (cs, twelve, smallOf, formats) => {
     // (each until its WGSL is there: another pipeline of the shader made meanwhile lets it go again)
-    if (ofDirect3D12(p)) { while (unplaced(cs)) if (!(await reload(cs))) return null; cs = placed(cs); }
+    if (twelve) { while (unplaced(cs)) if (!(await reload(cs))) return null; cs = placed(cs); }
     // (a typed buffer written through a view of small elements: dxbc2wgsl.js smallStores)
-    const small = p.spirv || !texels ? [] : smallWritten(cs.info, viewsOf(texels, 0));
+    const small = smallOf(cs);
     if (small.length) { while (!cs.smalls?.has(small.join(',')) && cs.code == null) if (!(await reload(cs))) return null; cs = storesSmall(cs, small); }
     while (formats && !cs.storage?.get(formats) && cs.code == null) if (!(await reload(cs))) return null;
     if (formats) cs = storageAs(cs, formats);
+    return cs.ready() || await cs.wait() ? cs : null;
+  };
+  const makeCompute = async (p, formats, texels) => {
+    let cs = p.cs ? await p.cs : null; if (!cs) return null;
+    cs = await computeForm(cs, ofDirect3D12(p), (c) => (p.spirv || !texels ? [] : smallWritten(c.info, viewsOf(texels, 0))), formats); if (!cs) return null;
+    const desc = { layout: 'auto', compute: programmable(p, named(cs), 0, 'compute', -1, texels) }, key = keyOf(desc), eleven = ofDirect3D11(p.id);
+    const e = byKey.get(keyFor(eleven, key)) ?? makeComputeKeyed(key, desc, cs, false, eleven);
+    if (e.warm && !e.hit) { e.hit = true; pipeStats.warm.hit++; }
+    return e.promise;
+  };
+  // a compute pipeline asked of the device, as makeKeyed asks for a draw's
+  const makeComputeKeyed = (key, desc, cs, warm, eleven) => {
+    const e = { promise: null, pl: undefined, warm, hit: false }; byKey.set(keyFor(eleven, key), e);
     pipeStats.made++; pipeStats.compute++;
-    const own = p.spirv ? null : ownLayouts.of([cs], true);
-    try { pl = await device.createComputePipelineAsync({ layout: own?.pipeline ?? 'auto', compute: programmable(p, cs, 0, 'compute', -1, texels) }); } catch (e) {
+    const own = cs.info.spirv ? null : ownLayouts.of([cs], true); desc.compute.module = cs.module; if (own) desc.layout = own.pipeline;
+    e.promise = device.createComputePipelineAsync(desc).then((pl) => {
+      pl.stages = [cs]; pl.visibility = [0]; pl.own = own; pl.key = key; pl.frame = -1;
+      return (e.pl = pl);
+    }, async (err) => {
       const over = overComputeLimits(device.limits, cs.info.workgroup, await reload(cs) ? cs.code : '');
-      pipeStats.failed++; log(`gpu: compute pipeline ${p.id}, shader ${cs.digest}: ${over ? `not run, over this device's limits: ${over}` : e.message}`); return null;
-    }
-    pl.stages = [cs]; pl.visibility = [0]; pl.own = own;
-    return pl;
+      pipeStats.failed++; log(`gpu: compute pipeline, shader ${cs.name}: ${over ? `not run, over this device's limits: ${over}` : err.message}`); return (e.pl = null);
+    });
+    return e;
   };
   function createPSO(at, n) {
     g.refresh(); if (!warming) warmEleven = ofDirect3D11(g.u32[at / 4]); startWarm();
@@ -1481,11 +1498,11 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
   // (the fragment stage of a pipeline without a pixel shader, drawn with a target bound: no output, no binding)
   let noOutputStage = null;
   const noOutput = () => (noOutputStage ??= { name: NO_OUTPUT, module: device.createShaderModule({ code: '@fragment fn main() {}' }), info: { resources: [] }, types: {} });
-  // Pipelines by their key (pipelines.js): made once, for a draw, ahead of the draws of a list, or from the record at
+  // Pipelines by their key (pipelines.js), compute's too: made once, for a draw, ahead of the draws of a list, or from the record at
   // the start. key -> { promise, warm (from the record), hit (a draw has used it) }
   const byKey = new Map(), making = new Map();   // (making: knownPipeline's key -> the promise of a pipeline being made)
   const later = new Set();   // (the same keys: of pipelines asked for when their shaders are there, askLater)
-  const used = new PipelineRecord();   // (this run's: each pipeline drawn with, and the frames it was drawn in)
+  const used = new PipelineRecord();   // (this run's: each pipeline drawn with or dispatched, and the frames it was in)
   // a pipeline asked of the device. desc: its descriptor, each stage's module by name; stages: the shaders. Its entry
   // has the pipeline (pl) once it is made, null if it failed
   // eleven: for Direct3D 11's front end. Its pipelines and Direct3D 12's get a layout of our own where their shaders are
@@ -1627,7 +1644,6 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
     });
     const topology = vs.info.points ? 'triangle-strip' : vs.info.primitives ? 'triangle-list' : TOPOLOGY[k.topo] || 'triangle-list';
     // (each stage's module by its name: the key is the descriptor as JSON, pipelines.js)
-    const named = (sh) => ({ module: sh.name, info: sh.info, digest: sh.digest });
     const desc = {
       layout: 'auto',
       vertex: { ...programmable(p, named(vs), 0, 'vertex', k.ysign, texels), buffers },
@@ -1673,10 +1689,18 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
     making.set(key, m);
     return m;
   }
+  // The warm-up's compute pipelines, as warmPipeline
+  const warmCompute = async (key, eleven) => {
+    const desc = JSON.parse(key), [digest, v] = parseName(desc.compute.module), sh = await shaderByDigest(digest); if (!sh) return null;
+    const cs = await computeForm(sh, !eleven && !sh.info.spirv, () => (v.small ? v.small.split(',') : []), v.formats); if (!cs) return null;
+    if (cs.name !== desc.compute.module) { given.map.delete(key); return undefined; }   // (a name this back end would not make: no dispatch asks for it)
+    return byKey.has(keyFor(eleven, key)) ? true : makeComputeKeyed(key, desc, cs, true, eleven).promise;
+  };
   // The warm-up: a pipeline of the record, made from its key (null: a shader of it is not in the image)
   // (true: it was there already, asked for by a draw; null: a shader of it is not in the image)
   const warmPipeline = async (key) => {
     const eleven = warmEleven; if (byKey.has(keyFor(eleven, key))) return true;
+    if (key.includes('"compute":{')) return warmCompute(key, eleven);
     const stages = [];
     for (const n of stageNames(key)) {
       if (n === NO_OUTPUT) { stages.push(noOutput()); continue; }
@@ -2943,6 +2967,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       let pl = computePipeline(p, storageFormatsOf(p.shaders[0]), texelFormatsOf(1, p.shaders));
       if (pl instanceof Promise) pl = await computeWait('compute', pl);
       if (!pl) return skip('no compute pipeline', await missing(p));
+      drawnWith(pl);
       if (pass || clears.size) { endPass(); flushClears(); }
       const bgs = bindGroups(pl, 1); if (!bgs) return skip(lack);
       if (checked.any && checked.has(bgs)) return skip('a bind group WebGPU refused');
