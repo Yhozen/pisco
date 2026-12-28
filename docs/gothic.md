@@ -40,8 +40,15 @@ what a PC without its client is told; the wrapper then says by itself that the g
 - wasm64, the C in 160 files, and `-enable-gvn-memdep=false`: with it a file of 30 MB compiles in 46 seconds, without it
   not in 420.
 
-The installed folder is not pinned yet, and `pisco build` has not made the image: the runs here are of a module built with
-the same choices.
+- `[code] load` by whole paths: the engine keeps FMOD, Ogg Vorbis, Steamworks and its plugins' DLLs in folders of their
+  own, none beside the exe.
+
+`pisco build` makes the image in 18 minutes on an M1 with 4 jobs, 15 of them for the C (2026-12-28). It was made from
+the installed folder without its largest data file (7.66 GB): an image holds a second copy of the app's files, and the
+disk had no room for it. The module of that image was then run with all the files: in Node it starts, and in Chrome on the
+M1's graphics card it loads a save and draws 24 frames a second at the mouth of the mine, standing (medium settings,
+1280x720), with no error of WebGPU's, as the module built by hand does. The runs below are of modules built by hand with the
+same choices. The whole image was not made, and the installed folder is not pinned yet.
 
 ## The lift
 
