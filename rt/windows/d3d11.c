@@ -68,7 +68,7 @@ typedef struct { D11 o; Res *res; u32 w[8]; u32 format, dim; u64 first, count; }
 typedef struct { D11 o; u8 *code; u32 size, pso, n_t, n_s, told, prim; } Shader; // pso: a compute shader's pipeline state, once made; prim: a geometry shader's input primitive (3: triangles); told: the calls a skipped draw with it was said for (a geometry shader, a vertex shader of patches); n_t, n_s: its highest t and s register + 1
 typedef struct { D11 o; u8 *elems; u32 n, bytes; } Layout;                            // D3D11_INPUT_ELEMENT_DESCs, names copied (bytes: theirs)
 typedef struct State { D11 o; u8 desc[328]; struct State *next; } State;             // the D3D12 form of a blend, rasterizer or depth state; a sampler's descriptor; next: in its list of the states alive (state_made)
-typedef struct Query { D11 o; u32 type, misc, done, at; u64 t; struct Res *buf; GpuAsks asks; } Query; // done: the batch of its End, at: that batch's words up to it (~0u: all of them); t: a timestamp's time, when it is the CPU's; buf: an occlusion count's, or the GPU's time; asks: GetData's before the answer
+typedef struct Query { D11 o; u32 type, misc, done, at; u64 t; u32 answer; GpuAsks asks; } Query; // done: the batch of its End, at: that batch's words up to it (~0u: all of them); t: a timestamp's time, when it is the CPU's; answer: where the GPU's is, an occlusion count or its time (answer_new; 0: it has none); asks: GetData's before the answer
 
 // (SW_D3D11_STATS) guest memory by kind, now: buffers' own by usage (default, immutable, dynamic, staging) and their
 // slots' bytes, constant buffers' initial data kept until their first slot, shaders' bytecode, input layouts,
@@ -300,7 +300,7 @@ static s32 unref(D11 *o) {
   return r < 0 ? 0 : r;
 }
 static void let_go(D11 *o);   // a command list's or a deferred context's (below)
-static void slot_gone(struct Res *r); static void own_less(u64 n); static void state_gone(State *s);
+static void slot_gone(struct Res *r); static void own_less(u64 n); static void state_gone(State *s); static void answer_gone(u32 a);
 static void destroy(D11 *o) {
   if (o->kind == K_CMDLIST || (o->kind == K_CONTEXT && ((Ctx *)o)->deferred)) { o->magic = 0; let_go(o); bury(o); return; }   // (no words use them)
   if (o->kind == K_DEVICE || o->kind == K_CONTEXT) { o->refs = 1; return; } // kept: one device for the process
@@ -317,9 +317,9 @@ static void destroy(D11 *o) {
   else if (o->kind >= K_VS && o->kind <= K_CS) { bury(((Shader *)o)->code); mem_add(&mem.shaders, -(s64)((Shader *)o)->size); mem_add(&mem.n_shaders, -1); }
   else if (o->kind == K_IL) { bury(((Layout *)o)->elems); mem_add(&mem.layouts, -(s64)((Layout *)o)->bytes); }
   else if (o->kind >= K_BLEND && o->kind <= K_SAMPLER) state_gone((State *)o);
-  else if (o->kind == K_QUERY && ((Query *)o)->buf) {
+  else if (o->kind == K_QUERY && ((Query *)o)->answer) {
     Ctx *x = the_ctx; for (u32 i = 0; i < x->n_counting; i++) if (x->counting[i] == (Query *)o) { x->counting[i] = x->counting[--x->n_counting]; break; }
-    unref(&((Query *)o)->buf->o);
+    answer_gone(((Query *)o)->answer);
   }
   bury(o);
 }
@@ -1041,18 +1041,43 @@ IMP(d3d11, SamplerState_GetDesc) { State *s = (State *)obj(ARG(0)); memcpy((void
 // A timestamp is the GPU's time the same way (GPU_L_TIMESTAMP), where the back end has it: an engine measures the card
 // with it (Unreal Engine's benchmark chooses the game's settings so). Else, and on a virtual clock, whose runs send
 // the same records each time, it is the CPU's time at End (timestamps_of_gpu 0).
-static Res *small_buffer(u32 bytes) {
-  Res *r = obj_new(K_BUFFER, sizeof(Res)); r->bytes = r->width = bytes; r->height = r->depth = r->mips = r->samples = 1;
-  r->slot_bytes = (bytes + 255) & ~255u; r->slots = 1; r->mem = (uptr)aligned_alloc(256, r->slot_bytes); memset((void *)GP(r->mem), 0, r->slot_bytes);
-  pthread_mutex_lock(&pool.lock); own_bytes += r->slot_bytes; if (own_bytes > own_most) own_most = own_bytes; pthread_mutex_unlock(&pool.lock); own_count(r, 1);
-  r->busy = calloc(1, 4); res_record(r);
-  return r;
+// The answers are 8 bytes each, side by side in buffers of ANSWERS of them, which stay. (Each query had a buffer of its own:
+// Unreal Engine makes its queries anew each frame, and Gothic 1 Remake 106 of them. The back end made and ended a GPU
+// buffer for each, and what it keeps of the bindings it has worked out is all old once enough buffers have ended.)
+// The place of a query that has ended is the next one's at once: the ring writes answers in the order they were asked
+// for, so what is still to come for the old query is there before the new one's, and the app is told the new one's then.
+// The back end counts a query's samples under its place too: (the buffer's id, the place)
+#define ANSWERS 8192u                                     // 64 KiB
+static struct { Res *buf[512]; u32 n, *free, n_free; } answers;   // (n: places given out so far; under pool.lock)
+static Res *answers_of(u32 a) { return answers.buf[(a - 1) / ANSWERS]; }
+static u32 answer_new(void) {   // (0: no memory)
+  pthread_mutex_lock(&pool.lock);
+  u32 a = 0, k = answers.n / ANSWERS;
+  if (answers.n_free) a = answers.free[--answers.n_free];
+  else if (k < sizeof answers.buf / sizeof *answers.buf) {
+    if (!answers.buf[k]) {
+      u32 *f = realloc(answers.free, 4ull * (k + 1) * ANSWERS); if (f) answers.free = f;
+      void *m = f ? aligned_alloc(256, 8 * ANSWERS) : 0;
+      if (m) {
+        Res *r = obj_new(K_BUFFER, sizeof(Res)); r->bytes = r->width = r->slot_bytes = 8 * ANSWERS; r->height = r->depth = r->mips = r->samples = r->slots = 1;
+        r->mem = (uptr)m; memset(m, 0, 8 * ANSWERS); r->busy = calloc(1, 4); own_bytes += r->slot_bytes; if (own_bytes > own_most) own_most = own_bytes; own_count(r, 1);
+        res_record(r); answers.buf[k] = r;
+      }
+    }
+    if (answers.buf[k]) a = ++answers.n;
+  }
+  pthread_mutex_unlock(&pool.lock);
+  return a;
 }
+static void answer_gone(u32 a) { pthread_mutex_lock(&pool.lock); answers.free[answers.n_free++] = a; pthread_mutex_unlock(&pool.lock); }
+static u32 answer_at_id(u32 a) { return answers_of(a)->o.id; }
+static u32 answer_place(u32 a) { return (a - 1) % ANSWERS; }
+static u64 answer_of(u32 a) { return ((u64 *)(uptr)answers_of(a)->mem)[answer_place(a)]; }
 static int timestamps_of_gpu(void) {
   static int has = -1; if (has >= 0) return has;
   if (rt_clock_virtual()) return has = 0;
   // (what the device can do is said once any record was read: rt/d3d12_cmd.h)
-  if (!ring || !__atomic_load_n(&ring[GPU_H_HEAD], __ATOMIC_ACQUIRE)) unref(&small_buffer(16)->o), send_ended();
+  if (!ring || !__atomic_load_n(&ring[GPU_H_HEAD], __ATOMIC_ACQUIRE)) { u32 a = answer_new(); if (a) answer_gone(a); }
   rt_gpu_drain();
   return has = (__atomic_load_n(&ring[GPU_H_FEATURES], __ATOMIC_ACQUIRE) & GPU_FEATURE_TIMESTAMP) != 0;
 }
@@ -1060,7 +1085,7 @@ IMP(d3d11, Device_CreateQuery) {
   u64 d = ARG(1); if (!d) { RET(E_INVALIDARG); return; }
   if (!ARG(2)) { RET(S_FALSE); return; }
   Query *q = obj_new(K_QUERY, sizeof(Query)); q->type = M32(d); q->misc = M32(d + 4);
-  if (q->type == 1 || q->type == 5 || (q->type == 2 && timestamps_of_gpu())) q->buf = small_buffer(16);
+  if ((q->type == 1 || q->type == 5 || (q->type == 2 && timestamps_of_gpu())) && !(q->answer = answer_new())) { free(q); RET(E_OUTOFMEMORY); return; }
   MP(ARG(2)) = (uptr)q; RET(S_OK);
 }
 IMP(d3d11, Device_CreateQuery1) { imp_d3d11_Device_CreateQuery(c); }
@@ -1351,7 +1376,7 @@ static void batch_start(Ctx *x) {
   x->pso = 0; x->topo_sent = 0; x->vb_dirty = x->ib_dirty = x->vp_dirty = x->rt_dirty = x->om_dirty = 1;
   x->tables_sent = 0; x->fresh = 0;
   // occlusion queries still counting go on counting (the fourth word: without starting again from 0)
-  for (u32 i = 0; i < x->n_counting; i++) { u32 *p = emit(x, GPU_L_QUERY_BEGIN, 4); p[0] = x->counting[i]->o.id; p[1] = 0; p[2] = 0; p[3] = 1; }
+  for (u32 i = 0; i < x->n_counting; i++) { u32 *p = emit(x, GPU_L_QUERY_BEGIN, 4), a = x->counting[i]->answer; p[0] = answer_at_id(a); p[1] = 0; p[2] = answer_place(a); p[3] = 1; }
 }
 // what a draw needs said before it: the pipeline state, root signature, tables, buffers, targets, viewports
 // (n, inst, first: of the call, for a line; an indirect call's are the GPU's, 0 here)
@@ -1901,21 +1926,20 @@ IMP(d3d11, Context_Unmap) { // (resource, subresource): a buffer's write is repo
 // queries: an occlusion query's Begin and End bracket its draws on the GPU (heap: the query's id, index 0), and its
 // End has the count resolved into the query's buffer
 IMP(d3d11, Context_Begin) {
-  CTX; Query *q = (Query *)obj(ARG(1)); if (!q || !q->buf || q->type == 2) return;   // (a timestamp has no Begin)
-  u32 *p = emit(x, GPU_L_QUERY_BEGIN, 3); p[0] = q->o.id; p[1] = 0; p[2] = 0;
+  CTX; Query *q = (Query *)obj(ARG(1)); if (!q || !q->answer || q->type == 2) return;   // (a timestamp has no Begin)
+  u32 *p = emit(x, GPU_L_QUERY_BEGIN, 3); p[0] = answer_at_id(q->answer); p[1] = 0; p[2] = answer_place(q->answer);
   u32 i = 0; while (i < x->n_counting && x->counting[i] != q) i++;
   if (i == x->n_counting && i < 16) x->counting[x->n_counting++] = q;
 }
 IMP(d3d11, Context_End) {
   CTX; Query *q = (Query *)obj(ARG(1)); if (!q) return;
   if (q->type == 2) {   // in nanoseconds, the disjoint query's frequency
-    if (q->buf) { u32 *p = emit(x, GPU_L_TIMESTAMP, 3); p[0] = q->buf->o.id; p[1] = 0; p[2] = 0; use_buffer(x, q->buf); }
+    if (q->answer) { u32 *p = emit(x, GPU_L_TIMESTAMP, 3); p[0] = answer_at_id(q->answer); p[1] = 8 * answer_place(q->answer); p[2] = 0; }
     else q->t = (u64)host_now_us() * 1000;
-  } else if (q->buf) {
+  } else if (q->answer) {
     for (u32 i = 0; i < x->n_counting; i++) if (x->counting[i] == q) { x->counting[i] = x->counting[--x->n_counting]; break; }
-    u32 *p = emit(x, GPU_L_QUERY_END, 3); p[0] = q->o.id; p[1] = 0; p[2] = 0;
-    p = emit(x, GPU_L_QUERY_RESOLVE, 7); p[0] = q->o.id; p[1] = 0; p[2] = 0; p[3] = 1; p[4] = q->buf->o.id; p[5] = 0; p[6] = 0;
-    use_buffer(x, q->buf);
+    u32 id = answer_at_id(q->answer), k = answer_place(q->answer), *p = emit(x, GPU_L_QUERY_END, 3); p[0] = id; p[1] = 0; p[2] = k;
+    p = emit(x, GPU_L_QUERY_RESOLVE, 7); p[0] = id; p[1] = 0; p[2] = k; p[3] = 1; p[4] = id; p[5] = 8 * k; p[6] = 0;
   }
   // done with the batch that holds its End. A batch with no words is never sent (ctx_flush), so a query ended on
   // one (a fence: an event query with nothing drawn since the last flush) waits for what was sent before it;
@@ -1939,12 +1963,12 @@ IMP(d3d11, Context_GetData) { // (query, data, size, flags): D3D11_ASYNC_GETDATA
   q->asks = (GpuAsks){0};
   if (d && n) {
     memset((void *)GP(d), 0, n);
-    u64 count = q->buf ? *(u64 *)(uptr)q->buf->mem : 0;
+    u64 count = q->answer && q->done ? answer_of(q->answer) : 0;   // (never ended: nothing yet)
     switch (q->type) {
     case 0: M32(d) = 1; break;                                         // event: done
     case 1: if (n >= 8) M64(d) = count; break;                        // occlusion: the samples that passed
     case 5: case 7: M32(d) = count != 0; break;                       // predicate: something passed
-    case 2: if (n >= 8) M64(d) = q->buf ? count : q->t; break;        // timestamp
+    case 2: if (n >= 8) M64(d) = q->answer ? count : q->t; break;        // timestamp
     case 3: if (n >= 16) { M64(d) = 1000000000ull; M32(d + 8) = 0; } break; // disjoint: the frequency, not disjoint
     default: break;                                                   // statistics: zeros
     }
