@@ -298,6 +298,12 @@ turning in full circles at the first camp (an M1 on the charger, 1280x720, mediu
 as the graphics card is the limit at these views on that machine. `tests/run.sh uploads` compares 3,000 segments with what
 `writeBuffer` alone gives, on a stand-in for WebGPU, and `uploadsgfx` 300 in Chrome. The page says at the end of a run how much went this way (`gpu uploads:`).
 
+**What the app has ended is asked for once a submit.** A buffer or a texture the app lets go may still be in use by the GPU, so
+the page destroys it once `onSubmittedWorkDone` says that work is done. It asked that for each of them, a promise each, and
+sent the copies that waited first, a submit of its own. Now all that ended before a submit goes with that submit: one
+question, and no copy is sent early for it (`end` in `web/gpu/uploads.js`; 64 of them at most wait for a submit). Gothic 1
+Remake's demo asked 111 times a frame and asks twice.
+
 **Dispatches that follow each other are in one compute pass.** Each had a pass of its own. WebGPU keeps the order of what
 the dispatches of a pass write and read, so the pass ends only where something else is recorded: a draw, a copy, a clear,
 a texture's copy that a shader reads. The page says it at the end of a run: `gpu compute: <n> dispatches in <n> passes;

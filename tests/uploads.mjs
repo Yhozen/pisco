@@ -7,6 +7,8 @@
 //   - each path is taken: a segment under the threshold, one over it, a write larger than a part, no part free
 //   - the parts are used again: no more are made than `most`, and none is written while the GPU has it
 //   - a lost device: the writes go on by writeBuffer
+//   - what has ended (end()) is destroyed after the next submit, once the GPU is done with it, all of it asked for once, and
+//     no copies are sent early for it; with no submit to come, so many wait at most
 // And web/gpu/pieces.js, a segment sent in pieces: its commands in their order, at most so many passes a piece, each piece a
 // submit of its own, the bytes written before it all with the first; the switch, and the devices it is on for by itself.
 // And web/gpu/storage.js, a render target without the usage for a shader's writes until the first one: made again with it
@@ -21,7 +23,7 @@ const check = (ok, what) => { checks++; if (!ok) { fails++; if (fails <= 20) con
 let seed = 7; const rnd = (n) => ((seed = (Math.imul(seed, 1103515245) + 12345) & 0x7FFFFFFF) >>> 12) % n;
 
 function madeUp() {
-  const d = { lost: false, busy: [], made: 0, writes: 0, submits: 0 };
+  const d = { lost: false, busy: [], made: 0, writes: 0, submits: 0, asked: 0 };
   d.createBuffer = ({ size, usage, mappedAtCreation }) => {
     const b = { size, usage, data: new Uint8Array(size), map: null, dead: false, busy: 0 }; if (usage & 2) d.made++;
     if (mappedAtCreation) b.map = new Uint8Array(size);
@@ -33,6 +35,7 @@ function madeUp() {
   d.createCommandEncoder = () => { const l = []; return { copyBufferToBuffer: (s, so, t, to, n) => { if ((so | to | n) & 3) check(false, 'a copy that is not of whole words'); l.push([s, so, t, to, n]); }, finish: () => l }; };
   d.queue = {
     writeBuffer: (b, off, buf, from, n) => { d.writes++; check(!b.dead, 'writeBuffer to a destroyed buffer'); b.data.set(new Uint8Array(buf, from, n), off); },
+    onSubmittedWorkDone: () => { d.asked++; return new Promise((ok, no) => d.busy.push(() => (d.lost ? no(new Error('lost')) : ok()))); },
     submit: (lists) => { d.submits++; for (const l of lists) for (const [s, so, t, to, n] of l) { check(!s.map && !s.dead && !t.dead && !t.map, 'a submit with a buffer that is mapped or destroyed'); t.data.set(s.data.subarray(so, so + n), to); } },
   };
   d.gpuDone = async (k = d.busy.length) => { for (const f of d.busy.splice(0, k)) f(); await null; await null; await null; };
@@ -41,7 +44,7 @@ function madeUp() {
 
 const src = new SharedArrayBuffer(1 << 16), bytes = new Uint8Array(src); for (let i = 0; i < bytes.length; i++) bytes[i] = rnd(256);
 {
-  const d = madeUp(), up = uploads({ device: d, after: 4096, part: 16384, most: 5 }), S = 32768;
+  const d = madeUp(), up = uploads({ device: d, after: 4096, part: 16384, most: 5, destroy: (b) => { check(!b.gpu.dead, 'destroyed once'); b.gpu.dead = true; } }), S = 32768;
   const fresh = () => ({ gpu: d.createBuffer({ size: S, usage: 8 }), want: new Uint8Array(S) }); let all = Array.from({ length: 6 }, fresh);
   let under = 0, over = 0, large = 0, own = 0, gone = 0;
   for (let seg = 0; seg < 3000; seg++) {
@@ -51,7 +54,7 @@ const src = new SharedArrayBuffer(1 << 16), bytes = new Uint8Array(src); for (le
       b.want.set(bytes.subarray(from, from + n), off); large += n > 16384;
       if (rnd(40) === 0) { up.settle(); d.queue.writeBuffer(b.gpu, off, src, from, n); own++; } else if (!up.write(b.gpu, off, src, from, n)) d.queue.writeBuffer(b.gpu, off, src, from, n);
       bytes[from + rnd(n)] ^= 0x5A;   // (the app's memory goes on changing: what was written is what was there then)
-      if (rnd(60) === 0) { const i = rnd(all.length); up.settle(); all[i].gpu.dead = true; all[i] = fresh(); gone++; }
+      if (rnd(60) === 0) { const i = rnd(all.length); if (gone % 2) up.end(all[i]); else { up.settle(); all[i].gpu.dead = true; } all[i] = fresh(); gone++; }
     }
     if (up.stats.writes > w0) over++; else under++;
     up.submit([[]]);
@@ -70,6 +73,17 @@ const src = new SharedArrayBuffer(1 << 16), bytes = new Uint8Array(src); for (le
   const d = madeUp(), up = uploads({ device: d, after: 0, part: 16384 }), b = d.createBuffer({ size: 32768, usage: 8 });
   check(up.write(b, 0, src, 0, 1024), 'taken before the loss'); d.lost = true; up.submit([[]]); await null; await null; await null;
   check(!up.write(b, 0, src, 0, 1024), 'not taken after the loss'); up.submit([[]]);
+}
+{ // what has ended: destroyed when the GPU is done with the submit after it, asked for once a submit
+  const d = madeUp(), dead = [], up = uploads({ device: d, after: 0, part: 16384, many: 64, destroy: (b) => { b.dead = true; dead.push(b); } }), make = () => d.createBuffer({ size: 32768, usage: 8 });
+  const l = Array.from({ length: 5 }, make); for (const b of l) { up.write(b, 0, src, 0, 1024); up.end(b); }
+  check(d.submits === 0 && d.asked === 0 && !dead.length, 'nothing is sent, asked or destroyed for it before the next submit');
+  up.submit([[]]); check(d.submits === 1 && d.asked === 1 && up.stats.settled === 0 && !dead.length, `5 ended: ${d.submits} submit, asked ${d.asked} times, ${dead.length} destroyed before the GPU is done`);
+  await d.gpuDone(); check(dead.length === 5 && l.every((b, i) => dead[i] === b), `${dead.length} of 5 destroyed when it is done`);
+  up.submit([[]]); check(d.asked === 1, 'nothing ended, nothing asked');
+  for (let i = 0; i < 64; i++) { const b = make(); if (i === 9) up.write(b, 0, src, 0, 1024); up.end(b); }
+  check(d.asked === 2 && d.submits === 3 && up.stats.settled === 1, `64 with no submit: asked ${d.asked - 1} times, the copies that waited sent first`); await d.gpuDone(); check(dead.length === 69, 'and destroyed');
+  up.end(make()); d.lost = true; up.submit([[]]); await d.gpuDone(); check(dead.length === 70, 'a lost device: destroyed all the same');
 }
 { // a segment in pieces: what is recorded comes back in its order, each piece with the passes it may have
   const enc = () => { const l = []; const say = (k) => (...a) => { l.push([k, ...a]); return { end() {} }; }; return { beginRenderPass: say('render'), beginComputePass: say('compute'), copyBufferToBuffer: say('copy'), clearBuffer: say('clear'), copyBufferToTexture: say('to texture'), copyTextureToBuffer: say('from texture'), copyTextureToTexture: say('textures'), resolveQuerySet: say('resolve'), finish: () => l }; };
