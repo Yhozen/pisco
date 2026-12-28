@@ -322,16 +322,22 @@ pay for a second texture each time: once four or more targets of one size and fo
 was written, the next have the usage at once. A texture that is no render target has it from the start, and so have
 Vulkan's.
 
-Measured on an M1 on the charger (1280x720, medium settings), in one run in and around the mine, the page switched
-between the two ways three times at each view:
+Measured on an M1, the page switched between the two ways three times at each view, the run in and around the mine on battery
+(1280x720, medium settings), the one at the first camp on the charger with heavier settings:
 
 | | frames a second, with it | without | the GPU's work, ms a frame |
 |---|---|---|---|
-| the mouth of the mine | 23.8, 23.5, 23.4 | 24.6, 24.2, 24.8 | 40.2, 38.3 |
-| turned there | 23.0, 23.2, 22.7 | 23.3, 23.3, 23.0 | 41.6, 40.3 |
-| further in | 27.6, 28.6, 27.8 | 28.5, 28.8, 29.0 | 34.2, 33.0 |
-| in the tunnel | 27.3, 27.5, 28.2 | 28.8, 28.6, 28.8 | 34.6, 32.9 |
-| the way back | 24.8, 24.8, 24.8 | 24.8, 24.7, 25.1 | 38.4, 37.9 |
+| the mouth of the mine | 21.7, 24.7, 24.5 | 24.7, 24.2, 24.8 | 39.2, 37.8 |
+| turned there | 23.0, 22.8, 23.2 | 23.3, 22.3, 23.3 | 41.3, 40.7 |
+| further in | 27.8, 28.7, 28.3 | 28.5, 29.3, 28.5 | 33.2, 32.5 |
+| in the tunnel | 27.5, 25.6, 25.3 | 28.5, 29.1, 25.4 | 36.4, 33.6 |
+| the way back | 23.7, 23.2, 23.6 | 24.0, 24.3, 24.6 | 40.6, 38.8 |
+| the first camp | 14.7, 13.8, 14.5 | 15.0, 15.0, 14.8 | 64.7, 62.1 |
+| turned there | 10.8, 11.5, 11.3 | 11.8, 12.0, 11.7 | 85.0, 82.6 |
+
+29 targets were made without it, and 14 of them again. A trial in the mine on the charger before that gave the same: 0 to 4 %
+more frames, and 0.5 to 1.9 ms less work for the GPU at each of the five views. Shadow of the Tomb Raider's menu made 56 without
+it and 47 of them again, and ran at 37.4 to 37.7 frames a second with it, 37.6 to 38.5 without.
 
 `&storage=made` gives every target the usage from the start, as before. The page says at the end of a run how many
 were made without it and how many again (`gpu storage:`). `tests/run.sh uploads` tests the rule on a stand-in for

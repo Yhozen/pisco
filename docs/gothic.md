@@ -243,6 +243,10 @@ and the counts come in time: at five views in and around the mine 22 to 28 frame
 15 % more. At the first camp, where the card is busy for most of the frame, it is 4 to 6 %
 ([rendering.md](rendering.md#a-list-in-pieces)).
 
+The engine says of most of its render targets that a shader may write them, which on this card costs each of them its
+compression. Those no shader has written are made without that now: 0.6 to 2.8 ms less work for the card in each frame, of 33 to
+85 ms ([rendering.md](rendering.md#a-target-no-shader-writes)).
+
 The game does its benchmark again at each start until its settings file says `IsInstallationInitialized=True`. Whether the
 game sets that by itself after a normal first start was not seen yet.
 
