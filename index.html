@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>What slows a port down <span class="d">2026-12-27</span><span class="tag">PR #630</span></h3>
+<p>A new page says what held up the work on Gothic 1 Remake, with figures from its logs: runs that go one at a time, runs that
+are lost, two wrong guesses about speed, checks that wait in one line, and scripts made again for each game. It ends
+with what the next port should do from the first day: <code>docs/what-slows-a-port.md</code>.</p>
+
 <h3>Each test's Chrome has a port of its own <span class="d">2026-12-27</span><span class="tag">PR #622</span></h3>
 <p><code>tools/run-chrome.mjs</code> looked for a free pair of ports, one for the page's server and one for Chrome's DevTools, before
 anything held them. Two runs that started together could take the same pair. Then both talked to one Chrome, and one of
