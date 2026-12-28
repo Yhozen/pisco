@@ -25,6 +25,7 @@ import { viewShape, viewFrom, wrongNumbers } from './view-shape.js';
 import { viewFormats } from './view-formats.js';
 import { uploads } from './uploads.js';
 import { piecesOf, encoderOf } from './pieces.js';
+import { lateStorage } from './storage.js';
 import { isExplicit } from './records.js';
 import { translate, isDxbc, withoutClipDistances, typedView, typedFault, smallWritten, smallStores, typedBytes, elementBytes, bufferClear, texelWords, texelSize, earlyDepth, layered, severalLayers, overStrip as stripShader, inItsRow, pitchOf, ROOM, primitiveIdFrom, primitiveOf, viewsAnywhere, rangeFrom, readingVertices, FETCH, FIRST_SHIFT, EARLY_DEPTH, ROW_TEXELS } from './dxbc2wgsl.js';
 import { isSpirv, shaderDigest, psoTrailer, specValue } from './spirv.js';
@@ -195,9 +196,10 @@ for (const what of ['setPipeline', 'setVertexBuffer', 'setIndexBuffer', 'setView
 // and then with this run's record, the given records' pipelines with it (the page keeps it in its own storage);
 // `shaderStore` { get(digest), put(digest, { code, info }) }: where the shaders translated here are kept for later runs
 // `hitches`: each frame of at least so many ms is logged with what it waited for (stops.js); 0: none, and nothing is timed
+// `storage`: 'written': a render target a shader may write gets the usage for it at the first such write (storage.js); 'made': when it is made
 // `pieces`: a segment is sent in pieces of so many passes (pieces.js); 0: in one, null: as the device and the app need it
 export async function startBackend({ memory, ring: ringAddr, wide = false, device, canvas, dir, log = console.log, onFrame = null, keepAll = false, onShot = null, onPresent = null, fetchFile = fetch, passProbe = null, floatScan = null, scale = 1, aniso = 0, displaySize = null, before = false, verify = false, capture = null,
-  pipelines = 'wait', records = [], warm = true, foresight = true, savePipelines = null, shaderStore = null, hitches = 0, pieces = null }) {
+  pipelines = 'wait', records = [], warm = true, foresight = true, savePipelines = null, shaderStore = null, hitches = 0, pieces = null, storage = 'written' }) {
   scale = Math.max(1, Math.min(4, Math.floor(+scale || 1))); aniso = Math.max(0, Math.min(16, Math.floor(+aniso || 0)));
   const ring = new Ring(memory, ringAddr, wide, (device.features.has('texture-compression-bc') ? GPU.FEATURE_BC : 0) | (device.features.has('timestamp-query') ? GPU.FEATURE_TIMESTAMP : 0)), g = ring.g;
   // The log of long frames (stops.js). answered(p): the ring waits for something the GPU gives back. The waits it does not
@@ -466,13 +468,16 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       let usage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC;
       // render targets, multisampled textures, and unordered access views (cleared in a render pass, GPU_L_CLEAR_UAV)
       if ((flags & 3) || samples > 1 || ((flags & 4) && renderable(f))) usage |= GPUTextureUsage.RENDER_ATTACHMENT;
-      if ((flags & 4) && samples <= 1 && storable(f)) usage |= GPUTextureUsage.STORAGE_BINDING;
+      const stored = (flags & 4) && samples <= 1 && storable(f);
+      if (stored) usage |= GPUTextureUsage.STORAGE_BINDING;
       // a target the front end lets the host draw larger (GPU_RESOURCE_SCALABLE): r.scale texels a pixel each way, as
       // many as the device's largest texture allows. r.width and r.height stay the app's: the records' pixels
       if (scale > 1 && dim === 2 && (flags & 0x20000000) && (flags & 3) && depth === 1 && mips === 1 && samples <= 1) { r.scale = Math.max(1, Math.min(scale, Math.floor(device.limits.maxTextureDimension2D / Math.max(r.width, height)))); if (r.scale > 1) stats.scaled.targets++; }
       const k = r.scale || 1, size = { width: r.width * k, height: dim === 1 ? 1 : height * k, depthOrArrayLayers: depth };
       const viewFormats = SRGB[f] ? [SRGB[f]] : [];
       r.made = { size, format: f, usage, mipLevelCount: mips, sampleCount: samples, dimension: dim === 3 ? '3d' : dim === 1 ? '1d' : '2d', viewFormats };   // (explicit.js makes it again)
+      // (a render target: without that until a shader writes it, storage.js. Not one of Vulkan's, whose sets are bound elsewhere, nor one with texels in app memory)
+      if (stored && (flags & 1) && !backing && id < GPU.ID_VULKAN) storages.made(r);
       r.gpu = device.createTexture(r.made);
       if (backing) { r.app = titleLayout(r); r.hash = -1; } // texels in app memory: the GPU follows them
     }
@@ -519,6 +524,8 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
   };
   // (what a pipeline is made for of the views bound: view-formats.js, texelFormatsOf)
   const boundFormats = viewFormats({ g, res, locate }); stats.viewFormats = boundFormats.stats;
+  const storages = lateStorage(device, storage === 'written'); stats.storage = storages.stats;
+  stats.storageLine = () => { const s = stats.storage; return s.without ? `gpu storage: ${s.without} render targets made without the usage for a shader's writes, ${s.again} of them made again with it at the first` : ''; };
   stats.piecesLine = () => { const p = stats.pieces; return p.cut ? `gpu pieces: ${p.cut} of ${stats.segments} submits of lists sent in pieces of ${p.passes} passes, ${p.sent} pieces` : ''; };
   stats.uploadsLine = () => { const u = stats.uploads; return u.writes ? `gpu uploads: ${u.writes} writes of buffers, ${(u.bytes / 1048576).toFixed(1)} MiB, through ${u.parts} mapped buffers${u.full ? `; ${u.full} times none was free` : ''}` : ''; };
   stats.viewFormatsLine = () => { const v = stats.viewFormats; return v.asked ? `gpu view formats: ${v.asked} views asked for their formats before draws and dispatches, ${v.worked} worked out` : ''; };
@@ -2321,7 +2328,11 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       if (all <= 0) return { buffer: nullResource('srv', 'array').buffer, offset: 0, size: 65536 };
       return { buffer: f.r.gpu, offset: f.offset - rem, size: Math.min(Math.ceil((Math.min(size, all) + rem) / 4) * 4, f.r.gpu.size - f.offset + rem, Math.floor(device.limits.maxStorageBufferBindingSize / 4) * 4) };
     };
-    const bindGroups = (pl, bp) => {
+    // (a texture a shader writes for the first time is made again on the way, storage.js: the views found before it are
+    // then of the old one, and all is looked for once more)
+    let remade = false;
+    const bindGroups = (pl, bp) => { for (;;) { remade = false; const l = bindOnce(pl, bp); if (!remade) return l; } };
+    const bindOnce = (pl, bp) => {
       if (texelUse.length) texelUse = [];
       if (aside.length) aside = [];
       // (got: what each binding is, out: the groups, their numbers and objects by turns: kept with the plan and written
@@ -2415,6 +2426,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
             // (a storage texture whose view's format could not be taken)
             if (kind === 'uav' && !why && type.startsWith('texture_storage') && (!type.includes(`<${f},`) || words32(r, d[2]))) why = `a ${f} texture`;
             if (kind === 'uav' && why) { lack = `${why} written as ${type}`; rec = null; return null; }
+            if (kind === 'uav' && r.unstored && type.startsWith('texture_storage')) { endPass(); flushClears(); temps.push(storages.written(r, enc)); resEpoch++; remade = true; }
             const at4 = rec.length + 2; clearedFirst(r); rec.push(4, r, 0, 0);
             // (v: the view, for touch. Layers: the shader's, and Direct3D 11's own, which may have more)
             const v = why ? 0 : { mip: d[4], mips: kind === 'uav' ? 1 : mips, slice: d[6], slices: Math.max(shape.slices, Math.min(d[7] || 1, r.depth - d[6])), how: !writes ? 1 : list[k].loads ? 3 : 2, words: null, apart: false };

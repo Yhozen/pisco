@@ -305,6 +305,44 @@ a texture's copy that a shader reads. The page says it at the end of a run: `gpu
 A captured frame of Shadow of the Tomb Raider's menu, drawn again both ways, is the same byte for byte. What it gives in
 frames a second is not measured alone.
 
+### A target no shader writes
+
+An app says of a texture what it may be used for, and Unreal Engine 5 says of most of its render targets that a shader
+may write them. The page made each of those with WebGPU's usage for it (`STORAGE_BINDING`). Metal keeps a texture
+compressed, without loss, only when its usage has no writes by shaders, says Apple's
+[documentation](https://developer.apple.com/documentation/metal/optimizing-texture-data) of the A12's family of GPUs;
+of Macs and later families it says nothing, so what counts here is the measurement on an M1 below. In Gothic 1
+Remake's demo, in its mine, 66 textures had it, and 22 of them were never written by a shader. Passes drew into seven
+kinds of those, some 18 times a frame into the ones of the picture's size.
+
+So a render target is made without it (`web/gpu/storage.js`). At the first write by a shader it is made again with it,
+and what it holds is copied, all levels and layers, in the encoder that is open. The clear of an unordered access view
+is a render pass and needs no such usage. An app that makes such a target anew all the time and always writes it would
+pay for a second texture each time: once four or more targets of one size and format were made and every one of them
+was written, the next have the usage at once. A texture that is no render target has it from the start, and so have
+Vulkan's.
+
+Measured on an M1, the page switched between the two ways three times at each view, the run in and around the mine on battery
+(1280x720, medium settings), the one at the first camp on the charger with heavier settings:
+
+| | frames a second, with it | without | the GPU's work, ms a frame |
+|---|---|---|---|
+| the mouth of the mine | 21.7, 24.7, 24.5 | 24.7, 24.2, 24.8 | 39.2, 37.8 |
+| turned there | 23.0, 22.8, 23.2 | 23.3, 22.3, 23.3 | 41.3, 40.7 |
+| further in | 27.8, 28.7, 28.3 | 28.5, 29.3, 28.5 | 33.2, 32.5 |
+| in the tunnel | 27.5, 25.6, 25.3 | 28.5, 29.1, 25.4 | 36.4, 33.6 |
+| the way back | 23.7, 23.2, 23.6 | 24.0, 24.3, 24.6 | 40.6, 38.8 |
+| the first camp | 14.7, 13.8, 14.5 | 15.0, 15.0, 14.8 | 64.7, 62.1 |
+| turned there | 10.8, 11.5, 11.3 | 11.8, 12.0, 11.7 | 85.0, 82.6 |
+
+29 targets were made without it, and 14 of them again. A trial in the mine on the charger before that gave the same: 0 to 4 %
+more frames, and 0.5 to 1.9 ms less work for the GPU at each of the five views. Shadow of the Tomb Raider's menu made 56 without
+it and 47 of them again, and ran at 37.4 to 37.7 frames a second with it, 37.6 to 38.5 without.
+
+`&storage=made` gives every target the usage from the start, as before. The page says at the end of a run how many
+were made without it and how many again (`gpu storage:`). `tests/run.sh uploads` tests the rule on a stand-in for
+WebGPU, and `d3d11viewsgfx` and `d3d12gfx` each draw into a target, write it from a shader and read it.
+
 ### A list in pieces
 
 On Apple's GPUs a list's work is sent in pieces of 20 passes, each by a submit of its own (`web/gpu/pieces.js`), while the app

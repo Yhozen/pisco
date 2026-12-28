@@ -48,6 +48,7 @@
 //          &pipelines=wait (the default, or the image's: its recipe's [shaders] pipeline_wait); &warmup=0 (a run as the first: the pipelines of earlier runs, kept in OPFS,
 //          not made at the start, and the shaders translated in earlier runs, in the Cache API, not read; none kept);
 //          &foresight=0 (no pipeline guessed for a pixel shader as the app makes it, to compile it ahead);
+//          &storage=made (a render target has the usage for a shader's writes from the start, not from the first one: web/gpu/storage.js);
 //          &pieces=<n> (the work of a list sent in pieces of n passes; 0: in one; by default 20 on Apple's GPUs while the app asks for occlusion counts, else 0: web/gpu/pieces.js);
 //          window.swPipelines(): the record of pipelines, window.swSavePipelines(): the same as a download, pipelines.txt
 import { startBackend } from '../gpu/backend.js';
@@ -585,7 +586,7 @@ function heard(m) {
     if (q.get('SW_GPU_CAPTURE')) gpuCapture = startGpuCapture();
     startBackend({ memory, ring: m.gpu, wide, device, canvas, dir, log, capture: gpuCapture, passProbe: q.get('passprobe'), floatScan: q.get('floatscan'), onFrame: capture || hashFrames || probe !== null ? onFrame : null, keepAll: hashFrames || probe !== null, onShot,
       scale: q.get('scale') || 1, aniso: q.get('aniso') || 0, displaySize: (q.get('present') || (+q.get('scale') > 1 ? 'display' : 'frame')) === 'display' ? displaySize : null, before: q.get('SW_GPU_DRAWS') === 'before',
-      pipelines: q.get('pipelines') || imagePipelines || 'wait', records: pipelinesText.then((t) => [t]), warm: q.get('warmup') !== '0', foresight: q.get('foresight') !== '0', savePipelines: q.get('warmup') === '0' ? null : savePipelines, shaderStore, hitches, pieces: q.get('pieces'),
+      pipelines: q.get('pipelines') || imagePipelines || 'wait', records: pipelinesText.then((t) => [t]), warm: q.get('warmup') !== '0', foresight: q.get('foresight') !== '0', savePipelines: q.get('warmup') === '0' ? null : savePipelines, shaderStore, hitches, pieces: q.get('pieces'), storage: q.get('storage') === 'made' ? 'made' : 'written',
       verify: !!q.get('SW_GPU_VERIFY') && q.get('SW_GPU_VERIFY') !== '0', fetchFile, onPresent: (f) => { const size = `${f.width}x${f.height}`; if (canvas.dataset.frame !== size) canvas.dataset.frame = size; screenSize(f.width, f.height); firstFrame({}); } }).then((s) => {
       window.swGpu = s; window.swPipelines = s.pipelineRecord; window.swStops = s.stops;
       // (and the WebGPU errors by kind, when there are new ones)
@@ -621,6 +622,7 @@ function heard(m) {
     if (window.swGpu?.computeLine?.()) console.log(window.swGpu.computeLine());
     if (window.swGpu?.uploadsLine?.()) console.log(window.swGpu.uploadsLine());   // (web/gpu/uploads.js)
     if (window.swGpu?.piecesLine?.()) console.log(window.swGpu.piecesLine());   // (web/gpu/pieces.js)
+    if (window.swGpu?.storageLine?.()) console.log(window.swGpu.storageLine());   // (web/gpu/storage.js)
     if (window.swGpu?.viewFormatsLine?.()) console.log(window.swGpu.viewFormatsLine());   // (web/gpu/view-formats.js)
     if (window.swGpu?.layersLine?.()) console.log(window.swGpu.layersLine());
     if (window.swGpu?.geometryLine?.()) console.log(window.swGpu.geometryLine());
