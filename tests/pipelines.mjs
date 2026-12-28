@@ -562,6 +562,13 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   const why = (text) => { try { merge([['ok', rec(`1 1 ${a}`)], ['x.txt', text]]); return 'taken'; } catch (e) { return e.message; } };
   check(/^x\.txt: line 1: not/.test(why(`pisco pipelines 0\n1 1 ${a}\n`)) && /^x\.txt: line 1: not/.test(why('')), 'a record of another version, and an empty file: refused');
   check(/^x\.txt: line 3: no pipeline/.test(why(rec(`1 1 ${a}`, 'a note'))) && /line 2: no pipeline/.test(why(rec('1 1 {not json}'))), 'a line that is no pipeline: refused, by its number');
+  // (compute pipelines, which have a stage of their own)
+  const comp = (m, more = {}) => P.keyOf({ layout: 'auto', compute: { module: m, entryPoint: 'main', ...more } }), e1 = comp(D(6), { constants: { u0_view: 62 } }), e2 = comp(`${D(6)}|b|n=u0_view,u1_view|f=0=r8unorm`);
+  const rc = merge([['one', rec(`5 7 ${a}`, `3 2 ${e1}`)], ['two', rec(`4 1 ${e2}`, `1 1 ${e1}`)]]);
+  check(rc.pipelines === 3 && rc.shaders.get(D(6)) === 2 && fault(rc.text) === null && P.PipelineRecord.parse(rc.text).text() === rc.text, 'compute pipelines in a record: merged, their shader counted, read back the same');
+  check(same(P.parseName(`${D(6)}|b|n=u0_view,u1_view|f=0=r8unorm`), [D(6), { shift: false, alias: '', anywhere: true, small: 'u0_view,u1_view', formats: '0=r8unorm' }]), 'a compute shader\'s name taken apart');
+  check(P.commonState(P.PipelineRecord.parse(rec(`9 1 ${e1}`))) === null, 'a compute pipeline has no state that foresight could guess from');
+  check(/line 2: a module that is not named/.test(why(rec(`1 1 ${comp('none')}`))) && /line 2: no pipeline/.test(why(rec(`1 1 ${JSON.stringify({ ...JSON.parse(a), compute: JSON.parse(e1).compute })}`))), 'a compute pipeline without a shader, and one that is a draw\'s too: refused');
   check(/line 3: the last line has no end/.test(why(rec(`1 1 ${a}`, `1 1 ${b}`).slice(0, -20))), 'a text cut in its last line: refused');
   check(/line 2: a module that is not named/.test(why(rec(`1 1 ${key('main.hlsl')}`))) && /line 2: a module that is not named/.test(why(rec(`1 1 ${key(D(1), `${D(2)}|s=a b`)}`))), 'a module with another name: refused');
   check(/line 2: more than a pipeline's state: @fragment/.test(why(rec(`1 1 ${key(D(1), D(2), { note: '@fragment fn main() {}' })}`))), 'a text in a descriptor: refused');

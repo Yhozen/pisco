@@ -785,7 +785,7 @@ does as Direct3D does in the first three):
 
 ## The pipelines' record
 
-A host's record of the pipelines an app drew with, which it can make again before the app asks for them the next
+A host's record of the pipelines an app drew and dispatched with, which it can make again before the app asks for them the next
 time (`web/gpu/pipelines.js`; [rendering.md](../rendering.md#pipelines)). A recipe can ship one
 ([recipe.md](recipe.md#shaders)): `shaders/pipelines.txt` in the folder of the app's exe. It is text, in UTF-8:
 
@@ -812,6 +812,10 @@ time (`web/gpu/pipelines.js`; [rendering.md](../rendering.md#pipelines)). A reci
   its place in a pipeline that draws depth alone over a strip of the layers (the same place), and `|c=<register>,...` when constant buffers of its are read as
   storage buffers, in a vertex shader too ([rendering.md](../rendering.md#constants)). The order is `b`, `g`, `p`, `a`, `f`, `e`,
   `o`, `i`, `m`, `l` or `t`, `c`, `s`.
+- A compute pipeline's `key` is its `GPUComputePipelineDescriptor`, `compute` where a draw's has `vertex`, and its frames
+  are those that dispatched with it. Its shader's name has `|b` and `|f=` as above, and between them
+  `|n=<name>,...` when it writes to typed buffers through views of elements smaller than a word: the buffers' names. A
+  host that makes no compute pipelines ahead skips such a line.
 - The lines are most used first, then first met first. A host keeps at most 16,384. In a record of several runs,
   `first` is the lowest any of them had. A host that makes the pipelines ahead may take them in any order; the page
   makes those met first first (`first`).

@@ -300,7 +300,7 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   headless Chrome on an M1 it plays its films, its menu, the first conversation and the first quest; it saves, and goes on
   from the save in a new page. At 1920x1080 it draws 4.6 to 5 frames a second at the settings it picks by itself and 8 to
   13 at medium: the graphics card is the limit. At 1280x720 and medium settings, which its recipe does not choose, the first
-  conversation runs at about 16. It was played by hand past the first camp into the mine; nothing there was measured.
+  conversation runs at about 16. It was played by hand past the first camp into the mine, whose tunnel was measured on a first visit.
   `pisco build` has not made its image, and its pictures were not compared with Windows'.
 - **Crimsonland** ([crimsonland.md](crimsonland.md)), Steam's version 1.3.5.2: its four images build (796,814
   instructions, 6 not lifted) into a module of 13.7 MB, and `pisco build` makes its image from an installed copy. In

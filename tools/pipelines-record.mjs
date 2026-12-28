@@ -25,8 +25,8 @@ export function fault(text) {
   const lines = text.split('\n'); if (lines[0].trim() !== RECORD) return [1, `not "${RECORD}"`];
   for (let i = 1; i < lines.length - 1; i++) {
     const m = /^\d+ \d+ (\{.*\})\s*$/.exec(lines[i]); let d = null; try { d = m && JSON.parse(m[1]); } catch { /* said below */ }
-    if (!d?.vertex) return [i + 1, 'no pipeline: <frames> <first> <its descriptor as JSON>'];
-    const modules = [d.vertex.module, ...(d.fragment ? [d.fragment.module] : [])], bad = modules.find((n) => n !== NO_OUTPUT && !NAME.test(n));
+    if (!d?.vertex === !d?.compute) return [i + 1, 'no pipeline: <frames> <first> <its descriptor as JSON>'];   // (a draw's or a compute one)
+    const modules = d.compute ? [d.compute.module] : [d.vertex.module, ...(d.fragment ? [d.fragment.module] : [])], bad = modules.find((n) => (d.compute || n !== NO_OUTPUT) && !NAME.test(n));
     if (bad !== undefined || modules.length !== stageNames(m[1]).length) return [i + 1, `a module that is not named by its shader's digest: ${String(bad).slice(0, 80)}`];
     const text = odd(d); if (text !== null) return [i + 1, `more than a pipeline's state: ${text.slice(0, 80)}`];
   }

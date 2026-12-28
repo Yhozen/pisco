@@ -190,13 +190,30 @@ Two whole builds were compared on 2026-12-27 at the same view of the first conve
 run each: 12.4 frames a second with the build of 2026-12-25, 16.3 with main at `e7c9ffd6`. The longest stop was 3.4 s and
 is 2.6. Both had the shaders of earlier runs beside the game.
 
+A first visit was measured on 2026-12-28: a browser that had never run the game and had no compiled shaders of the system's, the
+shaders and the record of earlier runs beside the game, 1280x720 and medium settings, an M1. A save at the mouth of the mine is loaded
+and the tunnel walked, 33 s by the same steps. The record has 1,647 pipelines, 129 of them compute pipelines, which it has
+since that day ([rendering.md](rendering.md#pipelines)). By turns, with those lines and without, from the click on
+Continue to the end of the walk:
+
+| | frames over 250, 500 and 1,000 ms | the longest | waited for pipelines |
+|---|---|---|---|
+| without | 15, 6, 2 | 4.9 s | 10.4 s |
+| with | 1, 1, 1 | 1.5 s | 0.6 s |
+| without | 13, 4, 1 | 5.0 s | 8.7 s |
+| with | 2, 2, 1 | 1.6 s | 0.9 s |
+
+The walk ran at 23.5 and 22.9 frames a second with them, 18.2 and 19.8 without; the ways differed by a few steps, so these four
+say less than the table. Making the pipelines ahead took 109 and 113 s with them, 103 and 105 without, while the game
+started. 88 recorded pipelines have a shader that has no translation beside the game.
+
 The game does its benchmark again at each start until its settings file says `IsInstallationInitialized=True`. Whether the
 game sets that by itself after a normal first start was not seen yet.
 
 ## What is not known
 
-- Anything past the first camp, but that a person got into the mine, that the picture looked right there, and that the game
-  still stopped for a moment now and then. Nothing was measured there.
+- Anything past the first camp, but the way to the mine and its first tunnel, where the picture looked right and a first
+  visit's stops were measured ([the speed](#the-speed)).
 - Its pictures were not compared with Windows'. Five of 1,200 made-up pixel shaders give another picture on the M1's
   graphics card than on the reference (`tools/diffcheck`).
 - Its sound was recorded and measured, not compared with Windows'.

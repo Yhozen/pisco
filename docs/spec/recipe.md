@@ -495,7 +495,7 @@ can be drawn is translated by the host ([shaders.md](shaders.md#a-geometry-shade
 files' sha256 and the tools'. What a DXBC shader's translation is: [shaders.md](shaders.md).
 
 `[shaders] pipelines` names a file of the recipe's folder: a [record of the pipelines](shaders.md#the-pipelines-record)
-a run of the app drew with (`node tools/run-chrome.mjs` with `PIPELINES=<file>` writes one; the page keeps one of
+a run of the app drew and dispatched with (`node tools/run-chrome.mjs` with `PIPELINES=<file>` writes one; the page keeps one of
 each app's runs in its own storage). It goes into the same layer as `shaders/pipelines.txt`, beside the
 translations. It holds shader digests and pipeline state only. A host may make its pipelines when the app starts,
 before the app asks for them; one whose shaders are not in the image is passed over. `node tools/pipelines-record.mjs

@@ -77,9 +77,10 @@ if has chrome; then
     rm -rf "$d/profile"; for n in 1 2; do CHROME="$chrome" CHROME_PROFILE=$d/profile PORT=${PORT:-8671} SW_STRICT=1 SW_CLOCK=16667 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $app $d/views.exe > $d/again$n.txt 2>&1; rc=$?; done
     # (made: by the warm-up; before: a draw asked for one first, which is as good)
     w=$(grep -o 'warm-up: [0-9]* of [0-9]* recorded made.*; foresight' $d/again2.txt); n=$(($(grep -c -e '64 pixels' -e "a pixel shader's floats" $want) + 9))   # (and a depth buffer's levels, and its stencil, and two colours into a texture of floats; and five that read or write a depth buffer beside a colour)
+    c=$(sed -n 's/^gpu compute: .* passes; \([0-9]*\) pipelines.*/\1/p' $d/again1.txt); n=$((n + ${c:-0}))   # (and the compute pipelines the first run made: they are in its record too)
     made=$(sed -n 's/^warm-up: \([0-9]*\) of.*/\1/p' <<< "$w"); before=$(sed -n 's/.*, \([0-9]*\) drawn with before.*/\1/p' <<< "$w"); of=$(sed -n 's/^warm-up: [0-9]* of \([0-9]*\) .*/\1/p' <<< "$w")
-    if [ $rc != 0 ] || ! cmp -s <(lines $d/again2.txt) $want || [ "$of" != "$n" ] || [ "$((made + before))" != "$n" ] || grep -q failed <<< "$w"; then result chrome warm-up FAIL "$w: $d/again2.txt"
-    else result chrome warm-up PASS "$n recorded pipelines made, none failed"; fi
+    if [ $rc != 0 ] || ! cmp -s <(lines $d/again2.txt) $want || [ "${c:-0}" = 0 ] || [ "$of" != "$n" ] || [ "$((made + before))" != "$n" ] || grep -q failed <<< "$w"; then result chrome warm-up FAIL "$w: $d/again2.txt"
+    else result chrome warm-up PASS "$n recorded pipelines made, $c of them compute, none failed"; fi
     ran=1
   fi
 fi
