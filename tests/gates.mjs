@@ -8,7 +8,9 @@
 //   4. docs/merging.md has the rules as they are
 //   5. the workflows: what `tests` needs, and who may write
 //   6. the halving, on made-up lines of merges
-import { execFileSync } from 'node:child_process';
+//   7. the revert is pushed as a branch, with a `gh` that only writes down what it is asked, and refuses to open a pull request
+//      the first time: nothing is pushed to main, and a second red run with the same merge says nothing more
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -116,6 +118,26 @@ same('one merge, a flaky step, and one that failed before', await look({ steps: 
 same('two steps, two merges', (await look({ steps: ['a', 'b'], good: 'good', merges: line, test: broken({ a: 'm2', b: 'm4' }).test })).map((f) => f.by), ['m2', 'm4']);
 same('the lines of a part', failedSteps('part 1: failure\nok    a: FAIL  no\nFAIL  win32 (see out/x)\n        FAIL  deep\nFAIL  made (x)\nFAIL  win32 (x)\nFAIL  a64ic: whether'), ['win32', 'a64ic']);
 same('the pull request of a merge', ['Merge pull request #628 from a/b', 'A title (#12)', 'text #3'].map(pullOf), ['628', '12', null]);
+
+// 7.
+const there = mkdtempSync(join(tmpdir(), 'gates-'));
+try {
+  const work = join(there, 'work'); const out = join(there, 'found'); const bin = join(there, 'bin'); for (const d of [work, out, bin]) mkdirSync(d);
+  const git = (...a) => execFileSync('git', ['-C', work, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  const commit = (text) => { writeFileSync(join(work, 'a'), text); git('add', '-A'); git('commit', '-qm', text); };
+  git('init', '-q', '-b', 'main'); git('init', '-q', '--bare', join(there, 'origin')); git('remote', 'add', 'origin', join(there, 'origin'));
+  commit('right'); git('checkout', '-qb', 'work'); commit('wrong'); git('checkout', '-q', 'main'); git('merge', '-q', '--no-ff', 'work', '-m', 'Merge pull request #7 from a/b'); git('push', '-q', 'origin', 'main');
+  const by = git('rev-parse', 'main');
+  writeFileSync(join(bin, 'gh'), '#!/bin/bash\necho "$1 $2 $3" >> "$ASKED"\nif [ "$2" = create ]; then echo "not permitted"; exit 1; fi\ncat "${@: -1}" >> "$ASKED"\n', { mode: 0o755 });
+  writeFileSync(join(out, 'found.json'), JSON.stringify([{ by, pull: '7', steps: ['a'], title: 'Revert #7' }])); writeFileSync(join(out, `${by}.body.md`), 'body'); writeFileSync(join(out, `${by}.comment.md`), 'why');
+  const open = (env = {}) => { git('checkout', '-q', '--detach', by); return spawnSync('node', [join(process.cwd(), 'tools/recover.mjs'), 'open', out], { cwd: work, encoding: 'utf8', env: { ...process.env, GITHUB_STEP_SUMMARY: '', GITHUB_OUTPUT: '', DRY: '', PATH: `${bin}:${process.env.PATH}`, ASKED: join(there, 'asked'), ...env } }); };
+  const branch = `revert/7-${by.slice(0, 10)}`; const heads = () => git('ls-remote', '--heads', 'origin').split('\n').map((l) => l.split('refs/heads/')[1]);
+  open({ DRY: '1' }); same('a dry run pushes nothing and asks nothing', [heads(), existsSync(join(there, 'asked'))], [['main'], false]);
+  same('the revert is pushed', [open().status, heads(), git('--git-dir', join(there, 'origin'), 'show', `${branch}:a`), git('ls-remote', 'origin', 'main').slice(0, 40)], [0, ['main', branch], 'right', by]);
+  const asked = readFileSync(join(there, 'asked'), 'utf8');
+  same('the pull request is asked for, and the comment has the line that opens it', [/^pr create --base$/m.test(asked), /^pr comment 7\nwhy$/m.test(asked), asked.includes(`gh pr create --base main --head ${branch}`), asked.includes('dry run')], [true, true, true, false]);
+  open(); same('a second red run says nothing more', readFileSync(join(there, 'asked'), 'utf8'), asked);
+} finally { rmSync(there, { recursive: true, force: true }); }
 
 console.log(`${n - bad} of ${n} as they must be: ${rules.rules.length} rules, ${all.filter(([, r]) => r.gate === 'fast').length} paths of a fast pull request, ${always.length} steps in every gate`);
 process.exitCode = bad ? 1 : 0;

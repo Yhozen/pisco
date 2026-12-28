@@ -111,7 +111,7 @@ function open(out) {
   const line = new Set(git('rev-list', '--first-parent', 'HEAD').split('\n')); const main = git('rev-parse', 'HEAD');
   for (const f of JSON.parse(readFileSync(join(out, 'found.json'), 'utf8'))) {
     if (!/^[0-9a-f]{40}$/.test(f.by) || !line.has(f.by) || !/^(\d+)?$/.test(f.pull ?? '') || f.steps.some((s) => !/^[a-z0-9]+$/.test(s))) throw new Error(`not a merge of main's: ${JSON.stringify(f).slice(0, 200)}`);
-    const branch = `revert/${f.pull ?? 'commit'}-${f.by.slice(0, 10)}`; const body = join(out, `${f.by}.body.md`); const comment = join(out, `${f.by}.comment.md`);
+    const branch = `revert/${f.pull ?? 'commit'}-${f.by.slice(0, 10)}`; const body = join(out, `${f.by}.body.md`); const comment = `${readFileSync(join(out, `${f.by}.comment.md`), 'utf8')}\n`;
     if (git('ls-remote', '--heads', 'origin', branch)) { say(`${branch} is there already: an earlier red run found the same merge. Nothing more is said.`); continue; }
     git('checkout', '-qf', '-B', branch, main);
     const back = revert(f.by); let said;
@@ -122,10 +122,10 @@ function open(out) {
       const pr = tried('gh', ['pr', 'create', '--base', 'main', '--head', branch, '--title', f.title, '--body-file', body]);
       said = pr.ok ? `The revert is ${pr.text.split('\n').at(-1)}.` : `The revert is the branch \`${branch}\`; its pull request could not be opened here (${pr.text.split('\n').at(-1)}): \`gh pr create --base main --head ${branch} --fill\`.`;
     }
-    appendFileSync(comment, `\n${said}\n`); say(said);
+    say(said);
     if (!f.pull) continue;
-    if (dry) say(`would comment on #${f.pull}:\n\n${readFileSync(comment, 'utf8')}`);
-    else { const c = tried('gh', ['pr', 'comment', f.pull, '--body-file', comment]); say(c.ok ? `said on #${f.pull}` : `no comment on #${f.pull}: ${c.text}`); }
+    if (dry) say(`would comment on #${f.pull}:\n\n${comment}${said}`);
+    else { const text = join(out, 'comment.md'); writeFileSync(text, `${comment}${said}\n`); const c = tried('gh', ['pr', 'comment', f.pull, '--body-file', text]); say(c.ok ? `said on #${f.pull}` : `no comment on #${f.pull}: ${c.text}`); }
   }
   git('checkout', '-qf', '--detach', main);
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `branches=${JSON.stringify(branches)}\n`);
