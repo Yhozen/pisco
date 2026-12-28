@@ -102,6 +102,7 @@ const workflow = (f) => readFileSync(`.github/workflows/${f}`, 'utf8').split('\n
 const job = (text, name) => text.match(new RegExp(`^  ${name}:\\n((?:(?: {3,}.*)?\\n)*)`, 'm'))?.[1] ?? '';
 const tests = workflow('tests.yml'); const onMain = workflow('main.yml');
 same('tests.yml: `tests` needs the gate, the parts and the fast job, and runs whatever became of them', [/^    needs: \[gate, parts, fast\]$/m.test(job(tests, 'tests')), /^    if: always\(\)/m.test(job(tests, 'tests'))], [true, true]);
+same('tests.yml: the log of `tests` has FAIL only for a failure (GitHub prints the script there)', job(tests, 'tests').includes('FAIL'), false);
 same('tests.yml writes nothing', /: write/.test(tests), false);
 same('main.yml does not run on a pull request', /pull_request(_target)?:/.test(onMain.split('\njobs:')[0]), false);
 const jobs = [...onMain.split('\njobs:\n')[1].matchAll(/^ {2}(\w+):$/gm)].map((m) => m[1]);

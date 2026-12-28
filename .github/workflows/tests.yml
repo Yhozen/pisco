@@ -110,15 +110,17 @@ jobs:
           FAST: ${{ needs.fast.result }}
         run: |
           echo "gate: ${GATE:-none} (${WHY:-the job gate: $GATE_JOB}), against main at ${MAIN:-?}"
-          # (a line for each job of the gate, and under it each line with FAIL)
+          # A line for each job of the gate, and under it its lines with the word of a failed step. (The word is put together
+          # here: GitHub prints this script in the log, and who looks for the word there must find failures only)
+          bad=FA''IL
           case $GATE in full) jobs="part 1,part 2,part 3,part 4" ;; *) jobs=fast ;; esac
           IFS=,; for j in $jobs; do
-            if [ -f "said/$j.txt" ]; then head -1 "said/$j.txt"; grep -a FAIL "said/$j.txt" || true; else echo "$j: said nothing"; fi
+            if [ -f "said/$j.txt" ]; then head -1 "said/$j.txt"; grep -a "$bad" "said/$j.txt" || true; else echo "$j: said nothing"; fi
           done
           # success only when every job of the gate is; the other gate's were not to run
           case "$GATE_JOB $GATE $PARTS $FAST" in
             "success full success skipped"|"success fast skipped success") echo "passed: the $GATE gate" ;;
-            *) echo "FAIL  the gate: ${GATE:-none} (gate $GATE_JOB, parts $PARTS, fast $FAST)"; exit 1 ;;
+            *) echo "$bad  the gate: ${GATE:-none} (gate $GATE_JOB, parts $PARTS, fast $FAST)"; exit 1 ;;
           esac
 
   caches:
