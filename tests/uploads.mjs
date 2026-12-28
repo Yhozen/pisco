@@ -9,9 +9,12 @@
 //   - a lost device: the writes go on by writeBuffer
 // And web/gpu/pieces.js, a segment sent in pieces: its commands in their order, at most so many passes a piece, each piece a
 // submit of its own, the bytes written before it all with the first; the switch, and the devices it is on for by itself.
+// And web/gpu/storage.js, a render target without the usage for a shader's writes until the first one: made again with it
+// then, once, each level and layer copied; and with it from the start where all such targets so far were written.
 globalThis.GPUBufferUsage = { MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8 }; globalThis.GPUMapMode = { WRITE: 2 };
 const { uploads } = await import(new URL('../web/gpu/uploads.js', import.meta.url));
 const { Pieces, piecesOf, encoderOf, PASSES, FRAMES } = await import(new URL('../web/gpu/pieces.js', import.meta.url));
+const { lateStorage, FEW } = await import(new URL('../web/gpu/storage.js', import.meta.url));
 const { leave } = await import(new URL('../web/leave.mjs', import.meta.url));
 let fails = 0, checks = 0;
 const check = (ok, what) => { checks++; if (!ok) { fails++; if (fails <= 20) console.log(`FAIL ${what}`); } };
@@ -88,6 +91,20 @@ const src = new SharedArrayBuffer(1 << 16), bytes = new Uint8Array(src); for (le
   for (const dev of [other, { createCommandEncoder: enc }]) { const p = piecesOf(dev); p.counted = 5; check(!cuts(dev, p, 5), "on by itself for Apple's GPUs only"); }
   for (const [dev, asked, passes] of [[apple, '0', 0], [other, '7', 7], [other, 'x', 0], [apple, '', PASSES]]) check(piecesOf(dev, asked).passes === passes, `&pieces=${asked}: ${passes}`);
   check(cuts(other, piecesOf(other, '7'), 0) && !cuts(apple, piecesOf(apple, '0'), 0), 'told so by the page, every list is cut, or none');
+}
+{ // a render target a shader may write: without the usage for it until one does
+  globalThis.GPUTextureUsage = { COPY_SRC: 1, COPY_DST: 2, TEXTURE_BINDING: 4, STORAGE_BINDING: 8, RENDER_ATTACHMENT: 16 };
+  const device = { createTexture: (d) => ({ d }) }, copies = [], enc = { copyTextureToTexture: (s, t, z) => copies.push([s.texture, s.mipLevel, t.texture, t.mipLevel, `${z.width}x${z.height}x${z.depthOrArrayLayers}`]) };
+  const target = (late, width, height, layers = 1, mips = 1, dimension = '2d') => { const r = { views: new Map([[0, 'old']]), made: { size: { width, height, depthOrArrayLayers: layers }, format: 'rgba16float', usage: 31, mipLevelCount: mips, sampleCount: 1, dimension, viewFormats: [] } }; late.made(r); r.gpu = device.createTexture(r.made); return r; };
+  const late = lateStorage(device), r = target(late, 8, 4, 6, 3), was = r.gpu;
+  check(was.d.usage === 23 && r.unstored, 'made without the usage, and only without that');
+  check(late.written(r, enc) === was && r.gpu !== was && r.gpu.d.usage === 31 && r.made.usage === 31 && !r.unstored && r.views.size === 0, 'at the first write another one with it, no view of the old kept');
+  check(copies.every((c) => c[0] === was && c[2] === r.gpu && c[1] === c[3]) && copies.map((c) => c[4]).join() === '8x4x6,4x2x6,2x1x6', `each level with all its layers: ${copies.map((c) => c[4])}`);
+  copies.length = 0; late.written(target(late, 8, 8, 4, 3, '3d'), enc); check(copies.map((c) => c[4]).join() === '8x8x4,4x4x2,2x2x1', `a 3D texture's levels are less deep: ${copies.map((c) => c[4])}`);
+  for (let i = 0; i < FEW; i++) { const t = target(late, 16, 16); check(t.unstored, `target ${i} of a size is made without`); late.written(t, enc); }
+  check(!target(late, 16, 16).unstored && target(late, 16, 16).gpu.d.usage === 31, 'all of a size written: the next have it at once'); check(target(late, 32, 16).unstored, 'those of another size have not');
+  const some = lateStorage(device); for (let i = 0; i < 9; i++) { const t = target(some, 16, 16); check(t.unstored, `one never written: target ${i} is made without`); if (i) some.written(t, enc); }
+  check(some.stats.without === 9 && some.stats.again === 8, 'counted'); check(target(lateStorage(device, false), 8, 8).gpu.d.usage === 31, '&storage=made: with it from the start');
 }
 console.log(fails ? `${fails} of ${checks} checks failed` : `ok: ${checks} checks`);
 leave(fails ? 1 : 0);
