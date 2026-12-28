@@ -266,6 +266,20 @@ maps was a tenth of the page's work. This and the slabs of small slots that grow
 view where the page's thread is the limit 32 frames a second for 27, and 906 bind groups made a frame for 1,457 (an M1,
 1280x720, one still scene).
 
+**The formats of the views bound** are a part of a pipeline's key where a shader reads a typed buffer or a pixel shader
+writes a storage texture, so they are asked for at every draw of such a pipeline, before the pipeline is known
+(`web/gpu/view-formats.js`). Each time the root signature was searched for the binding, its descriptor copied out of guest
+memory and the key's part put together again. Now each binding of a pipeline state keeps where it is, the words its part
+follows from, and the part. The words are still read at each draw, where they are, and a texture is still asked for by
+its id, so a view that changed is seen without a report of it. In Gothic 1 Remake's demo, a walk of 25 s with about 660
+such questions a frame (an M1 on battery, three walks before and four after, a clock call in each question): 1.23 to
+1.30 us a question before, 0.46 to 0.53 after. In the frames of over 90 ms, which have twice the draws, that is 2.4 ms a frame
+before and 0.9 after. The number of such frames did not fall: 8 to 16 a walk before, 8 to 18 after, and 9 to 20 and
+11 to 19 in twelve more walks by turns on the charger. The page says at the
+end of a run how many were asked for and how many worked out (`gpu view formats:`). `tests/run.sh viewformats` compares
+40,000 draws with an answer worked out from nothing, and `d3d11typedgfx` draws from a buffer made before each draw,
+and with a shader that has no uniform buffer left, so that a view's place is in the key too.
+
 **Dispatches that follow each other are in one compute pass.** Each had a pass of its own. WebGPU keeps the order of what
 the dispatches of a pass write and read, so the pass ends only where something else is recorded: a draw, a copy, a clear,
 a texture's copy that a shader reads. The page says it at the end of a run: `gpu compute: <n> dispatches in <n> passes;

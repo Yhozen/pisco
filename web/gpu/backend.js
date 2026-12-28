@@ -22,6 +22,7 @@ import { Addresses } from './addresses.js';
 import { pipelineLayouts, sampledIn, firstOnly, nearestIn, ofDirect3D11 } from './layouts.js';
 import { startExplicit } from './explicit.js';
 import { viewShape, viewFrom, wrongNumbers } from './view-shape.js';
+import { viewFormats } from './view-formats.js';
 import { isExplicit } from './records.js';
 import { translate, isDxbc, withoutClipDistances, typedView, typedFault, smallWritten, smallStores, typedBytes, elementBytes, bufferClear, texelWords, texelSize, earlyDepth, layered, severalLayers, overStrip as stripShader, inItsRow, pitchOf, ROOM, primitiveIdFrom, primitiveOf, viewsAnywhere, rangeFrom, readingVertices, FETCH, FIRST_SHIFT, EARLY_DEPTH, ROW_TEXELS } from './dxbc2wgsl.js';
 import { isSpirv, shaderDigest, psoTrailer, specValue } from './spirv.js';
@@ -492,6 +493,27 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     return v;
   };
   const descriptor = (a) => { g.refresh(); const i = g.gp(a) / 4; return g.u32.slice(i, i + 8); };
+  // where a binding's root argument is in a root signature: a static sampler, a root view, root constants, or a
+  // table and the descriptor's place in it (null: none). Worked out once a pipeline and root signature (bindGroups).
+  // (vis: the stage asking, as D3D12_SHADER_VISIBILITY; a parameter visible to another stage only is not its)
+  const locate = (rs, kind, space, reg, vis = 0) => {
+    const want = WANT[kind];
+    if (kind === 'sampler') { const s = rs.samplers.find((s) => s.reg === reg && s.space === space); if (s) return { sampler: s }; }
+    for (let i = 0; i < rs.params.length; i++) {
+      const p = rs.params[i];
+      if (vis && p.vis && p.vis !== vis) continue;
+      if (p.type === want[0] && p.reg === reg && p.space === space) return { i, view: true };
+      if (kind === 'cbv' && p.type === 1 && p.reg === reg && p.space === space) return { i, constants: p.num };
+      if (p.type === 0) for (const rg of p.ranges) {
+        if (rg.type !== want[1] || rg.space !== space || reg < rg.base || (rg.count !== 0xFFFFFFFF && reg >= rg.base + rg.count)) continue;
+        return { i, table: rg.offset + reg - rg.base };
+      }
+    }
+    return null;
+  };
+  // (what a pipeline is made for of the views bound: view-formats.js, texelFormatsOf)
+  const boundFormats = viewFormats({ g, res, locate }); stats.viewFormats = boundFormats.stats;
+  stats.viewFormatsLine = () => { const v = stats.viewFormats; return v.asked ? `gpu view formats: ${v.asked} views asked for their formats before draws and dispatches, ${v.worked} worked out` : ''; };
   const viewFormat = (r, dxgi) => { const f = dxgi ? FORMATS[dxgi] : r.format; return f && (f === r.format || SRGB[r.format] === f) ? f : r.format; };
   // a texture in app memory: uploaded again when its bytes changed (no write protection in wasm: a hash)
   const hashGuest = (a, n) => { g.refresh(); const w = new Uint32Array(g.buf, g.gp(a), n >>> 2); let h = 2166136261; for (let i = 0; i < w.length; i++) h = Math.imul(h ^ w[i], 16777619); return h >>> 0; };
@@ -1495,6 +1517,25 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
   // whether no pipeline of a pipeline state depends on the views its draw has, but for the textures it reads twice
   // (aliased): a typed buffer's format, or that of a storage texture the pixel shader writes
   const texelFree = (p) => (p.texelFree ??= !p.shaders.some((x) => x && x.info.resources.some((r) => r.texel || (r.kind === 'uav' && r.format))));
+  // the formats of the views bound that a pipeline is made for, as programmable() takes them (view-formats.js: asked at
+  // each draw, worked out where a view is another): a SPIR-V shader's texel buffers, DXBC's typed buffers with the place
+  // of the first element, and a storage texture a pixel shader writes, as storageFormatsOf() for a compute shader's
+  const formatAsks = (bp, shaders) => boundFormats.all(shaders.flatMap((sh, slot) => {
+    if (!sh) return [];
+    const vis = bp ? 0 : [1, 5][slot];   // (the stage asking: Direct3D 11 gives each its own views)
+    const written = bp || slot !== 1 || sh.info.spirv ? [] : sh.info.resources.filter((x) => x.kind === 'uav' && x.format).map((b) => ({ kind: 'uav', space: b.space, register: b.register, vis, rests: 'texture', part: (d, r) => {
+      if (!r || r.dim === 0) return '';
+      const f = viewFormat(r, d[2]), rw = (sh.types[`${b.group}/${b.binding}`] || '').includes('read_write');
+      return words32(r, d[2]) ? `1.~${b.binding}=words` : f !== b.format && (rw ? readWritable(f) : storable(f)) ? `1.~${b.binding}=${f}` : '';
+    } }));
+    return written.concat(sh.info.resources.filter((x) => x.texel).map((r) => ({ kind: r.kind, space: r.space, register: r.register, vis: r.vis ?? vis, rests: sh.info.spirv || r.place !== undefined ? 'format' : 'range', part: (d) => {
+      if (sh.info.spirv) return `${slot}.${r.texel}=${d[2]}`;
+      // (the view the translation is made for says nothing: such a pipeline is keyed as one without typed buffers)
+      const fault = typedFault(r, d[2], !!bp), at = r.place === undefined ? typedRange(d) : { first: 0, tail: 0 };   // (its place: the uniform's, placeSet)
+      if (fault) once(`typed|${sh.digest}|${r.texel}|${d[2]}`, `gpu: shader ${sh.digest}: ${r.texel.replace('_view', '')} is a view of format ${d[2]}, ${fault}`);
+      const v = typedView(d[2], at.first, at.tail); return v !== r.texelDefault ? `${slot}.${r.texel}=${v}` : '';
+    } })));
+  }));
   // A draw's pipeline, its descriptor worked out from the pipeline state, the draw's keys (k: drawKeys) and its
   // shaders: the entry of its key (byKey), made or being made
   // (a promise of it when a shader's WGSL must be had again first, for a form of it not made yet or a module let go)
@@ -1998,25 +2039,6 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       }
       p.end();
     };
-    // the root arguments of a binding, resolved against the root signature
-    // (vis: the stage asking, as D3D12_SHADER_VISIBILITY; a parameter visible to another stage only is not its)
-    // where a binding's root argument is in a root signature: a static sampler, a root view, root constants, or a
-    // table and the descriptor's place in it (null: none). Worked out once a pipeline and root signature (bindGroups).
-    const locate = (rs, kind, space, reg, vis = 0) => {
-      const want = WANT[kind];
-      if (kind === 'sampler') { const s = rs.samplers.find((s) => s.reg === reg && s.space === space); if (s) return { sampler: s }; }
-      for (let i = 0; i < rs.params.length; i++) {
-        const p = rs.params[i];
-        if (vis && p.vis && p.vis !== vis) continue;
-        if (p.type === want[0] && p.reg === reg && p.space === space) return { i, view: true };
-        if (kind === 'cbv' && p.type === 1 && p.reg === reg && p.space === space) return { i, constants: p.num };
-        if (p.type === 0) for (const rg of p.ranges) {
-          if (rg.type !== want[1] || rg.space !== space || reg < rg.base || (rg.count !== 0xFFFFFFFF && reg >= rg.base + rg.count)) continue;
-          return { i, table: rg.offset + reg - rg.base };
-        }
-      }
-      return null;
-    };
     // the root arguments of a binding found there
     const fetch = (w, bp, s = st) => {
       if (!w) return null;
@@ -2519,30 +2541,8 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       }
       return out.join(',');
     };
-    // a SPIR-V pipeline's texel buffers: the formats of the views bound, as programmable() takes them
-    const texelFormatsOf = (bp, shaders, s = st) => {
-      const out = [];
-      for (let slot = 0; slot < shaders.length; slot++) {
-        const sh = shaders[slot], of = bp ? 0 : [1, 5][slot]; if (!sh) continue;   // (the stage asking: Direct3D 11 gives each its own views)
-        // (a storage texture a pixel shader writes: its view's format, as storageFormatsOf() for a compute shader's)
-        if (!bp && slot === 1 && !sh.info.spirv) for (const b of sh.written ??= sh.info.resources.filter((x) => x.kind === 'uav' && x.format)) {
-          const d = resolve(0, 'uav', b.space, b.register, of, s)?.desc, r = d && d[0] === GPU.D_UAV ? res.get(d[1]) : null; if (!r || r.dim === 0) continue;
-          const f = viewFormat(r, d[2]), rw = (sh.types[`${b.group}/${b.binding}`] || '').includes('read_write');
-          if (words32(r, d[2])) out.push(`1.~${b.binding}=words`);
-          else if (f !== b.format && (rw ? readWritable(f) : storable(f))) out.push(`1.~${b.binding}=${f}`);
-        }
-        for (const r of sh.texels ??= sh.info.resources.filter((x) => x.texel)) {
-          const d = resolve(bp, r.kind, r.space, r.register, r.vis ?? of, s)?.desc;
-          if (!d || d[0] !== (r.kind === 'uav' ? GPU.D_UAV : GPU.D_SRV)) continue;
-          if (sh.info.spirv) { out.push(`${slot}.${r.texel}=${d[2]}`); continue; }
-          // (the view the translation is made for says nothing: such a pipeline is keyed as one without typed buffers)
-          const fault = typedFault(r, d[2], !!bp), at = r.place === undefined ? typedRange(d) : { first: 0, tail: 0 };   // (its place: the uniform's, placeSet)
-          if (fault) once(`typed|${sh.digest}|${r.texel}|${d[2]}`, `gpu: shader ${sh.digest}: ${r.texel.replace('_view', '')} is a view of format ${d[2]}, ${fault}`);
-          const v = typedView(d[2], at.first, at.tail); if (v !== r.texelDefault) out.push(`${slot}.${r.texel}=${v}`);
-        }
-      }
-      return out.join(',');
-    };
+    // (s: the list's state, or the one a scout keeps for a draw ahead)
+    const texelFormatsOf = (bp, shaders, s = st) => boundFormats.of(shaders.asks ??= formatAsks(bp, shaders), s.rs[bp], s.args[bp]);
     // (indirect: [buffer resource, offset]: the arguments are the GPU's, at that offset; args is then unused)
     // What the pass has set (WebGPU keeps it for the pass): a draw sets only what differs from it. vkQuake's frame is
     // about 110 draws, and each set its pipeline, groups, vertex buffers, viewport and scissor again.

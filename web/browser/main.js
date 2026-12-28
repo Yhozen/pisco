@@ -618,6 +618,7 @@ function heard(m) {
     if (window.swGpu?.timesLine?.()) console.log(window.swGpu.timesLine());
     if (window.swGpu?.copiesLine?.()) console.log(window.swGpu.copiesLine());
     if (window.swGpu?.computeLine?.()) console.log(window.swGpu.computeLine());
+    if (window.swGpu?.viewFormatsLine?.()) console.log(window.swGpu.viewFormatsLine());   // (web/gpu/view-formats.js)
     if (window.swGpu?.layersLine?.()) console.log(window.swGpu.layersLine());
     if (window.swGpu?.geometryLine?.()) console.log(window.swGpu.geometryLine());
     if (window.swGpu?.bareLine?.()) console.log(window.swGpu.bareLine());
