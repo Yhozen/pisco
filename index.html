@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>A frame is sent to a Mac's GPU in smaller pieces <span class="d">2026-12-28</span><span class="tag">PR #637</span></h3>
+<p>On a Mac, Chrome waits for the work sent last before it shows a new picture, and until then a game gets no answer
+from the GPU. A long frame of a game that waits for such answers is sent in pieces of 20 passes now, so the wait is short.
+Gothic 1 Remake's demo runs 4 to 15 % faster for it.</p>
+
 <h3>A shader made of two can be shipped with a game <span class="d">2026-12-28</span><span class="tag">PR #636</span></h3>
 <p>WebGPU has no geometry shaders, so the page makes one shader of a vertex shader and a geometry shader. A game's image could
 ship every shader's translation but that of such a pair, so on a first visit its pipelines were made in the middle of
