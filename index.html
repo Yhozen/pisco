@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>The page stops half as often to clean up after a game <span class="d">2026-12-28</span><span class="tag">PR #639</span></h3>
+<p>Some games make a hundred tiny buffers for every frame and throw them away again. Each was a buffer of the graphics card's
+own, and what was left of them made the browser stop for a moment every ten seconds. They are parts of larger buffers
+now. In Gothic 1 Remake's demo those stops are half as many.</p>
+
 <h3>A Mac's GPU has less to do for pictures no shader writes into <span class="d">2026-12-28</span><span class="tag">PR #638</span></h3>
 <p>A Mac's GPU can keep the pictures it draws into compressed, unless a shader may write into them too. Games say that of many
 pictures and then never do it. Such a picture is made without that permission now, and gets it when a shader first writes
