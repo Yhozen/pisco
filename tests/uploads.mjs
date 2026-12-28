@@ -11,7 +11,7 @@
 // submit of its own, the bytes written before it all with the first; the switch, and the devices it is on for by itself.
 globalThis.GPUBufferUsage = { MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8 }; globalThis.GPUMapMode = { WRITE: 2 };
 const { uploads } = await import(new URL('../web/gpu/uploads.js', import.meta.url));
-const { Pieces, passesOf, PASSES } = await import(new URL('../web/gpu/pieces.js', import.meta.url));
+const { Pieces, piecesOf, encoderOf, PASSES, FRAMES } = await import(new URL('../web/gpu/pieces.js', import.meta.url));
 const { leave } = await import(new URL('../web/leave.mjs', import.meta.url));
 let fails = 0, checks = 0;
 const check = (ok, what) => { checks++; if (!ok) { fails++; if (fails <= 20) console.log(`FAIL ${what}`); } };
@@ -81,8 +81,13 @@ const src = new SharedArrayBuffer(1 << 16), bytes = new Uint8Array(src); for (le
   const d = madeUp(), up = uploads({ device: d, after: 0, part: 16384 }), b = d.createBuffer({ size: 32768, usage: 8 }), lists = [], submit = d.queue.submit; d.queue.submit = (l) => { lists.push(l.length); return submit.call(d.queue, l); };
   up.write(b, 0, src, 0, 1024); up.submit([[], [], []]); up.submit([[], []]);
   check(lists.join() === '2,1,1,1,1', `each piece a submit of its own, the copies before the first (${lists})`);
-  check(passesOf({ adapterInfo: { vendor: 'apple' } }) === PASSES && passesOf({ adapterInfo: { vendor: 'google' } }) === 0 && passesOf({}) === 0, "on by itself for Apple's GPUs only");
-  check(passesOf({ adapterInfo: { vendor: 'apple' } }, '0') === 0 && passesOf({}, '7') === 7 && passesOf({}, 'x') === 0 && passesOf({ adapterInfo: { vendor: 'apple' } }, '') === PASSES, 'and as the page is told');
+  const apple = { adapterInfo: { vendor: 'apple' }, createCommandEncoder: enc }, other = { adapterInfo: { vendor: 'google' }, createCommandEncoder: enc }, cuts = (dev, p, frame) => encoderOf(dev, p, frame) instanceof Pieces;
+  const own = piecesOf(apple); check(own.passes === PASSES && !cuts(apple, own, 0), "an app that asks for no occlusion counts is not cut");
+  own.counted = 100; check(cuts(apple, own, 100) && cuts(apple, own, 100 + FRAMES) && !cuts(apple, own, 101 + FRAMES), 'one that asks for some is, until it has not for some frames');
+  own.passes = 0; check(!cuts(apple, own, 100), 'nor when it is turned off as it runs');
+  for (const dev of [other, { createCommandEncoder: enc }]) { const p = piecesOf(dev); p.counted = 5; check(!cuts(dev, p, 5), "on by itself for Apple's GPUs only"); }
+  for (const [dev, asked, passes] of [[apple, '0', 0], [other, '7', 7], [other, 'x', 0], [apple, '', PASSES]]) check(piecesOf(dev, asked).passes === passes, `&pieces=${asked}: ${passes}`);
+  check(cuts(other, piecesOf(other, '7'), 0) && !cuts(apple, piecesOf(apple, '0'), 0), 'told so by the page, every list is cut, or none');
 }
 console.log(fails ? `${fails} of ${checks} checks failed` : `ok: ${checks} checks`);
 leave(fails ? 1 : 0);

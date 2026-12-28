@@ -7,13 +7,23 @@
 // How long the wait is depends on the passes of a submit: 44 and more held the answers back, 22 and fewer did not
 // (docs/rendering.md#a-list-in-pieces).
 //
+// It costs a little too (a third of a millisecond a frame in Shadow of the Tomb Raider's menu), so only an app that asks for
+// occlusion counts is cut: one that did within the last frames.
+//
 // The pieces are kept until the segment ends and are sent then, one after the other: the bytes the segment's work reads are sent
 // before the first of them, as before.
-export const PASSES = 20;
+export const PASSES = 20, FRAMES = 8;
 const SAME = ['clearBuffer', 'copyBufferToBuffer', 'copyBufferToTexture', 'copyTextureToBuffer', 'copyTextureToTexture', 'resolveQuerySet'];
 
-// how many passes a piece has, 0: a segment is one piece. asked: &pieces=, or null: what the device needs
-export const passesOf = (device, asked = null) => (asked == null || asked === '' ? (device.adapterInfo?.vendor === 'apple' ? PASSES : 0) : Math.max(0, Math.floor(+asked) || 0));
+// How segments are cut. asked: &pieces=, or null: as the device needs it.
+// passes: how many a piece has, 0: a segment is one piece; always: also without occlusion counts; counted: the last frame (a
+// count of presents) with some; sent, cut: how many pieces, of how many segments
+export function piecesOf(device, asked = null) {
+  const told = asked != null && asked !== '';
+  return { passes: told ? Math.max(0, Math.floor(+asked) || 0) : device.adapterInfo?.vendor === 'apple' ? PASSES : 0, always: told, counted: null, sent: 0, cut: 0 };
+}
+// the encoder of a segment that begins in this frame
+export const encoderOf = (device, p, frame) => (p.passes && (p.always || (p.counted !== null && frame - p.counted <= FRAMES)) ? new Pieces(device, p.passes) : device.createCommandEncoder());
 
 // as a GPUCommandEncoder, but that finish() gives a list of command buffers
 export class Pieces {

@@ -48,7 +48,7 @@
 //          &pipelines=wait (the default, or the image's: its recipe's [shaders] pipeline_wait); &warmup=0 (a run as the first: the pipelines of earlier runs, kept in OPFS,
 //          not made at the start, and the shaders translated in earlier runs, in the Cache API, not read; none kept);
 //          &foresight=0 (no pipeline guessed for a pixel shader as the app makes it, to compile it ahead);
-//          &pieces=<n> (the work of a list sent in pieces of n passes; 0: in one; by default 20 on Apple's GPUs, else 0: web/gpu/pieces.js);
+//          &pieces=<n> (the work of a list sent in pieces of n passes; 0: in one; by default 20 on Apple's GPUs while the app asks for occlusion counts, else 0: web/gpu/pieces.js);
 //          window.swPipelines(): the record of pipelines, window.swSavePipelines(): the same as a download, pipelines.txt
 import { startBackend } from '../gpu/backend.js';
 import { startCapture } from '../gpu/capture.js';
