@@ -41,10 +41,10 @@ export function merge(texts) {
   return { text: all.text(MOST), pipelines: kept.length, left: all.size - kept.length, shaders };
 }
 // the shaders that lack a translation, [digest, pipelines], most needed first. has(file name). joined: those with a geometry
-// shader in them, which the page translates from the app's bytes only: no image holds them
+// shader in them, which no builder makes: a page that ran the app has them, and their files are read as the others'
 export function lacking(shaders, has) {
   const out = { shaders: [], joined: [] };
-  for (const [d, n] of [...shaders].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))) if (d.includes('+')) out.joined.push([d, n]); else if (!has(`${d}.wgsl`) || !has(`${d}.json`)) out.shaders.push([d, n]);
+  for (const [d, n] of [...shaders].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))) if (!has(`${d}.wgsl`) || !has(`${d}.json`)) (d.includes('+') ? out.joined : out.shaders).push([d, n]);
   return out;
 }
 
@@ -57,7 +57,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(im
     console.error(`${r.pipelines} pipelines of ${r.shaders.size} shaders from ${files.length} record${files.length === 1 ? '' : 's'}${r.left ? `; the ${r.left} least used left out, over ${MOST}` : ''}${r.pipelines > MADE ? `; the page makes the ${MADE} most used` : ''}`);
     if (there) {
       const l = lacking(r.shaders, (f) => there.has(f)), list = (what, x) => { if (x.length) console.error(`${x.length} ${what}:\n${x.map(([d, n]) => `  ${d} ${n}`).join('\n')}`); };
-      list('shaders have no translation there (each with the pipelines that need it)', l.shaders); list('are joined to a geometry shader: the page has them from the app only', l.joined);
+      list('shaders have no translation there (each with the pipelines that need it)', l.shaders); list('joined to a geometry shader have none there: a page that ran the app has them', l.joined);
       if (!l.shaders.length) console.error('every other shader has its translation there');
     }
   } catch (e) { console.error(e.message); process.exitCode = 1; }

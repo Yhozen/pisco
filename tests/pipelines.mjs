@@ -559,6 +559,7 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(same([...r.shaders].sort(), [[D(1), 2], [D(2), 1], [D(3), 1], [D(5), 1], [`${D(1)}+${D(4)}`, 1]].sort()), 'its shaders, each with the pipelines that need it, without the empty pixel stage');
   const there = new Set([`${D(1)}.wgsl`, `${D(2)}.wgsl`, `${D(2)}.json`]), l = lacking(r.shaders, (f) => there.has(f));
   check(same(l, { shaders: [[D(1), 2], [D(3), 1], [D(5), 1]], joined: [[`${D(1)}+${D(4)}`, 1]] }), 'lacking: one of the two files is not enough, most needed first, those joined to a geometry shader apart');
+  check(lacking(r.shaders, (f) => f.includes('+')).joined.length === 0, 'lacking: a pair whose files are there is not named');
   const why = (text) => { try { merge([['ok', rec(`1 1 ${a}`)], ['x.txt', text]]); return 'taken'; } catch (e) { return e.message; } };
   check(/^x\.txt: line 1: not/.test(why(`pisco pipelines 0\n1 1 ${a}\n`)) && /^x\.txt: line 1: not/.test(why('')), 'a record of another version, and an empty file: refused');
   check(/^x\.txt: line 3: no pipeline/.test(why(rec(`1 1 ${a}`, 'a note'))) && /line 2: no pipeline/.test(why(rec('1 1 {not json}'))), 'a line that is no pipeline: refused, by its number');
