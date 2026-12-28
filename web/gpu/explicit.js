@@ -19,7 +19,7 @@
 import { GPU } from './cmd.gen.js';
 import { readShader, readSampler, readPipeline, readPass, readViewport, readDraw } from './records.js';
 
-export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent = () => {}, tables, texelBytes, renamed = () => {}, aniso = 0, before = false, ring, budget, pipes, wroteTexture = () => {} }) {
+export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent = () => {}, tables, texelBytes, renamed = () => {}, aniso = 0, before = false, ring, budget, pipes, wroteTexture = () => {}, answered = (p) => p }) {
   const { FORMATS, VERTEX_FORMATS, BLEND, BLEND_OP, COMPARE, STENCIL_OP, TOPOLOGY, ADDRESS } = tables;
   const shaders = new Map(), samplers = new Map(), pipelines = new Map(), layouts = new Map();
   const align = device.limits.minUniformBufferOffsetAlignment;
@@ -305,7 +305,7 @@ struct S { origin: vec2f, scale: f32, pad: f32 };
     }
     e.copyTextureToBuffer(from, { buffer: rb, bytesPerRow: pitch }, { width, height });
     device.queue.submit([e.finish()]); n.submits++;
-    await rb.mapAsync(GPUMapMode.READ); n.readbacks++; small?.destroy();
+    await answered(rb.mapAsync(GPUMapMode.READ)); n.readbacks++; small?.destroy();
     const src = new Uint8Array(rb.getMappedRange()); g.refresh();
     const n8 = Math.min(row, dstPitch);
     for (let y = 0; y < height; y++) new Uint8Array(g.buf, dst + y * dstPitch, n8).set(src.subarray(y * pitch, y * pitch + n8));

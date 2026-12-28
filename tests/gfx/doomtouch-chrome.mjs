@@ -10,7 +10,7 @@ import { readListing, touchOption } from '../../tools/listing.mjs';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..'), d = path.join(root, 'out/doom');
 const { listing, errors } = readListing(path.join(root, 'recipes/doom/listing.toml'), []);
 if (errors.length || !listing.touch) { console.log(`FAIL: recipes/doom/listing.toml has no [touch]: ${errors.join('; ')}`); process.exit(1); }
-const option = touchOption(listing.touch), port = 8300 + Math.floor(Math.random() * 500);
+const option = touchOption(listing.touch);
 // a gamepad that is not there until the test says so
 const pad = `window.__pad = { connected: false, buttons: new Array(17).fill(0), axes: [0, 0, 0, 0] };
 navigator.getGamepads = () => (window.__pad.connected ? [{ connected: true, id: 'stand-in', mapping: 'standard', index: 0, timestamp: performance.now(),
@@ -18,14 +18,14 @@ navigator.getGamepads = () => (window.__pad.connected ? [{ connected: true, id: 
 const sleep = (s) => new Promise((r) => setTimeout(r, s * 1000));
 
 const p = spawn(process.execPath, [path.join(root, 'tools/run-chrome.mjs'), 'wasm/app.wasm', 'game/doom.exe', '-warp', '1', '1', '-skill', '3', '-probe'], {
-  cwd: d, env: { ...process.env, PORT: String(port), PAGE: `touch=${option}`, INIT_SCRIPT: pad, DURATION: '150', TIMEOUT: '200' } });
+  cwd: d, env: { ...process.env, STEER: '1', PAGE: `touch=${option}`, INIT_SCRIPT: pad, DURATION: '150', TIMEOUT: '200' } });
 let stdout = '', stderr = '', playing, exited = false;
 const inLevel = new Promise((r) => { playing = r; });
 p.stdout.on('data', (b) => { stdout += b; if (/^probe \d+ tic 70 /m.test(stdout)) playing(true); });
 p.stderr.on('data', (b) => { stderr += b; });
 const done = new Promise((resolve) => p.on('exit', () => { exited = true; playing(false); setTimeout(() => { p.stdout.destroy(); p.stderr.destroy(); resolve(); }, 500); }));
 
-// a second DevTools client on the page run-chrome.mjs opened (its debugging port is PORT + 1000)
+// a second DevTools client on the page run-chrome.mjs opened (STEER=1: it prints Chrome's port)
 let ws = null, id = 0; const waiting = new Map();
 const send = (method, params = {}) => new Promise((resolve) => { waiting.set(++id, resolve); ws.send(JSON.stringify({ id, method, params })); });
 const evaluate = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true })).result?.result?.value;
@@ -33,7 +33,8 @@ const mark = (name) => evaluate(`console.log('mark ${name}')`);
 const said = {};   // what the page was asked, by name
 async function connect() {
   for (let i = 0; i < 100 && !exited; i++) {
-    const list = await fetch(`http://127.0.0.1:${port + 1000}/json`).then((r) => r.json()).catch(() => null);
+    const port = /^steer: DevTools port (\d+)$/m.exec(stdout)?.[1];
+    const list = port && await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json()).catch(() => null);
     const page = list?.find((t) => t.type === 'page' && t.url.includes('/browser/index.html'));
     if (page) { ws = new WebSocket(page.webSocketDebuggerUrl); await new Promise((r, bad) => { ws.onopen = r; ws.onerror = bad; }); ws.onmessage = (e) => { const m = JSON.parse(e.data); waiting.get(m.id)?.(m); waiting.delete(m.id); }; return true; }
     await sleep(0.1);

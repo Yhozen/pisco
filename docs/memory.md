@@ -177,6 +177,10 @@ runs trapped in `calloc`, in Node; with the reserve, none of 60, which was too f
   slow run). On the virtual clock a stall of a second is answered with "the frame thread has waited a second of the
   host's time", and the clock moves. Not seen in a run's first 320 threads, nor on a Mac (8 cores). Why: not known.
 
+  All of that is from before 2026-12-27, when the worker of an ended thread stayed until the app ended. Since then it goes, and
+  2,000 threads, eight at a time, had no such stall on another machine (4 vCPUs, Node 24.22): the slowest round took 0.4 s. Not measured
+  again on CI's.
+
 - **The page keeps 32 workers ready for new threads** (`POOL`, `web/browser/main.js`), and starts the next one only when one
   is taken. An app that starts more at once waits for the next worker, some 20 ms, inside `CreateThread` (`spawn`,
   `web/browser/worker.js`). Until 2026-12-25 it was refused instead: `CreateThread` returned 0, which Windows does not do

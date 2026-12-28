@@ -21,6 +21,9 @@
 //          &without=<feature>,... (WebGPU features the page does not ask the device for though the adapter has them:
 //          what a device without them draws)
 //          &stats=1 (the GPU back end's counters every 3 s, and the WebGPU errors by kind when there are new ones)
+//          &hitches=<ms> (each frame that took at least so long, in a line of the console with what it waited for: the
+//          app, pipelines, shaders, what the GPU gives back, the page itself, and the app's threads that waited for a file
+//          meanwhile; window.swStops(): the same as objects; web/gpu/stops.js, docs/rendering.md#a-long-frame-named)
 //          &passprobe=<s>@<u>,<v>;... (log the full-screen passes of the first frame begun <s> seconds in: each
 //          draw's targets, textures and constant buffers at those points; web/gpu/probe.js)
 //          &floatscan=<s>[,<limit>[,<frames>[,<all>]]] (after each draw of 2 frames begun <s> seconds in, count its float
@@ -44,12 +47,13 @@
 //          rather than the frame waiting for it), &pipelines=<ms> (a frame waits until <ms> after the last, then skips),
 //          &pipelines=wait (the default, or the image's: its recipe's [shaders] pipeline_wait); &warmup=0 (a run as the first: the pipelines of earlier runs, kept in OPFS,
 //          not made at the start, and the shaders translated in earlier runs, in the Cache API, not read; none kept);
-//          &foresight=0 (no pipeline guessed for a pixel shader as the app makes it, to compile it ahead)
+//          &foresight=0 (no pipeline guessed for a pixel shader as the app makes it, to compile it ahead);
+//          window.swPipelines(): the record of pipelines, window.swSavePipelines(): the same as a download, pipelines.txt
 import { startBackend } from '../gpu/backend.js';
 import { startCapture } from '../gpu/capture.js';
 import { openDevice } from './gpu-device.js';
 import { statsLine } from '../gpu/pipelines.js';
-import { readImage, httpSource, opfsSource, fileUrl, Drive, driveName, rootedApp } from '../image.mjs';
+import { readImage, httpSource, opfsSource, fileUrl, Drive, driveName, rootedApp, words, asText } from '../image.mjs';
 import { createKernel } from '../kernel.mjs';
 import { memoryImport, appMemory, checkMemory } from '../memory64.mjs';
 import { fetchAhead } from './ahead.js';
@@ -61,6 +65,7 @@ const workers = [];   // (held here while they live)
 const pooled = new Map(); let pooledCount = 0;   // the pool's and the guest threads', by a number of their own
 let line = '';
 const POOL = 32; // guest threads come from workers the page starts ahead of time (see worker.js)
+const hitches = Math.max(0, +q.get('hitches') || 0);   // (the log of long frames: from how many ms, 0: none)
 let ctl, boot, memory, device, dir, drive = null, folder = null, wide = false;   // wide: a 64-bit memory (wasm64)
 // ---- the app's text: a terminal. Lines of cells, a cursor that moves (CR, LF as CR LF, BS, TAB, and the CSI
 // sequences for the cursor, erasing and the SGR colours: 16, 256 and 24-bit, bold, dim, italic, underline, reverse).
@@ -436,6 +441,13 @@ const savePipelines = async (text) => {
   const w = await pipelinesFile.createWritable(); await w.write(gz); await w.close();
 };
 addEventListener('pagehide', () => window.swGpu?.saveRecord?.());
+// the record as a file the player can hand on (shader digests and pipeline state only): a longer play than a run of
+// tools/run-chrome.mjs, for tools/pipelines-record.mjs. Nothing is sent anywhere
+window.swSavePipelines = () => {
+  const text = window.swPipelines?.() ?? '', a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' })); a.download = 'pipelines.txt'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  return Math.max(0, text.split('\n').length - 2);   // (how many pipelines)
+};
 // The shaders the back end translates itself (a Direct3D app's shaders that the image has no translation of), kept in
 // this origin's Cache API by their digest, so that the next run neither fetches nor translates them again: under the
 // translator's own digest (a new translator, a new store; the old ones are deleted), at most 32768 (more, and the
@@ -536,7 +548,7 @@ addEventListener('message', (e) => {
   const m = e.data;
   if (e.source !== window.parent || e.origin !== location.origin || !m || m.player === undefined) return;
   if (!(m.player >= 1 && m.player <= PLAYER)) { console.log(`player: a message of version ${m.player}; this player speaks ${PLAYER}`); return; }
-  const args = m.args === undefined ? undefined : Array.isArray(m.args) ? m.args.join(' ') : String(m.args);
+  const args = m.args === undefined ? undefined : Array.isArray(m.args) ? asText(m.args) : String(m.args);
   if (m.type === 'args') nextArgs = args;
   else if (m.type === 'start') { if (args !== undefined) nextArgs = args; start(); }
   else if (m.type === 'stop') again(false, nextArgs ?? undefined);
@@ -554,6 +566,7 @@ addEventListener('message', (e) => {
 // it. (It was a BroadcastChannel: every other worker got each message too, a stored file's bytes with it, and one that
 // waits or runs in the app's code never takes them: they stayed in memory until it ended)
 function heard(m) {
+  if (m.waited) { window.swGpu?.fileCall(m.waited); return; }
   if (m.ahead) { readAhead(m.ahead); return; }
   if (m.out !== undefined) {
     print(m.out); line += m.out;
@@ -571,9 +584,9 @@ function heard(m) {
     if (q.get('SW_GPU_CAPTURE')) gpuCapture = startGpuCapture();
     startBackend({ memory, ring: m.gpu, wide, device, canvas, dir, log, capture: gpuCapture, passProbe: q.get('passprobe'), floatScan: q.get('floatscan'), onFrame: capture || hashFrames || probe !== null ? onFrame : null, keepAll: hashFrames || probe !== null, onShot,
       scale: q.get('scale') || 1, aniso: q.get('aniso') || 0, displaySize: (q.get('present') || (+q.get('scale') > 1 ? 'display' : 'frame')) === 'display' ? displaySize : null, before: q.get('SW_GPU_DRAWS') === 'before',
-      pipelines: q.get('pipelines') || imagePipelines || 'wait', records: pipelinesText.then((t) => [t]), warm: q.get('warmup') !== '0', foresight: q.get('foresight') !== '0', savePipelines: q.get('warmup') === '0' ? null : savePipelines, shaderStore,
+      pipelines: q.get('pipelines') || imagePipelines || 'wait', records: pipelinesText.then((t) => [t]), warm: q.get('warmup') !== '0', foresight: q.get('foresight') !== '0', savePipelines: q.get('warmup') === '0' ? null : savePipelines, shaderStore, hitches,
       verify: !!q.get('SW_GPU_VERIFY') && q.get('SW_GPU_VERIFY') !== '0', fetchFile, onPresent: (f) => { const size = `${f.width}x${f.height}`; if (canvas.dataset.frame !== size) canvas.dataset.frame = size; screenSize(f.width, f.height); firstFrame({}); } }).then((s) => {
-      window.swGpu = s; window.swPipelines = s.pipelineRecord;
+      window.swGpu = s; window.swPipelines = s.pipelineRecord; window.swStops = s.stops;
       // (and the WebGPU errors by kind, when there are new ones)
       let errorsSaid = 0;
       if (q.get('stats') === '1') setInterval(() => {
@@ -605,6 +618,7 @@ function heard(m) {
     if (window.swGpu?.timesLine?.()) console.log(window.swGpu.timesLine());
     if (window.swGpu?.copiesLine?.()) console.log(window.swGpu.copiesLine());
     if (window.swGpu?.computeLine?.()) console.log(window.swGpu.computeLine());
+    if (window.swGpu?.viewFormatsLine?.()) console.log(window.swGpu.viewFormatsLine());   // (web/gpu/view-formats.js)
     if (window.swGpu?.layersLine?.()) console.log(window.swGpu.layersLine());
     if (window.swGpu?.geometryLine?.()) console.log(window.swGpu.geometryLine());
     if (window.swGpu?.bareLine?.()) console.log(window.swGpu.bareLine());
@@ -728,7 +742,7 @@ async function run(image) {
   memory = sharedMemory(Math.max(1024, Number(memInfo?.initial ?? 0n)), memInfo); wide = !!memInfo?.memory64;
   const tids = new Int32Array(new SharedArrayBuffer(4)); tids[0] = 1;
   const argText = nextArgs ?? q.get('args') ?? '';
-  const given = argText.split(' ').filter(Boolean), args = given.length || !image ? given : image.settings.args;   // (arguments given replace the image's)
+  const given = words(argText), args = given.length || !image ? given : image.settings.args;   // (arguments given replace the image's)
   status.textContent = 'running';
   ctl = new Int32Array(new SharedArrayBuffer(16 * POOL + 4));   // (four words a worker; the last: 1 when none came, worker.js, spawn)
   const env = { ...(image ? image.settings.env : rooted ? rooted.env : {}) }; for (const [k, v] of q) if (k.startsWith('SW_')) env[k] = k === 'SW_REGISTRY' && env[k] ? `${env[k]}\n${v}` : v;
@@ -754,7 +768,7 @@ async function run(image) {
   const here = ['127.0.0.1', 'localhost'].includes(location.hostname) && q.get('app') && !q.get('image');
   const steam = here && image?.settings.steamApp ? { app: image.settings.steamApp, name: q.get('app') } : null;
   boot = { module, memory, dir: typeof dir === 'function' ? null : dir, drive, driveIndex: image?.driveIndex || null, files: image?.files || null, folder, rooted, steam, tids, args, env, store,
-    t0: performance.timeOrigin, kernel, programs, wide: !!memInfo?.memory64 };
+    t0: performance.timeOrigin, kernel, programs, hitches, wide: !!memInfo?.memory64 };
   for (let i = 0; i < (image?.settings.pool ?? POOL); i++) startPooled(i);
   const compiled = new Map();
   const moduleOf = (digest) => { if (!compiled.has(digest)) compiled.set(digest, image.blob(digest).then((b) => WebAssembly.compile(b))); return compiled.get(digest); };

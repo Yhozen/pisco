@@ -265,6 +265,7 @@ static void show(Cpu *c, Window *w, int visible) {
   }
   cursor_tell();
 }
+void imp_user32_SetForegroundWindow(Cpu *c);
 IMP(user32, SetWindowPos) {
   Window *w = window_of(ARG(0)); u32 flags = (u32)ARG(6);
   if (!w) { SET_LAST_ERROR(1400); RET(0); return; }
@@ -278,6 +279,10 @@ IMP(user32, ShowWindow) { // SW_HIDE is 0; every other command shows
   if (!w) { RET(0); return; }
   int was = w->visible; show(c, w, (u32)ARG(1) != 0); RET(was);
 }
+IMP(user32, ShowWindowAsync) { imp_user32_ShowWindow(c); }
+IMP(user32, SwitchToThisWindow) { imp_user32_SetForegroundWindow(c); }
+IMP(user32, AllowSetForegroundWindow) { RET(1); }
+IMP(user32, FlashWindow) { Window *w = window_of(ARG(0)); RET(w && w->hwnd == focus_hwnd); }   // whether it was active before: there is no caption to flash
 IMP(user32, UpdateWindow) { RET(1); }
 // (window, x, y, width, height, repaint)
 IMP(user32, MoveWindow) {
@@ -410,9 +415,10 @@ static void pump_input(void) {
 // SetTimer: a window's timers post WM_TIMER (0x113) when due, or call their procedure
 typedef struct { u32 hwnd, id, ms, proc; u64 due; int used; } Timer;
 static Timer timers[16];
-static u32 last_message_time;
+static u32 last_message_time; static s32 last_message_x, last_message_y;
 IMP(user32, GetMessageTime) { RET(last_message_time); }   // of the message last taken from the queue
-static void put_msg(u64 m, const Msg *q) { last_message_time = q->time; M32(m) = q->hwnd; M32(m + 4) = q->msg; M32(m + 8) = q->wp; M32(m + 12) = q->lp; M32(m + 16) = q->time; M32(m + 20) = (u32)q->x; M32(m + 24) = (u32)q->y; }
+IMP(user32, GetMessagePos) { RET((u32)(last_message_x & 0xFFFF) | (u32)(last_message_y & 0xFFFF) << 16); }   // where the cursor was at that message
+static void put_msg(u64 m, const Msg *q) { last_message_time = q->time; last_message_x = q->x; last_message_y = q->y; M32(m) = q->hwnd; M32(m + 4) = q->msg; M32(m + 8) = q->wp; M32(m + 12) = q->lp; M32(m + 16) = q->time; M32(m + 20) = (u32)q->x; M32(m + 24) = (u32)q->y; }
 // Before a message of the mouse is given to the program, the window it is for is asked for its cursor (WM_SETCURSOR 0x20,
 // HTCLIENT and the message), unless the mouse is captured: a game that draws its own pointer may hide Windows' there. What
 // DefWindowProc does on Windows, set the class's cursor, is not done. (Another thread that reads the queue, which all
@@ -634,6 +640,7 @@ static void map_key(Cpu *c) {
 }
 IMP(user32, MapVirtualKeyA) { map_key(c); }
 IMP(user32, MapVirtualKeyW) { map_key(c); }
+IMP(user32, MapVirtualKeyExW) { map_key(c); }   // (code, type, layout): there is one layout
 // (key): bit 15 while the key (or mouse button) is down now; bit 0 (pressed since the last call) is not kept
 IMP(user32, GetAsyncKeyState) {
   pump_input(); u32 vk = (u32)ARG(0) & 0xFF;
@@ -755,6 +762,20 @@ IMP(user32, PtInRect) { // (RECT *, POINT by value)
   u64 r = ARG(0); s32 x = (s32)ARG(1), y = (s32)ARG(2); RET(r && x >= (s32)M32(r) && x < (s32)M32(r + 8) && y >= (s32)M32(r + 4) && y < (s32)M32(r + 12));
 }
 IMP(user32, IsRectEmpty) { u64 r = ARG(0); RET(!r || (s32)M32(r + 8) <= (s32)M32(r) || (s32)M32(r + 12) <= (s32)M32(r + 4)); }
+// (window, 0 or the desktop for the top-level ones; procedure, data): each child (WS_CHILD, which an owned window is not), then the
+// children it has, until the procedure says 0
+static u32 children(u32 of, u32 *list, u32 n) {
+  for (unsigned i = 0; i < window_count && n < 16; i++) if (windows[i].alive && (windows[i].style & 0x40000000 ? windows[i].parent : 0) == of) { u32 h = list[n++] = windows[i].hwnd; if (of) n = children(h, list, n); }
+  return n;
+}
+IMP(user32, EnumChildWindows) {
+  u32 of = (u32)ARG(0), list[16]; u64 proc = ARG(1), data = ARG(2); if (of == DESKTOP_HWND) of = 0;
+  if (of && !window_of(of)) { SET_LAST_ERROR(1400); RET(0); return; }
+  u32 n = children(of, list, 0);
+  for (u32 i = 0; i < n; i++) if (window_of(list[i]) && !(u32)rt_guest_call(c, proc, list[i], data, 0, 0)) break;
+  RET(1);
+}
+IMP(user32, UpdateLayeredWindow) { if (!window_of(ARG(0))) { SET_LAST_ERROR(1400); RET(0); return; } RET(1); }   // a splash picture's window: the page shows only what a graphics API presents
 IMP(user32, SetRect) { if (!ARG(0)) { RET(0); return; } put_rect(ARG(0), (s32)ARG(1), (s32)ARG(2), (s32)ARG(3), (s32)ARG(4)); RET(1); }
 // ---- hooks and hot keys: kept, never called (no other program's input passes through this one) ----
 IMP(user32, SetWindowsHookExA) { static u32 next = 0x00050000; RET(next += 4); }
@@ -786,12 +807,14 @@ IMP(user32, EnumDisplaySettingsW) {
   RET(1);
 }
 // (device, DEVMODEW * or 0 for the registry's mode, window, flags: CDS_TEST 2 only asks, parameter): DISP_CHANGE_SUCCESSFUL
-IMP(user32, ChangeDisplaySettingsExW) {
-  u64 d = ARG(1); if ((u32)ARG(3) & 2) { RET(0); return; }
+static void change_mode_w(u64 d, u32 flags) {
+  if (flags & 2) return;
   s32 w = 1024, h = 768; if (d) { u32 f = M32(d + 72); w = f & 0x80000 ? (s32)M32(d + 172) : SCREEN_W; h = f & 0x100000 ? (s32)M32(d + 176) : SCREEN_H; }
   SCREEN_W = w; SCREEN_H = h; if (rt_trace) rt_log("display mode %dx%d", SCREEN_W, SCREEN_H);
-  RET(0);
 }
+IMP(user32, ChangeDisplaySettingsExW) { change_mode_w(ARG(1), (u32)ARG(3)); RET(0); }
+IMP(user32, ChangeDisplaySettingsW) { change_mode_w(ARG(0), (u32)ARG(1)); RET(0); }   // (DEVMODEW * or 0, flags)
+IMP(user32, EnumDisplaySettingsExW) { imp_user32_EnumDisplaySettingsW(c); }
 // ---- the one monitor, whose handle Direct3D 9 gives too (IDirect3D9::GetAdapterMonitor) ----
 enum { HMONITOR1 = 0x00010001 };
 // (dc, clip rectangle, procedure (monitor, dc, RECT *, value), value): the procedure is called once
@@ -957,7 +980,33 @@ IMP(user32, CreateDialogParamW) { no_dialog(c, 0); }
 IMP(user32, CreateDialogIndirectParamA) { no_dialog(c, 0); }
 IMP(user32, DialogBoxParamA) { no_dialog(c, 0xFFFFFFFFu); }
 IMP(user32, DialogBoxParamW) { no_dialog(c, 0xFFFFFFFFu); }
-IMP(user32, DialogBoxIndirectParamW) { no_dialog(c, 0xFFFFFFFFu); }
+// A dialog whose template the app made in memory (DLGTEMPLATE, or DLGTEMPLATEEX: version 1, 0xFFFF) is most often a
+// message box of its own (SDL's, before it closes with an error): its title and its controls' texts are said, as
+// MessageBox's text is, and then it is not made
+static u64 dialog_text(u64 p, char *out, u32 room) {   // a string, or 0xFFFF and a number; the place after it
+  u32 n = 0, len = (u32)strlen(out);
+  if (M16(p) == 0xFFFF) return p + 4;
+  for (; M16(p); p += 2) if (len + n + 1 < room) out[len + n++] = M16(p) < 0x80 ? (char)M16(p) : '?';
+  out[len + n] = 0;
+  return p + 2;
+}
+static void dialog_said(u64 t) {
+  char text[1024] = "", none[4] = ""; int ex = M16(t) == 1 && M16(t + 2) == 0xFFFF;
+  u32 style = M32(ex ? t + 12 : t), items = M16(ex ? t + 16 : t + 8); u64 p = t + (ex ? 26 : 18);
+  p = dialog_text(p, none, 1); p = dialog_text(p, none, 1); p = dialog_text(p, text, sizeof text);   // its menu, class, title
+  if (style & 0x40) p = dialog_text(p + (ex ? 6 : 2), none, 1);                                     // DS_SETFONT: size (weight, italic, character set), face
+  for (u32 i = 0; i < items && i < 64; i++) {
+    u32 len = (u32)strlen(text); p = ((p + 3) & ~3ull) + (ex ? 24 : 18);
+    p = dialog_text(p, none, 1);
+    if (len + 3 < sizeof text) strcpy(text + len, i ? " | " : ": ");
+    u32 before = (u32)strlen(text); p = dialog_text(p, text, sizeof text);
+    if (strlen(text) == before) text[len] = 0;   // no text (an icon)
+    p += 2 + M16(p);
+  }
+  rt_log("message box: %s", text);
+}
+IMP(user32, DialogBoxIndirectParamA) { if (ARG(1)) dialog_said(ARG(1)); no_dialog(c, 0xFFFFFFFFu); }
+IMP(user32, DialogBoxIndirectParamW) { if (ARG(1)) dialog_said(ARG(1)); no_dialog(c, 0xFFFFFFFFu); }
 // (there is no dialog, so its functions are given a window that is none: ERROR_INVALID_WINDOW_HANDLE)
 IMP(user32, EndDialog) { SET_LAST_ERROR(1400); RET(0); }
 IMP(user32, IsDlgButtonChecked) { SET_LAST_ERROR(1400); RET(0); }
@@ -988,3 +1037,8 @@ IMP(user32, GetPropA) { get_prop(c, 0, 0); }
 IMP(user32, GetPropW) { get_prop(c, 1, 0); }
 IMP(user32, RemovePropA) { get_prop(c, 0, 1); }
 IMP(user32, RemovePropW) { get_prop(c, 1, 1); }
+IMP(user32, SetLayeredWindowAttributes) {   // of a layered window: taken, and the page shows the whole window
+  Window *w = window_of(ARG(0)); if (!w) { SET_LAST_ERROR(1400); RET(0); return; }
+  if (!(w->exstyle & 0x80000)) { SET_LAST_ERROR(87); RET(0); return; }   // WS_EX_LAYERED
+  RET(1);
+}

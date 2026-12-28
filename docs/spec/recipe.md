@@ -233,6 +233,7 @@ Where a builder looks, as Steam lays its files out:
 folder it took and why. **An install without the recipe's depot is not taken**: when the recipe names a `depot` and the
 app's `InstalledDepots` lists others but not that one, its files are another platform's (Steam installs a game's own Linux
 or Mac build there) or another edition's. With no downloaded depot beside it, `pisco` says so and gives the console's line.
+All this is the same for an input that a `copy` step places.
 An app that Steam still installs or updates counts as unfinished then, and one that lists no depot is taken as before.
 It says when the installed depot's manifest is not the recipe's. `PISCO_STEAM` (folders, `:` between them) names
 Steam's folders in place of those places. `pisco steam` lists the libraries it found and the apps of the recipes it
@@ -497,7 +498,9 @@ files' sha256 and the tools'. What a DXBC shader's translation is: [shaders.md](
 a run of the app drew with (`node tools/run-chrome.mjs` with `PIPELINES=<file>` writes one; the page keeps one of
 each app's runs in its own storage). It goes into the same layer as `shaders/pipelines.txt`, beside the
 translations. It holds shader digests and pipeline state only. A host may make its pipelines when the app starts,
-before the app asks for them; one whose shaders are not in the image is passed over. A Direct3D 9 app's has another
+before the app asks for them; one whose shaders are not in the image is passed over. `node tools/pipelines-record.mjs
+<record>... --shaders <folder>` makes one record of several runs' and names the shaders it needs that the folder has no
+translation of. A page gives its record out as a download when asked in its console (`swSavePipelines()`). A Direct3D 9 app's has another
 form ([shaders.md](shaders.md#direct3d-9s-record)), and `node tools/d3d9-record.mjs <log>...` writes it.
 
 Each form has one reader. The page reads its own when the app sends its first pipeline state, and only Direct3D 11,

@@ -188,18 +188,18 @@ export class PipelineRecord {
 // A frame's wait: whether the ring may still wait for pipelines in this frame, and for how long: until the policy's
 // milliseconds after the last present (begun: the back end's start). And the counters of the waits
 export class FrameBudget {
-  constructor(policy, stats, now = () => performance.now()) { this.policy = policy; this.stats = stats; this.now = now; this.start = now(); }
+  constructor(policy, stats, now = () => performance.now()) { this.policy = policy; this.stats = stats; this.now = now; this.start = now(); this.around = null; }   // (around(kind, promise): told each wait, stops.js; the promise to wait for)
   present() { this.start = this.now(); }
   // how long the frame may still wait (Infinity: wait)
   left() { return Number.isFinite(this.policy.budget) ? this.policy.budget - (this.now() - this.start) : Infinity; }
   // whether a draw whose pipeline is not ready waits for it (or is skipped)
   waits() { return this.left() > 0; }
-  // the ring waits for `promise`, at most what is left of the frame; true when it came in time
-  async wait(promise) {
+  // the ring waits for `promise`, at most what is left of the frame; true when it came in time. kind: what it is of
+  async wait(promise, kind = 'pipelines') {
     const t0 = this.now(), left = this.left();
     let timer = null, late = false;
     const capped = Number.isFinite(left) ? Promise.race([promise, new Promise((r) => { timer = setTimeout(() => { late = true; r(); }, Math.max(0, left)); })]) : promise;
-    try { await capped; } finally { if (timer) clearTimeout(timer); }
+    try { await (this.around ? this.around(kind, capped) : capped); } finally { if (timer) clearTimeout(timer); }
     const ms = this.now() - t0;
     this.stats.waits++; this.stats.waited += ms; if (ms > this.stats.longest) this.stats.longest = ms;
     return !late;

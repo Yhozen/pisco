@@ -1106,11 +1106,23 @@ extern void rt_crt_init(void);
 extern const char *rt_command_line;
 int main(int argc, char **argv) {
   // the app's command line: the program name, then the arguments the host was given
-  { size_t n = 16; for (int i = 1; i < argc; i++) n += strlen(argv[i]) + 3;
+  { size_t n = 16; for (int i = 1; i < argc; i++) n += 2 * strlen(argv[i]) + 3;
     // (the program's path: where the image put it, SW_EXE, or the title's folder)
     const char *exe = getenv("SW_EXE"); char *cl = malloc(n + 600);
     if (exe && exe[0] && exe[1] == ':' && strlen(exe) < 500) snprintf(cl, 600, "\"%s\"", exe); else snprintf(cl, 300, "\"C:\\title\\%s\"", rt_modules[0].name);
-    for (int i = 1; i < argc; i++) { strcat(cl, strchr(argv[i], ' ') ? " \"" : " "); strcat(cl, argv[i]); if (strchr(argv[i], ' ')) strcat(cl, "\""); }
+    // (as Windows programs read it back, CommandLineToArgvW's rules: an argument with a space or none at all between
+    // quotes; a quote of its own as \", the backslashes before it, or before the closing quote, doubled)
+    char *o = cl + strlen(cl);
+    for (int i = 1; i < argc; i++) {
+      int quoted = !argv[i][0] || strpbrk(argv[i], " \t") != 0; size_t back = 0;
+      *o++ = ' '; if (quoted) *o++ = '"';
+      for (const char *a = argv[i]; *a; a++) {
+        if (*a == '"') { for (size_t k = 0; k < back + 1; k++) *o++ = '\\'; }
+        back = *a == '\\' ? back + 1 : 0; *o++ = *a;
+      }
+      if (quoted) { while (back--) *o++ = '\\'; *o++ = '"'; }
+    }
+    *o = 0;
     rt_command_line = cl; }
   const char *tr = getenv("SW_TRACE");
   rt_trace = tr ? atoi(tr) : 0;

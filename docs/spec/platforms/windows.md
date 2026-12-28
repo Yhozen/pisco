@@ -10,7 +10,7 @@ GDK's console build, whose kernel is a Windows one).
 |---|---|---|---|
 | `exe` | string | yes | the program the app starts with: `C:\...\x.exe` |
 | `display` | string | no | the screen: its size, `<width>x<height>` (a full-screen app's mode, a window's client area), and its refresh, `@<hz>` (60 when not said; what `[quirks] vsync = "forced"` waits for) |
-| `args` | list of strings | no | its command line after the program's name |
+| `args` | list of strings | no | its command line after the program's name, one string an argument: the app's own parser (`CommandLineToArgvW`, the C runtime's) gives them back as they were, with their spaces, quotes and backslashes |
 
 ## The drive
 
@@ -157,7 +157,31 @@ modelled.
 
 ## The network
 
-There is none. In `base/windows-x64`: WinINet has no connection and resolves no name, WinHTTP has no proxy, no other
+There is none beyond the app itself. What it sends from one of its own sockets to another does arrive, in every
+Windows base: a game whose client and server are one process plays over it.
+
+- **Datagrams (UDP) to `127.0.0.0/8`** go into the queue of the app's socket bound to that port, whole and in order: the one
+  bound to that address, else the one bound to any. `getsockname` says the address it is bound to (`0.0.0.0`: any), and `WSAEINVAL`
+  before it is; `gethostbyname` says `127.0.0.1` for every name (`getaddrinfo` finds none). `SO_RCVBUF` bounds the queue (64 KiB when not set): what does not fit
+  is lost, as on Windows. `select`, `WSAPoll`, `FIONREAD` and `FD_READ` tell of what waits; `MSG_PEEK` leaves it there;
+  a buffer too small takes the start and says `WSAEMSGSIZE`, as does one of more than 65,507 bytes sent.
+- `select` and `WSAPoll` wait for their time-out, and a datagram that arrives ends the wait. On a virtual clock it is told when the
+  time has passed. A wait with no time-out does not wait: it answers at once.
+  `select` with no socket in any set is `WSAEINVAL`, and with a closed one `WSAENOTSOCK`.
+  One closed while it waits is readable, `WSAENOTSOCK` in the except set, and `POLLNVAL` for `WSAPoll`. A time-out below 0 is none.
+- Sent anywhere else, a datagram goes nowhere, and the call succeeds. So it is with a port on `127.0.0.1` that nobody has;
+  Windows then ends the sender's next receive with `WSAECONNRESET`, and here it hears nothing.
+- An address and port are one socket's: another's bind is `WSAEADDRINUSE`, unless both have `SO_REUSEADDR`
+  (`WSAEACCES` when only the second has it). IPv6 has ports of its
+  own, and no datagram arrives there. Port 0 is one from 49152 on.
+- A receive that blocks with nothing to read stops the app with a message: it is not implemented. Nor is TCP between
+  an app's own sockets: no connection is made. `connect` is refused (`WSAECONNREFUSED`) for a socket of datagrams too.
+- A send or a receive given an `OVERLAPPED` ends at once and sets its event; a completion port gets no packet for it,
+  and a completion routine is not called. With
+  nothing to read, a receive does not stay pending: `WSAEWOULDBLOCK` on a socket that does not block, and one that blocks
+  stops the app, as above.
+
+In `base/windows-x64`: WinINet has no connection and resolves no name, WinHTTP has no proxy, no other
 computer's name is found, there is no network adapter (`GetAdaptersInfo` and `GetAdaptersAddresses` say
 `ERROR_NO_DATA`), a ping reaches nothing (`IcmpSendEcho`: `ERROR_NETWORK_UNREACHABLE`), and the Network List Manager (COM's class
 `dcb00c01-570f-4a9b-8d69-199fdba5723b`, `INetworkListManager`) is there, as since Windows Vista, and says that the
@@ -169,7 +193,8 @@ connection: an app may take one that fails for "connected".
   change, and no `INetworkCostManager`: `E_NOINTERFACE`, which `SW_TRACE` shows with the interface's id.
 - A socket's event (`WSACreateEvent` and its kin) is an event object of the system, reset by hand:
   `WaitForMultipleObjects` takes it too. `WSAEventSelect` makes the socket one that does not block. Of the network
-  events only `FD_WRITE` of a datagram socket ever happens, at once: what it sends goes nowhere.
+  events only a datagram socket's happen: `FD_WRITE`, at once, and `FD_READ` when a datagram waits: as it arrives, after a read
+  that leaves one, and when the event is asked for and it was not told before.
 - crypt32's certificate stores open and are empty, the system's too: no certificate is found (`CRYPT_E_NOT_FOUND`).
 - A network call the base does not have (WinINet's `InternetAttemptConnect`) is a stub like any
   other: it is said in the log, `SW_STRICT` stops there, and else its 0 can read as a success.
@@ -218,6 +243,7 @@ The library `steam` answers for `steam_api.dll` (`base/windows-x86`) and `steam_
 |---|---|---|
 | Shadow Warrior Classic Redux | 1.62 | `SteamUser023`, `SteamFriends017`, `STEAMUSERSTATS_INTERFACE_VERSION013`, `STEAMREMOTESTORAGE_INTERFACE_VERSION016`, `STEAMUGC_INTERFACE_VERSION020`, `SteamUtils010` |
 | Duke Nukem 3D: Megaton Edition | of 2014 | `SteamUser017`, `SteamFriends014`, `STEAMUSERSTATS_INTERFACE_VERSION011`, `STEAMREMOTESTORAGE_INTERFACE_VERSION012`, `STEAMUGC_INTERFACE_VERSION002`, `SteamUtils007`, `SteamNetworking005`, `SteamMatchMaking009` |
+| Super Hexagon | of 2013 | `SteamUser017`, `SteamFriends014`, `STEAMUSERSTATS_INTERFACE_VERSION011`, `STEAMREMOTESTORAGE_INTERFACE_VERSION012` |
 | Volgarr the Viking | of 2015 | `SteamUser018`, `SteamFriends015`, `STEAMUSERSTATS_INTERFACE_VERSION011`, `STEAMSCREENSHOTS_INTERFACE_VERSION002` |
 | World of Goo (`base/windows-x64`) | 1.62 | `SteamUser023`, `SteamUtils010`, `STEAMUSERSTATS_INTERFACE_VERSION013`, `STEAMAPPS_INTERFACE_VERSION008` |
 
@@ -572,8 +598,8 @@ DLL's.
 ## Direct3D 11 and DXGI
 
 `base/windows-x64` answers for `d3d11.dll` and `dxgi.dll` itself. `base/windows-x86` has them as the library
-`d3d11`: a recipe of a 32-bit Direct3D 11 app names it (`libraries = ["d3d11"]`), and an app that loads `dxgi.dll`
-by name finds it then. Both give the same Direct3D 11:
+`d3d11`: a recipe of a 32-bit Direct3D 11 app names it (`libraries = ["d3d11"]`), and an app that loads `d3d11.dll`
+or `dxgi.dll` by name finds it then. Both give the same Direct3D 11:
 
 - One adapter, a hardware one. `D3D11CreateDevice` takes the first of the app's feature levels from 9_1 to 11_1
   (11_0 when it names none).

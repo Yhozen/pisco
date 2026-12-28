@@ -12,7 +12,12 @@
 #            is a hook to copy into .git/hooks. First tests/guard.mjs: the check's cases in temporary repositories.
 #            A few seconds
 #   steps    tests/steps.sh: tests/step.sh, which runs each step here: a script that breaks fails its step, also when
-#            its exit status is 0 (macOS's bash 3.2 does that) or when it goes on after the error
+#            its exit status is 0 (macOS's bash 3.2 does that) or when it goes on after the error; and the parts CI runs
+#            are the default steps, each once, and parts.yml runs every part
+#   gates    tests/gates.mjs: which gate a pull request must pass before it is merged (docs/merging.md): known lists of files give
+#            the gate and the steps they must; each rule of tests/gates.json names files that are there and default steps; the
+#            page has the rules as they are; what the workflows may write; and how the merge that broke main is found
+#            (tools/recover.mjs), on made-up lines of merges. A second
 #   build    pisco's and the lifter's unit tests; hello, threads, bench (cargo) and cxx, dll, switch (llvm-mingw), where tests/regress.sh looks for them;
 #            the 32-bit apps: hello again for i686, and fixtures/x87; fixtures/crt64 (64-bit, its C from msvcrt.dll alone)
 #   layout   tests/layout.sh: the runtime's files are listed only by the bases, and every one is in some base
@@ -52,6 +57,13 @@
 #            that does not do ranges; a file cut short and one removed while the app runs; a film read a little at a
 #            time from a server 250 ms away: the program waits where it starts, not at each piece. Before it, in Node,
 #            what web/browser/ahead.js reads ahead and what it refuses. Needs Chrome
+#   stops    tests/page-stops.sh: what a long frame of the page waited for (&hitches=, docs/rendering.md#a-long-frame-named),
+#            and waits that are gone: first the log's sums in Node (tests/stops.mjs), then fixtures/d3d11-pipes in headless
+#            Chrome through a server that answers for shaders' files 600 ms late: no request for a shader the page can
+#            translate, files of another translation beside the app left alone, files used for a shader it cannot
+#            translate; a frame held up by a file, a pipeline, a compute pipeline, a count, a texture read back, each named; 12
+#            compute pipelines asked for together; the record of pipelines given out. PARTS=<part>,...: some of them.
+#            6 minutes (three runs: 321, 342 and 527 s). Needs Chrome
 #   node     tests/regress.sh: every app in Node (XCL's app and Stockfish too when their files are there)
 #   bench    the benchmark app's checksums against the same work built natively; its five times said with the load
 #            average, and kept in out/bench.txt
@@ -223,7 +235,8 @@
 #   desktop32  fixtures/desktop32, a 32-bit program (llvm-mingw) that asks what SDL 2 asks of the desktop before its
 #            first frame (docs/vvvvvv.md): the monitor, the keyboard's layout, the screen's pixel format, a wait for
 #            messages, notices of devices, HID and SetupAPI with no device, XInput 1.3 with no pad, DirectInput through
-#            COM. What it prints in Node, strict, must be fixtures/desktop32/expected.txt: Wine's lines but for two
+#            COM; and what SDL's message box and Microsoft's HLSL compiler ask (docs/super-hexagon.md): a text's extent,
+#            DrawText, a layered window, msvcrt.dll's _s functions and _ftol2. What it prints in Node, strict, must be fixtures/desktop32/expected.txt: Wine's lines but for two
 #            answers Microsoft documents (the program's header names them). Then tests/gfx/desktop32-pad.sh, with Chrome:
 #            a gamepad that comes and goes while the program runs, told with WM_DEVICECHANGE and read through XInput 1.3
 #   win64api fixtures/win64api, a 64-bit program (llvm-mingw) that calls the Windows functions Rise of the Tomb
@@ -266,7 +279,8 @@
 #            renamed with its files; a folder with a file open below it, and a drive's root, stay as they are.
 #            Must print tests/vfs/expected.txt
 #   win64    the 64-bit crt64 app in Node against what it printed under Wine (fixtures/crt64/expected.txt): msvcrt.dll's
-#            printf family with its arguments in the call, more than four and doubles among them, and its qsort
+#            printf family with its arguments in the call, more than four and doubles among them, its qsort, and
+#            _fstat64 and _fstat64i32 of a file and of descriptors that are not open
 #   win64libs fixtures/win64libs, 64-bit programs (llvm-mingw) that call a library of base/windows-x64 their recipe
 #            asks for: galaxy.exe, GOG Galaxy's SDK (Galaxy64.dll) as GOG's Steam API wrapper calls it, with no client:
 #            nobody signed in, a sign-in that fails to each listener once, the unauthorized error on its thread. What
@@ -367,6 +381,10 @@
 #   explicit tests/explicit.mjs: web/gpu/explicit.js on a stand-in for a GPU: a texture written and drawn several times
 #            in a frame (each draw sees its write; whole writes in one submission), bind groups and storage that go with
 #            their textures
+#   viewformats  tests/view-formats.mjs: web/gpu/view-formats.js, the formats of the views bound that a pipeline is made
+#            for, kept from draw to draw: 40,000 draws, between them views, tables, root signatures and resources changed,
+#            destroyed and made again with a used id, each answer as worked out from nothing; and what is worked out,
+#            counted: nothing for a draw whose views are the last one's
 #   badgroup  tests/bad-group.mjs: bind groups WebGPU refuses (web/gpu/group-check.js), on a stand-in for its device: named
 #              once, the draws with one told from the others
 #   pipelines  tests/pipelines.mjs: web/gpu/pipelines.js without a GPU: the policies for a draw whose pipeline is not
@@ -497,6 +515,10 @@
 #   mohaa    tests/gfx/mohaa.sh: Medal of Honor: Allied Assault's demo (Windows x86, OpenGL) from the user's download
 #            (MOHAA_ZIP), in Node, strict, on the virtual clock: the logos to the menu, then into the level; its console
 #            log and its sound against Wine's
+#   strife   tests/gfx/strife.sh: Strife (Windows x86, Direct3D 11) from the user's installed game (STRIFE_DIR, and
+#            Microsoft's three DLLs in REDIST_X86): its image built by `pisco build`, then the practice match against bots
+#            that the image starts run in Node, strict, until the player is in it (40 minutes the first time; 5.7 GB of
+#            memory as the match begins)
 #   bioshock tests/gfx/bioshock.sh: BioShock Remastered (Windows x86, Direct3D 11) from the user's installed game
 #            (BIOSHOCK_DIR) and its redistributables, built from a folder and started in Node, strict: Galaxy's
 #            sign-in fails as without a client, its windows are made, and it stops at D3D11CreateDevice (15 minutes)
@@ -532,6 +554,12 @@
 #            a texture. Strict in Node, every record consistent; in Chrome, plain, with scale=2 and without
 #            texture-compression-bc, every pixel it reads back is the one OpenGL's rules give
 #            (fixtures/opengl/expected.txt). About a minute once built. Skipped without llvm-mingw
+#   fna3d    tests/gfx/fna3d.sh: a program of our own on SDL2 and FNA3D (fixtures/fna3d), the libraries Super Hexagon
+#            stands on: a 32-bit window, sound and events from SDL's Windows code, FNA3D's Direct3D 11 device looked up
+#            by name, its shaders compiled at run time by Microsoft's HLSL compiler, lifted. Strict in Node, every
+#            record consistent; in Chrome the pixels it reads back are Wine's (fixtures/fna3d/expected.txt). Skipped
+#            without llvm-mingw or D3DCOMPILER32 (Microsoft's 32-bit d3dcompiler_47.dll); fetches SDL2 and FNA3D once;
+#            minutes the first time
 #   desire   tests/gfx/desire.sh: Desire's sessions in headless Chrome, strict: a PNG at every checkpoint, the still
 #            screens close to the oracle's screenshots (needs out/img-desire: the desireplay step; half an hour)
 #   xcl      tests/gfx/xcl.sh: XCL's console test title in Chrome, when it has been built into out/xcltitle-game
@@ -621,11 +649,11 @@
 #            same on a virtual clock; without SW_SAVES every run is as the first
 #   registrykeptgfx  the same three runs in headless Chrome, with one browser profile and one port (OPFS)
 #   longestframe  tests/longest-frame.sh: a recipe's [quirks] longest_frame, on fixtures/longest-frame: a 32-bit
-#            program of our own that presents frames with Direct3D 11 and reads four clocks around five long ones,
+#            program of our own that presents frames with Direct3D 11 and reads four clocks around six long ones,
 #            strict in Node on the host's clock. Built without a recipe every clock moves by all of each. Built with
 #            a recipe that says 50 ms, the frame in which the frame thread waits (no time-out) for a thread that
-#            sleeps 300 ms is 50 ms on the four clocks and for that thread; what the frame thread sleeps, waits out
-#            or reads the clock through passes in full; no clock goes back. The same as a 64-bit program. On a
+#            sleeps 300 ms, or waits them in a select, is 50 ms on the four clocks and for that thread; what the
+#            frame thread sleeps, waits out or reads the clock through passes in full; no clock goes back. The same as a 64-bit program. On a
 #            virtual clock the quirk does nothing
 #   poolfirst  tests/pool-first.sh: a recipe's [quirks] pool_work_first, on fixtures/pool-first: a program of our own, at 32
 #            and 64 bits, that gives work to the thread pool by each of the three calls and says, right after the call,
@@ -702,7 +730,9 @@
 #            the GPU's, its shaders translated, no record inconsistent
 #   d3d11typedgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): 35 formats read through a view
 #            whose first element is the 3rd, 32 written so, one added to, one of 12 bytes an element after each of three
-#            writes of its buffer: fixtures/d3d11-typed/expected.txt
+#            writes of its buffer, and 480 draws of one pipeline state, each of a buffer made before it, in four
+#            formats, and 16 whose views' places are part of the pipeline: fixtures/d3d11-typed/expected.txt; the views'
+#            formats worked out only where a view is another
 #   floatscangfx  tests/gfx/floatscan.sh: the back end's debug aid ?floatscan= (web/gpu/floatscan.js) in headless Chrome:
 #            the NaN, infinities, values below 0 and over the limit it finds in textures of 7 float formats
 #   d3d11numbers  tests/gfx/d3d11-numbers.sh: SV_VertexID and SV_InstanceID in Direct3D 11's draws (docs/spec/shaders.md),
@@ -879,8 +909,9 @@
 #            steered from outside with tools/steer.mjs: a key, relative mouse motion, a click, a screenshot, an
 #            expression; tools/where.mjs samples its threads
 #   chromeends  tests/chrome-ends.sh: tools/run-chrome.mjs leaves no Chrome and no temporary profile behind when it ends by
-#            itself, when its output is closed (`| head`), at SIGTERM and SIGHUP, when its Chrome is ended first, and when there
-#            is none to start; another Chrome lives on. Skipped without Chrome
+#            itself or by its time limit, when its output is closed (`| head`), at SIGTERM (at once too), SIGHUP and SIGINT, when its
+#            Chrome is ended first, and when there is none to start; a run beside it and another Chrome live on.
+#            Skipped without Chrome
 #   clockthreads  tests/clockthreads.sh: fixtures/clockthreads (a thread that calls Sleep(10) in a loop, one that
 #            sleeps and signals the main thread, one that spins on Sleep(0), while the main thread presents 120
 #            frames) in Node, strict, on the virtual clock: the times it prints are the frames times 16.667 ms plus
@@ -888,7 +919,7 @@
 #            waits 24 days, to which the clock must not jump while another computes, reads the clock or sleeps 0
 #   threadsend  tests/threads-end.sh: what a guest thread held goes with it and what it did last is kept, on
 #            fixtures/threads-end (320 threads started and ended, up to eight at once, then 64 at once, then 40, none of them refused): in Node its numbers, lines and
-#            files; in headless Chrome (skipped without) the same, the files stored by the page, and Chrome's count
+#            files, and on Linux how many threads the process had at once (an ended thread's worker goes); in headless Chrome (skipped without) the same, the files stored by the page, and Chrome's count
 #            of the page's workers, which must be back at the pool's and the main thread's at the end; and in a page
 #            that gives no more workers, one refusal after some 10 s and the next at once; and none by a page that is busy for 12 s
 #   waits    tests/waits.sh: what a signal does to the threads that wait, on fixtures/waits (a program of our own, at 32
@@ -901,6 +932,11 @@
 #            Node: 1,088 of TlsAlloc and 4,079 of FlsAlloc, then a refusal, said once in the log; a slot allocated again is 0
 #            in this thread and in one that lived meanwhile; a program reads its slots in the thread's block; FlsFree
 #            calls the callback with each thread's value
+#   loopback tests/widths.sh loopback: datagrams between a program's own sockets on 127.0.0.1, and its arguments with quotes
+#            and backslashes in them, on fixtures/loopback (a program of our own, at 32 and 64 bits), strict in Node: ports
+#            of the system's choice, one taken, one shared, select and WSAPoll with a datagram that comes meanwhile, one looked at,
+#            an empty one, one too large, WSASendTo and WSARecvFrom with several buffers, FD_READ, an OVERLAPPED's event.
+#            .github/workflows/answers-windows.yml compares the sockets' lines with Windows itself
 #   pointer  tests/pointer.sh: when and where the page draws the mouse pointer for a 32-bit Windows program, on fixtures/pointer (a
 #            program of our own), strict in Node: SetCursor, ShowCursor, SetCursorPos, ClipCursor, blank and destroyed cursors, a window with a frame,
 #            four motions of the mouse, a cursor hidden as WM_SETCURSOR asks; each place as the runtime tells it the page
@@ -935,9 +971,15 @@
 #            frame (the official image, pulled), the server it starts stopped on quit. Skipped without
 #            launcher/shell/node_modules (npm ci there). Not a default step
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
+# tests/run.sh part <n>: the n-th part of them, in the same order. CI runs the parts side by side (.github/workflows/parts.yml).
+#   A part begins at a step of `cuts` and goes to the next, so a step added to `default` is in one part by itself. A part
+#   without `build` first makes what `build` makes (its unit tests aside). tests/run.sh parts: each part's steps, a line each
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps build layout gen pagebuild spec store steam steam64 bigapp bigfile servecache pagereads node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 pointer win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput smallcalls steer chromeends clockthreads threadsend waits slots regions ioport polls dos atari2600 atari800xl linux dotnet avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay drawcost d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps gates build layout gen pagebuild spec store steam steam64 bigapp bigfile servecache pagereads stops node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 pointer win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput smallcalls steer chromeends clockthreads threadsend waits slots loopback regions ioport polls dos atari2600 atari800xl linux dotnet avx ffp glffp glarb opengl fna3d sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay drawcost d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws viewformats badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
+# where CI's parts 2, 3 and 4 begin: 14 to 18 minutes each, by the steps' medians of eight runs (2026-12-27). A step may stand behind a cut from
+# the one that made its fixture, or from a `...gfx` step's twin in Node: each makes what is missing
+cuts="insnseq waits d3d11queries"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -945,7 +987,12 @@ MINGW=${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}; CXX=$M
 R=target/x86_64-pc-windows-msvc/release
 MUSL=${MUSL:-$HOME/tools/musl-1.2.5}
 fail=0
-. tests/step.sh   # step, can
+. tests/step.sh   # step, can, part_of
+case ${1:-} in
+  parts) n=1; for s in "" $cuts; do p=$(part_of $n "$default" "$cuts") || { echo "$p"; exit 1; }; echo "$n $p"; n=$((n + 1)); done; exit 0 ;;
+  part) p=$(part_of "${2:-}" "$default" "$cuts") || { echo "part ${2:-}: $p"; exit 1; }; set -- $p ;;
+  *) p= ;;
+esac
 dllfixture() { # compiler, folder: fixtures/dll's exe, the DLL it ships, a plugin it loads itself, a DLL only the plugin imports, one linked with --delayload
   mkdir -p "$2"
   "$1" -O2 -static -shared fixtures/dll/lib.cpp -o "$2/gamelib.dll" -Wl,--out-implib,"$2/libgamelib.a" || return 1
@@ -956,7 +1003,7 @@ dllfixture() { # compiler, folder: fixtures/dll's exe, the DLL it ships, a plugi
 }
 build() {
   cargo build -q --release -p pisco-lifter -p pisco-shaders -p pisco || return 1
-  cargo test -q --release -p pisco -p pisco-lifter > out/test-pisco-unit.log 2>&1 || { tail -20 out/test-pisco-unit.log; return 1; }   # their own (the zip reader; what the lifter reads as code)
+  [ -n "${BUILD_ONLY:-}" ] || cargo test -q --release -p pisco -p pisco-lifter > out/test-pisco-unit.log 2>&1 || { tail -20 out/test-pisco-unit.log; return 1; }   # their own (the zip reader; what the lifter reads as code)
   for t in hello threads bench bench-native; do (cd "fixtures/$t" && cargo build -q --release) || return 1; done
   # one C++ runtime inside each image (-static): nothing but the app's own DLL is shipped beside it
   "$CXX" -O2 -static fixtures/cxx/eh.cpp -o fixtures/cxx/eh.exe || return 1
@@ -984,8 +1031,8 @@ guard() { # the check's own cases, then the check on this checkout (and the comm
 win64() {
   tools/build-app.sh out/crt64/crt64.exe out/crt64/wasm > out/crt64.build.log 2>&1 || { echo "crt64: build failed (out/crt64.build.log)"; return 1; }
   SW_STRICT=1 node web/run-node.mjs out/crt64/wasm/app.wasm out/crt64/crt64.exe > out/crt64/got.txt 2>&1
-  if cmp -s out/crt64/got.txt fixtures/crt64/expected.txt; then echo "crt64: $(wc -l < fixtures/crt64/expected.txt) lines (msvcrt.dll's printf family and qsort) equal what it prints under Wine"
-  else echo "crt64: differs from what it prints under Wine (< ours, > Wine):"; diff -a out/crt64/got.txt fixtures/crt64/expected.txt | head -12; return 1; fi
+  if cmp -s out/crt64/got.txt fixtures/crt64/expected.txt; then echo "crt64: $(wc -l < fixtures/crt64/expected.txt) lines (msvcrt.dll's printf family, qsort and _fstat64) equal expected.txt (Wine's, but for the last two)"
+  else echo "crt64: differs from expected.txt (< ours, > expected):"; diff -a out/crt64/got.txt fixtures/crt64/expected.txt | head -12; return 1; fi
 }
 d3dreflect() { # rt/windows-x64/dxbc_reflect.h built natively (tests/d3dreflect.c); ezEngine's cached shaders when the zip is there
   local out=out/d3dreflect zip=${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}; mkdir -p "$out"
@@ -1614,9 +1661,12 @@ PS5_ZIP=${PS5_ZIP:-out/ps5-raymarch/raymarch-techdemo-1.4.zip}
 POSTAL=${POSTAL:-$HOME/games/postal}
 DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
 VC110=${VC110:-$HOME/games/vc110}
+case " $p " in "  "|*" build "*) ;; *)   # a part whose steps need what `build` makes
+  BUILD_ONLY=1 step made build ;; esac
 for s in ${*:-$default}; do case $s in
   guard)  LINES_SHOWN=2 step guard guard ;;
   steps)  step steps tests/steps.sh ;;
+  gates)  step gates node tests/gates.mjs ;;
   build)  step build build ;;
   layout) step layout tests/layout.sh ;;
   gen)    step gen tests/gen.sh ;;
@@ -1628,6 +1678,8 @@ for s in ${*:-$default}; do case $s in
   bigfile) if can bigfile tests/big-file.sh; then MINGW=$MINGW step bigfile tests/big-file.sh; fi ;;
   pagereads) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then LINES_SHOWN=2 MINGW=$MINGW step pagereads tests/page-reads.sh
              else echo "skip  pagereads: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
+  stops)  if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then LINES_SHOWN=2 MINGW=$MINGW step stops tests/page-stops.sh
+          else echo "skip  stops: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   node)   LINES_SHOWN=8 step node tests/regress.sh ;;
   bench)  step bench bench ;;
   loops)  LINES_SHOWN=2 step loops loops ;;
@@ -1716,6 +1768,7 @@ for s in ${*:-$default}; do case $s in
   uavclear) step uavclear node tests/uavclear.mjs ;;
   viewplaces) step viewplaces node tests/viewplaces.mjs ;;
   pipelines) step pipelines node tests/pipelines.mjs ;;
+  viewformats) step viewformats node tests/view-formats.mjs ;;
   explicitdraws) step explicitdraws node tests/explicit-draws.mjs ;;
   badgroup) step badgroup node tests/bad-group.mjs ;;
   folded) step folded node tests/folded.mjs ;;
@@ -1740,6 +1793,7 @@ for s in ${*:-$default}; do case $s in
   images) LINES_SHOWN=9 step images tests/images.sh ;;
   bioshock) if [ -f "${BIOSHOCK_DIR:-$HOME/games/bioshock-remastered}/Build/Final/BioshockHD.exe" ]; then LINES_SHOWN=3 step bioshock tests/gfx/bioshock.sh; else echo "skip  bioshock: no installed game at BIOSHOCK_DIR=${BIOSHOCK_DIR:-$HOME/games/bioshock-remastered}"; fi ;;
   crimsonland) if [ -f "${CRIMSONLAND_DIR:-$HOME/games/crimsonland}/Crimsonland.exe" ]; then step crimsonland tests/gfx/crimsonland.sh; else echo "skip  crimsonland: no installed game at CRIMSONLAND_DIR=${CRIMSONLAND_DIR:-$HOME/games/crimsonland}"; fi ;;
+  strife) if [ -f "${STRIFE_DIR:-$HOME/games/strife}/bin/strife.exe" ]; then step strife tests/gfx/strife.sh; else echo "skip  strife: no installed game at STRIFE_DIR=${STRIFE_DIR:-$HOME/games/strife}"; fi ;;
   rottr) if [ -f "${ROTTR_DIR:-$HOME/games/rise-of-the-tomb-raider}/ROTTR.exe" ]; then step rottr tests/gfx/rottr.sh; else echo "skip  rottr: no installed game at ROTTR_DIR=${ROTTR_DIR:-$HOME/games/rise-of-the-tomb-raider}"; fi ;;
   sottr) if [ -f "${SOTTR_DIR:-$HOME/games/shadow-of-the-tomb-raider}/SOTTR.exe" ]; then step sottr tests/gfx/sottr.sh; else echo "skip  sottr: no installed game at SOTTR_DIR=${SOTTR_DIR:-$HOME/games/shadow-of-the-tomb-raider}"; fi ;;
   mohaa)  if [ -f "${MOHAA_ZIP:-$HOME/games/mohaaspdemo.zip}" ]; then LINES_SHOWN=4 step mohaa tests/gfx/mohaa.sh; else echo "skip  mohaa: no download at MOHAA_ZIP=${MOHAA_ZIP:-$HOME/games/mohaaspdemo.zip}"; fi ;;
@@ -1859,6 +1913,9 @@ for s in ${*:-$default}; do case $s in
           else LINES_SHOWN=4 step rtshaders tests/gfx/runtime-shaders.sh; fi ;;
   opengl) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  opengl: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW LINES_SHOWN=5 step opengl tests/gfx/opengl.sh; fi ;;
+  fna3d)  if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  fna3d: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          elif [ ! -f "${D3DCOMPILER32:-}" ]; then echo "skip  fna3d: no 32-bit d3dcompiler_47.dll at D3DCOMPILER32=${D3DCOMPILER32:-}"
+          else MINGW=$MINGW LINES_SHOWN=3 step fna3d tests/gfx/fna3d.sh; fi ;;
   picture) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  picture: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW LINES_SHOWN=2 step picture tests/gfx/picture.sh; fi ;;
   d3d9pixels) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d9pixels: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
@@ -1885,6 +1942,8 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW step waits tests/waits.sh; fi ;;
   slots)  if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  slots: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW step slots tests/widths.sh slots "TLS and FLS slots: how many, 0 when allocated again, where the thread's block has them, FlsFree's callback"; fi ;;
+  loopback) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  loopback: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW step loopback tests/widths.sh loopback "datagrams between a program's own sockets, and arguments with quotes, as Windows answers"; fi ;;
   pointer) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  pointer: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW step pointer tests/pointer.sh; fi ;;
   regions) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  regions: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"

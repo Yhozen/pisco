@@ -1,0 +1,39 @@
+argument 1: [plain]
+argument 2: [two words]
+argument 3: [[{"name":"a b"}]]
+argument 4: [{"x":1}]
+argument 5: [C:\dir\]
+argument 6: [C:\my dir\]
+argument 7: [back\"slash]
+argument 8: [\\server\a b]
+argument 9: []
+argument 10: [a	tab]
+CommandLineToArgvW: the same 10: yes
+WSAStartup 0
+bind to port 0: 0, a port of its own: yes
+the same port again: -1 error 10048
+nothing there yet: select 0, recvfrom -1 error 10035
+sent: 5 0 12
+readable: 11, the sender's not: 0
+looked at: 5 [hello]
+first: 5 [hello] from 127.0.0.1, the client's port: yes, an address of 16
+an empty one: 0
+one too large for its buffer: -1 error 10040 [a longer]
+and its rest is gone: 0
+an answer: 4, in two buffers: 0 4 [ba] [ck] from the server: yes
+sent from two: 0 8, received 8 [two bufs]
+the event before: no, and after: yes, FD_READ: yes
+one of two read: told of the other: yes, FD_READ: yes, once: yes, asked anew with it still there: no
+select, a datagram in the meantime: 1, before the time-out: yes; WSAPoll: 1 yes, yes; none: 0 0
+select with no socket: -1 error 10022, with no set: -1 error 10022; closed as it waits: 1, before the time-out: yes; closed before: -1 error 10038
+closed as it waits, in the except set: -1 error 10038, yes; WSAPoll: 1 yes, yes; a time-out below 0: 0 at once: yes
+overlapped, with one there: 0 4, its event: yes, its bytes: 4
+asked first with one there: yes, FD_READ: yes, looked at: no, another comes, none read: yes
+the name of one not bound: -1 error 10022; bound to 127.0.0.2: 127.0.0.2, to any: 0.0.0.0
+FIONREAD of 0, 12 and 3 bytes: 15; the first is from 127.0.0.2, and an answer there: 4
+one event told: yes, and another in its place: yes
+one of 65508 bytes: -1 error 10040; to port 0: 1 error 0; a second bind: -1 error 10022
+127.0.0.1 beside any address: 0, and it receives: 11, the other: 0; with SO_REUSEADDR beside one without: -1 error 10013; IPv6: 0
+both with SO_REUSEADDR: 0; a third without: -1 error 10048
+SO_RCVBUF: 1000
+the port of a closed socket: 0, with nothing in it: 0

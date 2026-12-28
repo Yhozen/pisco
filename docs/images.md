@@ -49,8 +49,8 @@ checks one). What is `pisco`'s own:
 
 [`web/image.mjs`](../web/image.mjs) parses the documents and the tars and stacks the file layers into a drive. A
 file keeps its layer's mtime (a zip's files have theirs, every other file 0); the hosts answer the runtime's
-`host_mtime` with it, and `rt/vfs.c` gives it to GetFileAttributesExW, FindFirstFile, GetFileInformationByHandle and
-`_stat64` (a file with none gets the fixed time it always had).
+`host_mtime` with it, and `rt/vfs.c` gives it to GetFileAttributesExW, FindFirstFile, GetFileInformationByHandle,
+`_stat64` and `_fstat64` (a file with none gets the fixed time it always had).
 `web/run-node.mjs <image>` reads the blobs from the folder (checking every digest, but a file layer's of more than
 1 GiB: [Large apps](#large-apps)); in the browser the page
 (`web/browser/main.js`, `?image=<url>`) fetches and checks the documents and the module, and the workers read the

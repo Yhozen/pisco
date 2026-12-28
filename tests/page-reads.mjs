@@ -15,6 +15,7 @@
 //     and the page says which file it was.
 //   node tests/page-reads.mjs <app.wasm's folder> <the program's folder>
 import http from 'node:http'; import net from 'node:net'; import fs from 'node:fs'; import path from 'node:path'; import { spawn } from 'node:child_process'; import crypto from 'node:crypto';
+import { asText } from '../web/image.mjs';
 import { leave } from '../web/leave.mjs';
 const [wasm, stage] = process.argv.slice(2).map((p) => path.resolve(p)), root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..'), M = 1 << 20;
 let failed = 0; const ok = (what, good, got = '') => { if (!good) { failed = 1; console.log(`FAIL ${what}: ${got}`); } };
@@ -41,7 +42,7 @@ const between = http.createServer((req, res) => {
   }).on('error', () => res.destroy()).end(), mine && name === 'film.bin' ? FAR : 0);
 }).listen(outer, '127.0.0.1');
 const run = (args) => new Promise((r) => {
-  const url = `http://127.0.0.1:${outer}/browser/index.html?wasm=/files/0/app.wasm&exe=/files/1/bigread.exe&args=${encodeURIComponent(args.join(' '))}`;
+  const url = `http://127.0.0.1:${outer}/browser/index.html?wasm=/files/0/app.wasm&exe=/files/1/bigread.exe&args=${encodeURIComponent(asText(args))}`;
   const c = spawn(process.execPath, [path.join(root, 'tools/run-chrome.mjs')], { env: { ...process.env, URL: url, TIMEOUT: '180' } }); let out = '';
   c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; }); c.on('close', (code) => r({ code, lines: out.replaceAll('\r', '').split('\n') }));
 });

@@ -1033,7 +1033,8 @@ real DXBC (shader model 5.0), and the GPU back end translates it when it first s
 - **The back end** (`backend.js`, `shader(digest, bytes)`): when `shaders/<digest>.wgsl` and `.json` are not there
   and the container is DXBC with `SHDR` or `SHEX`, it translates the container and uses the result as it would the
   files. It says so once a shader: `gpu: shader <digest> translated at run time (<ms> ms)`. A translation that
-  throws is logged and the shader draws nothing, as one without files did. DXIL is still translated ahead of time
+  throws is logged and the shader draws nothing, as one without files did. (Since 2026-12-26 the page translates first and
+  asks for the files only where it cannot: [rendering.md](rendering.md#what-it-does-now).) DXIL is still translated ahead of time
   only (dxil2spv and naga are native tools). Direct3D 12's pipeline states carry their blobs the same way, so a
   DXBC shader there is translated too.
 - **Node's null back end** (`null.js`) translates such a shader as well, so a run in Node fails on a shader the
