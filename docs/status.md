@@ -45,7 +45,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | desire | windows-x64 | plays | Wine | `desireplay`, `desire` |
 | rise-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`; runs in Node with no GPU; played by hand in Chrome on a real GPU from the first mountain to London; nothing compared with Windows) | none yet | `rottr` |
 | shadow-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`; runs in Node with no GPU; played in headless Chrome on a real GPU from its start to the flood after the first temple; nothing compared with Windows) | none yet | `sottr` |
-| gothic-nyras-prologue | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`; its first conversation, its first quest and a save run in headless Chrome on a real GPU, and it was played by hand past the first camp; nothing compared with Windows) | none yet | none yet; `unreal64` (a program of our own) |
+| gothic-nyras-prologue | windows-x64 | builds (its image by `pisco build`, from an installed folder without its largest data file; the whole image not yet made; its first conversation, its first quest and a save run in headless Chrome on a real GPU, and it was played by hand past the first camp; nothing compared with Windows) | none yet | none yet; `unreal64` (a program of our own) |
 | vkquake | windows-x64 | builds (locked; its three demos run in Node, strict, and in Chrome on a real GPU; its pictures not compared with a native run's) | none yet | none yet; `vulkan`, `vulkanw64` (programs of our own) |
 | crimsonland | windows-x64 | starts (its title beside Wine's; its menu and first quest, played by scripted keys in headless Chrome, by eye only) | Wine | `crimsonland` |
 | ez-mesh-render | windows-x64 | builds | Wine | none yet |
@@ -301,7 +301,7 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   from the save in a new page. At 1920x1080 it draws 4.6 to 5 frames a second at the settings it picks by itself and 8 to
   13 at medium: the graphics card is the limit. At 1280x720 and medium settings, which its recipe does not choose, the first
   conversation runs at about 16. It was played by hand past the first camp into the mine, whose tunnel was measured on a first visit.
-  `pisco build` has not made its image, and its pictures were not compared with Windows'.
+  `pisco build` makes its image, tried without its largest data file; its pictures were not compared with Windows'.
 - **Crimsonland** ([crimsonland.md](crimsonland.md)), Steam's version 1.3.5.2: its four images build (796,814
   instructions, 6 not lifted) into a module of 13.7 MB, and `pisco build` makes its image from an installed copy. In
   headless Chrome with no graphics card its first quest was played to its end, and the profile is kept; Steam's library
@@ -380,7 +380,7 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
   high unpacks and the packs arranged to agree; `fixtures/mmx` prints Wine's 63 lines, two of `cvtpi2ps` added later, and 28 of SSSE3's on MMX registers, which a real CPU gave), `push`/`pop` of DS, ES and SS
   in a flat address space, and Miles' hand-written mixer found as code (balanced segment saves are not data).
 - **Images**: a `wise` extract step (a Wise installer and the InstallShield 5 / 6 cabinets inside it, read without
-  running either), `[code] load` (DLLs an app loads itself from its folder or below it, lifted with it), `[files]`
+  running either), `[code] load` (DLLs an app loads itself, lifted with it), `[files]`
   (the settings a setup step writes).
 - **The process**: DLLs loaded on demand (DllMain at LoadLibrary, PROCESS_DETACH at the last FreeLibrary, the
   sections read again on a second load), files still open at the end saved as Windows would have written them,

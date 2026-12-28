@@ -42,8 +42,17 @@ args = ["-dx11"]
 processors = 8
 
 [code]
-# what the engine loads by name: sound (FMOD, Ogg Vorbis), and the online service's wrapper of the publisher
-load = ["fmod.dll", "fmodstudio.dll", "libogg_64.dll", "libvorbis_64.dll", "libvorbisfile_64.dll", "steam_api64.dll", "THQGDSCore_x64_Release.dll"]
+# what the engine loads by name: sound (FMOD, Ogg Vorbis), and the online service's wrapper of the publisher. The
+# engine keeps them in folders of their own, not beside the exe
+load = [
+  'C:\GOG Games\Gothic 1 Remake Nyras Prologue\G1R\Plugins\FMODStudio\Binaries\Win64\fmod.dll',
+  'C:\GOG Games\Gothic 1 Remake Nyras Prologue\G1R\Plugins\FMODStudio\Binaries\Win64\fmodstudio.dll',
+  'C:\GOG Games\Gothic 1 Remake Nyras Prologue\Engine\Binaries\ThirdParty\Ogg\Win64\VS2015\libogg_64.dll',
+  'C:\GOG Games\Gothic 1 Remake Nyras Prologue\Engine\Binaries\ThirdParty\Vorbis\Win64\VS2015\libvorbis_64.dll',
+  'C:\GOG Games\Gothic 1 Remake Nyras Prologue\Engine\Binaries\ThirdParty\Vorbis\Win64\VS2015\libvorbisfile_64.dll',
+  'C:\GOG Games\Gothic 1 Remake Nyras Prologue\Engine\Binaries\ThirdParty\Steamworks\Steamv157\Win64\steam_api64.dll',
+  'C:\GOG Games\Gothic 1 Remake Nyras Prologue\G1R\Plugins\THQGDS\Binaries\ThirdParty\THQGDSLibrary\Win64\THQGDSCore_x64_Release.dll',
+]
 
 [dll]
 "galaxy64.dll" = "builtin"

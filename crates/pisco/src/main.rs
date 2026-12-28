@@ -446,13 +446,15 @@ fn census(root: &Path, a: &Args) -> R<()> {
         let dll_dir = a.get("dll-dir").map(|d| format!("{}=c:/WINDOWS/system32", d.canonicalize().unwrap_or(d.clone()).display()));
         // the recipe's [code] load: DLLs the app loads itself (plugins), lifted with it, so their imports are counted too
         let exe_dir = target.parent().unwrap_or(Path::new(".")).to_path_buf();
-        let loads: Vec<String> = rec.as_ref().map(|r| r.load.iter().map(|l| { let rel = l.replace('\\', "/"); format!("{}={rel}", exe_dir.join(&rel).canonicalize().unwrap_or(exe_dir.join(&rel)).display()) }).collect()).unwrap_or_default();
+        let loads: Vec<String> = rec.as_ref().map(|r| r.load.iter().map(|l| { let (file, name) = recipe::loaded(&r.exe, l)?; let p = exe_dir.join(recipe::from_exe(&r.exe, &file)?); Ok(format!("{}={name}", p.canonicalize().unwrap_or(p).display())) }).collect::<Result<_, String>>()).transpose()?.unwrap_or_default();
         let o = Command::new(&t.lifter).arg(target.canonicalize().map_err(|e| format!("{}: {e}", target.display()))?).arg("app.c").args(builtin.iter().flat_map(|d| ["--builtin", d.as_str()])).args(loads.iter().flat_map(|l| ["--load", l.as_str()]))
             .args(dll_dir.iter().flat_map(|d| ["--dll-dir", d.as_str()])).current_dir(&tmp).output().map_err(|e| e.to_string())?;
         std::fs::write(tmp.join("lifter.log"), [&o.stdout[..], &o.stderr[..]].concat()).map_err(|e| e.to_string())?;
         if !o.status.success() { return Err(format!("the lifter failed: {}", tmp.join("lifter.log").display())); }
         let dir = target.parent().unwrap_or(Path::new("."));
-        let shipped = std::fs::read_dir(dir).map(|d| d.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_ascii_lowercase()).filter(|n| n.ends_with(".dll") && !builtin.contains(n)).collect()).unwrap_or_default();
+        // (the DLLs lifted with it: those beside the exe, and the list's, which may be elsewhere)
+        let listed = loads.iter().filter_map(|l| l.rsplit(['/', '=']).next()).map(str::to_ascii_lowercase);
+        let shipped = std::fs::read_dir(dir).map(|d| d.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_ascii_lowercase()).filter(|n| n.ends_with(".dll") && !builtin.contains(n)).chain(listed).collect()).unwrap_or_default();
         let libs = if let Some(r) = &rec { r.libraries.clone() } else { a.get("libraries").map(|l| l.to_string_lossy().split(',').filter(|s| !s.is_empty()).map(String::from).collect()).unwrap_or_default() };
         let from = rec.as_ref().map(|r| r.from.clone()).or(a.get("from").map(|p| p.to_string_lossy().into_owned())).unwrap_or("base/windows-x86:1".into());
         (build::lifted_imports(&tmp.join("app.c"))?, from, libs, shipped)

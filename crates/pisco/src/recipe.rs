@@ -80,7 +80,8 @@ pub struct Recipe {
     /// [hints.pisco] width: the module's memory, "wasm32" (the default: at most 4 GiB) or "wasm64" (Memory64, up to
     /// 16 GiB: a 64-bit Windows app on base/windows-x64; docs/memory.md)
     pub width: String,
-    /// [code] load: DLLs the app loads itself (LoadLibrary) from its folder or below it, lifted with it
+    /// [code] load: DLLs the app loads itself (LoadLibrary), lifted with it: by their path below the exe's folder, or
+    /// by their whole path where they are elsewhere (loaded)
     pub load: Vec<String>,
     /// [files]: small text files a setup step would write (settings), by their place on C:
     pub files: BTreeMap<String, String>,
@@ -183,6 +184,28 @@ pub fn drive_path(p: &str) -> R<String> {
     if p.starts_with('/') { return Ok(p.split('/').filter(|s| !s.is_empty() && *s != ".").collect::<Vec<_>>().join("/")); }
     let rest = p.strip_prefix("C:\\").or_else(|| p.strip_prefix("c:\\")).ok_or(format!("{p}: a path on C:\\ (or, for a Linux app, from /) is expected"))?;
     Ok(rest.split('\\').filter(|s| !s.is_empty()).collect::<Vec<_>>().join("/"))
+}
+
+/// What a [code] load entry names: the file on the app's drive, and the name its module gets from the lifter. That is its
+/// path below the exe's folder, or "c:/..." where the entry is a whole path ("C:\\..."): an engine keeps its plugins' DLLs
+/// in folders of their own. (The runtime makes the path an app is told of either: rt/kernel32.c module_path_of)
+pub fn loaded(exe: &str, l: &str) -> R<(String, String)> {
+    if l.contains(':') {
+        let p = drive_path(l)?;
+        if l.contains('/') || p.is_empty() || l[3..].split('\\').any(|x| x.is_empty() || x == "." || x == "..") { return Err(format!("{l}: a file's whole path, as 'C:\\Games\\X\\y.dll'")); }
+        return Ok((p.clone(), format!("c:/{p}")));
+    }
+    let rel = l.replace('\\', "/");
+    let dir = drive_path(exe)?.rsplit_once('/').map(|x| x.0.to_string()).unwrap_or_default();
+    Ok((if dir.is_empty() { rel.clone() } else { format!("{dir}/{rel}") }, rel))
+}
+/// The way from the exe's folder to a file of the drive ("../Plugins/x.dll"), for an app that is no image yet
+pub fn from_exe(exe: &str, file: &str) -> R<String> {
+    let exe = drive_path(exe)?;
+    let (a, b): (Vec<&str>, Vec<&str>) = (exe.split('/').collect(), file.split('/').collect());
+    let folders = a.len() - 1;
+    let same = a[..folders].iter().zip(&b).take_while(|(x, y)| x.eq_ignore_ascii_case(y)).count();
+    Ok("../".repeat(folders - same) + &b[same..].join("/"))
 }
 
 /// Every key a recipe of schema 1 may have, "table.key" (docs/spec/recipe.md has the same list: tests/run.sh spec)
@@ -456,6 +479,8 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
     let quirks = table(&t, "quirks")?.cloned().unwrap_or_default();
     if let Some(k) = quirks.keys().find(|k| !QUIRKS.contains(&k.as_str())) { return Err(format!("{at}: [quirks] {k}: not a quirk ({})", QUIRKS.join(", "))); }
     let code = table(&t, "code")?.cloned().unwrap_or_default();
+    let load = strs(&code, "load")?.unwrap_or_default();
+    for l in &load { loaded(&exe, l).map_err(|e| format!("{at}: code.load: {e}"))?; }
     let hints = table(&t, "hints")?.cloned().unwrap_or_default();
     for (k, v) in &hints { if !v.is_table() { return Err(format!("{at}: hints.{k}: a table, [hints.{k}]")); } }
     let ours = table(&hints, "pisco")?.cloned().unwrap_or_default();
@@ -482,7 +507,7 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
         registry: registry(table(&t, "registry")?)?,
         split: ours.get("split").map(|v| v.as_integer().filter(|n| *n >= 1).ok_or(format!("{at}: hints.pisco.split: a number from 1"))).transpose()?.unwrap_or(8) as usize,
         entries: match code.get("entries") { Some(Value::Array(a)) => a.iter().map(|v| int(v, "code.entries")).collect::<R<_>>()?, Some(_) => return Err(format!("{at}: code.entries: a list")), None => vec![] },
-        load: strs(&code, "load")?.unwrap_or_default(),
+        load,
         base_address: code.get("base").map(|v| int(v, "code.base")).transpose()?,
         opt: { let o = s(&ours, "opt").unwrap_or("-O2".into()); opt_words(&o).map_err(|e| format!("{at}: hints.pisco.opt: {e}"))?; o },
         width: match ours.get("width") {
@@ -709,4 +734,23 @@ pub fn implemented(root: &Path, files: &[String]) -> R<Vec<String>> {
     }
     out.sort(); out.dedup();
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // [code] load: a DLL in the exe's folder or below it by its path from there, one elsewhere by its whole path
+    #[test]
+    fn a_dll_the_app_loads() {
+        let exe = "C:\\Games\\X\\Game\\Binaries\\x.exe";
+        let of = |l: &str| loaded(exe, l);
+        assert_eq!(of("a.dll").unwrap(), ("Games/X/Game/Binaries/a.dll".to_string(), "a.dll".to_string()));
+        assert_eq!(of("sub\\a.dll").unwrap(), ("Games/X/Game/Binaries/sub/a.dll".to_string(), "sub/a.dll".to_string()));
+        assert_eq!(of("C:\\Games\\X\\Game\\Plugins\\a.dll").unwrap(), ("Games/X/Game/Plugins/a.dll".to_string(), "c:/Games/X/Game/Plugins/a.dll".to_string()));
+        for wrong in ["D:\\a.dll", "C:a.dll", "C:\\", "C:\\x\\..\\a.dll", "C:\\x\\\\a.dll", "C:\\x/a.dll", "/x:/a.dll"] { assert!(of(wrong).is_err(), "{wrong}"); }
+        assert_eq!(from_exe(exe, "Games/X/Game/Plugins/a.dll").unwrap(), "../Plugins/a.dll");
+        assert_eq!(from_exe(exe, "games/x/Engine/a.dll").unwrap(), "../../Engine/a.dll");
+        assert_eq!(from_exe(exe, "Games/X/Game/Binaries/sub/a.dll").unwrap(), "sub/a.dll");
+        assert_eq!(from_exe("C:\\x.exe", "a/b.dll").unwrap(), "a/b.dll");
+    }
 }
