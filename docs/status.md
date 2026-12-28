@@ -6,7 +6,7 @@ apps, its own next steps and its own goal:
 | Runtime | Runs | Next | Goal |
 |---|---|---|---|
 | [Xbox Series](#xbox-series) | Doom as a console app, XCL's console test app (50/50) | D3D12.X shaders from RDNA2 code | Minecraft, the Xbox Series build |
-| [Windows x64](#windows-x64) | Stockfish 19, SimpleTriangleDesktop, SimplePBR; Desire, logo to ending; ezEngine's samples; vkQuake (Vulkan); Crimsonland's first quest; on Direct3D 11 Rise of the Tomb Raider, played by hand to London, Shadow of the Tomb Raider, to the flood after its first temple, and Gothic 1 Remake's demo, its first quest | the images of the three big ones made by `pisco build`; their pictures beside Windows' | desktop D3D12 titles |
+| [Windows x64](#windows-x64) | Stockfish 19, SimpleTriangleDesktop, SimplePBR; Desire, logo to ending; ezEngine's samples; vkQuake (Vulkan); Crimsonland's first quest; on Direct3D 11 Rise of the Tomb Raider, played by hand to London, Shadow of the Tomb Raider, to the flood after its first temple, and Gothic 1 Remake's demo, its first quest | the images of the two Tomb Raiders made by `pisco build`; their pictures beside Windows' | desktop D3D12 titles |
 | [Windows x86](#windows-x86) | Narbacular Drop, playable; Tag: The Power of Paint, played through level 3; Prey (2006), played by hand from its first level into the Sphere; Grand Theft Auto: San Andreas, played by hand in its first streets; [VVVVVV](vvvvvv.md), its first rooms, a save and a load as under Wine; Thief Gold (1999), into its first mission by scripted keys; POSTAL, into its first level ([postal.md](postal.md)) | Tag's later levels; MOHAA played by hand on a real GPU; Prey's later levels against Wine's; Thief Gold played by hand | 32-bit Direct3D 9 games of the 2000s |
 | [Linux x64](#linux-x64) | fastfetch 2.71.0; neofetch 7.1.0 (bash, busybox); cowsay 3.8.4 (perl) | threads, signals, writes | statically linked command-line programs |
 | [PS5](ps5.md) | the raymarching tech demo (CPU-drawn, AVX2): its three scenes, pad and music in the browser | more system functions, a GPU (AGC) app | PS5 homebrew |
@@ -45,7 +45,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | desire | windows-x64 | plays | Wine | `desireplay`, `desire` |
 | rise-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`; runs in Node with no GPU; played by hand in Chrome on a real GPU from the first mountain to London; nothing compared with Windows) | none yet | `rottr` |
 | shadow-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`; runs in Node with no GPU; played in headless Chrome on a real GPU from its start to the flood after the first temple; nothing compared with Windows) | none yet | `sottr` |
-| gothic-nyras-prologue | windows-x64 | builds (its image by `pisco build`, from an installed folder without its largest data file; the whole image not yet made; its first conversation, its first quest and a save run in headless Chrome on a real GPU, and it was played by hand past the first camp; nothing compared with Windows) | none yet | none yet; `unreal64` (a program of our own) |
+| gothic-nyras-prologue | windows-x64 | builds (its image by `pisco build`, 9.6 GB, starts a new game and loads a save in headless Chrome; its first conversation, its first quest and a save run in headless Chrome on a real GPU, and it was played by hand past the first camp; nothing compared with Windows) | none yet | none yet; `unreal64` (a program of our own) |
 | vkquake | windows-x64 | builds (locked; its three demos run in Node, strict, and in Chrome on a real GPU; its pictures not compared with a native run's) | none yet | none yet; `vulkan`, `vulkanw64` (programs of our own) |
 | crimsonland | windows-x64 | starts (its title beside Wine's; its menu and first quest, played by scripted keys in headless Chrome, by eye only) | Wine | `crimsonland` |
 | ez-mesh-render | windows-x64 | builds | Wine | none yet |
@@ -301,7 +301,8 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   from the save in a new page. At 1920x1080 it draws 4.6 to 5 frames a second at the settings it picks by itself and 8 to
   13 at medium: the graphics card is the limit. At 1280x720 and medium settings, which its recipe does not choose, the first
   conversation runs at about 16. It was played by hand past the first camp into the mine, whose tunnel was measured on a first visit.
-  `pisco build` makes its image, tried without its largest data file; its pictures were not compared with Windows'.
+  `pisco build` makes its image, and `pisco open` plays it; its pictures were not compared with Windows', and it was not
+  played to its end.
 - **Crimsonland** ([crimsonland.md](crimsonland.md)), Steam's version 1.3.5.2: its four images build (796,814
   instructions, 6 not lifted) into a module of 13.7 MB, and `pisco build` makes its image from an installed copy. In
   headless Chrome with no graphics card its first quest was played to its end, and the profile is kept; Steam's library

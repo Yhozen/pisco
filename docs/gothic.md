@@ -43,12 +43,17 @@ what a PC without its client is told; the wrapper then says by itself that the g
 - `[code] load` by whole paths: the engine keeps FMOD, Ogg Vorbis, Steamworks and its plugins' DLLs in folders of their
   own, none beside the exe.
 
-`pisco build` makes the image in 18 minutes on an M1 with 4 jobs, 15 of them for the C (2026-12-28). It was made from
-the installed folder without its largest data file (7.66 GB): an image holds a second copy of the app's files, and the
-disk had no room for it. The module of that image was then run with all the files: in Node it starts, and in Chrome on the
-M1's graphics card it loads a save and draws 24 frames a second at the mouth of the mine, standing (medium settings,
-1280x720), with no error of WebGPU's, as the module built by hand does. The runs below are of modules built by hand with the
-same choices. The whole image was not made, and the installed folder is not pinned yet.
+`pisco build` makes the image in 20 minutes on an M1 with 4 jobs, 15 of them for the C (2026-12-28): 9.1 GB of files, most
+of it one data file of 7.66 GB, and a module of 510 MB. An image holds a second copy of the app's files, so the build took
+13.6 GB of the disk at most, 2.7 GB of it the cache. The installed folder it was made from lacked the voices of the other
+languages.
+
+The image was opened with `pisco open` in headless Chrome on the M1's graphics card. On a first visit the menu comes, and
+a new game reaches the first camp. The game then runs at the settings it picks by itself, the highest at 1920x1080, and the
+tab and the GPU process held 15.9 GB together when the run was ended, on a Mac with 16 GB. With medium settings at 1280x720,
+kept from an earlier run, "Continue" loads a save at the mouth of the mine: 23.9 frames a second standing, 19.0 while
+walking, no error of WebGPU's, 14.9 GB for the two. "Save Game" keeps a new save. The runs below are of modules built
+by hand with the same choices. The installed folder is not pinned yet.
 
 ## The lift
 
