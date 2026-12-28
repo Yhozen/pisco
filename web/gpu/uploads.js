@@ -46,7 +46,10 @@ export function uploads({ device, after = AFTER, part = PART, most = MOST, spent
       at += n; stats.writes++; stats.bytes += n;
       return true;
     },
-    // the back end's submits: what waits goes first
-    submit(list) { sent = 0; if (!enc) { device.queue.submit(list); return; } device.queue.submit([take(), ...list]); again(); },
+    // the back end's submits, one for each command buffer of the list: what waits goes with the first
+    submit(list) {
+      sent = 0; const q = device.queue; if (enc) { q.submit([take(), list[0]]); again(); } else q.submit([list[0]]);
+      for (let i = 1; i < list.length; i++) q.submit([list[i]]);
+    },
   };
 }

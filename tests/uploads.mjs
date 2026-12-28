@@ -7,8 +7,11 @@
 //   - each path is taken: a segment under the threshold, one over it, a write larger than a part, no part free
 //   - the parts are used again: no more are made than `most`, and none is written while the GPU has it
 //   - a lost device: the writes go on by writeBuffer
+// And web/gpu/pieces.js, a segment sent in pieces: its commands in their order, at most so many passes a piece, each piece a
+// submit of its own, the bytes written before it all with the first; the switch, and the devices it is on for by itself.
 globalThis.GPUBufferUsage = { MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8 }; globalThis.GPUMapMode = { WRITE: 2 };
 const { uploads } = await import(new URL('../web/gpu/uploads.js', import.meta.url));
+const { Pieces, passesOf, PASSES } = await import(new URL('../web/gpu/pieces.js', import.meta.url));
 const { leave } = await import(new URL('../web/leave.mjs', import.meta.url));
 let fails = 0, checks = 0;
 const check = (ok, what) => { checks++; if (!ok) { fails++; if (fails <= 20) console.log(`FAIL ${what}`); } };
@@ -64,6 +67,22 @@ const src = new SharedArrayBuffer(1 << 16), bytes = new Uint8Array(src); for (le
   const d = madeUp(), up = uploads({ device: d, after: 0, part: 16384 }), b = d.createBuffer({ size: 32768, usage: 8 });
   check(up.write(b, 0, src, 0, 1024), 'taken before the loss'); d.lost = true; up.submit([[]]); await null; await null; await null;
   check(!up.write(b, 0, src, 0, 1024), 'not taken after the loss'); up.submit([[]]);
+}
+{ // a segment in pieces: what is recorded comes back in its order, each piece with the passes it may have
+  const enc = () => { const l = []; const say = (k) => (...a) => { l.push([k, ...a]); return { end() {} }; }; return { beginRenderPass: say('render'), beginComputePass: say('compute'), copyBufferToBuffer: say('copy'), clearBuffer: say('clear'), copyBufferToTexture: say('to texture'), copyTextureToBuffer: say('from texture'), copyTextureToTexture: say('textures'), resolveQuerySet: say('resolve'), finish: () => l }; };
+  const kinds = ['copyBufferToBuffer', 'clearBuffer', 'copyBufferToTexture', 'copyTextureToBuffer', 'copyTextureToTexture', 'resolveQuerySet'], isPass = (c) => c[0] === 'render' || c[0] === 'compute';
+  for (const [passes, n] of [[20, 0], [20, 1], [20, 20], [20, 21], [20, 91], [1, 7], [3, 9]]) {
+    const p = new Pieces({ createCommandEncoder: enc }, passes), one = enc(); let k = 0;
+    for (let i = 0; i < n; i++) { for (const e of [p, one]) { e[kinds[i % 6]]('a', i, k); e[i % 4 ? 'beginRenderPass' : 'beginComputePass'](i).end(); e[kinds[(i + 1) % 6]]('b', i); } k++; }
+    const l = p.finish(), sizes = l.map((c) => c.filter(isPass).length);
+    check(JSON.stringify(l.flat()) === JSON.stringify(one.finish()), `${n} passes in pieces of ${passes}: every command, in its order`);
+    check(l.length === Math.max(1, Math.ceil(n / passes)) && sizes.every((s, i) => s === (i < l.length - 1 ? passes : n - passes * (l.length - 1))), `${n} passes in pieces of ${passes}: ${sizes}`);
+  }
+  const d = madeUp(), up = uploads({ device: d, after: 0, part: 16384 }), b = d.createBuffer({ size: 32768, usage: 8 }), lists = [], submit = d.queue.submit; d.queue.submit = (l) => { lists.push(l.length); return submit.call(d.queue, l); };
+  up.write(b, 0, src, 0, 1024); up.submit([[], [], []]); up.submit([[], []]);
+  check(lists.join() === '2,1,1,1,1', `each piece a submit of its own, the copies before the first (${lists})`);
+  check(passesOf({ adapterInfo: { vendor: 'apple' } }) === PASSES && passesOf({ adapterInfo: { vendor: 'google' } }) === 0 && passesOf({}) === 0, "on by itself for Apple's GPUs only");
+  check(passesOf({ adapterInfo: { vendor: 'apple' } }, '0') === 0 && passesOf({}, '7') === 7 && passesOf({}, 'x') === 0 && passesOf({ adapterInfo: { vendor: 'apple' } }, '') === PASSES, 'and as the page is told');
 }
 console.log(fails ? `${fails} of ${checks} checks failed` : `ok: ${checks} checks`);
 leave(fails ? 1 : 0);
