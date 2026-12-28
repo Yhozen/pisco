@@ -16,6 +16,13 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>In a 32-bit app each thread has its own messages <span class="d">2026-12-27</span><span class="tag">PR #634</span></h3>
+<p>A 32-bit app had one message queue for all its threads. A second thread that waited in <code>GetMessage</code> could take what was
+meant for the first: a key, a timer, or the <code>WM_QUIT</code> the first one waits for. On a runner 5 of 958 runs of
+<code>fixtures/win64api</code>, built for 32 bits, stopped for good that way. Now a thread gets its own windows' messages, what is
+posted to it, its timers and its <code>WM_QUIT</code>, as on Windows and as a 64-bit app already did. <code>PostThreadMessage</code> reaches
+every thread that has a queue, not the first alone.</p>
+
 <h3>The README says what runs today <span class="d">2026-12-27</span></h3>
 <p>The README's first table is now of games: what each draws with, how far it was seen to run, by a person or by a script, and
 at what speed on an Apple M1. Before, it named none of the big ones (Gothic 1 Remake's demo, both Tomb Raiders, vkQuake) and
