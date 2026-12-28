@@ -446,7 +446,7 @@ fn census(root: &Path, a: &Args) -> R<()> {
         let dll_dir = a.get("dll-dir").map(|d| format!("{}=c:/WINDOWS/system32", d.canonicalize().unwrap_or(d.clone()).display()));
         // the recipe's [code] load: DLLs the app loads itself (plugins), lifted with it, so their imports are counted too
         let exe_dir = target.parent().unwrap_or(Path::new(".")).to_path_buf();
-        let loads: Vec<String> = rec.as_ref().map(|r| r.load.iter().map(|l| { let rel = l.replace('\\', "/"); format!("{}={rel}", exe_dir.join(&rel).canonicalize().unwrap_or(exe_dir.join(&rel)).display()) }).collect()).unwrap_or_default();
+        let loads: Vec<String> = rec.as_ref().map(|r| r.load.iter().map(|l| { let (file, name) = recipe::loaded(&r.exe, l)?; let p = exe_dir.join(recipe::from_exe(&r.exe, &file)?); Ok(format!("{}={name}", p.canonicalize().unwrap_or(p).display())) }).collect::<Result<_, String>>()).transpose()?.unwrap_or_default();
         let o = Command::new(&t.lifter).arg(target.canonicalize().map_err(|e| format!("{}: {e}", target.display()))?).arg("app.c").args(builtin.iter().flat_map(|d| ["--builtin", d.as_str()])).args(loads.iter().flat_map(|l| ["--load", l.as_str()]))
             .args(dll_dir.iter().flat_map(|d| ["--dll-dir", d.as_str()])).current_dir(&tmp).output().map_err(|e| e.to_string())?;
         std::fs::write(tmp.join("lifter.log"), [&o.stdout[..], &o.stderr[..]].concat()).map_err(|e| e.to_string())?;

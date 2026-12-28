@@ -108,7 +108,7 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `quirks` | table | no | behaviour one app depends on: [the list](#quirks) |
 | `code.entries` | list | no | addresses (hex strings or integers) where code starts that the binary does not show |
 | `code.base` | string | no | where the exe is loaded, in hex, if not where it was linked |
-| `code.load` | list of strings | no | DLLs the app loads itself (LoadLibrary), from its folder or below it |
+| `code.load` | list of strings | no | DLLs the app loads itself (LoadLibrary): one in the folder of `run.exe` or below it by its path from there, one elsewhere by its whole path (`'C:\Games\X\Plugins\y.dll'`) |
 | `warmup.frames` | integer | `warmup` | the app is run until it has shown this many frames; what it compiles (shaders) may be kept |
 | `warmup.session` | string | no | the session it is run with (a file of the recipe) |
 | `shaders.translate` | list of strings | no | places on the drive (`'C:\...'`) of the app's own shader bytecode: a file, or every file below a folder; [translated](#shaders) when the image is built |

@@ -847,15 +847,13 @@ fn lift(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, run: &d
             if let Some(p) = h.parent() { if !sys_dirs.iter().any(|d| d == p) { sys_dirs.push(p.to_path_buf()); } }
         }
     }
-    // [code] load: DLLs the app loads itself, by their path below the exe's folder
+    // [code] load: DLLs the app loads itself, by their path below the exe's folder or their whole path
     let mut loads: Vec<String> = Vec::new();
     for l in &r.load {
-        let rel = l.replace('\\', "/");
         // by its path on the drive first: a file a cab step placed is kept beside the extraction, not in the exe's folder
-        let exe_dir = recipe::drive_path(&r.exe)?.rsplit_once('/').map(|x| x.0.to_string()).unwrap_or_default();
-        let guest = if exe_dir.is_empty() { rel.clone() } else { format!("{exe_dir}/{rel}") };
+        let (guest, rel) = recipe::loaded(&r.exe, l)?;
         let placed = ex.files.iter().find(|(g, _)| g.eq_ignore_ascii_case(&guest)).map(|(_, h)| h.clone());
-        let host = placed.or_else(|| find_ci(dir, &rel)).ok_or(format!("[code] load: {l}: not in the app's folder"))?;
+        let host = placed.or_else(|| find_ci(dir, &rel)).ok_or(if l.contains(':') { format!("[code] load: {l}: not on the app's drive") } else { format!("[code] load: {l}: not in the app's folder (a DLL in another one is given by its whole path)") })?;
         loads.extend(["--load".into(), format!("{}={rel}", host.display())]);
         images.push((rel.to_ascii_lowercase(), host));
     }
