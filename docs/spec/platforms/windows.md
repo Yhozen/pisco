@@ -501,6 +501,16 @@ What `base/windows-x64` answers of user32, gdi32 and the DLLs beside them, besid
 - The window manager composes (`DwmIsCompositionEnabled`), at 60 Hz: `DwmFlush` waits for the next refresh, on a virtual
   clock too.
 
+## Whose messages a thread gets
+
+`GetMessage` and `PeekMessage` give a thread what is its own: the messages of the windows it made, those posted to it
+(`PostThreadMessage`, winmm's `CALLBACK_THREAD`), its windows' `WM_PAINT`, its timers and its `WM_QUIT`. In a 32-bit app
+each thread has a queue of 256 messages, made when it makes a window, looks for a message or posts itself one.
+`PostThreadMessage` to a thread without one fails with `ERROR_INVALID_THREAD_ID`, as on Windows. A window's procedure
+runs on the thread that sends the message, not on the window's own; what it posts with `PostQuitMessage` is still for
+the window's thread. In a 64-bit app the threads' messages are kept in one row of 256, each with its thread, and
+`PostThreadMessage` takes any thread that is there.
+
 ## The pointer
 
 A program that sets a cursor (`SetCursor`) has it over its window while `ShowCursor`'s count is 0 or more, as on Windows.

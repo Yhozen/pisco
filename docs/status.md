@@ -385,7 +385,7 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
 - **The process**: DLLs loaded on demand (DllMain at LoadLibrary, PROCESS_DETACH at the last FreeLibrary, the
   sections read again on a second load), files still open at the end saved as Windows would have written them,
   wsock32's ordinals that differ from ws2_32's (10, 11, 12).
-- **user32**: input as window messages (`WM_KEYDOWN`, `WM_CHAR` from TranslateMessage, the mouse's), `GetMessageA`,
+- **user32**: input as window messages (`WM_KEYDOWN`, `WM_CHAR` from TranslateMessage, the mouse's), `GetMessageA`, a message queue for each thread,
   timers, the cursor (moved by the page's motion under Pointer Lock, set by `SetCursorPos`), display modes.
 - **OpenGL 1.1** (`[libraries.opengl32]`, `rt/windows-x86/opengl32.c`): immediate mode and client arrays packed into
   one vertex stream, two texture units with their environments as WGSL (`gl_ffp.c`, every key validated by naga in

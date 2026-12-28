@@ -68,6 +68,7 @@ static void post(u32 thread, u64 hwnd, u32 msg, u64 wp, u64 lp, u32 ch) {
 }
 void rt_window_post_key(u64 hwnd, u32 msg, u64 wp, u64 lp, u32 ch) { Window *w = window(hwnd); post(w ? w->thread : 0, hwnd, msg, wp, lp, ch); }
 void rt_window_post(u64 hwnd, u32 msg, u64 wp, u64 lp) { rt_window_post_key(hwnd, msg, wp, lp, 0); }
+void rt_thread_post(u32 thread, u32 msg, u64 wp, u64 lp) { post(thread, 0, msg, wp, lp, 0); }   // (winmm's to a thread)
 // The desktop's keyboard and mouse (rt/windows-x64/desktop.c): what the host's devices did since the last look,
 // posted to the window as Windows posts it (raw input's WM_INPUT, WM_KEYDOWN, WM_MOUSEMOVE...) before the queue is
 // read. The console has no such function: its titles read GameInput.
