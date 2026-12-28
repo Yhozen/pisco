@@ -307,7 +307,8 @@ frames a second is not measured alone.
 
 ### A list in pieces
 
-On Apple's GPUs a list's work is sent in pieces of 20 passes, each by a submit of its own (`web/gpu/pieces.js`).
+On Apple's GPUs a list's work is sent in pieces of 20 passes, each by a submit of its own (`web/gpu/pieces.js`), while the app
+asks for occlusion counts: when it did within the last 8 frames.
 
 On a Mac, Chrome gives a new picture of a canvas to the screen only once the work submitted last is scheduled, and the main
 thread of its GPU process waits for that. Until then the page is told of no work that is done and gets no bytes it reads
@@ -335,17 +336,22 @@ switched between the two ways two or three times at each view, frames a second:
 | turned there | 15.7, 16.0, 16.0 | 16.8, 16.7, 17.0 | +6 % |
 
 With heavier settings, at 14 and 10 frames a second, the same two views of the camp gained 2 and 8 %. The GPU was mostly busy a little
-longer in pieces, 1.7 ms a frame at the most. So where the GPU alone is the limit and the frames are short it costs: the game's menu
-with those settings went from 97 to 95 frames a second, and with the lighter ones from 152 to 162. The number 20 is from a trial at one view, three rounds: 23.5 to 24.1
-frames a second in one submit, 24.2 to 24.5 with 40 passes, 25.4 to 25.8 with 20, 25.5 to 25.8 with 10, and 25.8 to 26.3 with
-no canvas at all.
+longer in pieces, 1.7 ms a frame at the most.
+
+So it costs where an app does not wait for counts. Shadow of the Tomb Raider's menu has about 108 passes a frame and asks for
+none: 38.0 to 38.3 frames a second in one submit, 37.5 to 37.6 in pieces, four times each by turns. The menu of Gothic 1
+Remake's demo with the heavier settings went from 97 to 95. Such an app is not cut: with this rule Shadow's menu sends no piece, and
+the mine's first two views gained 8 % in one more run.
+
+The number 20 is from a trial at one view, three rounds: 23.5 to 24.1 frames a second in one submit, 24.2 to 24.5 with 40
+passes, 25.4 to 25.8 with 20, 25.5 to 25.8 with 10, and 25.8 to 26.3 with no canvas at all.
 
 A list of up to 20 passes is one submit, as before, and so are Direct3D 9's and OpenGL's draws, which have an encoder of their
-own (`web/gpu/explicit.js`). The pieces are kept until the list's part ends and are sent then one after
-the other, so the bytes that the work reads are there before the first of them, as before. `&pieces=<n>` sets the
-number, 0 turns it off; on other GPUs it is off, as nothing was measured there. The page says at the end of a run how
-many it sent (`gpu pieces:`). `tests/run.sh uploads` compares the commands and their order with those of one encoder, and
-`d3d11queriesgfx` runs its queries, timestamps among them, with each pass in a piece of its own.
+own (`web/gpu/explicit.js`). The pieces are kept until the list's part ends and are sent then one after the other, so the
+bytes that the work reads are there before the first of them, as before. `&pieces=<n>` sets the number for every list, with
+counts or without, and 0 turns it off. On other GPUs it is off, as nothing was measured there. The page says at the end of a
+run how many it sent (`gpu pieces:`). `tests/run.sh uploads` compares the commands and their order with those of one encoder
+and checks the rule, and `d3d11queriesgfx` runs its queries, timestamps among them, with each pass in a piece of its own.
 
 ### Constants
 
