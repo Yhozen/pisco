@@ -305,6 +305,38 @@ a texture's copy that a shader reads. The page says it at the end of a run: `gpu
 A captured frame of Shadow of the Tomb Raider's menu, drawn again both ways, is the same byte for byte. What it gives in
 frames a second is not measured alone.
 
+### A target no shader writes
+
+An app says of a texture what it may be used for, and Unreal Engine 5 says of most of its render targets that a shader
+may write them. The page made each of those with WebGPU's usage for it (`STORAGE_BINDING`). Metal keeps a texture
+compressed, without loss, only when its usage has no writes by shaders, says Apple's
+[documentation](https://developer.apple.com/documentation/metal/optimizing-texture-data) of the A12's family of GPUs;
+of Macs and later families it says nothing, so what counts here is the measurement on an M1 below. In Gothic 1
+Remake's demo, in its mine, 66 textures had it, and 22 of them were never written by a shader. Passes drew into seven
+kinds of those, some 18 times a frame into the ones of the picture's size.
+
+So a render target is made without it (`web/gpu/storage.js`). At the first write by a shader it is made again with it,
+and what it holds is copied, all levels and layers, in the encoder that is open. The clear of an unordered access view
+is a render pass and needs no such usage. An app that makes such a target anew all the time and always writes it would
+pay for a second texture each time: once four or more targets of one size and format were made and every one of them
+was written, the next have the usage at once. A texture that is no render target has it from the start, and so have
+Vulkan's.
+
+Measured on an M1 on the charger (1280x720, medium settings), in one run in and around the mine, the page switched
+between the two ways three times at each view:
+
+| | frames a second, with it | without | the GPU's work, ms a frame |
+|---|---|---|---|
+| the mouth of the mine | 23.8, 23.5, 23.4 | 24.6, 24.2, 24.8 | 40.2, 38.3 |
+| turned there | 23.0, 23.2, 22.7 | 23.3, 23.3, 23.0 | 41.6, 40.3 |
+| further in | 27.6, 28.6, 27.8 | 28.5, 28.8, 29.0 | 34.2, 33.0 |
+| in the tunnel | 27.3, 27.5, 28.2 | 28.8, 28.6, 28.8 | 34.6, 32.9 |
+| the way back | 24.8, 24.8, 24.8 | 24.8, 24.7, 25.1 | 38.4, 37.9 |
+
+`&storage=made` gives every target the usage from the start, as before. The page says at the end of a run how many
+were made without it and how many again (`gpu storage:`). `tests/run.sh uploads` tests the rule on a stand-in for
+WebGPU, and `d3d11viewsgfx` and `d3d12gfx` each draw into a target, write it from a shader and read it.
+
 ### A list in pieces
 
 On Apple's GPUs a list's work is sent in pieces of 20 passes, each by a submit of its own (`web/gpu/pieces.js`), while the app
