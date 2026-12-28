@@ -280,6 +280,24 @@ end of a run how many were asked for and how many worked out (`gpu view formats:
 40,000 draws with an answer worked out from nothing, and `d3d11typedgfx` draws from a buffer made before each draw,
 and with a shader that has no uniform buffer left, so that a view's place is in the key too.
 
+**Buffers' bytes go through mapped buffers of the page's own** (`web/gpu/uploads.js`). `queue.writeBuffer` costs the page
+about half a millisecond a MiB when the writes are small and many, and a frame of Gothic 1 Remake's demo has 360 to
+400 of them, 6 MiB in all. A buffer that stays mapped takes the same bytes by a plain copy. The GPU then copies them to
+where they go, in an encoder that is submitted before the segment's own, so the order is `writeBuffer`'s. After the
+submit the buffer is asked for again. There are at most 16 of them, 2 MiB each. When none is free, for a write larger than
+one, and for the first 64 KiB of a segment, `writeBuffer` is used as before. Measured by turns within one run, the camera
+turning in full circles at the first camp (an M1 on the charger, 1280x720, medium settings, about 800 frames each way):
+
+| draws a frame | `writeBuffer`, ms | mapped after 64 KiB, ms | the page's work before and after, ms |
+|---|---|---|---|
+| 400 to 1,400 | 2.8 | 1.0 | 21.9, 20.0 |
+| 1,400 to 2,000 | 2.9 | 1.2 | 26.2, 24.3 |
+| over 2,000 | 3.3 | 1.2 | 32.8, 29.3 |
+
+(The times are those of the writes and the submits together.) The frames were not shorter for it: 50 to 63 ms both ways,
+as the graphics card is the limit at these views on that machine. `tests/run.sh uploads` compares 3,000 segments with what
+`writeBuffer` alone gives, on a stand-in for WebGPU, and `uploadsgfx` 300 in Chrome. The page says at the end of a run how much went this way (`gpu uploads:`).
+
 **Dispatches that follow each other are in one compute pass.** Each had a pass of its own. WebGPU keeps the order of what
 the dispatches of a pass write and read, so the pass ends only where something else is recorded: a draw, a copy, a clear,
 a texture's copy that a shader reads. The page says it at the end of a run: `gpu compute: <n> dispatches in <n> passes;

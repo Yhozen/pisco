@@ -172,6 +172,7 @@ What tests/gates.json says (`node tools/gate.mjs --table`; `tests/run.sh gates` 
 | `tests/explicit-draws.mjs` | fast | `explicitdraws` |
 | `tests/bad-group.mjs` | fast | `badgroup` |
 | `tests/view-formats.mjs` | fast | `viewformats` |
+| `tests/uploads.mjs` | fast | `uploads` |
 | `tests/uavclear.mjs` | fast | `uavclear` |
 | `tests/viewplaces.mjs` | fast | `viewplaces` |
 | `tests/gfx/d3d11-many.sh` | fast | `d3d11many` |
@@ -208,6 +209,7 @@ What tests/gates.json says (`node tools/gate.mjs --table`; `tests/run.sh gates` 
 | `fixtures/d3d11-early/**`, `tests/gfx/d3d11-early.sh` | fast | `d3d11early`, `d3d11earlygfx` |
 | `fixtures/d3d11-views/**`, `tests/gfx/d3d11-views.sh` | fast | `d3d11views`, `d3d11viewsgfx` |
 | `tests/gfx/floatscan.sh`, `tests/gfx/floatscan.html`, `tests/gfx/floatscan.txt` | fast | `floatscangfx` |
+| `tests/gfx/uploads.sh`, `tests/gfx/uploads.html`, `tests/gfx/uploads.txt` | fast | `uploadsgfx` |
 | `fixtures/vulkan/**`, `tests/gfx/vulkan.sh` | fast | `vulkan` |
 | `fixtures/below-root/**`, `tests/below-root.sh` | fast | `belowroot` |
 | `fixtures/file-waits/**`, `tests/file-waits.sh`, `tests/file-waits.mjs`, `tests/slow-reads.mjs` | fast | `filewaits` |
