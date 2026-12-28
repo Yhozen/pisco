@@ -305,6 +305,43 @@ a texture's copy that a shader reads. The page says it at the end of a run: `gpu
 A captured frame of Shadow of the Tomb Raider's menu, drawn again both ways, is the same byte for byte. What it gives in
 frames a second is not measured alone.
 
+### A list in pieces
+
+On Apple's GPUs a list's work is sent in pieces of 20 passes, each by a submit of its own (`web/gpu/pieces.js`).
+
+On a Mac, Chrome gives a new picture of a canvas to the screen only once the work submitted last is scheduled, and the main
+thread of its GPU process waits for that. Until then the page is told of no work that is done and gets no bytes it reads
+back. An app that waits for a frame's occlusion counts before it draws the next frame then waits too, and the GPU has nothing
+to do. In a trace of Gothic 1 Remake's demo in its mine (an M1, 1280x720, medium settings) that thread waited so for
+49 % of the time, 34 ms at the longest, and about 22 of 60 answers came more than 10 ms late. With the picture drawn into a
+texture in place of the canvas none did, and the game ran at 24.4 to 25.4 frames a second, not 21.5 to 21.8.
+
+What decides is how many passes a submit has. A small page of our own draws 88 passes and reads a count back early in the
+frame. In one submit, or with 44 passes a submit, the answer came 10 to 11 ms before the frame's end; with 22, 12 or 6 passes
+a submit about 32 ms before it. 8 long passes in one submit were not held back either (23 ms). Drawing the picture earlier in the frame, or laying the canvas under another element of
+the page, did not help the game.
+
+Measured on an M1 on battery (1280x720, medium settings), in one run at five views in and around the mine, the page switched between the
+two ways twice at each view, frames a second:
+
+| | in one submit | in pieces of 20 passes | |
+|---|---|---|---|
+| the mouth of the mine | 21.6, 22.3 | 23.6, 24.3 | +9 % |
+| turned there | 21.0, 20.8 | 22.0, 23.0 | +8 % |
+| further in | 24.7, 24.1 | 28.0, 28.3 | +15 % |
+| in the tunnel | 24.6, 25.8 | 27.5, 28.2 | +10 % |
+| the way back | 23.2, 23.3 | 24.6, 24.8 | +6 % |
+
+The GPU was busy 0.8 to 1.7 ms a frame longer in pieces. The number 20 is from a trial at one view, three rounds: 23.5 to 24.1
+frames a second in one submit, 24.2 to 24.5 with 40 passes, 25.4 to 25.8 with 20, 25.5 to 25.8 with 10, and 25.8 to 26.3 with
+no canvas at all.
+
+A list of up to 20 passes is one submit, as before. The pieces are kept until the list's part ends and are sent then one after
+the other, so the bytes that the work reads are there before the first of them, as before. `&pieces=<n>` sets the
+number, 0 turns it off; on other GPUs it is off, as nothing was measured there. The page says at the end of a run how
+many it sent (`gpu pieces:`). `tests/run.sh uploads` compares the commands and their order with those of one encoder, and
+`d3d11queriesgfx` runs its queries, timestamps among them, with each pass in a piece of its own.
+
 ### Constants
 
 A Direct3D 11 game writes a draw's constants to a new place nearly every time: a buffer written while the GPU may still

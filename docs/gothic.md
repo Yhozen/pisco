@@ -237,6 +237,11 @@ ask for ahead ([rendering.md](rendering.md#pipelines)), also when nothing is mis
 turns of the camera there, 40 s, it did so 203 times, each time with nothing missing: 138 ms in all, 3.7 ms at the
 most in one go. That is too little to change.
 
+In the mine the graphics card stood idle for 5 to 10 ms of each frame. The game waits for last frame's occlusion counts,
+and on a Mac Chrome held them back while it put a new picture on the screen. A frame's work is sent in pieces of 20 passes now
+and the counts come in time: at five views in and around the mine 22 to 28 frames a second in place of 21 to 26, 6 to
+15 % more ([rendering.md](rendering.md#a-list-in-pieces)).
+
 The game does its benchmark again at each start until its settings file says `IsInstallationInitialized=True`. Whether the
 game sets that by itself after a normal first start was not seen yet.
 
