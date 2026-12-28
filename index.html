@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>A shader made of two can be shipped with a game <span class="d">2026-12-28</span><span class="tag">PR #636</span></h3>
+<p>WebGPU has no geometry shaders, so the page makes one shader of a vertex shader and a geometry shader. A game's image could
+ship every shader's translation but that of such a pair, so on a first visit its pipelines were made in the middle of
+the picture. The page reads a pair's files now as any other's.</p>
+
 <h3>A game's compute pipelines are made before it needs them <span class="d">2026-12-28</span><span class="tag">PR #635</span></h3>
 <p>The page keeps a record of the pipelines a game drew with, and makes them again when the game starts the next time. A
 compute pipeline was not in it, so each one was made when the game first asked, with the picture standing still. They are
