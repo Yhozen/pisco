@@ -414,7 +414,7 @@ if (isMainThread) {
   try {
     if (tid === 0 && mode === 'fork') { instance.exports.rt_fork_resume(); exit(0); }
     else if (tid === 0) { instance.exports._start(); exit(0); }
-    else instance.exports.wasi_thread_start(tid, data.start);
+    else { instance.exports.wasi_thread_start(tid, data.start); GPU_OPEN.close(); ws?.close(); }   // (an open channel keeps the ended thread's worker, some 10 to 40 MB)
   } catch (e) {
     writeOut(2, String(e.stack || e) + "\n");   // (synchronously: a worker's console is flushed by the main thread, maybe too late)
     const at = instance.exports.rt_last_pc; // lifted with --trace-pc: the guest block last entered

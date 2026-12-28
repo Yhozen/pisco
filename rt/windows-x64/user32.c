@@ -103,16 +103,7 @@ IMP(user32, SetLayeredWindowAttributes) { if (no_window(c, ARG(0))) { RET(0); re
 // Whether screenshots may show the window: always (WDA_NONE 0). Nothing here can keep it from them: ERROR_NOT_SUPPORTED
 IMP(user32, GetWindowDisplayAffinity) { if (no_window(c, ARG(0))) { RET(0); return; } if (!ARG(1)) { RET(fail(c, 87)); return; } M32(ARG(1)) = 0; RET(1); }
 IMP(user32, SetWindowDisplayAffinity) { if (no_window(c, ARG(0))) { RET(0); return; } RET((u32)ARG(1) ? fail(c, 50) : 1); }
-// The session's window station: a user's, visible (UOI_FLAGS 1: 12 bytes), by the name Windows has for it (UOI_NAME 2, UOI_TYPE 3)
-IMP(user32, GetProcessWindowStation) { RET(0x10020); }
-IMP(user32, GetUserObjectInformationW) { // (object, what, buffer, bytes, &bytes needed)
-  u32 what = (u32)ARG(1), n; const char *t = what == 2 ? "WinSta0" : "WindowStation"; if (ARG(0) != 0x10020) { RET(fail(c, 6)); return; }
-  if (what < 1 || what > 3) { RET(fail(c, 87)); return; }
-  n = what == 1 ? 12 : 2 * ((u32)strlen(t) + 1); if (ARG(4)) M32(ARG(4)) = n;
-  if (!ARG(2) || (u32)ARG(3) < n) { RET(fail(c, 122)); return; }
-  if (what == 1) { M32(ARG(2)) = 0; M32(ARG(2) + 4) = 0; M32(ARG(2) + 8) = 1; } else for (u32 i = 0; i < n / 2; i++) M16(ARG(2) + 2 * i) = (u8)t[i];
-  RET(1);
-}
+// The session's window station (GetProcessWindowStation, GetUserObjectInformationW) is the shared file's (rt/windows/station.c)
 
 // ---- input: one keyboard layout, US English (desktop.c's GetKeyboardLayout); no touch screen; hooks are kept and never called, since no
 // other program's input passes through this one ----

@@ -217,9 +217,9 @@ fn open(root: &Path, a: &Args) -> R<()> {
             Some(s)
         }
     };
-    // the player (docs/player.md): this app, started at once; its arguments as &args= (spaces between them)
+    // the player (docs/player.md): this app, started at once; its arguments as &args= (one text: web::args_text)
     let enc = |s: &str| s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>();
-    let url = format!("http://127.0.0.1:{port}/play/{}/?app={}&autostart=1{}", kit::VERSION, enc(&name), if a.rest.is_empty() { String::new() } else { format!("&args={}", enc(&a.rest.join(" "))) });
+    let url = format!("http://127.0.0.1:{port}/play/{}/?app={}&autostart=1{}", kit::VERSION, enc(&name), if a.rest.is_empty() { String::new() } else { format!("&args={}", enc(&web::args_text(&a.rest))) });
     println!("{name}: {url}");
     if server.is_some() { println!("{name}: served from this machine until Ctrl-C. The page needs a browser with WebGPU (it is tested in Chrome): click the page to give it the keyboard and the mouse"); }
     else { println!("{name}: served by the pisco serve already running on 127.0.0.1:{port}"); }

@@ -194,7 +194,8 @@ million with Direct3D 11) to reach it.
 A pipeline state record (`GPU_R_PSO`) carries each of its shaders' whole containers, at offsets in the record. A host
 finds a shader's WGSL in the image by the container's digest ([recipe.md](recipe.md#shaders)); when the image has none
 and the container is DXBC (an `SHDR` or `SHEX` part), the host translates it from those bytes, as `pisco` does when it
-builds (`web/gpu/dxbc2wgsl.js` in the page and in Node). What a translation is, and what a host does with a vertex
+builds (`web/gpu/dxbc2wgsl.js` in the page and in Node). It may do so at once, without asking the image: the page does,
+as a file is a trip to a server while the frame waits, and takes the image's for a container it cannot translate. What a translation is, and what a host does with a vertex
 shader's clip distances when its device has no `clip-distances`: [shaders.md](shaders.md).
 
 A shader record (`GPU_R_SHADER_MADE`) says that the app made a vertex or a pixel shader, with its container, before

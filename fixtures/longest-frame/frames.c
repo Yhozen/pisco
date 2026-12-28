@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // fixtures/longest-frame/frames.c: the time an app reads between two presented frames, as a 32-bit Windows program
 // of our own. It presents frames with Direct3D 11 and reads four clocks around each: QueryPerformanceCounter,
-// GetTickCount, timeGetTime and GetSystemTimeAsFileTime. Five frames are long:
+// GetTickCount, timeGetTime and GetSystemTimeAsFileTime. Six frames are long:
 //   - before the first frame: a wait of 300 ms for another thread
 //   - a frame in which the frame thread waits, with no time-out, for a thread that sleeps 300 ms: time the app did
 //     not ask for on that thread, as when the host stalls. The other thread reads the clock around its sleep
+//   - the same with a thread that waits 300 ms in a select on a socket to which nothing is sent: a time-out is the
+//     host's, so the select ends though the frames' clock stands
 //   - a frame in which the frame thread sleeps 200 ms
 //   - one in which it waits 200 ms for an event that never comes
 //   - one in which it reads the clock in a loop until 120 ms have passed
 // Without a quirk every clock moves by all of each. Built with held/recipe.toml ([quirks] longest_frame = 50), the
-// second frame is 50 ms on every clock, for both threads; the others pass in full, and no clock ever goes back.
+// second and the third are 50 ms on every clock, for both threads; the others pass in full, and no clock ever goes back.
 // A time is printed as what it should be when it is close to it, as its number otherwise.
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <math.h>
+#include <winsock2.h>
 #include <windows.h>
 #include <mmsystem.h>
 #include <d3d11.h>
@@ -61,12 +64,13 @@ static void say(const char *what, Clocks a, Clocks b, int all) {
   fflush(stdout);
 }
 
-static HANDLE go, done, never; static double other_saw;
+static HANDLE go, done, never; static double other_saw; static SOCKET quiet; static int by_select, select_said;
 static DWORD WINAPI sleeper(void *arg) {
   (void)arg;
   for (;;) {
     WaitForSingleObject(go, INFINITE);
-    double a = qpc_ms(); Sleep(300); other_saw = qpc_ms() - a;
+    double a = qpc_ms(); if (by_select) { fd_set f; FD_ZERO(&f); FD_SET(quiet, &f); struct timeval t = {0, 300000}; select_said = select(0, &f, 0, 0, &t); } else Sleep(300);
+    other_saw = qpc_ms() - a;
     SetEvent(done);
   }
 }
@@ -106,16 +110,22 @@ int main(void) {
   // (five times, and the one nearest 50 ms is said, which is the shortest when none is held: on a busy machine a
   // read may come late after its frame, the first read making the time shorter and the second longer; of what the
   // other thread read, the most: it may start its sleep late)
-  Clocks b = a; double other = 0;
-  for (int i = 0; i < 5; i++) {
-    FRAME(); Clocks a1 = read_clocks();
-    SetEvent(go); WaitForSingleObject(done, INFINITE);
-    FRAME(); Clocks b1 = read_clocks();
-    if (!i || fabs(b1.v[0] - a1.v[0] - 50) < fabs(b.v[0] - a.v[0] - 50)) { a = a1; b = b1; }
-    if (other_saw > other) other = other_saw;
+  WSADATA wsa; WSAStartup(MAKEWORD(2, 2), &wsa); quiet = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  struct sockaddr_in here = {0}; here.sin_family = AF_INET; here.sin_addr.s_addr = htonl(INADDR_LOOPBACK); bind(quiet, (struct sockaddr *)&here, sizeof here);
+  for (by_select = 0; by_select < 2; by_select++) {
+    Clocks b = a; double other = 0;
+    for (int i = 0; i < 5; i++) {
+      FRAME(); Clocks a1 = read_clocks();
+      SetEvent(go); WaitForSingleObject(done, INFINITE);
+      FRAME(); Clocks b1 = read_clocks();
+      if (!i || fabs(b1.v[0] - a1.v[0] - 50) < fabs(b.v[0] - a.v[0] - 50)) { a = a1; b = b1; }
+      if (other_saw > other) other = other_saw;
+    }
+    say(by_select ? "the same for a thread that waits 300 ms in a select" : "a frame in which the frame thread waits, with no time-out, for a thread that sleeps 300 ms", a, b, 300);
+    printf("frames: ... and the thread that %s the 300 ms read %s around them", by_select ? "waited" : "slept", other >= 15 && other <= 51 ? "50 ms or a little less" : about(other, 300));
+    if (by_select) printf("; the select said %d", select_said);
+    printf("\n");
   }
-  say("a frame in which the frame thread waits, with no time-out, for a thread that sleeps 300 ms", a, b, 300);
-  printf("frames: ... and the thread that slept the 300 ms read %s around them\n", other >= 15 && other <= 51 ? "50 ms or a little less" : about(other, 300));
 
   FRAME(); a = read_clocks();
   Sleep(200);

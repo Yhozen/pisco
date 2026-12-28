@@ -1,0 +1,9 @@
+fna3d: effect: 3 parameters, 1 techniques, 1 passes in the first
+fna3d: pixel 0: 255   0   0 255
+fna3d: pixel 1:   0 128   0 128
+fna3d: pixel 2:   0   0 255 255
+fna3d: pixel 3: 128 128   0 128
+fna3d: pixel 4:   0 255 255 255
+fna3d: pixel 5: 128   0 128 128
+fna3d: pixel 6:  64  64  64 255
+fna3d: done

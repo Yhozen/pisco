@@ -92,7 +92,7 @@ line="belowroot: $(wc -l < $want | tr -d ' ') lines as expected in Node, twice (
 
 chrome=${CHROME:-}; [ -n "$chrome" ] || { [ "$(uname)" = Darwin ] && chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || chrome=$(command -v google-chrome || true); }
 if [ -z "$chrome" ] || [ ! -x "$chrome" ]; then echo "$line; the page not run: no Chrome"; exit 0; fi
-port=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{const p=s.address().port;s.close(()=>console.log(p>64000?p-1000:p))})')
+port=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{const p=s.address().port;s.close(()=>console.log(p))})')
 for n in 1 2; do
   CHROME=$chrome SW_ROOT=$d/game PORT=$port CHROME_PROFILE=$d/profile TIMEOUT=120 node tools/run-chrome.mjs $d/wasm/app.wasm "$exe" > $d/chrome$n.log 2>&1 || fail "the page, run $n, ended with $? ($d/chrome$n.log): $(tail -2 $d/chrome$n.log)"
   # (the page's own lines aside: its GPU, its storage)

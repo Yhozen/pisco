@@ -40,11 +40,14 @@
 //     look was 2 GiB or more of the ring ago, or 4 GiB, where its place is between the reader and the writer again;
 //     and over place 2^32, where a place wraps: the writer at it, the reader before it and the last look after it, one
 //     walk over it
+//   - tools/pipelines-record.mjs: two records made into one, its shaders that have no translation, and what is no record
+//     refused with its line (another version, a text cut short, a module with another name than a digest, a text)
 //   - Direct3D 9's record (tools/d3d9-record.mjs): out of a log and out of a record, the stages and pipelines of two
 //     runs once each with the places put right, a stage no pipeline has left out, another version refused; two runs
 //     in one text as two texts
 const P = await import(new URL('../web/gpu/pipelines.js', import.meta.url));
 const { GPU } = await import(new URL('../web/gpu/cmd.gen.js', import.meta.url));
+const { merge, lacking, fault } = await import(new URL('../tools/pipelines-record.mjs', import.meta.url));
 const { leave } = await import(new URL('../web/leave.mjs', import.meta.url));
 let fails = 0, checks = 0;
 const check = (ok, what) => { checks++; if (!ok) { fails++; if (fails <= 20) console.log(`FAIL ${what}`); } };
@@ -544,6 +547,31 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   }
   check(vertexSlot(vb, 0x12340000, 0, 32) === null && vertexSlot(vb, 0, 0, 0) === null, 'a vertex slot told it has nothing');
   check(same(vertexSlot(null, 5, 6, 7), { va: 5, size: 6, stride: 7, epoch: -1, f: null }), 'a vertex slot that had nothing');
+}
+
+// ---- tools/pipelines-record.mjs: records made into one, and what is no record refused ----
+{
+  const D = (n) => String(n).repeat(32), key = (v, p, more = {}) => P.keyOf({ layout: 'auto', vertex: { module: v, entryPoint: 'main', buffers: [] }, ...(p ? { fragment: { module: p, entryPoint: 'main', targets: [{ format: 'rgba8unorm', writeMask: 15 }] } } : {}), ...more });
+  const a = key(D(1), `${D(2)}|s`), b = key(`${D(1)}|m=1:lc,2:-|l`, `${D(3)}|e=less:0.5:1|s`), c = key(`${D(1)}+${D(4)}`, 'none'), d = key(D(5));
+  const rec = (...l) => [P.RECORD, ...l, ''].join('\n'), r = merge([['one', rec(`5 7 ${a}`, `3 2 ${b}`)], ['two', rec(`4 1 ${a}`, `1 9 ${c}`, `1 3 ${d}`)]]);
+  check(r.text === rec(`9 1 ${a}`, `3 2 ${b}`, `1 3 ${d}`, `1 9 ${c}`) && r.pipelines === 4 && r.left === 0, 'two records merged: the frames added, the lowest first, most used first');
+  check(P.PipelineRecord.parse(r.text).text() === r.text && fault(r.text) === null, 'the merged record is read back the same');
+  check(same([...r.shaders].sort(), [[D(1), 2], [D(2), 1], [D(3), 1], [D(5), 1], [`${D(1)}+${D(4)}`, 1]].sort()), 'its shaders, each with the pipelines that need it, without the empty pixel stage');
+  const there = new Set([`${D(1)}.wgsl`, `${D(2)}.wgsl`, `${D(2)}.json`]), l = lacking(r.shaders, (f) => there.has(f));
+  check(same(l, { shaders: [[D(1), 2], [D(3), 1], [D(5), 1]], joined: [[`${D(1)}+${D(4)}`, 1]] }), 'lacking: one of the two files is not enough, most needed first, those joined to a geometry shader apart');
+  const why = (text) => { try { merge([['ok', rec(`1 1 ${a}`)], ['x.txt', text]]); return 'taken'; } catch (e) { return e.message; } };
+  check(/^x\.txt: line 1: not/.test(why(`pisco pipelines 0\n1 1 ${a}\n`)) && /^x\.txt: line 1: not/.test(why('')), 'a record of another version, and an empty file: refused');
+  check(/^x\.txt: line 3: no pipeline/.test(why(rec(`1 1 ${a}`, 'a note'))) && /line 2: no pipeline/.test(why(rec('1 1 {not json}'))), 'a line that is no pipeline: refused, by its number');
+  check(/line 3: the last line has no end/.test(why(rec(`1 1 ${a}`, `1 1 ${b}`).slice(0, -20))), 'a text cut in its last line: refused');
+  check(/line 2: a module that is not named/.test(why(rec(`1 1 ${key('main.hlsl')}`))) && /line 2: a module that is not named/.test(why(rec(`1 1 ${key(D(1), `${D(2)}|s=a b`)}`))), 'a module with another name: refused');
+  check(/line 2: more than a pipeline's state: @fragment/.test(why(rec(`1 1 ${key(D(1), D(2), { note: '@fragment fn main() {}' })}`))), 'a text in a descriptor: refused');
+  const many = rec(...Array.from({ length: 16390 }, (_, i) => `${i + 1} 0 ${key(D(1), null, { multisample: { count: 1, mask: i } })}`)), m = merge([['many', many]]);
+  check(m.pipelines === 16384 && m.left === 6 && m.text.split('\n').length === 16386, 'at most 16,384 pipelines, the least used left out');
+}
+// ---- who is told of a frame's waits (web/gpu/stops.js) ----
+{
+  const told = [], b = new P.FrameBudget(P.pipelinePolicy(), P.pipelineStats()); check(await b.wait(Promise.resolve(1)), 'a wait nobody is told of'); b.around = (kind, p) => { told.push(kind); return p; };
+  await b.wait(Promise.resolve(1)); await b.wait(Promise.resolve(1), 'shaders'); check(same(told, ['pipelines', 'shaders']) && b.stats.waits === 3, 'each wait told, with what it is of');
 }
 
 console.log(`${fails ? 'FAIL' : 'PASS'} pipelines: ${checks - fails} of ${checks} checks`);

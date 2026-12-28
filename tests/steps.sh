@@ -34,5 +34,18 @@ f() { echo $((nope + 1)); echo done; }
 fail=0; step function f > said.txt; n=$((n + 1)); grep -q '^FAIL  function' said.txt && [ $fail = 1 ] || { bad=$((bad + 1)); echo "function:"; cat said.txt; }
 # (a step that can run says nothing, and the step follows)
 printf '#!/bin/bash\nexit 0\n' > able.sh; chmod +x able.sh; n=$((n + 1)); fail=0; [ -z "$(can able ./able.sh)" ] && can able ./able.sh || { bad=$((bad + 1)); echo "able: not able"; }
+# the parts of the default steps: cut in order; a cut that is no step, or not in its place, and a part that is not there are refused
+part() { local want=$1 got; shift; got=$(part_of "$@") || got=no; n=$((n + 1)); [ "$got" = "$want" ] || { bad=$((bad + 1)); echo "part $*: $got, not $want"; }; }
+part "a b" 1 "a b c d" "c"; part "c d" 2 "a b c d" "c"; part "a b" 1 "a b" ""; part "c new d" 2 "a b c new d" "c"
+part no 1 "a b c" "x"; part no 1 "a b c" "c b"; part no 1 "a b" "a"; part no 3 "a b c" "c"; part no "" "a b" "b"
+# together they are the default steps, in order, each once; and parts.yml has one job for each
+default=$(sed -n 's/^default="\(.*\)"$/\1/p' "$root/tests/run.sh"); parts=$("$root/tests/run.sh" parts); n=$((n + 1))
+[ -n "$default" ] && [ "$(echo $(cut -d' ' -f2- <<<"$parts"))" = "$(echo $default)" ] || { bad=$((bad + 1)); echo "the parts are not the default steps:"; echo "$parts"; }
+twice=$(tr ' ' '\n' <<<"$default" | sort | uniq -d); n=$((n + 1)); [ -z "$twice" ] || { bad=$((bad + 1)); echo "twice in default:" $twice; }
+jobs=$(sed -n "s/^ *part: \(\[[0-9, ]*\]\)$/\1/p" "$root/.github/workflows/parts.yml"); want="[$(cut -d' ' -f1 <<<"$parts" | tr '\n' ',' | sed 's/,$//; s/,/, /g')]"; n=$((n + 1))
+[ "$jobs" = "$want" ] || { bad=$((bad + 1)); echo "parts.yml runs the parts $jobs, not $want"; }
+# (each job its own part, and none taken from the list again)
+yml=$(grep -v '^ *#' "$root/.github/workflows/parts.yml"); n=$((n + 1))
+grep -qxF '          tests/run.sh part ${{ matrix.part }} | tee out/steps.txt' <<<"$yml" && ! grep -qE '(exclude|include):' <<<"$yml" || { bad=$((bad + 1)); echo "parts.yml: a job does not run its own part, or the parts have an exclude or include"; }
 echo "$((n - bad)) of $n cases as they must be (bash ${BASH_VERSION%%(*}: $zero of the scripts that break end with status 0)"
 [ $bad = 0 ]

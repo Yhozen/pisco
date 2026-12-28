@@ -57,7 +57,7 @@ and SDL gives it to Direct3D 9 as one texture: 1.2 MB and one draw a frame.
   only a table of pointers names. A table that any function's `switch` uses is now data to all of them.
   `fixtures/crt32` has the case.
 - **SDL 2's start.** What it calls came with [Shadow Warrior Classic Redux](shadow-warrior.md) and [VVVVVV](vvvvvv.md).
-  SDL's message box also measures a wide text (`DrawTextW`: measured, not drawn), and the game tells a time as text
+  SDL's message box also measures a wide text (`DrawTextW`), and the game tells a time as text
   (`_ctime64`). `fixtures/win32api/sdl.c` calls these, and prints what it prints under Wine. Some answers about bitmaps
   were not Wine's and are now: how many rows `GetDIBits` says there are, and what `GetObject` tells of a bitmap that is
   no DIB section (the bytes of a row, no address of its bits).
@@ -103,7 +103,7 @@ starts the saved level again. Under Wine the game needs a sound device: with non
 ## Not there
 
 - **Achievements and cloud saves**, as above.
-- **SDL's message box.** Dialogs are not made, so an error the game would tell in one is not shown.
+- **SDL's message box.** Dialogs are not made: an error the game would tell in one is printed in the log, not shown.
 - **Multiplayer**: its menus open; there is no network behind them.
 - **Not tried:** the other campaigns, the levels after the first, the demo to its end, a gamepad.
 - **Another screen shape.** The desktop is 1024x768, so the game is 4:3. It can be wider, up to the desktop's shape.

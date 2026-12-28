@@ -283,3 +283,28 @@ mod tests {
         assert_eq!(super::parse_tar(&tar)[0].mtime, 12345);
     }
 }
+
+/// A list of arguments as the one text the page's `args=` is (web/image.mjs, `asText`; its `words` reads it): spaces between
+/// them, one that is empty or has a space in quotes, a quote as `\"`, and the backslashes before a quote twice
+pub fn args_text<S: AsRef<str>>(list: &[S]) -> String {
+    let one = |a: &str| {
+        let quoted = a.is_empty() || a.contains(' '); let (mut o, mut back) = (String::from(if quoted { "\"" } else { "" }), 0);
+        for ch in a.chars() {
+            if ch == '"' { o.push_str(&"\\".repeat(back + 1)); }
+            back = if ch == '\\' { back + 1 } else { 0 };
+            o.push(ch);
+        }
+        if quoted { o.push_str(&"\\".repeat(back)); o.push('"'); }
+        o
+    };
+    list.iter().map(|a| one(a.as_ref())).collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod args_text_tests {
+    #[test]
+    fn as_the_page_writes_them() { // (the same texts asText of web/image.mjs gives)
+        let t = super::args_text(&["a", "two words", "", r#"[{"n":1}]"#, r"C:\my dir\", r"C:\dir\", r#"b\"c"#]);
+        assert_eq!(t, r#"a "two words" "" [{\"n\":1}] "C:\my dir\\" C:\dir\ b\\\"c"#);
+    }
+}
