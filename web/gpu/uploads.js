@@ -9,16 +9,20 @@
 //   - a writeBuffer to a buffer that has copies waiting would run before them;
 //   - a buffer with copies waiting must not be destroyed.
 // settle() submits what waits, by itself; then either is right. write() does so before it says no.
+// What the app has ended goes to end(): it is destroyed once the GPU is done with the next submit, which takes the copies
+// that wait too. All that ended before a submit is asked for once, not each by a promise of its own, and no copies are sent
+// early for it. (`many` of them at most wait for a submit, should none come.)
 //
 // A part is a buffer of 2 MiB. After its submit it is asked for again (mapAsync), and it is free when the GPU is done
 // with it. With none free one more is made, up to `most`. Beyond that, and for a write larger than a part (those are
 // cheap by writeBuffer), write() says no and the caller writes as before. The first `after` bytes of a segment are
 // writeBuffer's: one that sends a few constants would pay more for the encoder and the mapping than it saves.
-export const PART = 2 << 20, MOST = 16, AFTER = 64 << 10;
+export const PART = 2 << 20, MOST = 16, AFTER = 64 << 10, MANY = 64;
 
-// spent: told the ms of each write taken (the log of long frames counts them with writeBuffer's)
-export function uploads({ device, after = AFTER, part = PART, most = MOST, spent = null }) {
-  const stats = { after, parts: 0, writes: 0, bytes: 0, full: 0, settled: 0 };   // (after: may be changed as it runs)
+// spent: told the ms of each write taken (the log of long frames counts them with writeBuffer's); destroy: given each thing
+// that went to end(), once the GPU is done with it
+export function uploads({ device, after = AFTER, part = PART, most = MOST, many = MANY, spent = null, destroy = null }) {
+  const stats = { after, parts: 0, writes: 0, bytes: 0, full: 0, settled: 0, ended: 0, asked: 0 };   // (after: may be changed as it runs)
   const free = []; let used = [], cur = null, at = 0, enc = null, sent = 0, lost = false;
   const back = (x) => x.gpu.mapAsync(GPUMapMode.WRITE).then(() => { x.bytes = new Uint8Array(x.gpu.getMappedRange()); free.push(x); }, () => { lost = true; });   // (rejected: the device is lost)
   const make = () => {
@@ -29,10 +33,13 @@ export function uploads({ device, after = AFTER, part = PART, most = MOST, spent
   // the copies that wait, as a command buffer to be submitted at once; their parts are the GPU's from here
   const take = () => { for (const x of used) { x.bytes = null; x.gpu.unmap(); } const c = enc.finish(); enc = null; cur = null; return c; };
   const again = () => { const l = used; used = []; for (const x of l) back(x); };
+  let ending = [];
+  const ended = () => { if (!ending.length) return; const l = ending, go = () => { for (const x of l) destroy(x); }; ending = []; stats.asked++; device.queue.onSubmittedWorkDone().then(go, go); };
   const settle = () => { if (!enc) return; stats.settled++; device.queue.submit([take()]); again(); };
   const no = () => { settle(); return false; };
   return {
     stats, settle,
+    end(x) { stats.ended++; ending.push(x); if (ending.length >= many) { settle(); ended(); } },
     // n bytes at `from` of an ArrayBuffer (or a shared one) to `off` of a buffer; off and n: multiples of 4.
     // false: not taken, the caller writes them itself, now
     write(gpu, off, buf, from, n) {
@@ -50,6 +57,7 @@ export function uploads({ device, after = AFTER, part = PART, most = MOST, spent
     submit(list) {
       sent = 0; const q = device.queue; if (enc) { q.submit([take(), list[0]]); again(); } else q.submit([list[0]]);
       for (let i = 1; i < list.length; i++) q.submit([list[i]]);
+      ended();
     },
   };
 }

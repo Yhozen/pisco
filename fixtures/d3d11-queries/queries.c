@@ -312,6 +312,22 @@ int main(int argc, char **argv) {
   for (int i = 0; i < 4000; i++) for (int k = 0; k < 256; k++) if (block[i][k] != 0xA5) { changed++; break; }
   printf("queries: 200 let go before their answers: %d of 4000 blocks of memory taken since changed; the next query: %llu\n", changed, v);
 
+  // queries made anew each frame, as Unreal Engine makes its own, beside ones let go in the same batch with their
+  // answers due: an answer asked for again and again is not there yet, or is the query's own, never the other's
+  right = 0; int strays = 0;
+  for (int f = 0; f < 40; f++) {
+    ID3D11Query *fresh[6];
+    for (int i = 0; i < 6; i++) {
+      ID3D11Query *old = make(D3D11_QUERY_OCCLUSION); counted(old, 20 + i); if (i % 3 == 2) flush(); ID3D11Query_Release(old);
+      fresh[i] = make(D3D11_QUERY_OCCLUSION); counted(fresh[i], 1 + (f + i) % 7);
+    }
+    flush();
+    for (int i = 5; i >= 0; i--) { while ((hr = ask(fresh[i], &v, 8, D3D11_ASYNC_GETDATA_DONOTFLUSH)) == S_FALSE) Sleep(0); check(hr, "GetData (a new query)"); if (v == (UINT64)(1 + (f + i) % 7)) right++; else strays++; }
+    for (int i = 0; i < 6; i++) ID3D11Query_Release(fresh[i]);
+    present();
+  }
+  printf("queries: 6 made anew in each of 40 frames, each after one let go in its batch: %d of 240 right, %d with another's answer\n", right, strays);
+
   // the swap chain's buffers made anew while answers are due
   right = 0;
   for (int i = 0; i < 8; i++) { over[i] = make(D3D11_QUERY_OCCLUSION); counted(over[i], i + 1); flush(); }

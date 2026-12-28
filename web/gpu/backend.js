@@ -427,7 +427,15 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
   // (rt/gdk/d3d12.c va_next: from 8 GiB in wasm32, from 1 TiB in wasm64, whose memory goes to 16 GiB)
   const isGuest = (va) => { if (wide) return va < 2 ** 40; const hi = Math.floor(va / 4294967296); return hi === 0 || (hi >= 4 && hi < 8); };
   const guestBytes = (a, n) => { g.refresh(); return new Uint8Array(g.buf, g.gp(a), n); };
-  const sending = uploads({ device, spent: stops ? (ms) => stops.spent('buffers', ms) : null }); stats.uploads = sending.stats;   // (buffers' bytes through mapped buffers of our own: every submit here is its, and a buffer is destroyed after its settle)
+  // (a resource the app has ended, and the copies made of it: destroyed when the GPU is done with them, uploads.js)
+  const destroy = (r) => {
+    for (const c of r.asUniform?.values() ?? []) { c.buffer?.destroy(); c.texels?.destroy(); }
+    if (r.retired) return;
+    r.gpu.destroy(); r.asFloat?.gpu.destroy(); r.asDepth?.gpu.destroy();
+    for (const t of r.texelBuffers?.values() ?? []) { t.words.buffer.destroy(); t.size.buffer.destroy(); }
+    for (const c of r.copies?.values() ?? []) { c.gpu.destroy(); c.words?.destroy(); for (const w of c.copies?.values() ?? []) w.gpu.destroy(); }
+  };
+  const sending = uploads({ device, destroy, spent: stops ? (ms) => stops.spent('buffers', ms) : null }); stats.uploads = sending.stats;   // (buffers' bytes through mapped buffers of our own: every submit here is its, and what ends is destroyed after the next one)
   stats.pieces = piecesOf(device, pieces);   // (a list's work in pieces: pieces.js. passes: may be changed as it runs)
   let writeShared = true; // writeBuffer / writeTexture straight from shared memory, until the browser refuses
   const writeBuf = (buf, off, src) => {
@@ -3443,7 +3451,10 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
           endPass(); flushClears();
           const d = res.get(a[0]), s = res.get(a[3]), n = u64(a[6], a[7]), so = u64(a[4], a[5]), dof = u64(a[1], a[2]); if (!d || !s) break;
           useBuffer(s, so, n); wrote(d, dof, n); if (late && d.flags & READ_LATE) copiedHome = true;
-          enc.copyBufferToBuffer(s.gpu, so, d.gpu, dof, Math.ceil(n / 4) * 4); break;
+          const size = Math.ceil(n / 4) * 4;
+          // (two buffers of Direct3D 11 in one slab of slots, or two parts of one: WebGPU copies within no buffer)
+          if (s === d) { if (so !== dof) { const t = acrossBuffer(size, temps); enc.copyBufferToBuffer(s.gpu, so, t, 0, size); enc.copyBufferToBuffer(t, 0, d.gpu, dof, size); } } else enc.copyBufferToBuffer(s.gpu, so, d.gpu, dof, size);
+          break;
         }
         case GPU.L_COPY_TEXTURE: {
           endPass(); flushClears();
@@ -3711,7 +3722,7 @@ ${body}  let sum = ${taps.join('\n    + ')};
   const record = async (op, at, n) => {
     switch (op) {
     case GPU.R_RESOURCE: createResource(words(g, at, Math.min(n >> 2, 15))); break;
-    case GPU.R_DESTROY: { sending.settle(); const r = res.get(g.u32[at / 4]); if (r) { res.delete(r.id); r.gone = true; if (++dead >= DEAD_KEPT) { resEpoch++; dead = 0; } book.destroyed(r); if (r.dim === 0 && r.va) vas.remove(r.va, r); const gpu = r.gpu, uniforms = r.asUniform; if (uniforms) device.queue.onSubmittedWorkDone().then(() => { for (const c of uniforms.values()) { c.buffer?.destroy(); c.texels?.destroy(); } }); if (!explicit.retire(r)) device.queue.onSubmittedWorkDone().then(() => { gpu.destroy(); r.asFloat?.gpu.destroy(); r.asDepth?.gpu.destroy(); for (const t of r.texelBuffers?.values() ?? []) { t.words.buffer.destroy(); t.size.buffer.destroy(); } for (const c of r.copies?.values() ?? []) { c.gpu.destroy(); c.words?.destroy(); for (const w of c.copies?.values() ?? []) w.gpu.destroy(); } }); } break; }
+    case GPU.R_DESTROY: { const r = res.get(g.u32[at / 4]); if (r) { res.delete(r.id); r.gone = true; if (++dead >= DEAD_KEPT) { resEpoch++; dead = 0; } book.destroyed(r); if (r.dim === 0 && r.va) vas.remove(r.va, r); r.retired = explicit.retire(r); sending.end(r); } break; }   // (retired: explicit.js destroys its own once it is submitted)
     case GPU.R_ROOTSIG: { const id = g.u32[at / 4], len = g.u32[at / 4 + 1]; rootsigs.set(id, parseRootSignature(g.copy(at + 8, len))); break; }
     case GPU.R_PSO: createPSO(at, n); { const p = psos.get(g.u32[at / 4]); if (p && !rootsigs.get(p.rootId) && p.vsBytes && !p.spirv) { p.rootId = -p.id; rootsigs.set(p.rootId, parseRootSignature(p.vsBytes)); } if (p) delete p.vsBytes; } break;
     case GPU.R_EXECUTE: await execute(at + 4, n - 4); break;

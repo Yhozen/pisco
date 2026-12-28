@@ -604,10 +604,10 @@
 #            two buffers 32 times a frame each; immutable ones and one never written drawn with) and dyn.c (1,400
 #            dynamic vertex and index buffers, 83 MiB, written once; 64 written twice a frame with DISCARD, one a
 #            square at a time with NO_OVERWRITE) and offs.c (the same constant buffers at other places draw by draw,
-#            up to 13 in a draw, one of 8 KiB, one too small), moves.c (small default buffers written 416 times a frame, a draw
+#            up to 13 in a draw, one of 8 KiB, one too small), moves.c (default buffers written 416 times a frame, a draw
 #            after each: they move to the slabs) and stays.c (copies with one that moved, buffers that must not move,
 #            one of 64 KiB written 1,024 times in a batch) and clears.c (buffers cleared between draws, writes and
-#            copies, three copies a frame read in the next). Both widths, strict in Node with SW_GPU_VERIFY=1 and
+#            copies, three copies a frame read in the next); these three also with small buffers, which begin there. Both widths, strict in Node with SW_GPU_VERIFY=1 and
 #            SW_D3D11_STATS=1: expected-<program>.txt's lines, no write not reported, the buffers' guest memory and the
 #            GPU buffers the page would make at most 24 MiB each for cbs, offs and moves, 128 for dyn, 32 for stays,
 #            no wait for the GPU in a frame but for stays and clears
