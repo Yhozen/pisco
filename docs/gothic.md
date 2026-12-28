@@ -8,6 +8,8 @@ It plays: the first conversation, the first quest, walking about, saving, and go
 graphics card. The game's files, shaders and disassembly stay outside the repository: this page holds names, counts and
 sizes only.
 
+What held up the work, and what the next port should do sooner: [what-slows-a-port.md](what-slows-a-port.md).
+
 ## The files
 
 Installed, it is 2,390 files, 9,114,621,238 bytes; 7,661,212,320 of them are one archive, `G1R-Windows.ucas`. Every file

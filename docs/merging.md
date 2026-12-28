@@ -171,6 +171,7 @@ What tests/gates.json says (`node tools/gate.mjs --table`; `tests/run.sh gates` 
 | `tests/pipelines.mjs` | fast | `pipelines` |
 | `tests/explicit-draws.mjs` | fast | `explicitdraws` |
 | `tests/bad-group.mjs` | fast | `badgroup` |
+| `tests/view-formats.mjs` | fast | `viewformats` |
 | `tests/uavclear.mjs` | fast | `uavclear` |
 | `tests/viewplaces.mjs` | fast | `viewplaces` |
 | `tests/gfx/d3d11-many.sh` | fast | `d3d11many` |

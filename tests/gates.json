@@ -104,6 +104,7 @@
     { "gate": "fast", "paths": ["tests/pipelines.mjs"], "steps": "pipelines" },
     { "gate": "fast", "paths": ["tests/explicit-draws.mjs"], "steps": "explicitdraws" },
     { "gate": "fast", "paths": ["tests/bad-group.mjs"], "steps": "badgroup" },
+    { "gate": "fast", "paths": ["tests/view-formats.mjs"], "steps": "viewformats" },
     { "gate": "fast", "paths": ["tests/uavclear.mjs"], "steps": "uavclear" },
     { "gate": "fast", "paths": ["tests/viewplaces.mjs"], "steps": "viewplaces" },
     { "gate": "fast", "paths": ["tests/gfx/d3d11-many.sh"], "steps": "d3d11many" },
