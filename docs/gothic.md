@@ -247,6 +247,10 @@ The engine says of most of its render targets that a shader may write them, whic
 compression. Those no shader has written are made without that now: 0.6 to 2.8 ms less work for the card in each frame, of 33 to
 85 ms ([rendering.md](rendering.md#a-target-no-shader-writes)).
 
+The engine makes about 110 tiny buffers a frame for its small meshes and lets them go again. They are parts of larger ones
+now, and the page's thread stops half as often for its garbage: 6 times in 130 s in the mine, where it was 11, some
+25 to 35 ms each on an M1 ([rendering.md](rendering.md#the-pages-garbage)).
+
 The game does its benchmark again at each start until its settings file says `IsInstallationInitialized=True`. Whether the
 game sets that by itself after a normal first start was not seen yet.
 

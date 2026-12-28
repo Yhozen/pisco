@@ -257,6 +257,27 @@ runs of the old page differ from each other by 47.
 What is left, by its size: the bindings worked out again (500 a frame), the list's records, and the descriptors copied out
 of guest memory (`slice`).
 
+**What a full collection costs.** What outlives a few frames is freed only by a full collection of the page's heap. In Gothic 1
+Remake's demo on an M1 one took 4 to 13 ms of the page's thread by itself, and then 20 to 26 ms in which V8 walks all
+the compiled functions of the process. That is linear in their number: on a page made for it with 200,000 small functions a
+collection takes 2.7 ms, and 0.5 ms without them. Where the module is held changes little: with the page's own reference
+to it gone too, a stop was 19.7 ms in place of 22.5. So a game with much code pays for each one, and what helps is less
+garbage of that kind. Half of it there came of GPU buffers made and ended in the same frame, their
+bind groups, and a promise each. Small buffers are parts of larger ones now
+([ezengine.md](ezengine.md#small-buffers-are-parts-of-a-slab-from-the-start)), and what ended is asked for once a submit. In
+its mine, by turns, 60 s standing and 70 s turning in each run (1280x720, medium settings, on the charger):
+
+| | full collections, standing and turning | short ones, ms in all | frames a second |
+|---|---|---|---|
+| before | 5, 6 | 925 | 24.6, 25.8 |
+| after | 2, 4 | 363 | 24.3, 26.0 |
+| before | 5, 6 | 915 | 23.9, 25.4 |
+| after | 3, 3 | 362 | 24.7, 26.4 |
+
+Buffers made a frame: 113 before, 4 after; bind groups 141 and 98 standing, 126 and 84 turning. By V8's sampling
+profiler, what only full collections free was 338 MiB a minute before and 133 after. The card is the limit there,
+so the frame rate does not say much.
+
 **The tables behind it.** A draw whose bindings are not its pipeline's last ones looks two things up. What a descriptor
 is (a view, a buffer's range, a sampler) is found by a hash of its eight words, in one table for each kind of binding
 that all pipelines share. The bind group is found by a hash of the layout and of what it holds, then compared thing by
