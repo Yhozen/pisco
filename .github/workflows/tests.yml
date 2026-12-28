@@ -80,7 +80,8 @@ jobs:
       - name: what it said
         if: always()
         env: { RESULT: "${{ job.status }}" }
-        run: mkdir -p out; { echo "fast: $RESULT"; cat out/steps.txt 2> /dev/null || true; } > out/fast.txt
+        run: |
+          mkdir -p out; { echo "fast: $RESULT"; cat out/steps.txt 2> /dev/null || true; } > out/fast.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: said-fast, path: out/fast.txt, overwrite: true, retention-days: 7 }

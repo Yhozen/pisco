@@ -42,7 +42,8 @@ jobs:
       - name: what it said
         if: always()
         env: { PART: "part ${{ matrix.part }}", RESULT: "${{ job.status }}" }
-        run: mkdir -p out; { echo "$PART: $RESULT"; cat out/steps.txt 2> /dev/null || true; } > "out/$PART.txt"
+        run: |
+          mkdir -p out; { echo "$PART: $RESULT"; cat out/steps.txt 2> /dev/null || true; } > "out/$PART.txt"
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "said-${{ matrix.part }}", path: "out/part ${{ matrix.part }}.txt", overwrite: true, retention-days: 7 }
