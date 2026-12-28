@@ -3451,7 +3451,10 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
           endPass(); flushClears();
           const d = res.get(a[0]), s = res.get(a[3]), n = u64(a[6], a[7]), so = u64(a[4], a[5]), dof = u64(a[1], a[2]); if (!d || !s) break;
           useBuffer(s, so, n); wrote(d, dof, n); if (late && d.flags & READ_LATE) copiedHome = true;
-          enc.copyBufferToBuffer(s.gpu, so, d.gpu, dof, Math.ceil(n / 4) * 4); break;
+          const size = Math.ceil(n / 4) * 4;
+          // (two buffers of Direct3D 11 in one slab of slots, or two parts of one: WebGPU copies within no buffer)
+          if (s === d) { if (so !== dof) { const t = acrossBuffer(size, temps); enc.copyBufferToBuffer(s.gpu, so, t, 0, size); enc.copyBufferToBuffer(t, 0, d.gpu, dof, size); } } else enc.copyBufferToBuffer(s.gpu, so, d.gpu, dof, size);
+          break;
         }
         case GPU.L_COPY_TEXTURE: {
           endPass(); flushClears();

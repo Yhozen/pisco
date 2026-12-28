@@ -60,7 +60,7 @@ typedef struct Res {
   u8 wmapped;                                              // a buffer: mapped for writing, which Unmap reports
   u8 polled;                                               // a texture: mapped without waiting, so a copy into it asks for its read back
   u32 asked, quality;                                      // the sample count and quality the app asked for (samples: WebGPU's, 1 or 4)
-  u8 pooled, moved; u32 slab, run; u8 *init;               // a buffer whose slot is a slab's (mem: the slot); moved: it had slots of its own before (move_to_slabs); init: its initial data until it has one
+  u8 pooled, moved; u32 slab, run; u8 *init;               // a buffer whose slot is a slab's (mem: the slot); moved: it had slots of its own before (move_to_slabs), or is one of in_slabs(); init: its initial data until it has one
   u32 writes;                                              // (SW_D3D11_STATS) a dynamic vertex or index buffer: the times it was mapped to write
   u32 copied, refused; double copied_at;                   // (SW_D3D11_STATS) a buffer the CPU reads: the frame (+ 1) and time of the last copy into it; the frame (+ 1) a Map of it was last answered DXGI_ERROR_WAS_STILL_DRAWING (0: read since)
 } Res;
@@ -511,7 +511,7 @@ static u64 slot_va(Res *r) { if (!r->mem) res_ready(r); return r->mem + (u64)r->
 
 // ---- slots from the slabs: constant buffers', dynamic vertex and index buffers' ----
 // A constant buffer of up to 64 KiB, and a dynamic vertex or index buffer of up to 4 MiB with no view, has no memory
-// of its own: its slot is cut from a slab, 4 MiB of guest memory that is one buffer to the back end (with the 64 KiB
+// of its own (nor have some others, in_slabs): its slot is cut from a slab, 4 MiB of guest memory that is one buffer to the back end (with the 64 KiB
 // a constant buffer view may read past a slot), shared by the buffers of a kind (0: the GPU's writes stay on the GPU,
 // GPU_RESOURCE_WRITE_ONLY: default and immutable constant buffers; 1: dynamic buffers). It gets a slot when it is
 // first written or bound, and a new one when the CPU writes all of it while the GPU may still read the one it has
@@ -642,6 +642,16 @@ static void res_ready(Res *r) {
   }
   pthread_mutex_unlock(&pool.lock);
 }
+// Buffers shaders read (D3D11_BIND_SHADER_RESOURCE, typed, raw or structured; no unordered access), or that are vertices or
+// indices, which have slots from the slabs too: dynamic ones of up to 64 KiB, and default and immutable ones of up to
+// SMALL_MOST. Their views follow the slot (view_words). An engine makes such buffers anew each frame for its small
+// meshes: Gothic 1 Remake's demo about 110 of 12 to 48 bytes, each a GPU buffer made and ended, and 4
+// dynamic ones of 64 bytes that shaders read, each with 1,024 slots of its own, 256 KiB.
+#define SMALL_MOST 4096u
+static int in_slabs(Res *r) {
+  if (!r->bind || r->bind & ~0xBu || r->misc & ~0x60u || r->cpu & 0x20000) return 0;   // (1 vertices, 2 indices, 8 shaders; 0x20 raw, 0x40 structured)
+  return r->usage == 2 ? r->bind & 8 && r->slot_bytes <= SLOT_MAX : r->usage < 2 && r->slot_bytes <= SMALL_MOST;
+}
 // D3D11_BUFFER_DESC {bytes, usage, bind, cpu access, misc, stride}
 IMP(d3d11, Device_CreateBuffer) { // (desc, initial data, &buffer)
   u64 d = ARG(1), init = ARG(2);
@@ -654,10 +664,10 @@ IMP(d3d11, Device_CreateBuffer) { // (desc, initial data, &buffer)
   if ((r->misc & 0x40) && r->stride) while (r->slot_bytes % r->stride) r->slot_bytes += 256; // a structured buffer's slots: whole elements
   int data = init && MP(init);
   // slots from the slabs: a constant buffer's; a dynamic vertex or index buffer's (no view, up to 4 MiB: in slots of
-  // 16 KiB multiples above 64 KiB)
-  int dyn = r->usage == 2 && !(r->bind & ~7u) && r->bytes <= POOL_MAX;
+  // 16 KiB multiples above 64 KiB); that of one shaders read, or of a small one written once (in_slabs, above)
+  int dyn = r->usage == 2 && !(r->bind & ~7u) && r->bytes <= POOL_MAX, read = in_slabs(r);
   if (r->usage == 2 && r->bind & 3) __atomic_fetch_add(&dvb.made, 1, __ATOMIC_RELAXED);
-  r->pooled = !r->misc && r->usage != 3 && ((r->bind == 4 && r->slot_bytes <= SLOT_MAX) || dyn);
+  r->pooled = read || (!r->misc && r->usage != 3 && ((r->bind == 4 && r->slot_bytes <= SLOT_MAX) || dyn)); r->moved = (u8)read;   // (moved: what it may hold of slots let go is limited, moved_room)
   if (r->pooled) {
     if (r->slot_bytes > SLOT_MAX) r->slot_bytes = (r->bytes + 16383) & ~16383u;
     r->slots = 1; r->busy = calloc(1, 4); r->held = calloc(1, 1); __atomic_fetch_add(&pool.made, 1, __ATOMIC_RELAXED); if (r->bind & 3) __atomic_fetch_add(&pool.made_dyn, 1, __ATOMIC_RELAXED);
@@ -1277,20 +1287,25 @@ static void cbv_words(u32 *w, Stage *st, u32 i) {
   w[0] = GPU_D_CBV; w[2] = (u32)va; w[3] = (u32)(va >> 32); w[4] = size;
 }
 // a view's words in a table; a buffer's with the number it has now (more_slots gives it another than the view was made
-// with) and the first element moved to the slot it is at now (Map's DISCARD renames). A slot need not begin at a whole
+// with; one of the slabs is a part of theirs) and the first element moved to the slot it is at now (Map's DISCARD renames). A slot need not begin at a whole
 // element: 12 bytes (R32G32B32) do not divide a multiple of 256. The bytes left go beside it (GPU_VIEW_REST_SHIFT)
 static void view_words(u32 *t, View *v) {
   if (!v) { memset(t, 0, 32); return; }
   memcpy(t, v->w, 32);
   Res *r = v->res; if (r->dim) return;
-  t[1] = r->o.id; t[7] &= (1u << GPU_VIEW_REST_SHIFT) - 1;
-  if (r->cur && t[6]) { u64 at = (u64)r->cur * r->slot_bytes; t[4] += (u32)(at / t[6]); t[7] |= (u32)(at % t[6]) << GPU_VIEW_REST_SHIFT; }
+  u64 at = slot_off(r);   // (first: a buffer of the slabs has its number and its place from its first slot on)
+  t[1] = gpu_id(r); t[7] &= (1u << GPU_VIEW_REST_SHIFT) - 1;
+  if (at) { if (!t[6]) t[6] = 4; t[4] += (u32)(at / t[6]); t[7] |= (u32)(at % t[6]) << GPU_VIEW_REST_SHIFT; }
 }
 // which slots the buffers a stage's views show are at: their table is written again when one moves
 static u32 slots_sig(Stage *st, View **uav, u32 uavs) {
   u32 h = 2166136261u;
   // (its number too: one that gets more slots is a new resource at a new place)
-  for (u32 i = 0; i < st->n_srv; i++) if (st->srv[i] && st->srv[i]->res->slots > 1) h = ((h ^ (i << 16 | st->srv[i]->res->cur)) * 16777619u ^ st->srv[i]->res->o.id) * 16777619u;
+  for (u32 i = 0; i < st->n_srv; i++) {
+    Res *r = st->srv[i] ? st->srv[i]->res : 0;
+    if (r && r->pooled) { u64 va = slot_va(r); h = ((h ^ i) * 16777619u ^ (u32)va) * 16777619u ^ (u32)(va >> 32); }
+    else if (r && r->slots > 1) h = ((h ^ (i << 16 | r->cur)) * 16777619u ^ r->o.id) * 16777619u;
+  }
   for (u32 i = 0; i < uavs; i++) if (uav[i] && uav[i]->res->slots > 1) h = ((h ^ ((128 + i) << 16 | uav[i]->res->cur)) * 16777619u ^ uav[i]->res->o.id) * 16777619u;
   return h;
 }
@@ -1607,8 +1622,8 @@ static void buffer_home(Ctx *x, Res *r, u32 lo, u32 hi, int keep) {
   if (held && (keep || (!lo && hi >= r->bytes))) r->held[r->cur] = 0;
 }
 // ---- default vertex and index buffers that move to the slabs ----
-// A default vertex or index buffer has one slot of its own: most are written once, when they are made. An app may also
-// write a small one again and again, with a draw after each write (UpdateSubresource). The second write of a batch then
+// A default vertex or index buffer of more than SMALL_MOST has one slot of its own: most are written once, when they are
+// made. An app may also write one again and again, with a draw after each write (UpdateSubresource). The second write of a batch then
 // finds the slot in use by words not sent yet, and the CPU would wait for the GPU at every write. So a buffer of
 // up to 64 KiB with no other use (no view, no stream output, no misc flag) moves to the slabs the first time it would
 // wait, and has a slot from there at each such write, as a default constant buffer does. Its own memory is let go as a

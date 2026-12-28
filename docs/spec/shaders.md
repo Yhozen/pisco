@@ -615,7 +615,7 @@ view is depends on what it does with the buffer:
 
 Typed buffers have a rule of their own (above). A shader without a structured or raw buffer has no such form. The form is
 of `pisco`'s own translations of DXBC. Direct3D 11's views go through the translation as it is: one that does not start at
-a multiple of 256 is not bound. `tests/run.sh viewplaces d3d12gfx` checks it.
+a multiple of 256 is not bound, and what a read past its end gives is the browser's to say: a word of the view, or 0. `tests/run.sh viewplaces d3d12gfx` checks it.
 
 ## Barriers
 
