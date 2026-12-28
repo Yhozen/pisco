@@ -321,8 +321,8 @@ frame. In one submit, or with 44 passes a submit, the answer came 10 to 11 ms be
 a submit about 32 ms before it. 8 long passes in one submit were not held back either (23 ms). Drawing the picture earlier in the frame, or laying the canvas under another element of
 the page, did not help the game.
 
-Measured on an M1 on battery (1280x720, medium settings), in one run at five views in and around the mine, the page switched between the
-two ways twice at each view, frames a second:
+Measured on an M1 on battery (1280x720, medium settings), in one run in and around the mine and one at the first camp, the page
+switched between the two ways two or three times at each view, frames a second:
 
 | | in one submit | in pieces of 20 passes | |
 |---|---|---|---|
@@ -331,12 +331,17 @@ two ways twice at each view, frames a second:
 | further in | 24.7, 24.1 | 28.0, 28.3 | +15 % |
 | in the tunnel | 24.6, 25.8 | 27.5, 28.2 | +10 % |
 | the way back | 23.2, 23.3 | 24.6, 24.8 | +6 % |
+| the first camp | 21.2, 21.5, 21.5 | 21.9, 22.5, 22.2 | +4 % |
+| turned there | 15.7, 16.0, 16.0 | 16.8, 16.7, 17.0 | +6 % |
 
-The GPU was busy 0.8 to 1.7 ms a frame longer in pieces. The number 20 is from a trial at one view, three rounds: 23.5 to 24.1
+With heavier settings, at 14 and 10 frames a second, the same two views of the camp gained 2 and 8 %. The GPU was mostly busy a little
+longer in pieces, 1.7 ms a frame at the most. So where the GPU alone is the limit and the frames are short it costs: the game's menu
+with those settings went from 97 to 95 frames a second, and with the lighter ones from 152 to 162. The number 20 is from a trial at one view, three rounds: 23.5 to 24.1
 frames a second in one submit, 24.2 to 24.5 with 40 passes, 25.4 to 25.8 with 20, 25.5 to 25.8 with 10, and 25.8 to 26.3 with
 no canvas at all.
 
-A list of up to 20 passes is one submit, as before. The pieces are kept until the list's part ends and are sent then one after
+A list of up to 20 passes is one submit, as before, and so are Direct3D 9's and OpenGL's draws, which have an encoder of their
+own (`web/gpu/explicit.js`). The pieces are kept until the list's part ends and are sent then one after
 the other, so the bytes that the work reads are there before the first of them, as before. `&pieces=<n>` sets the
 number, 0 turns it off; on other GPUs it is off, as nothing was measured there. The page says at the end of a run how
 many it sent (`gpu pieces:`). `tests/run.sh uploads` compares the commands and their order with those of one encoder, and
