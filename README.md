@@ -14,29 +14,62 @@ runtimes below are how far it has got. Nothing of an app is in this repository: 
 **[Changelog, with videos](https://yhozen.github.io/pisco/)** ·
 [status and next steps](docs/status.md) · [the plan](docs/plan.md) · [the journey so far](docs/journey.md)
 
+## What runs
+
+Games, the big ones first, as far as they were seen to run. The speeds are frames a second in Chrome on an Apple M1 with
+16 GB; each game's page says at which size and how they were measured.
+
+| Game | Draws with | How far | Speed |
+|---|---|---|---|
+| [Gothic 1 Remake: Nyras Prologue](docs/gothic.md) (2025), the demo | Unreal Engine 5.4, Direct3D 11 | the first conversation and the first quest; it saves and goes on; played by hand into the mine | about 16 in the first conversation, 1280x720, medium settings |
+| [Shadow of the Tomb Raider](docs/shadow-of-the-tomb-raider.md) (2018) | Direct3D 11; its Direct3D 12 renderer draws the benchmark and a piece of the story | from its start to the flood after the first temple | 30 to 35 in open views, 1280x720 |
+| [Rise of the Tomb Raider](docs/rise-of-the-tomb-raider.md) (2016) | Direct3D 11 | played by hand from the first mountain to London | about 35 on the first mountain, 1280x720 |
+| [BioShock Remastered](docs/bioshock.md) (2016) | Direct3D 11, 32 bits | from a new game into its second level, its beginning by hand | about 79 at the dock, 118 and more in the lighthouse |
+| [Desire](docs/desire.md) (2026) | Direct3D 12 | from its logo to its ending, by hand | about 38 |
+| [Tag: The Power of Paint](docs/tag.md) (2008) | Direct3D 9 | through level 3, by hand | 60, the game's own limit |
+| [Prey](docs/prey.md) (2006) | OpenGL, ARB programs | from its first level into the Sphere, by hand | not measured |
+| [Narbacular Drop](docs/narbacular-drop.md) (2005) | Direct3D 9 | playable, by hand | 103 to 355 |
+| [Grand Theft Auto: San Andreas](docs/gta-san-andreas.md) (2004) | Direct3D 9 | its first streets, by hand | 26, the game's own limit (on a newer Mac) |
+| [vkQuake](docs/vkquake.md) 1.37 | Vulkan | its three demos, over and over | 805 to 838 |
+| [Montezuma's Revenge](docs/montezumas-revenge.md) (1984) | the Atari 2600's cartridge | playable, by hand | not measured |
+
+These have run by scripts only, most of them without a graphics card, so their speed is not known:
+
+| Game | Draws with | How far |
+|---|---|---|
+| [Strife](docs/strife.md) (2015) | Direct3D 11 | its practice match against bots starts; the hero walks and learns an ability |
+| [Crimsonland](docs/crimsonland.md) (2014) | Direct3D 11 | its first quest, to the end |
+| [Shadow Warrior Classic Redux](docs/shadow-warrior.md) (2013) | OpenGL | the first levels of both episodes, with its owner's Steam |
+| [Hammerwatch](docs/hammerwatch.md) (2013) | .NET Framework, OpenGL | its menus and first floor |
+| [VVVVVV](docs/vvvvvv.md) (2010) | SDL 2, Direct3D 9 | the intro and its first rooms, a save and a load |
+| [Medal of Honor: Allied Assault's demo](docs/mohaa.md) (2001) | OpenGL | its menus and its level |
+| [Thief Gold](docs/thief-gold.md) (1999) | Direct3D 6 | into its first mission |
+| [POSTAL](docs/postal.md) (1997) | SDL 2, Direct3D 9 | its menus and first level, a save and a load |
+| [Daggerfall](docs/daggerfall.md) (1996) | DOS, VGA | a new character, into the first dungeon |
+
+**What this does not say.** None of these games was played to its end but Desire. The pictures of Gothic, both Tomb
+Raiders and BioShock were not compared with those of a Windows PC. [Super Hexagon](docs/super-hexagon.md) and
+[Duke Nukem 3D: Megaton Edition](docs/duke-nukem-3d-megaton.md) build, and were not seen past their question to Steam.
+How far each recipe is checked, and by which test: [the levels](docs/status.md#levels).
+
 ## Runtimes
 
 A runtime imitates one system. An app's image is built FROM one of them (its base); what a recipe and an image
 are is [the specification](docs/spec/README.md).
 
-| Runtime (base) | Imitates | Runs today | Its goal |
-|---|---|---|---|
-| **Xbox Series** (`base/xbox-series`) | the GDK's console build: kernelx, XMem, XGameRuntime, D3D12.X, DirectStorage, XAudio2 | Doom as a console app; XCL's console test app, 50/50 | Minecraft (Bedrock), the Xbox Series build |
-| **Windows x64** (`base/windows-x64`) | 64-bit Windows desktop: DXGI, D3D12, WIC, the PC GDK, the MSVC runtimes | Stockfish 19 (official build); Microsoft's SimpleTriangleDesktop and SimplePBR; [Desire](docs/desire.md) (2026), logo to ending | desktop D3D12 titles |
-| **Windows x86** (`base/windows-x86`) | 32-bit Windows desktop of the 2000s: Win32, GDI, DirectDraw 4 and Direct3D 6, Direct3D 9, OpenGL 1.1 and the ARB programs, DirectInput, DirectSound, FMOD | [Narbacular Drop](docs/narbacular-drop.md) (2005), playable; [Tag: The Power of Paint](docs/tag.md) (2008) into its second level; [Medal of Honor: Allied Assault's demo](docs/mohaa.md) (2001, OpenGL), logos to its level; [Prey](docs/prey.md) (2006, OpenGL with ARB programs), played from its first level into the Sphere; [Thief Gold](docs/thief-gold.md) (1999, Direct3D 6), its first mission by scripted keys | 32-bit Direct3D 9 and OpenGL games of the 2000s |
-| **Linux x64** (`base/linux-x64`) | Linux at its system calls, for statically linked programs: files, memory, the clock, a generated `/proc`, fork / exec / pipes | [fastfetch](docs/fastfetch.md) 2.71.0; [neofetch](docs/neofetch.md) 7.1.0 on bash and busybox; [cowsay](docs/cowsay.md) 3.8.4 on perl | statically linked command-line programs |
-| **PS5** (`base/ps5`) | the PS5's system libraries for homebrew: libkernel, VideoOut, Pad, AudioOut | the [raymarching tech demo](docs/ps5.md) v1.4 (CPU-drawn, AVX2): its three scenes, pad and music | PS5 homebrew |
+| Runtime (base) | Imitates | Runs, beside the games above |
+|---|---|---|
+| **Windows x64** (`base/windows-x64`) | 64-bit Windows: Direct3D 11 and 12, DXGI, Vulkan, WASAPI, the C and C++ runtimes | Stockfish 19; Microsoft's SimpleTriangleDesktop and SimplePBR; [ezEngine](docs/ezengine.md)'s samples |
+| **Windows x86** (`base/windows-x86`) | 32-bit Windows: Win32, GDI, Direct3D 6, 9 and 11, OpenGL, DirectInput, DirectSound, FMOD | |
+| **Xbox Series** (`base/xbox-series`) | the GDK's console build: kernelx, XMem, XGameRuntime, D3D12.X, DirectStorage, XAudio2 | Doom as a console app; XCL's console test app, 50 of its 50 checks |
+| **Linux x64** (`base/linux-x64`) | Linux at its system calls, for statically linked programs: files, memory, fork, exec, pipes | [fastfetch](docs/fastfetch.md), [neofetch](docs/neofetch.md) on bash and busybox, [cowsay](docs/cowsay.md) on perl |
 
-Running Minecraft through the Xbox Series runtime is where the project started; it is now that runtime's goal, one
-among several.
+Eight more are experimental, so what they promise may still change: **PS5** homebrew
+([the raymarching demo](docs/ps5.md)), **DOS**, **.NET Framework** ([how](docs/dotnet.md)), **React Native**
+([an Expo app](docs/react-native.md)), the **Atari 2600** and **800XL**, and Linux on **AArch64** and **RISC-V**.
 
-## Progress
-
-[![graphics ladder](https://yhozen.github.io/pisco/badge-ladder.svg)](https://yhozen.github.io/pisco/progress.html) [![D3D12 methods](https://yhozen.github.io/pisco/badge-d3d12.svg)](https://yhozen.github.io/pisco/progress.html) [![imports](https://yhozen.github.io/pisco/badge-imports.svg)](https://yhozen.github.io/pisco/progress.html) [![XCL checks](https://yhozen.github.io/pisco/badge-xcl.svg)](https://yhozen.github.io/pisco/progress.html)
-
-[![progress map](https://yhozen.github.io/pisco/progress.svg)](https://yhozen.github.io/pisco/progress.html)
-
-What each test app checks, with its numbers: [docs/how-it-works.md](docs/how-it-works.md#what-the-test-apps-check).
+The project began with Minecraft for the Xbox Series. That is still the Xbox runtime's goal; it waits for the game's
+files ([first run](docs/first-run.md)).
 
 ## How it works
 
@@ -46,8 +79,9 @@ recipe + your copy of the app ── pisco build ──► app image (OCI layout
 ```
 
 - **The recompiler** (`crates/lifter`) turns an app's x86 or x86-64 code into C, one function per guest function,
-  once per build. Nothing is interpreted or translated while the app runs.
-- **A runtime** (`rt/`) answers what the app asks of its system: Win32 and Direct3D calls, Linux system calls,
+  once per build. No x86 code is interpreted or translated while the app runs. (.NET and React Native apps bring no
+  machine code: Mono and Hermes run them.)
+- **A runtime** (`rt/`) answers what the app asks of its system: Win32, Direct3D and Vulkan calls, Linux system calls,
   the PS5's libraries. Graphics go to WebGPU, sound to an AudioWorklet, files to the image and OPFS.
 - **`pisco`** (`crates/pisco`) builds a recipe and your own copy of an app into an app image, the same way
   every time, and runs it.
@@ -71,8 +105,15 @@ SW_TTY=100x30 target/release/pisco run out/images/fastfetch
 tests/run.sh                                               # every test app; a step without its inputs is skipped
 ```
 
-A game is built the same way from its recipe and your own installer
-(`pisco build recipes/narbacular-drop --source <the installer>`). More:
+A game is built the same way, from its recipe and your own copy, and opened in your browser:
+
+```sh
+target/release/pisco build recipes/narbacular-drop --source <the installer>
+target/release/pisco open out/images/narbacular-drop
+```
+
+`pisco build` has not made the images of Gothic, the Tomb Raiders and BioShock yet: their code builds from the
+installed game, and their pages say how. They want a real graphics card and 16 GB of memory. More:
 [building and running](docs/how-it-works.md#building-and-running), and each app's page.
 
 ## Docs
@@ -82,12 +123,10 @@ A game is built the same way from its recipe and your own installer
   measured and learned.
 - [How it works](docs/how-it-works.md) · [app images and `pisco`](docs/images.md) ·
   [wasm32 or wasm64](docs/memory.md) · [hosts: the browser, its limits and a native host](docs/hosts.md)
-- Apps: [Daggerfall](docs/daggerfall.md) · [Narbacular Drop](docs/narbacular-drop.md) · [Tag](docs/tag.md) · [Desire](docs/desire.md) · [MOHAA's demo](docs/mohaa.md) · [Prey](docs/prey.md) and [its demo](docs/prey-demo.md) · [San Andreas](docs/gta-san-andreas.md) · [VVVVVV](docs/vvvvvv.md) · [Duke Nukem 3D: Megaton Edition](docs/duke-nukem-3d-megaton.md) · [Thief Gold](docs/thief-gold.md) · [BioShock Remastered](docs/bioshock.md) ·
-  [Shadow Warrior Classic Redux](docs/shadow-warrior.md) · [Super Hexagon](docs/super-hexagon.md) · [POSTAL](docs/postal.md) ·
-  [Montezuma's Revenge (2600, 800XL)](docs/montezumas-revenge.md) ·
-  [Hammerwatch](docs/hammerwatch.md) ([.NET Framework apps](docs/dotnet.md)) ·
-  [fastfetch](docs/fastfetch.md) · [neofetch](docs/neofetch.md) · [cowsay](docs/cowsay.md) ·
-  [the PS5 demo](docs/ps5.md) · [first run of a console app](docs/first-run.md)
+- [What slows a port down](docs/what-slows-a-port.md) · [the speed of lifted code](docs/speed.md) ·
+  [the picture and the graphics card](docs/rendering.md) · [the player's page](docs/player.md)
+- [How a change is merged](docs/merging.md) · [the imports and Direct3D 12 methods answered for twelve early
+  apps](https://yhozen.github.io/pisco/progress.html), a map last brought up to date on 2026-11-27
 - [Developing on boat.dev sandboxes](docs/dev-machines.md) · [writing a changelog entry](changelog/README.md)
 
 ## Licence

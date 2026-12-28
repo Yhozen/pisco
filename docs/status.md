@@ -1,4 +1,4 @@
-# Status and next steps, by runtime (2026-11-27)
+# Status and next steps, by runtime (2026-12-27)
 
 PISCO is one recompiler, one package format and several runtimes ([plan.md](plan.md)). Each runtime has its own
 apps, its own next steps and its own goal:
@@ -6,7 +6,7 @@ apps, its own next steps and its own goal:
 | Runtime | Runs | Next | Goal |
 |---|---|---|---|
 | [Xbox Series](#xbox-series) | Doom as a console app, XCL's console test app (50/50) | D3D12.X shaders from RDNA2 code | Minecraft, the Xbox Series build |
-| [Windows x64](#windows-x64) | Stockfish 19, SimpleTriangleDesktop, SimplePBR; Desire, logo to ending, in Node and headless Chrome | ezEngine's Asteroids played (EZ3) | desktop D3D12 titles |
+| [Windows x64](#windows-x64) | Stockfish 19, SimpleTriangleDesktop, SimplePBR; Desire, logo to ending; ezEngine's samples; vkQuake (Vulkan); Crimsonland's first quest; on Direct3D 11 Rise of the Tomb Raider, played by hand to London, Shadow of the Tomb Raider, to the flood after its first temple, and Gothic 1 Remake's demo, its first quest | the images of the three big ones made by `pisco build`; their pictures beside Windows' | desktop D3D12 titles |
 | [Windows x86](#windows-x86) | Narbacular Drop, playable; Tag: The Power of Paint, played through level 3; Prey (2006), played by hand from its first level into the Sphere; Grand Theft Auto: San Andreas, played by hand in its first streets; [VVVVVV](vvvvvv.md), its first rooms, a save and a load as under Wine; Thief Gold (1999), into its first mission by scripted keys; POSTAL, into its first level ([postal.md](postal.md)) | Tag's later levels; MOHAA played by hand on a real GPU; Prey's later levels against Wine's; Thief Gold played by hand | 32-bit Direct3D 9 games of the 2000s |
 | [Linux x64](#linux-x64) | fastfetch 2.71.0; neofetch 7.1.0 (bash, busybox); cowsay 3.8.4 (perl) | threads, signals, writes | statically linked command-line programs |
 | [PS5](ps5.md) | the raymarching tech demo (CPU-drawn, AVX2): its three scenes, pad and music in the browser | more system functions, a GPU (AGC) app | PS5 homebrew |
@@ -35,7 +35,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | thief-gold | windows-x86 | builds (its menus and first mission run in Node and Chrome by a session of scripted keys, `recipes/thief-gold/sessions/start.json`, run by hand: no step runs it; its pictures beside Wine's in [thief-gold.md](thief-gold.md#against-wine)) | Wine | none yet |
 | super-hexagon | windows-x86 | builds (from an installed folder; it asks the person's Steam client at its start, and has not run past that yet: [super-hexagon.md](super-hexagon.md#steam)) | Wine | `fna3d` (its libraries, in a program of our own) |
 | postal | windows-x86 | starts (its menus, its first level and a saved game, each checkpoint at its frame; the pictures beside Wine's by eye) | Wine | `postal` |
-| bioshock-remastered | windows-x86 | builds (its code, from an installed folder; its image not yet made by `pisco build`) | none yet | `bioshock` |
+| bioshock-remastered | windows-x86 | builds (its code, from an installed folder; its image not yet made by `pisco build`; played in Chrome on a real GPU from a new game into its second level, its beginning by hand; nothing compared with Windows) | none yet | `bioshock` |
 | strife | windows-x86 | starts (its practice match against bots; the first view beside Wine's, the hero walked by scripted mouse in headless Chrome, by eye only) | Wine | `strife` |
 | shadow-warrior-classic-redux | windows-x86 | builds (its image; its menu and the first levels of both episodes run in headless Chrome on its owner's computer, past its question to Steam; not played by hand, nothing compared with Windows) | none yet | `win32sdl`, `steam` (programs of our own) |
 | duke-nukem-3d-megaton | windows-x86 | builds (locked; from the owner's Steam copy; without Steam it says so and ends, as the original; after Steam's yes not run) | none yet | none yet |
@@ -43,8 +43,10 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | simple-triangle-desktop | windows-x64 | starts | Wine | `st` |
 | simple-pbr | windows-x64 | starts | Wine | `pbr` |
 | desire | windows-x64 | plays | Wine | `desireplay`, `desire` |
-| rise-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`), and runs in Node with no GPU | none yet | `rottr` |
-| shadow-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`); and runs in Node with no GPU | none yet | `sottr` |
+| rise-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`; runs in Node with no GPU; played by hand in Chrome on a real GPU from the first mountain to London; nothing compared with Windows) | none yet | `rottr` |
+| shadow-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`; runs in Node with no GPU; played in headless Chrome on a real GPU from its start to the flood after the first temple; nothing compared with Windows) | none yet | `sottr` |
+| gothic-nyras-prologue | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`; its first conversation, its first quest and a save run in headless Chrome on a real GPU, and it was played by hand past the first camp; nothing compared with Windows) | none yet | none yet; `unreal64` (a program of our own) |
+| vkquake | windows-x64 | builds (locked; its three demos run in Node, strict, and in Chrome on a real GPU; its pictures not compared with a native run's) | none yet | none yet; `vulkan`, `vulkanw64` (programs of our own) |
 | crimsonland | windows-x64 | starts (its title beside Wine's; its menu and first quest, played by scripted keys in headless Chrome, by eye only) | Wine | `crimsonland` |
 | ez-mesh-render | windows-x64 | builds | Wine | none yet |
 | ez-asteroids | windows-x64 | builds | Wine | none yet |
@@ -63,8 +65,9 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | hammerwatch | dotnet (experimental) | builds (locked; a session through its menus and the first floor, the draws at its checkpoints as first recorded; seen in Chrome by eye) | none yet | `hammerwatch`; the runtime alone, `dotnet` |
 
 duke-nukem-3d-megaton, hammerwatch, montezumas-revenge-2600, montezumas-revenge-800xl, narbacular-drop, prey, prey-demo,
-ps5-raymarch, stockfish, tag and vvvvvv are locked (narbacular-drop and tag from DigiPen's own download, ps5-raymarch
-and stockfish from their projects' GitHub releases, which their recipes name as `url`; duke-nukem-3d-megaton,
+ps5-raymarch, stockfish, tag, vkquake and vvvvvv are locked (narbacular-drop and tag from DigiPen's own download, ps5-raymarch
+and stockfish from their projects' GitHub releases, which their recipes name as `url`; vkquake from its GitHub release and
+LibreQuake's data; duke-nukem-3d-megaton,
 hammerwatch, prey, prey-demo and vvvvvv from a user's own copies). daggerfall's and postal's inputs, Steam's folders, are
 not pinned: the player's saves are written into them. The two others whose inputs are pinned (mohaa, desire's download)
 are locked with `pisco build --lock` from the user's own copies; desire's C++ runtime input is not pinned.
@@ -263,9 +266,9 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   default step, so on every pull request too, with SwiftShader): the six fixtures print in Node and Chrome what
   MoltenVK and SwiftShader print, and Chrome's shots are their pictures.
 - **vkQuake** ([vkquake.md](vkquake.md)): a public Vulkan game (SDL3, MSVC, the UCRT) from its recipe plays its three
-  demos in Node, strict, windowed or full screen. In Chrome it shows the first demo's world (67 of its 77 SPIR-V
+  demos in Node, strict, windowed or full screen. In Chrome it draws them too (67 of its 77 SPIR-V
   modules translate; the other 10 need features the device does not report): about 110 frames a second on the
-  Mac's GPU.
+  M1's GPU at first, 805 to 838 since the work on what a draw costs ([its page](vkquake.md#next)).
 - **Rise of the Tomb Raider** ([rise-of-the-tomb-raider.md](rise-of-the-tomb-raider.md)), GOG's build: census
   done (RT0), and its code builds from an installed folder (RT1): `tests/run.sh rottr` lifts its six images (3.87
   million instructions, 77 not lifted, 958 jump tables) and compiles a wasm64 module of 67 MB in about 2 minutes on
@@ -280,7 +283,9 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   - It then ran 18,000 frames, five minutes of its time, with no GPU behind it and every GPU record consistent
     (`ROTTR_FRAMES=18000 tests/run.sh rottr`). That is RT3's half in Node.
 
-  Next: the pictures of its logos and menu in Chrome, from main, the other half of RT3.
+  In Chrome on an M1 it was played by hand from the first mountain to London (2026-12-22), at about 35 frames a second
+  on the mountain ([its page](rise-of-the-tomb-raider.md#played-in-chrome)). Next: its image made by `pisco build`, its
+  pictures beside Windows', and Direct3D 12 (RT7).
 - **Shadow of the Tomb Raider** ([shadow-of-the-tomb-raider.md](shadow-of-the-tomb-raider.md)), GOG's build: brought up
   on 2026-12-24 on a branch of its own. Its eight images build (4.89 million instructions, 38 not lifted), and
   `tests/run.sh sottr` starts it in Node: 900 frames, strict, from main's code. In headless Chrome on an M1, on Direct3D
@@ -294,8 +299,9 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   Direct3D 11). Its twelve images build (29.9 million instructions, 46,399 not lifted) into one module of 510 MB. In
   headless Chrome on an M1 it plays its films, its menu, the first conversation and the first quest; it saves, and goes on
   from the save in a new page. At 1920x1080 it draws 4.6 to 5 frames a second at the settings it picks by itself and 8 to
-  13 at medium: the graphics card is the limit. Nothing past the first camp was seen, `pisco build` has not made its image,
-  and its pictures were not compared with Windows'.
+  13 at medium: the graphics card is the limit. At 1280x720 and medium settings, which its recipe does not choose, the first
+  conversation runs at about 16. It was played by hand past the first camp into the mine; nothing there was measured.
+  `pisco build` has not made its image, and its pictures were not compared with Windows'.
 - **Crimsonland** ([crimsonland.md](crimsonland.md)), Steam's version 1.3.5.2: its four images build (796,814
   instructions, 6 not lifted) into a module of 13.7 MB, and `pisco build` makes its image from an installed copy. In
   headless Chrome with no graphics card its first quest was played to its end, and the profile is kept; Steam's library
@@ -451,9 +457,11 @@ programs of our own (`tests/run.sh win32sdl`, `rawinput`, `opengl`). Still to do
 A 32-bit Unreal Engine 2.5 game on Direct3D 11, GOG's build: 22 GB installed, with Havok, FMOD Ex, Bink and a Flash
 interface ([bioshock.md](bioshock.md) has the census, the choices and the start's progress). Its code builds: ten
 images lifted together (the exe, the game's DLLs, Microsoft's C++ runtimes of 2012 and 2017 and its HLSL compiler),
-4.7 million instructions, a module of 93 MB. It starts in Node, strict, as far as its Direct3D 11 device and
-swap chain; then the module's memory is full, because the game makes 50,176 constant buffers and the runtime keeps up
-to 1 MiB for each. GOG Galaxy is answered as on a PC without the Galaxy client: nobody is signed in.
+4.7 million instructions, a module of 93 MB. GOG Galaxy is answered as on a PC without the Galaxy client: nobody is
+signed in. In Chrome on an M1 it plays from a new game through Welcome to Rapture into its second level, the Medical
+Pavilion, steered by a script; a person played its beginning and found it playable. It saves and loads. At the dock it
+draws about 79 frames a second, in the lighthouse 118 and more. The 50,176 constant buffers it makes filled the module's
+memory at first; now one costs nothing before it is written.
 
 What it brought to the runtime so far:
 
@@ -479,9 +487,9 @@ What it brought to the runtime so far:
 |---|---|---|
 | BS0 | census, the choices for each library | **done** (2026-12-18) |
 | BS1 | builds | its code, from an installed folder (`tests/run.sh bioshock`); the recipe names the installer and its steps, and `pisco build` has yet to make its 22 GB image |
-| BS2 | starts in Node, strict | as far as the Direct3D 11 device and swap chain (2026-12-18); then the memory is full |
+| BS2 | starts in Node, strict | as far as the Direct3D 11 device and swap chain (2026-12-18), where the memory was full; since then past it |
 | BS3 | the first frame, in Node and then Chrome | frames in Node (74,517 in a run, 2026-12-18), and in Chrome on an M1's GPU the logos' films and the main menu, drawn as they should be (2026-12-19; [bioshock.md](bioshock.md#in-chrome)): first with the buffers' rings cut to 16 KiB by hand, then with the code as it is, once a constant buffer cost nothing before it is written. Its other dynamic buffers followed: 2,372 MiB of the module's memory in the first level ([bioshock.md](bioshock.md#the-constant-buffers)) |
-| BS4 | the menu, sound, a level | the menu answers the keyboard and the mouse; a new game loads its first level and plays its opening (the film in the plane, the title, the sea from under water), once the recipe says four processors: on one the game waits for ever for task threads it did not start ([bioshock.md](bioshock.md#the-task-threads)). At the surface it shows the hint to move; with the fire, the plane's tail, the lighthouse and the sky. After long frames the game drowned its player there, as on some Windows PCs: its recipe holds the clock at 50 ms a frame ([bioshock.md](bioshock.md#the-opening-and-long-frames)) |
+| BS4 | the menu, sound, a level | the menu answers the keyboard and the mouse; a new game loads its first level and plays its opening (the film in the plane, the title, the sea from under water), once the recipe says four processors: on one the game waits for ever for task threads it did not start ([bioshock.md](bioshock.md#the-task-threads)). At the surface it shows the hint to move; with the fire, the plane's tail, the lighthouse and the sky. After long frames the game drowned its player there, as on some Windows PCs: its recipe holds the clock at 50 ms a frame ([bioshock.md](bioshock.md#the-opening-and-long-frames)). Then the whole first level and the change to the second ([bioshock.md](bioshock.md#past-the-first-door)) |
 
 ## Linux x64
 

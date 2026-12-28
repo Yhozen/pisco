@@ -4,7 +4,8 @@ A 64-bit Windows game of 2025 on Unreal Engine 5.4.3, by Alkimia Interactive for
 Gothic, GOG's build 1.1. It is the first Unreal Engine 5 game PISCO runs. This page says what the game is made of, what
 it asked of PISCO, what was measured, and what is not known.
 
-It plays: the first conversation, the first quest, walking about, saving, and going on from the save. The machine is an M1 with 16 GB; every picture and speed here is from headless Chrome on its own
+It plays: the first conversation, the first quest, walking about, saving, and going on from the save. A person played it
+on into the mine (2026-12-27). The machine is an M1 with 16 GB; every speed here is from headless Chrome on its own
 graphics card. The game's files, shaders and disassembly stay outside the repository: this page holds names, counts and
 sizes only.
 
@@ -185,20 +186,27 @@ conversation, at 1280x720 and medium settings on an M1, in one run that switched
 | a pass a face | 12.6 and 12.7 | 70 ms |
 | one pass over a strip | 16.1 and 16.6 | 53 ms |
 
+Two whole builds were compared on 2026-12-27 at the same view of the first conversation, at 1280x720 and medium settings, one
+run each: 12.4 frames a second with the build of 2026-12-25, 16.3 with main at `e7c9ffd6`. The longest stop was 3.4 s and
+is 2.6. Both had the shaders of earlier runs beside the game.
+
 The engine reads its clock very often. In a Chrome trace of 24 seconds in the demo on an M1 (2026-12-25), the render thread
 was busy 96 % of the time and 4.6 s of it, 19 %, were in `QueryPerformanceCounter`; the task threads waited in loops of
 `rdtsc`, about 3 s each on two of them. Each read was a call out of WebAssembly into JavaScript (a sample profile of every
 thread, so its share of the time is the profile's, which adds to small calls). A thread that reads the clock that often
 now has the host write the clock into memory, and a read is a load there
-([changelog](../changelog/2026-12-26-1-the-clock-in-memory.md)): 15 ns in place of 90 in Node on x86. How that changes
-the frame rate on the M1 was not measured yet.
+([changelog](../changelog/2026-12-26-1-the-clock-in-memory.md)). In headless Chrome on the M1 a read went from 260 to 280
+ns to 21. In one run at the low preset, 640x360, that switched between the clocks every 200 frames, a frame took 35.5 ms
+with the host's clock and 35.3 with the word: no faster. A first version, whose word moved only every 130 us or so, made
+Unreal's waits of 53 cycles of `rdtsc` last until it moved, and took 57.7 ms. Medium settings were not measured.
 
 The game does its benchmark again at each start until its settings file says `IsInstallationInitialized=True`. Whether the
 game sets that by itself after a normal first start was not seen yet.
 
 ## What is not known
 
-- Anything past the first camp.
+- Anything past the first camp, but that a person got into the mine, that the picture looked right there, and that the game
+  still stopped for a moment now and then. Nothing was measured there.
 - Its pictures were not compared with Windows'. Five of 1,200 made-up pixel shaders give another picture on the M1's
   graphics card than on the reference (`tools/diffcheck`).
 - Its sound was recorded and measured, not compared with Windows'.

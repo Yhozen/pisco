@@ -8,8 +8,11 @@ a call out of WebAssembly into JavaScript, some 90 ns in Node.
 Now a thread that reads the clock 4,096 times within 20 ms has the host start a ticker: a thread of its own that writes the
 host's clock, in microseconds, to a word of the app's memory every 0.1 ms or so. `QueryPerformanceCounter`, `rdtsc`,
 `GetTickCount` and the runtime's own clock read that word. The clock still only goes forward, on each thread and across
-threads, and a reader that finds the word standing (a ticker held up) asks the host again. The virtual clock and a held
+threads. A reader that finds the word unchanged after 64 reads asks the host and moves it on, so a wait of a few cycles
+of `rdtsc` (Unreal's: 53) ends as it does on the host's clock, and not at the next tick. The virtual clock and a held
 clock (`longest_frame`) are as they were.
 
-In Node on our x86 machine a read went from 90 to 15 ns, an `rdtsc` from 80 to 9. The ticker costs some 6 % of a
-processor core while it runs. `tests/run.sh clockreads` reads the clock as an engine does and fails above 30 ns a read.
+In headless Chrome on an M1 a read went from 260 to 280 ns to 21; in Node on our x86 machine from 87 to 46, where the
+fence before each read is an `mfence`. Gothic's frames at the low preset took 35.3 ms against 35.5 with the host's clock,
+in one run: no faster there yet. The ticker costs some 6 % of a processor core while it runs. `tests/run.sh clockreads`
+reads the clock as an engine does, and fails above 60 ns a read or above 20 us for a wait of 53 cycles.

@@ -18,7 +18,8 @@ recipe's `longest_frame` keeps from it ([The opening and long frames](#the-openi
 one game was played by hand: into the lighthouse, down to the bathysphere, the ride with its film, the next
 level's load and its first scene, with no WebGPU error ([The lighthouse and Rapture](#the-lighthouse-and-rapture)).
 The game's saves are kept: the level's autosave and a save by hand are listed in the main menu of a new run and
-load ([Saves](#saves)). A person can play it in their own Chrome from the unpacked folder, with no flag
+load ([Saves](#saves)). Later runs went on through that level into the second, the Medical Pavilion
+([Past the first door](#past-the-first-door)). A person can play it in their own Chrome from the unpacked folder, with no flag
 ([Play it in Chrome](#play-it-in-chrome)). The recipe names the installer and its steps, but `pisco build` has not
 made its image yet.
 
