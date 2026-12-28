@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Gothic 1 Remake's recipe can be built <span class="d">2026-12-28</span><span class="tag">PR #640</span></h3>
+<p>A recipe names the DLLs a game loads by itself. It could only name those beside the game's program, and Unreal Engine games
+keep some in folders of their own, so the recipe of Gothic 1 Remake's demo stopped before it began. Such a DLL is
+named by its whole path now.</p>
+
 <h3>The page stops half as often to clean up after a game <span class="d">2026-12-28</span><span class="tag">PR #639</span></h3>
 <p>Some games make a hundred tiny buffers for every frame and throw them away again. Each was a buffer of the graphics card's
 own, and what was left of them made the browser stop for a moment every ten seconds. They are parts of larger buffers
