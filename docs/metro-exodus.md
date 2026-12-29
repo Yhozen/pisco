@@ -123,9 +123,14 @@ What was wrong, each found by comparing with Direct3D 11 here or with Windows:
   levels as that says.
 - **Some rubble was missing.** It is sent as patches of 3 points with a hull and a domain shader. They are drawn as triangles now
   ([the spec](spec/shaders.md#the-values)).
+- **The dead bodies on the ice and the cables over the street were missing**, on Direct3D 11 too. In their place were grey
+  smudges. The game's shaders declare the matrices of 4 bones and read those of all, and WGSL held them to the 4
+  ([the spec](spec/shaders.md#the-rows-of-a-constant-buffer)). It was found by asking which draw changed each fourth pixel of one frame. It costs
+  nothing that can be measured: 39.4 frames a second on Direct3D 12 and 44.8 on Direct3D 11 after it.
+- **Pipelines of 6 pairs of shaders were refused**, as their vertex shaders have more than 16 inputs. The page asks the device for
+  more now.
 
-Not done: pipelines of 6 pairs of shaders are refused, as their vertex shaders have more than 16 inputs, and 2 geometry shaders make
-points and lines (both on Direct3D 11 too).
+Not done: 2 geometry shaders make points and lines (on Direct3D 11 too), and tessellation.
 
 ## Building it
 

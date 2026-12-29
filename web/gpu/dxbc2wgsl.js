@@ -25,6 +25,7 @@ const SWZ = 'xyzw';
 const KIND = { 1: 10, 2: 1, 3: 2, 4: 3, 5: 4, 6: 5, 7: 6, 8: 7, 9: 8, 10: 9, 11: 11, 12: 12 };
 // The most storage buffers a stage may have before some are read through textures: what Chrome's adapters offer (10 on
 // Metal), so that a translation is the same for every device
+const CB_ROWS = 4096;   // (rows of 16 bytes: 64 KiB, the largest constant buffer of Direct3D and the least WebGPU binds)
 const MAX_STORAGE = 10;
 export const ROW_TEXELS = 4096;   // (a buffer read through a texture: rgba32uint texels, this many a row)
 const f32 = new Float32Array(1), u32 = new Uint32Array(f32.buffer);
@@ -575,7 +576,9 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
     switch (opc) {
       case 0x68: decl.temps = w[1]; break;
       case 0x69: decl.x[w[1]] = w[2]; break;
-      case 0x59: { const o = o0(); decl.cb[o.idx[0].imm] = o.idx[1].imm; break; }
+      // (one read at a row the shader works out is as large as Direct3D's largest, whatever is declared: Direct3D reads what
+      // is bound, and WGSL would hold the row inside the array. docs/spec/shaders.md#the-rows-of-a-constant-buffer)
+      case 0x59: { const o = o0(); decl.cb[o.idx[0].imm] = (t >> 11) & 1 ? CB_ROWS : o.idx[1].imm; break; }
       case 0x5a: { const o = o0(); decl.s[o.idx[0].imm] = { cmp: ((t >> 11) & 0xf) === 1 }; break; }
       case 0x58: { const [o, q] = operand(w, ins.q); const rt = w[q]; decl.t[o.idx[0].imm] = { dim: (t >> 11) & 0x1f, ty: [null, 'f', 'f', 'i', 'u', 'f'][rt & 0xf] || 'f', samples: (t >> 16) & 0x7f }; break; }
       case 0xa1: { const o = o0(); decl.t[o.idx[0].imm] = { dim: 11 }; break; }

@@ -387,8 +387,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // with its own push constants, 4000 a segment, bound past the end of one buffer: WebGPU errors and nothing drawn).
   // A segment writes them before its submit (queue.writeBuffer), and the queue runs that after the work of the
   // segments submitted before
-  const UNIFORMS = 1024, uniformBuffers = [];
-  const uniformBuffer = (k) => uniformBuffers[k] ??= device.createBuffer({ size: 256 * UNIFORMS, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+  const UNIFORMS = 1024, UNIFORM_ROOM = 256 * UNIFORMS + 65536, uniformBuffers = [];   // (a shader may declare 64 KiB from the last slot on)
+  const uniformBuffer = (k) => uniformBuffers[k] ??= device.createBuffer({ size: UNIFORM_ROOM, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
   // (the binding of the n-th set, made once; uniformWords: what a segment writes, kept for the next)
   const uniformSlots = [], uniformSlot = (n) => uniformSlots[n] ??= { buffer: uniformBuffer(Math.floor(n / UNIFORMS)), offset: (n % UNIFORMS) * 256, size: 256, slot: true, n };
   // An indirect draw with a geometry shader that makes triangles (rowOf): from the app's arguments, its own and its row,
@@ -2220,7 +2220,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       const u = g.u32, args = st.args[bp]; let same = c.leaf !== null;
       for (let j = 0; j < c.list.length; j++) {
         const w = c.at[j], a = w ? args[w.i] : null; let gpu, off = 0, room;
-        if (w && w.constants !== undefined) { const s = constantsSlot(a?.block ?? 0); gpu = s.buffer; off = s.offset; room = 256 * UNIFORMS; }
+        if (w && w.constants !== undefined) { const s = constantsSlot(a?.block ?? 0); gpu = s.buffer; off = s.offset; room = UNIFORM_ROOM; }
         else {
           if (!a) return false;
           let va = a.va, size = c.list[j].need;
