@@ -14,25 +14,53 @@ the opening of its first level, to its first tunnel, in Chrome on a real GPU. Th
   renderers. No ray tracing and no DLSS.
 - **Played** (2026-12-29, by scripts, on Direct3D 12): the first tunnel, some minutes of it. Walking, looking about, the torch, the gun,
   the mask, dying for want of air, the pause menu, its settings, back to the main menu, where "continue" is offered then, and a quit.
+  By hand too, for 4 minutes: 63 frames a second on average, menus included.
 - **Not known:** how far it can be played. Nobody has gone past the first tunnel, and no save was loaded.
 - **Its settings are kept** when the player quits in the game's menu, which is when it writes `user.cfg`. A window that is only closed
   keeps the progress, not the settings.
 - **Compared with Windows** (the game itself on the same PC, Extreme, 1920x1080, Direct3D 12, tessellation off): the first
   45 seconds of the level by number and the tunnel by eye ([below](#next-to-the-real-game)). The rest is not compared yet.
-- **Wrong:** the menu comes up in Ukrainian. On Windows, on the same PC, it is English. The game chooses English at its start, from `user.cfg` and from our Galaxy's answer.
-  When the menu loads, it sets Ukrainian itself, as a check of its own has not been passed; the same check also refuses to sell
-  some resources. What it checks is not known (2026-12-29). It may be the game's protection of its copies: PISCO does not set its
-  result by hand. It is not our Galaxy: with the game's own `Galaxy64.dll` the menu is Ukrainian too
-  ([below](#with-gogs-own-galaxy64dll)). It is not the copy: GOG's offline installer of the same version has the same program, byte for
-  byte (its exe, `Galaxy64.dll` and the rest of its code that was compared). The player cannot change it for good: English chosen in
-  the game's options left the menu and the level's hints Ukrainian, and was Ukrainian again when the menu had loaded once more. Next: the
-  game on Windows without GOG's client running. If its menu is Ukrainian there too, this is what the game does when nobody is signed in.
+- **Wrong:** its texts are Ukrainian; on Windows, on the same PC, they are English. Left open: [the debt](#open-debt-its-texts-are-ukrainian).
 - **The game lowers its own settings at its very first start.** Its menu measures the speed, and under 60 frames a second it takes a
   lower quality, no tessellation and a smaller picture. With a profile from an earlier start it does not measure, and has the
   settings of `user.cfg` (as installed: `r_quality_level 4`, called Extreme in its menu). Seen in two starts on one browser
   profile. A test that begins with an empty profile measures the lower settings, unless it is told not to.
 - **The image** was not made by `pisco build` yet: what ran is the module of `tools/build-app.sh` beside an installed copy.
 - GOG Galaxy answers as on a PC without its client: nobody is signed in, and no download is said to be owned.
+
+## Open debt: its texts are Ukrainian
+
+Left open on 2026-12-29: the first iteration is done without it. Its menu, hints and settings are in
+Ukrainian. What has been played, to the first tunnel, plays as on Windows. Later it may matter more: see the resources below.
+
+**What is seen.** The game chooses English at its start, from `user.cfg` and from our Galaxy's answer. When its menu loads, its own code sets
+the texts and the voices to Ukrainian, as a check of its own has not been passed. The same check refuses to sell some resources (read in
+its code, not met in play). No plain code that sets the check's result was found. English chosen in the game's options does not hold: the hints of the level started after it
+were Ukrainian, and so were both settings when the menu had loaded again.
+
+**What it is not.**
+
+- Not our Galaxy library: with the game's own `Galaxy64.dll` it is the same ([below](#with-gogs-own-galaxy64dll)).
+- Not the copy: in GOG's offline installer of the same version, the exe, `Galaxy64.dll` and the six other files compared are the same, byte
+  for byte.
+- Not the settings: `user.cfg` says English when the game starts.
+- Not the renderer: Direct3D 11 and 12 do the same.
+
+**What it may be.** Guesses, none of them tested, the cheapest test first:
+
+1. **Nobody is signed in to GOG.** On Windows GOG's client was running each time we looked. Here nobody is signed in, with our library and
+   with GOG's own. *Test:* the game on Windows with the client closed. If it is Ukrainian there too, this is what the game does, and there is
+   nothing to repair.
+2. **Windows is asked something that we answer in another way.** *Test:* the calls the game makes from its start to its menu, with their
+   answers, on Windows and here, and the first that differs.
+3. **We run some of its code wrong, or never.** A lifted instruction may give another result, or the code that sets the result may be
+   reached in a way the lifter does not follow. *Test:* the jumps and calls the run-time path takes until the menu, and whether the
+   instructions around the check are among those proved (`tools/proofs`).
+4. **The game's protection of its copies looks at the program itself:** its code in memory, or how long it takes. A recompiled program does not
+   look as it does on Windows. *Test:* which reads of the exe's code section happen before the menu.
+
+**What is not done:** setting the check's result by hand, changing the game's files, or saying that someone is signed in who is not. If it
+is 2 or 3, the repair is ours and helps other games. If it is 4, it may stay.
 
 ## With GOG's own Galaxy64.dll
 
