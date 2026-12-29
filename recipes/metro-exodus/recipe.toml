@@ -42,7 +42,7 @@ ordered = true
 [code]
 # NVIDIA's Ansel and the crash reporter, which the exe loads when it first calls them (delay imports), and HairWorks, whose
 # functions the renderer calls without asking whether it was loaded
-load = ["AnselSDK64.dll", "BugTrap.dll", "NvHairWorksDx11.win64.dll"]
+load = ["AnselSDK64.dll", "BugTrap.dll", "NvHairWorksDx11.win64.dll", "NvHairWorksDx12.win64.dll"]
 
 # The pipelines of the first level's opening, made while the game loads: its shaders are in its archives, and come to the
 # page when it makes them at its start. Written by runs (PIPELINES=, tools/pipelines-record.mjs)

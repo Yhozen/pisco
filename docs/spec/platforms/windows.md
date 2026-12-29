@@ -151,7 +151,8 @@ The functions take no memory from the app's heap: a C runtime asks for the versi
 `GetVersionEx`, `GetVersion`, `RtlGetVersion`, `VerifyVersionInfo`, the PEB's version fields, and its registry's
 `CurrentMajorVersionNumber`, `CurrentMinorVersionNumber` and `CurrentBuildNumber`. It answers as Windows 10 answers
 an app whose manifest names Windows 10; one that does not would be told 6.2, build 9200 there. That case is not
-modelled.
+modelled. `RtlGetVersion` succeeds whatever size the app's structure says, as Windows 11 does for sizes up to 284: the
+version and an empty name are written, and the service pack, suite and product only for 284. Metro Exodus says 156.
 
 `version.dll` reads a file's version resource from the app's drive, in both desktop bases.
 
@@ -628,7 +629,17 @@ or `dxgi.dll` by name finds it then. Both give the same Direct3D 11:
   reference more.
 - Deferred contexts are refused: `CreateDeferredContext` fails with `E_NOTIMPL` and gives no context.
 
-Direct3D 12 is `base/windows-x64`'s only: on `base/windows-x86` a swap chain is made for a Direct3D 11 device.
+Direct3D 12 is `base/windows-x64`'s only: on `base/windows-x86` a swap chain is made for a Direct3D 11 device. What its
+objects say is as on Windows 11 (`fixtures/d3d12/objects.c`):
+
+- **A resource's description** (`GetDesc`) has the levels and the alignment it got: a texture made with 0 levels says how
+  many it has, and alignment 0 is 65536 (4 MiB with several samples, which take one level).
+- **`GetCopyableFootprints`**: a compressed format's levels are whole blocks of 4x4, the smallest too. Offsets are aligned
+  to 512 from the base offset, and the total ends with the last row's bytes.
+- **Private data** is kept as Direct3D 11's is, on the device and on every object it makes.
+- **Root signatures** are serialized in versions 1.0, 1.1 and 1.2. The flags of 1.1 and 1.2 are kept in the blob and change nothing.
+- **The adapter** is "pisco WebGPU", and its vendor and device id are 0x5357: Metro Exodus takes no adapter whose device id is 0.
+- `SetResidencyPriority` succeeds and does nothing.
 
 The display differs, as the bases' windows do:
 
