@@ -9,7 +9,7 @@ libraries = ["dsound", "galaxy"]
 [about]
 display_name = "Gothic 1 Remake: Nyras Prologue"
 version = "1.1"
-revision = 1
+revision = 2
 notes = "GOG's DRM-free build, ported unmodified. The publisher's own wrapper of Steam's API runs as shipped; the runtime answers GOG Galaxy as on a PC without its client: nobody is signed in."
 
 [[input]]
