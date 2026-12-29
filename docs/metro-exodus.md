@@ -1,6 +1,6 @@
 # Metro Exodus (2026-12-29)
 
-A 64-bit Windows game of 2019 by 4A Games, on Direct3D 11, 12 or Vulkan; here on Direct3D 11. GOG's build 1.0.8.39, linked by
+A 64-bit Windows game of 2019 by 4A Games, on Direct3D 11, 12 or Vulkan; here on Direct3D 11 and 12. GOG's build 1.0.8.39, linked by
 Visual Studio 2017 (14.16). This is a first iteration: it starts, shows its videos and its menu, begins a new game and plays
 the opening of its first level in Chrome on a real GPU. The game's files and its disassembly stay outside the repository.
 
@@ -8,14 +8,22 @@ the opening of its first level in Chrome on a real GPU. The game's files and its
 
 - **Runs:** the videos, the menu in 3D, a new game, the flight over Moscow and the first steps after it. The keyboard and the
   mouse are DirectInput 8's.
-- **Not drawn:** tessellation (WebGPU has no hull or domain stage; the game asks once and goes on without). No ray tracing and no
-  DLSS: they are Direct3D 12's.
-- **Not known:** how far it can be played. Nobody has played past the opening. Nothing was compared with a picture from Windows.
-- **Wrong:** the menu comes up in Ukrainian. The game chooses English at its start, from `user.cfg` and from our Galaxy's answer.
+- **Both renderers:** `r_api` in the game's `user.cfg` chooses: 2 is Direct3D 11, 3 is [Direct3D 12](#on-direct3d-12), as GOG
+  installs it.
+- **Not drawn:** tessellation (WebGPU has no hull or domain stage). The game's "Tessellation: off" is what is seen, on both
+  renderers. No ray tracing and no DLSS.
+- **Not known:** how far it can be played. Nobody has played past the opening.
+- **Compared with Windows** (the game itself on the same PC, Extreme, 1920x1080, Direct3D 12, tessellation off): the view over Moscow
+  20 seconds into the first level. Light, sky, fog, snow and buildings are the same to the eye. The rest is not compared yet.
+- **Wrong:** the menu comes up in Ukrainian. On Windows, on the same PC, it is English. The game chooses English at its start, from `user.cfg` and from our Galaxy's answer.
   When the menu loads, it sets Ukrainian itself, as a check of its own has not been passed; the same check also refuses to sell
   some resources. What it checks is not known (2026-12-29). It may be the game's protection of its copies: PISCO does not set its
   result by hand. It is not our Galaxy: with the game's own `Galaxy64.dll` the menu is Ukrainian too
-  ([below](#with-gogs-own-galaxy64dll)). Next: the game from GOG's offline installer, and which language its menu has on Windows.
+  ([below](#with-gogs-own-galaxy64dll)). Next: the game from GOG's offline installer.
+- **The game lowers its own settings at its very first start.** Its menu measures the speed, and under 60 frames a second it takes a
+  lower quality, no tessellation and a smaller picture. With a profile from an earlier start it does not measure, and has the
+  settings of `user.cfg` (as installed: `r_quality_level 4`, called Extreme in its menu). Seen in two starts on one browser
+  profile. A test that begins with an empty profile measures the lower settings, unless it is told not to.
 - **The image** was not made by `pisco build` yet: what ran is the module of `tools/build-app.sh` beside an installed copy.
 - GOG Galaxy answers as on a PC without its client: nobody is signed in, and no download is said to be owned.
 
@@ -43,7 +51,9 @@ The recipe keeps our library: the same menu, with a smaller module.
 ## Its speed
 
 Measured on 2026-12-29: the first 60 seconds of the first level, the same camera flight each time, from a new game. The game's
-highest quality level (`r_quality_level 4`), 1920x1080, no vertical sync. Chrome on Windows 11, RTX 5080 Laptop, Core Ultra 9
+highest quality level (`r_quality_level 4`), no vertical sync, at **1280x720**: this page said 1920x1080 at first, which was wrong.
+The recipe named a display of 1280x720, and the game fell back to that size after it had asked for 1920x1080
+([at 1920x1080](#on-direct3d-12)). Chrome on Windows 11, RTX 5080 Laptop, Core Ultra 9
 290HX Plus, on mains. Frames a second:
 
 | | Menu | Level, 60 s | Worst second | Last 10 s (4,700 draws) |
@@ -87,11 +97,41 @@ Of ideas from others: Blood-borne (github.com/bentsignal/Blood-borne, a port of 
 wrote it and no more, and names the cause of each wait. The first is what the read back at the copy does here. The second is
 `&hitches=`, which found the pipelines.
 
+## On Direct3D 12
+
+Direct3D 12 starts, and draws the videos, the menu and the first level's opening (2026-12-29). Its shaders are the ones Direct3D 11 has.
+The first 60 seconds of the level again, one run each, at **1920x1080**, `r_quality_level 4`, no other work on the PC, frames a second:
+
+| | Average | Median | Worst second | By 10 seconds |
+|---|---|---|---|---|
+| Direct3D 12 | 39.1 | 40 | 20 | 42.8, 42.0, 36.4, 36.3, 36.2, 40.7 |
+| Direct3D 11 | 44.5 | 41 | 27 | 57.4, 51.0, 41.0, 39.0, 34.7, 43.7 |
+
+These are of a build that leaves out the menu's check of the speed, as in a second start (above). The game itself, on Windows, showed 134 frames a second in the same minute with Direct3D 12 (counted from the
+screen while it was filmed, so a little low).
+
+What was wrong, each found by comparing with Direct3D 11 here or with Windows:
+
+- **It was never tried.** `RtlGetVersion` refused a structure of a size it did not know, so the game took the system for one without
+  Direct3D 12.
+- **The menu's loading stopped.** `GetPrivateData` said "not found" for what the game had set, so it took a new upload buffer each
+  time, until it waited for memory with a lock held.
+- **Surfaces were red, green or blue, another colour each run.** `GetCopyableFootprints` told the levels of a compressed texture below
+  4x4 as 1x1 texels. The game copies a quarter of the height in rows, so none, and the sky's last level, which is its ambient
+  light, was what lay in memory.
+- **The ground had no snow.** The terrain's mask is made with 0 levels, which means all, and `GetDesc` said 0. The game draws as many
+  levels as that says.
+- **Some rubble was missing.** It is sent as patches of 3 points with a hull and a domain shader. They are drawn as triangles now
+  ([the spec](spec/shaders.md#the-values)).
+
+Not done: pipelines of 6 pairs of shaders are refused, as their vertex shaders have more than 16 inputs, and 2 geometry shaders make
+points and lines (both on Direct3D 11 too).
+
 ## Building it
 
 ```sh
 RECIPE=recipes/metro-exodus/recipe.toml WIDTH=wasm64 SPLIT=48 OPT="-O2 -mllvm -enable-gvn-memdep=false" \
-  LOAD="$P/AnselSDK64.dll=AnselSDK64.dll $P/BugTrap.dll=BugTrap.dll $P/NvHairWorksDx11.win64.dll=NvHairWorksDx11.win64.dll" \
+  LOAD="$P/AnselSDK64.dll=AnselSDK64.dll $P/BugTrap.dll=BugTrap.dll $P/NvHairWorksDx11.win64.dll=NvHairWorksDx11.win64.dll $P/NvHairWorksDx12.win64.dll=NvHairWorksDx12.win64.dll" \
   tools/build-app.sh $P/MetroExodus.exe out/metro/wasm        # P: the installed game; about 105 s with 20 jobs
 ```
 

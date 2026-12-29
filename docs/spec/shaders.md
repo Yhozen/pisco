@@ -660,7 +660,9 @@ The WGSL gives Direct3D 11's results (the Direct3D 11.3 functional specification
   texture only, not of the rasterizer.
 - A vertex shader without a position (one meant for a geometry or hull shader) gets (2, 2, 2, 1), outside the clip
   volume, as WGSL asks for one. Nothing drawn with it is seen.
-- A draw of patches (topologies 33 to 64), which a hull and a domain shader make triangles of, is left out, as is one
+- A draw of patches (topologies 33 to 64), which a hull and a domain shader make triangles of, is drawn without them when
+  each patch has 3 points and the vertex shader makes the position and everything the pixel shader reads, in the same
+  registers: each patch is the triangle it is. The log says so once. Any other is left out, as is one
   with a geometry shader that is none of the [three kinds](#a-geometry-shader-that-makes-triangles). The log names its shader once, and the
   statistics count such draws by themselves.
 - `DepthClipEnable` off is WebGPU's `unclippedDepth`, which needs the device's `depth-clip-control`. A device without it

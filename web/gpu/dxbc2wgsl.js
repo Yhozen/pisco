@@ -54,6 +54,15 @@ function signature(c, tag) {
   }
   return out;
 }
+// Whether a pipeline with a hull and a domain shader can be drawn without them: its vertex shader makes a position, and
+// everything its pixel shader reads, in the registers it reads it from (bytes: the two containers; no pixel shader: null)
+export function drawnFlat(vs, ps) {
+  const of = (b, a, b1, five) => { const c = chunks(b); return signature(c[a] || c[b1] || (five && c.OSG5), c[a] ? a : c[b1] ? b1 : 'OSG5'); };
+  if (!isDxbc(vs) || (ps && !isDxbc(ps))) return false;
+  const made = of(vs, 'OSGN', 'OSG1', true);
+  if (!made.some((e) => e.sysval === 1)) return false;   // (SV_Position)
+  return !ps || of(ps, 'ISGN', 'ISG1').every((e) => e.sysval || !e.rw || made.some((m) => m.register === e.register && m.index === e.index && m.name.toUpperCase() === e.name.toUpperCase() && !(e.rw & ~m.mask)));
+}
 
 // ---- the tokens ----
 function operand(w, p) {

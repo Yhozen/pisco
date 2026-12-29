@@ -123,8 +123,11 @@ static u64 adapter_desc(Cpu *c) {
   u64 d = ARG(1); if (!d) { RET(E_INVALIDARG); return 0; }
   u64 luid = d + 272 + 3 * PTR_SIZE;
   memset((void *)GP(d), 0, (size_t)(luid + 8 - d));
-  const char *name = "pisco WebGPU (D3D12.X)";
+  const char *name = rt_dxgi_output ? "pisco WebGPU" : "pisco WebGPU (D3D12.X)";
   for (int i = 0; name[i]; i++) M16(d + 2 * i) = (u8)name[i];
+  // vendor and device: a PC's card has both, and Metro Exodus takes a Direct3D 12 adapter whose device is 0 for none. WebGPU
+  // does not tell the card's. These are nobody's: a game that knows a maker's cards takes its way for an unknown one
+  if (rt_dxgi_output) { M32(d + 256) = 0x5357; M32(d + 260) = 0x5357; }
   // dedicated video memory; dedicated system memory: none; shared system memory: the console's (all a 32-bit SIZE_T holds, there)
   u64 shared = 13824ull << 20;
   MP(d + 272) = own_memory(); MP(d + 272 + PTR_SIZE) = 0; MP(d + 272 + 2 * PTR_SIZE) = PTR_SIZE == 4 && shared > 0xFFFFFFFFu ? 0xFFFFFFFFu : shared;

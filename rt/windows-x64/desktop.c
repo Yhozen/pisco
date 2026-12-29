@@ -819,8 +819,10 @@ IMP(kernel32, VerifyVersionInfoW) { verify_version(c, 256); }
 static void version_ex(Cpu *c, u32 chars, int rtl) {
   u64 p = ARG(0); u32 size = M32(p), small = 20 + chars, big = small + 8;
   if (!rtl && size != small && size != big) { SET_LAST_ERROR(122); RET(0); return; }   // ERROR_INSUFFICIENT_BUFFER
-  if (rtl && size < small) { RET(0xC000000Du); return; }   // STATUS_INVALID_PARAMETER
-  memset((void *)GP(p + 4), 0, (size == big ? big : small) - 4);
+  // RtlGetVersion takes any size: it writes the version and an empty name, and the rest only for the EX form's own size
+  // (measured on Windows 11, build 26200, with sizes 0 to 284). Metro Exodus gives it the A form's 156
+  if (rtl) { memset((void *)GP(p + 4), 0, 18); if (size == big) memset((void *)GP(p + small), 0, 7); }
+  else memset((void *)GP(p + 4), 0, (size == big ? big : small) - 4);
   M32(p + 4) = WIN_MAJOR; M32(p + 8) = WIN_MINOR; M32(p + 12) = WIN_BUILD; M32(p + 16) = 2;   // VER_PLATFORM_WIN32_NT
   if (size == big) { M16(p + small + 4) = 0x100; M8(p + small + 6) = 1; }   // VER_SUITE_SINGLEUSERTS, VER_NT_WORKSTATION
   RET(rtl ? 0 : 1);

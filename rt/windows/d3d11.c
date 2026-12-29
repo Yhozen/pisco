@@ -25,6 +25,7 @@
 // the app's are the guest's width. Inside, what a pipeline state or a table holds is in Direct3D 12's 64-bit form
 // whatever the guest (an input layout's elements are kept as D3D12_INPUT_ELEMENT_DESCs of 32 bytes).
 #include <time.h>
+#include "private_data.h"
 #include "../gpu_ring.h"
 #include "../dxgi.h"
 #include "d3d11_layout.gen.h"
@@ -301,71 +302,10 @@ static s32 unref(D11 *o) {
 }
 static void let_go(D11 *o);   // a command list's or a deferred context's (below)
 static void slot_gone(struct Res *r); static void own_less(u64 n); static void state_gone(State *s); static void answer_gone(u32 a);
-// Private data: what an app keeps with an object under a GUID of its own, bytes or an interface, which holds a reference until
-// it is replaced or the object goes (Metro Exodus keeps a texture's staging copy so). An object of ours is let go at
-// once; another's Release is the app's code, called at the next call that can (foreign_release)
-typedef struct Private { struct Private *next; const void *of; u8 guid[16]; u32 size; int is_iface; u64 iface; u8 bytes[]; } Private;
-static Private *privates[1024]; static u32 n_privates; static u64 *foreign; static u32 n_foreign;
-static pthread_mutex_t private_lock = PTHREAD_MUTEX_INITIALIZER;
-static Private **private_bucket(const void *o) { u64 a = (uptr)o; return &privates[(a >> 4 ^ a >> 14) & 1023]; }
-static void private_free(Private *p) {   // out of the list, the lock not held
-  if (p->is_iface && p->iface) {
-    D11 *held = obj(p->iface);
-    if (held) unref(held);
-    else { pthread_mutex_lock(&private_lock); foreign = realloc(foreign, 8 * (n_foreign + 1)); foreign[n_foreign++] = p->iface; pthread_mutex_unlock(&private_lock); }
-  }
-  free(p);
-}
-static void foreign_release(Cpu *c) {
-  while (__atomic_load_n(&n_foreign, __ATOMIC_RELAXED)) {
-    pthread_mutex_lock(&private_lock); u64 i = n_foreign ? foreign[--n_foreign] : 0; pthread_mutex_unlock(&private_lock);
-    if (i) rt_guest_call(c, MP(MP(i) + 2 * PTR_SIZE), i, 0, 0, 0);
-  }
-}
-static void privates_gone(const void *o) {   // the object ends
-  if (!__atomic_load_n(&n_privates, __ATOMIC_RELAXED)) return;
-  for (;;) {
-    pthread_mutex_lock(&private_lock);
-    Private **at = private_bucket(o); while (*at && (*at)->of != o) at = &(*at)->next;
-    Private *p = *at; if (p) { *at = p->next; n_privates--; }
-    pthread_mutex_unlock(&private_lock);
-    if (!p) return;
-    private_free(p);
-  }
-}
-static void private_set(Cpu *c, int iface) {   // (GUID, size, bytes or null) or (GUID, interface or null): null takes it away
-  u64 o = ARG(0), guid = ARG(1), data = iface ? ARG(2) : ARG(3); u32 size = iface ? PTR_SIZE : (u32)ARG(2);
-  if (!guid || (!iface && data && !size)) { RET(E_INVALIDARG); return; }
-  Private *p = 0;
-  if (data) {
-    p = calloc(1, sizeof *p + (iface ? 0 : size)); p->of = GP(o); memcpy(p->guid, (void *)GP(guid), 16); p->size = size; p->is_iface = iface;
-    if (iface) { p->iface = data; D11 *held = obj(data); if (held) ref(held); else rt_guest_call(c, MP(MP(data) + PTR_SIZE), data, 0, 0, 0); }
-    else memcpy(p->bytes, (void *)GP(data), size);
-  }
-  u8 g[16]; memcpy(g, (void *)GP(guid), 16);
-  pthread_mutex_lock(&private_lock);
-  Private **at = private_bucket(GP(o)); while (*at && ((*at)->of != GP(o) || memcmp((*at)->guid, g, 16))) at = &(*at)->next;
-  Private *old = *at; if (old) { *at = old->next; n_privates--; }
-  if (p) { Private **head = private_bucket(GP(o)); p->next = *head; *head = p; n_privates++; }
-  pthread_mutex_unlock(&private_lock);
-  if (old) private_free(old);
-  foreign_release(c); RET(!data && !old ? 1 : S_OK);   // S_FALSE: there was nothing to take away
-}
-static void private_get(Cpu *c) {   // (GUID, &size, bytes or null): an interface comes with a reference
-  u64 o = ARG(0), guid = ARG(1), size = ARG(2), out = ARG(3); if (!guid || !size) { RET(E_INVALIDARG); return; }
-  u8 g[16]; memcpy(g, (void *)GP(guid), 16); u32 room = M32(size), hr = DXGI_ERROR_NOT_FOUND, n = 0; u64 other = 0;
-  pthread_mutex_lock(&private_lock);
-  Private *p = *private_bucket(GP(o)); while (p && (p->of != GP(o) || memcmp(p->guid, g, 16))) p = p->next;
-  if (p) {
-    n = p->size; hr = !out || room >= n ? S_OK : 0x887A0003u;   // DXGI_ERROR_MORE_DATA
-    if (out && hr == S_OK) { if (p->is_iface) { MP(out) = p->iface; D11 *held = obj(p->iface); if (held) ref(held); else other = p->iface; } else memcpy((void *)GP(out), p->bytes, n); }
-  }
-  pthread_mutex_unlock(&private_lock);
-  if (other) rt_guest_call(c, MP(MP(other) + PTR_SIZE), other, 0, 0, 0);
-  M32(size) = n; RET(hr);
-}
+// Private data (rt/private_data.c, Direct3D 12's too): an object of ours it holds is counted here
+static int private_own(u64 iface, int add) { D11 *held = obj(iface); if (!held) return 0; if (add) ref(held); else unref(held); return 1; }
 static void destroy(D11 *o) {
-  if (o->kind != K_DEVICE && !(o->kind == K_CONTEXT && !((Ctx *)o)->deferred)) privates_gone(o);
+  if (o->kind != K_DEVICE && !(o->kind == K_CONTEXT && !((Ctx *)o)->deferred)) rt_privates_gone(o);
   if (o->kind == K_CMDLIST || (o->kind == K_CONTEXT && ((Ctx *)o)->deferred)) { o->magic = 0; let_go(o); bury(o); return; }   // (no words use them)
   if (o->kind == K_DEVICE || o->kind == K_CONTEXT) { o->refs = 1; return; } // kept: one device for the process
   o->magic = 0;
@@ -399,14 +339,14 @@ IMP(d3d11, Child_QueryInterface) {
   RET(E_NOINTERFACE);
 }
 IMP(d3d11, Child_AddRef) { D11 *o = obj(ARG(0)); if (o) ref(o); RET(o ? o->refs : 1); }
-IMP(d3d11, Child_Release) { s32 left = unref(obj(ARG(0))); if (n_foreign) foreign_release(c); RET(left); }
+IMP(d3d11, Child_Release) { s32 left = unref(obj(ARG(0))); rt_private_release(c); RET(left); }
 IMP(d3d11, Child_GetDevice) { if (ARG(1)) { ref(&the_device->o); MP(ARG(1)) = (uptr)the_device; } }
-IMP(d3d11, Child_GetPrivateData) { private_get(c); }
-IMP(d3d11, Child_SetPrivateData) { private_set(c, 0); }
-IMP(d3d11, Child_SetPrivateDataInterface) { private_set(c, 1); }
-IMP(d3d11, Device_GetPrivateData) { private_get(c); }
-IMP(d3d11, Device_SetPrivateData) { private_set(c, 0); }
-IMP(d3d11, Device_SetPrivateDataInterface) { private_set(c, 1); }
+IMP(d3d11, Child_GetPrivateData) { rt_private_get(c, private_own); }
+IMP(d3d11, Child_SetPrivateData) { rt_private_set(c, 0, private_own); }
+IMP(d3d11, Child_SetPrivateDataInterface) { rt_private_set(c, 1, private_own); }
+IMP(d3d11, Device_GetPrivateData) { rt_private_get(c, private_own); }
+IMP(d3d11, Device_SetPrivateData) { rt_private_set(c, 0, private_own); }
+IMP(d3d11, Device_SetPrivateDataInterface) { rt_private_set(c, 1, private_own); }
 
 // ---- formats ----
 // bytes of a texel (of a 4 x 4 block for the compressed formats, *block = 4)
