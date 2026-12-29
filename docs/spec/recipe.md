@@ -102,6 +102,7 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `run.args` | list of strings | no | its arguments (a host's own arguments replace them, as a container's command does) |
 | `cpu.features` | list of strings | no | the virtual CPU's features: [the list](#cpu-features). Default: the base's |
 | `cpu.processors` | integer | no | windows: the processors the system reports to the app, 1 to 32 (default 1): [Windows](platforms/windows.md#the-processors) |
+| `cpu.ordered` | `true` | no | windows: each load and store of the app's code is done, in the order the code has them ([Windows](platforms/windows.md#order-between-threads)). For an app with several threads whose image does not list its ordered instructions |
 | `dll` | table of strings | no | a shipped DLL (lower-case name) and the [choice](#dll-choices) for it |
 | `registry` | table of tables | no | `'HKLM\Key' = { Name = value }`: a number is a REG_DWORD (0 to 4294967295), a string a REG_SZ. Added to the base's; the recipe's wins |
 | `files` | table of strings | no | small text files a setup step would write: `'<path>' = "<text>"`. A file of the same path is replaced |
@@ -498,7 +499,8 @@ files' sha256 and the tools'. What a DXBC shader's translation is: [shaders.md](
 a run of the app drew and dispatched with (`node tools/run-chrome.mjs` with `PIPELINES=<file>` writes one; the page keeps one of
 each app's runs in its own storage). It goes into the same layer as `shaders/pipelines.txt`, beside the
 translations. It holds shader digests and pipeline state only. A host may make its pipelines when the app starts,
-before the app asks for them; one whose shaders are not in the image is passed over. `node tools/pipelines-record.mjs
+before the app asks for them; one whose shaders are not in the image is made once the app has made its shaders
+(Direct3D 11's vertex and pixel shaders), and passed over if it never does. `node tools/pipelines-record.mjs
 <record>... --shaders <folder>` makes one record of several runs' and names the shaders it needs that the folder has no
 translation of. A page gives its record out as a download when asked in its console (`swSavePipelines()`). A Direct3D 9 app's has another
 form ([shaders.md](shaders.md#direct3d-9s-record)), and `node tools/d3d9-record.mjs <log>...` writes it.

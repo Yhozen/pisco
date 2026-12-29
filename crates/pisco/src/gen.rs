@@ -292,7 +292,8 @@ fn py_list(v: &[&str]) -> String { format!("[{}]", v.iter().map(|s| format!("'{s
 /// The lifter's options the recipe implies: `--builtin name.dll` for each `[dll] "name.dll" = "builtin"` (a shipped
 /// DLL the runtime answers for)
 pub fn lifter_options(recipe: &Value) -> String {
-    recipe["dll"].as_object().into_iter().flatten().filter(|(_, how)| *how == "builtin").map(|(n, _)| format!("--builtin {n}")).collect::<Vec<_>>().join(" ")
+    let dlls = recipe["dll"].as_object().into_iter().flatten().filter(|(_, how)| *how == "builtin").map(|(n, _)| format!("--builtin {n}"));
+    dlls.chain((recipe["cpu"]["ordered"] == true).then(|| "--ordered".to_string())).collect::<Vec<_>>().join(" ")
 }
 
 /// `pisco gen imports|recipe|lifter-options ...` (above). `table`: how a DLL's table is found (native.rs's)

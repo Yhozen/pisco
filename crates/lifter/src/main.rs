@@ -4216,7 +4216,8 @@ fn lift() {
     let parts: usize = args.iter().position(|a| a == "--split").map(|i| args[i + 1].parse().expect("--split N")).unwrap_or(1).max(1);
     // (a 64-bit app's files stay as they were: cpu.h takes GUEST_BITS as 64 when it is not defined)
     // (LIFTED_CODE: guest memory as the runtime's own code cannot see it, rt/cpu.h GM)
-    let header = String::from(if bits == 32 { "#define LIFTED_CODE 1\n#define GUEST_BITS 32\n#include \"cpu.h\"\n" } else { "#define LIFTED_CODE 1\n#include \"cpu.h\"\n" });
+    // (--ordered, a recipe's cpu.ordered: ORDERED_CODE, the compiler keeps each load and store in its place, rt/cpu.h GMQ)
+    let header = format!("#define LIFTED_CODE 1\n{}{}#include \"cpu.h\"\n", if args.iter().any(|a| a == "--ordered") { "#define ORDERED_CODE 1\n" } else { "" }, if bits == 32 { "#define GUEST_BITS 32\n" } else { "" });
     // (32-bit code's landing pads: stubs, below)
     let stubs: BTreeSet<u64> = if bits == 32 && !img.dos {
         let own: BTreeSet<u64> = funcs.iter().flat_map(|(e, f)| std::iter::once(*e).chain(f.alts.iter().copied())).collect();
@@ -5507,7 +5508,9 @@ mod tests {
     /// 0x40 and the second, a chunk with an exception-table entry chained to the first's (UNW_FLAG_CHAININFO, LF5),
     /// from there to `end`; what follows it to `text_end` is data in the code section (a table). The table of the
     /// `jmp` at `jmp`, if the function has one
-    fn two_part_table(base: u64, mut text: Vec<u8>, end: u64, text_end: u64, jmp: u64) -> Option<BTreeSet<u64>> {
+    fn two_part_table(base: u64, text: Vec<u8>, end: u64, text_end: u64, jmp: u64) -> Option<BTreeSet<u64>> { two_part_table_of(base, text, end, text_end, jmp, false) }
+    /// (elf: an ELF's, whose table is never taken to be right behind its function)
+    fn two_part_table_of(base: u64, mut text: Vec<u8>, end: u64, text_end: u64, jmp: u64, elf: bool) -> Option<BTreeSet<u64>> {
         assert!(text.len() <= 0x100);
         text.resize(0x100, 0xcc);
         // the unwind information, at RVA 0x1100: the first part's (version 1, no codes), and at 0x1108 the chunk's,
@@ -5516,7 +5519,8 @@ mod tests {
         for v in [0x1000u32, 0x1040, 0x1100] { text.extend(v.to_le_bytes()); }
         let n = text.len() as u64;
         let f = base + 0x1000;
-        let img = image64(base, text, n, text_end, BTreeMap::from([(f, f + 0x40), (f + 0x40, f + end)]), BTreeMap::from([(f, base + 0x1100), (f + 0x40, base + 0x1108)]));
+        let mut img = image64(base, text, n, text_end, BTreeMap::from([(f, f + 0x40), (f + 0x40, f + end)]), BTreeMap::from([(f, base + 0x1100), (f + 0x40, base + 0x1108)]));
+        img.elf = elf;
         let (func, _, _) = decode_func(&img, f, &BTreeSet::from([f]));
         func.tables.get(&(f + jmp)).map(|t| t.iter().copied().collect())
     }
@@ -5525,12 +5529,13 @@ mod tests {
     /// 0x24 four cases, each `mov eax,N; pop rsi; ret`. The chunk, at 0x40: `test edx,edx; jne J; add eax,1; J: cmp
     /// eax,esi; ja default; lea r8,[base]; mov ecx,[r8+rax*4+T]; add rcx,r8; jmp rcx; default: xor eax,eax; pop rsi;
     /// ret`, and the table's eight entries after it
-    fn chunked_switch(base: u64, root: &str) -> Option<BTreeSet<u64>> {
+    fn chunked_switch(base: u64, root: &str) -> Option<BTreeSet<u64>> { chunked_switch_of(base, root, false) }
+    fn chunked_switch_of(base: u64, root: &str, elf: bool) -> Option<BTreeSet<u64>> {
         let mut text = hex(root);
         assert_eq!(text.len(), 0x40);
         text.extend(hex("85d2750383c00139f077144c8d05aeefffff418b8c80641000004c01c1ffe131c05ec3cc"));
         text.extend(hex("241000002b1000003210000039100000241000002b1000003210000039100000"));   // at RVA 0x1064
-        two_part_table(base, text, 0x63, 0x64, 0x5d)
+        two_part_table_of(base, text, 0x63, 0x64, 0x5d, elf)
     }
     /// The bound in a register the function keeps a constant in, as in Rise of the Tomb Raider's bit reader
     /// (0x140bcc900): ESI is 7 at the entry, another path writes it otherwise and sets 7 again before it joins
@@ -5546,12 +5551,24 @@ mod tests {
     /// The same, but the other path reaches the chunk with what `or esi,-1; shl esi,cl` left: no bound, no table
     #[test]
     fn a_kept_register_another_path_changes_bounds_nothing() {
-        assert_eq!(chunked_switch(0x1_4200_0000, "56be070000008b0185c0743483ceffd3e68932eb2bccccccccccccccccccccccccccccccb80a0000005ec3b80b0000005ec3b80c0000005ec3b80d0000005ec3"), None);
+        assert_eq!(chunked_switch_of(0x1_4200_0000, "56be070000008b0185c0743483ceffd3e68932eb2bccccccccccccccccccccccccccccccb80a0000005ec3b80b0000005ec3b80c0000005ec3b80d0000005ec3", true), None);
     }
     /// The same, but the other path sets ESI to 9: two constants, no bound, no table
     #[test]
     fn a_kept_register_with_two_constants_bounds_nothing() {
-        assert_eq!(chunked_switch(0x1_4300_0000, "56be070000008b0185c07434be09000000eb2dccccccccccccccccccccccccccccccccccb80a0000005ec3b80b0000005ec3b80c0000005ec3b80d0000005ec3"), None);
+        assert_eq!(chunked_switch_of(0x1_4300_0000, "56be070000008b0185c07434be09000000eb2dccccccccccccccccccccccccccccccccccb80a0000005ec3b80b0000005ec3b80c0000005ec3b80d0000005ec3", true), None);
+    }
+    /// Both again as MSVC lays them out, the table right behind its function: it says its own length (Metro Exodus). And
+    /// the constant that holds bounds a table that cannot: the two tests above find none for want of it alone
+    #[test]
+    fn a_table_right_behind_its_function_needs_no_bound() {
+        for (base, root) in [(0x1_4200_0000u64, "56be070000008b0185c0743483ceffd3e68932eb2bccccccccccccccccccccccccccccccb80a0000005ec3b80b0000005ec3b80c0000005ec3b80d0000005ec3"), (0x1_4300_0000, "56be070000008b0185c07434be09000000eb2dccccccccccccccccccccccccccccccccccb80a0000005ec3b80b0000005ec3b80c0000005ec3b80d0000005ec3")] {
+            let f = base + 0x1000;
+            assert_eq!(chunked_switch(base, root), Some(BTreeSet::from([f + 0x24, f + 0x2b, f + 0x32, f + 0x39])));
+        }
+        let f = 0x1_4100_1000u64;
+        assert_eq!(chunked_switch_of(0x1_4100_0000, "56be070000008b0185c0743483ceffd3e68932be07000000eb26ccccccccccccccccccccb80a0000005ec3b80b0000005ec3b80c0000005ec3b80d0000005ec3", true),
+            Some(BTreeSet::from([f + 0x24, f + 0x2b, f + 0x32, f + 0x39])));
     }
     /// A table indexed by `and eax,0xf`, two of whose 16 entries go to the function's default in a chained chunk (MSVC
     /// moves a switch's rare cases, often its default, into one; Rise of the Tomb Raider's 0x14039d09b). A bound the

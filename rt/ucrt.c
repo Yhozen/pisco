@@ -499,14 +499,6 @@ IMP(ucrtbase, _fdtest) { float v; memcpy(&v, (void *)GP(ARG(0)), 4); RET((u16)fp
 IMP(ucrtbase, _fdsign) { RET(signbit(FA(0)) ? 0x8000 : 0); }
 IMP(ucrtbase, _finite) { RET(isfinite(DA(0)) ? 1 : 0); }
 IMP(ucrtbase, _isnan) { RET(isnan(DA(0)) ? 1 : 0); }
-#if PTR_SIZE == 8   // (the 32-bit base has its own: rt/windows-x86/msvcrt32.c)
-IMP(ucrtbase, _fpclass) { // _FPCLASS_*: SNAN 1, QNAN 2, NINF 4, NN 8, ND 0x10, NZ 0x20, PZ 0x40, PD 0x80, PN 0x100, PINF 0x200
-  double v = DA(0); u64 b; memcpy(&b, &v, 8); int neg = (int)(b >> 63);
-  RET(isnan(v) ? (b & (1ull << 51) ? 2 : 1) : isinf(v) ? (neg ? 4 : 0x200) : v == 0 ? (neg ? 0x20 : 0x40) : fpclassify(v) == FP_SUBNORMAL ? (neg ? 0x10 : 0x80) : neg ? 8 : 0x100);
-}
-IMP(ucrtbase, _clearfp) { u32 s = c->mxcsr & 0x3F; c->mxcsr &= ~0x3Fu;   // MXCSR's exception flags, in float.h's bits
-  RET((s & 1 ? 0x10 : 0) | (s & 2 ? 0x80000 : 0) | (s & 4 ? 0x08 : 0) | (s & 8 ? 0x04 : 0) | (s & 16 ? 0x02 : 0) | (s & 32 ? 0x01 : 0)); }
-#endif
 IMP(ucrtbase, abs) { RET((u32)((s32)ARG(0) < 0 ? -(u32)ARG(0) : (u32)ARG(0))); }
 
 // ---- rand_s, and advapi32's random bytes (rt/windows/crypt.c): the app's random numbers never come from the host,
