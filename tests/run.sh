@@ -717,8 +717,9 @@
 #            fixtures/d3d11-times/expected.txt; on a virtual clock the same records twice
 #   d3d11timesgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host), where they are the GPU's: twice the
 #            work takes about twice the time, nothing next to none; without timestamp-query; with the device lost
-#   d3d12    tests/gfx/d3d12.sh: Direct3D 12's front end (rt/gdk/d3d12.c) on two programs of our own (fixtures/d3d12): copy.c,
-#            buffers copied and fences; lists.c, unordered access views cleared, command signatures and ExecuteIndirect,
+#   d3d12    tests/gfx/d3d12.sh: Direct3D 12's front end (rt/gdk/d3d12.c) on three programs of our own (fixtures/d3d12): copy.c,
+#            buffers copied and fences; objects.c, where a texture's parts lie in a buffer, private data, versioned root
+#            signatures and the adapter, as on Windows 11; lists.c, unordered access views cleared, command signatures and ExecuteIndirect,
 #            array slices as targets and cleared together. Strict in Node: their lines but the GPU's, and in the GPU trace
 #            the arguments' places and the slices each clear names; needs llvm-mingw, and is skipped without it
 #   d3d12gfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): the bytes a clear leaves in a buffer only

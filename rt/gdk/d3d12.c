@@ -408,10 +408,14 @@ static u32 fmt_bytes(u32 f, u32 *block) {
   default: return 4;
   }
 }
+// Where each subresource lies in a buffer. A compressed one is whole 4x4 blocks, its smallest mips too: an app copies
+// height / 4 rows, and 0 rows of a mip told as 1 texel high left what was in the buffer (Metro Exodus' sky, whose last mip
+// is its ambient light, was blue or red). The offsets are aligned from `base`, not from 0, and the total ends with the last
+// row's bytes, not with its pitch (fixtures/d3d12/objects.c, on Windows)
 void d3d12_footprints(const u8 *desc, u32 first, u32 num, u64 base, u64 layouts, u64 rows, u64 sizes, u64 total) {
   u32 dim = *(u32 *)desc; u64 width = *(u64 *)(desc + 16); u32 height = *(u32 *)(desc + 24); u16 da = *(u16 *)(desc + 28), mips = *(u16 *)(desc + 30); u32 fmt = *(u32 *)(desc + 32);
   if (!mips) mips = 1;
-  u64 off = base;
+  u64 off = 0, end = 0;
   for (u32 i = 0; i < num; i++) {
     u32 sub = first + i, mip = sub % mips;
     u32 block, bpe = fmt_bytes(fmt, &block);
@@ -420,15 +424,14 @@ void d3d12_footprints(const u8 *desc, u32 first, u32 num, u64 base, u64 layouts,
     u32 d = dim == 4 ? (da >> mip ? da >> mip : 1) : 1;
     u64 row, nrows, pitch;
     if (dim == 1) { row = width; nrows = 1; pitch = (width + 255) & ~255ull; h = 1; d = 1; w = width; fmt = 0; }
-    else { u64 bw = (w + block - 1) / block; nrows = (h + block - 1) / block; row = bw * bpe; pitch = (row + 255) & ~255ull; }
+    else { u64 bw = (w + block - 1) / block; nrows = (h + block - 1) / block; row = bw * bpe; pitch = (row + 255) & ~255ull; w = bw * block; h = (u32)nrows * block; }
     off = (off + 511) & ~511ull;
-    if (layouts) { u64 l = layouts + 32ull * i; M64(l) = off; M32(l + 8) = fmt; M32(l + 12) = (u32)w; M32(l + 16) = h; M32(l + 20) = d; M32(l + 24) = (u32)pitch; }
+    if (layouts) { u64 l = layouts + 32ull * i; M64(l) = base + off; M32(l + 8) = fmt; M32(l + 12) = (u32)w; M32(l + 16) = h; M32(l + 20) = d; M32(l + 24) = (u32)pitch; }
     if (rows) M32(rows + 4ull * i) = (u32)nrows;
     if (sizes) M64(sizes + 8ull * i) = row;
-    off += pitch * nrows * d;
-    if (dim == 1) off = base + width;
+    end = off + pitch * (nrows * d - 1) + row; off += pitch * nrows * d;
   }
-  if (total) M64(total) = off - base;
+  if (total) M64(total) = end;
 }
 IMP(d3d12, Device_GetCopyableFootprints) { d3d12_footprints((u8 *)GP(ARG(1)), (u32)ARG(2), (u32)ARG(3), ARG(4), ARG(5), ARG(6), ARG(7), ARG(8)); }
 // every subresource: a 3D texture's depth is not slices

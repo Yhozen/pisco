@@ -26,7 +26,7 @@ app = 'C:\GOG Games\Metro Exodus'
 
 [run]
 exe = 'C:\GOG Games\Metro Exodus\MetroExodus.exe'
-display = "1280x720"
+display = "1920x1080"
 
 # The engine's culling, animation and draw lists are jobs for its workers: told of one processor it had a single worker, which
 # took 74 ms of a 92 ms frame in the first level. ordered: its threads hand each other data by plain stores (built with Visual

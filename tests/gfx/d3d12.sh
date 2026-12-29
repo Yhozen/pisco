@@ -1,15 +1,17 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# tests/gfx/d3d12.sh: Direct3D 12's front end (rt/gdk/d3d12.c) on two programs of our own, with no game file and no
+# tests/gfx/d3d12.sh: Direct3D 12's front end (rt/gdk/d3d12.c) on three programs of our own, with no game file and no
 # shader compiler: fixtures/d3d12/copy.c (buffer copies, two queues, fences) and lists.c (unordered access views
-# cleared, command signatures and ExecuteIndirect, targets' array slices). Lifted on base/windows-x64.
+# cleared, command signatures and ExecuteIndirect, targets' array slices) and objects.c (where a texture's parts lie in
+# a buffer, private data, versioned root signatures, the adapter). Lifted on base/windows-x64.
 # node    strict, in Node (the null back end: it draws nothing and runs no shader): fixtures/d3d12/expected.txt and
 #         expected-lists.txt without the lines that say "gpu", and in the GPU trace the two commands of an
 #         ExecuteIndirect 16 bytes apart, the slices each clear names, and a raw view's flag.
 # chrome  in headless Chrome (WebGPU): all the lines, no WebGPU error. It alone runs the page's clear of a buffer.
 # D3D12_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL. Wine's words for copy.c
 # are checked by tests/gfx/d3d11.sh; lists.c has not run under Wine or Windows: its numbers are what
-# Microsoft's documentation says, but for the two refusals, whose codes (0x80070057, 0x887a0001) no page gives.
+# Microsoft's documentation says, but for the two refusals, whose codes (0x80070057, 0x887a0001) no page gives. What
+# objects.c prints is what it printed on Windows 11 (build 26200).
 # Environment: MINGW (see fixtures/d3d12/build.sh), JOBS (compiles, default 2), CHROME, GPU.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root"
@@ -20,8 +22,8 @@ for x in ${parts//,/ }; do case $x in node|chrome) ;; *) echo "D3D12_PARTS: no p
 result() { printf '%-6s %-10s %s%s\n' "$1" "$2" "$3" "${4:+ ($4)}"; [ "$3" = PASS ] || fail=1; }
 mkdir -p $d
 fixtures/d3d12/build.sh $d > $d.fixture.log 2>&1 || { tail -5 $d.fixture.log; echo "the fixtures did not build ($d.fixture.log)"; echo FAIL; exit 1; }
-for p in copy lists; do
-  app=$d/$p/app.wasm; want=fixtures/d3d12/expected.txt; [ $p = lists ] && want=fixtures/d3d12/expected-lists.txt; gpu=; [ $p = copy ] && gpu=--gpu
+for p in copy lists objects; do
+  app=$d/$p/app.wasm; want=fixtures/d3d12/expected.txt; [ $p = copy ] || want=fixtures/d3d12/expected-$p.txt; gpu=; [ $p = copy ] && gpu=--gpu
   if [ ! -f $app ] || [ ! $app -nt $d/$p.exe ] || [ -n "$(find rt bases/windows-x64 tools/build-app.sh target/release/lifter -newer $app -print 2>/dev/null | head -1)" ]; then
     env JOBS=${JOBS:-2} BASE=windows-x64 tools/build-app.sh $d/$p.exe $d/$p > $d/build-$p.log 2>&1 || { tail -5 $d/build-$p.log; echo "$p.exe did not lift or compile ($d/build-$p.log)"; echo FAIL; exit 1; }
   fi
@@ -31,6 +33,7 @@ for p in copy lists; do
     if [ $rc != 0 ]; then result node $p FAIL "exit $rc: $o"
     elif ! cmp -s <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want); then result node $p FAIL "prints otherwise than $want: $o"; diff <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want) | head -4
     elif [ $p = copy ]; then result node $p PASS "64 KiB copied twice, two queues"
+    elif [ $p = objects ]; then result node $p PASS "$(wc -l < $want | tr -d ' ') lines as on Windows"
     else
       # a dispatch: buffer, offset lo, hi; a clear: kind, resource, format, dimension, mip, mips, first slice, slices, ...
       at=$(awk '$1 == "DISPATCH_INDIRECT" {print $3}' $t | tr '\n' ' '); slices=$(awk '$1 == "CLEAR_DSV" || $1 == "CLEAR_RTV" || ($1 == "CLEAR_UAV" && $5 != 1) {print $8 "+" $9}' $t | tr '\n' ' ')
