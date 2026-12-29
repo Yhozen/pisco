@@ -14,9 +14,31 @@ the opening of its first level in Chrome on a real GPU. The game's files and its
 - **Wrong:** the menu comes up in Ukrainian. The game chooses English at its start, from `user.cfg` and from our Galaxy's answer.
   When the menu loads, it sets Ukrainian itself, as a check of its own has not been passed; the same check also refuses to sell
   some resources. What it checks is not known (2026-12-29). It may be the game's protection of its copies: PISCO does not set its
-  result by hand. Next: the game from GOG's offline installer, and its own `Galaxy64.dll` in place of ours.
+  result by hand. It is not our Galaxy: with the game's own `Galaxy64.dll` the menu is Ukrainian too
+  ([below](#with-gogs-own-galaxy64dll)). Next: the game from GOG's offline installer, and which language its menu has on Windows.
 - **The image** was not made by `pisco build` yet: what ran is the module of `tools/build-app.sh` beside an installed copy.
 - GOG Galaxy answers as on a PC without its client: nobody is signed in, and no download is said to be owned.
+
+## With GOG's own Galaxy64.dll
+
+The game ships GOG's SDK 1.139.2. The recipe has our library answer for it. On 2026-12-29 the shipped DLL ran in its place, lifted
+as it is, so that every answer about GOG was GOG's own. To build that: leave out `galaxy` from the recipe's `libraries` and the
+`"galaxy64.dll"` line from `[dll]`.
+
+- **It runs**, strict, in Node and in Chrome: the videos, the menu, a new game and the first level. It looks for its client's service
+  and for its port on this computer, finds neither, and says that nobody is signed in.
+- **The menu is Ukrainian with both** (looked at in Chrome on the RTX, four runs with each).
+- **What the runtime lacked** is in it now, for any app: exceptions of a DLL with the C++ runtime linked in, calls queued to a thread,
+  connections between an app's own sockets, `getaddrinfo` of what needs no server, a service control manager with no service
+  ([the spec](spec/platforms/windows.md#the-network)). A failed sign-in takes GOG's code 15 seconds, in the background.
+- **Its answers and ours** to what the game asks (`fixtures/win64libs/galaxy_own.c`) are the same but for three: GOG names the error
+  of a refused call `GalaxyUnauthorizedAccessError`, not `UnauthorizedAccessError`; its overlay's state is 0, ours 1; and it says "english"
+  with an error where ours has none.
+- **It costs** a module of 143.3 MB, not 110.3. No cost in speed was seen, and a small one could not have been: another game ran on
+  the same GPU. The level's first 60 seconds, three runs each in turn: 36.5, 23.6 and 40.0 frames a second with GOG's DLL, 22.6,
+  37.2 and 35.7 with ours.
+
+The recipe keeps our library: the same menu, with a smaller module.
 
 ## Its speed
 

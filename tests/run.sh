@@ -490,6 +490,9 @@
 #            read by pisco's innosetup into a folder outside the repository, and removed: its 916 files' MD5s,
 #            sizes and paths, its peak memory under 100 MB; then the Visual C++ runtimes out of its two Burn bundles
 #            (a cab step), as cabextract gives them. Skipped without the installer or 25 GB free. Not a default step
+#   galaxyown tests/galaxy-own.sh: GOG's own Galaxy64.dll of SDK 1.139.2 (GALAXY64: the owner's copy, Metro Exodus ships it), lifted as
+#            it is with a program of our own that asks what a game asks at its start: it starts, nobody is signed in, the sign-in
+#            fails as no client is there. Skipped without the DLL. Not a default step
 #   tag      tests/gfx/tag.sh: Tag: The Power of Paint from the user's installer (TAG_SETUP), its session in headless
 #            Chrome in strict mode: a PNG at every checkpoint, the menu close to the oracle's screenshot (an hour)
 #   tagplay  tests/gfx/tagplay.sh: Tag played (T5) in Node: level2-paint in strict mode, its FMOD Ex calls against the
@@ -930,6 +933,10 @@
 #            manual-reset one; the same for PulseEvent; waits for any and all of two events; a semaphore released by
 #            two; 1,500 signals against waits of 1 ms, none lost; waitable timers (once and periodic, by date, cancelled,
 #            among other handles, a time limit before the timer's time); a mutex. Each run prints fixtures/waits/expected.txt
+#   apcs     tests/widths.sh apcs: calls queued to a thread (QueueUserAPC) and the waits that make them, on fixtures/apcs (a program
+#            of our own, at 32 and 64 bits), strict in Node: SleepEx, WaitForSingleObjectEx, SignalObjectAndWait, a completion
+#            port; a plain wait leaves them; before a thread starts and after it ended; then the service control manager,
+#            which has no service. expected.txt is Windows 11's
 #   slots    tests/widths.sh slots: thread-local slots, on fixtures/slots (a program of our own, at 32 and 64 bits), strict in
 #            Node: 1,088 of TlsAlloc and 4,079 of FlsAlloc, then a refusal, said once in the log; a slot allocated again is 0
 #            in this thread and in one that lived meanwhile; a program reads its slots in the thread's block; FlsFree
@@ -939,6 +946,10 @@
 #            of the system's choice, one taken, one shared, select and WSAPoll with a datagram that comes meanwhile, one looked at,
 #            an empty one, one too large, WSASendTo and WSARecvFrom with several buffers, FD_READ, an OVERLAPPED's event.
 #            .github/workflows/answers-windows.yml compares the sockets' lines with Windows itself
+#   streams  tests/widths.sh streams: connections (TCP) between a program's own sockets, on fixtures/streams (a program of our own,
+#            at 32 and 64 bits), strict in Node: connect, accept, send and recv in parts and waited for, a side shut down, closed or
+#            broken off, one nobody listens for, select, WSAPoll and the events of each, IPv6; a receive of datagrams that waits;
+#            getaddrinfo of what needs no server, addresses as text and back. expected.txt is Windows 11's
 #   pointer  tests/pointer.sh: when and where the page draws the mouse pointer for a 32-bit Windows program, on fixtures/pointer (a
 #            program of our own), strict in Node: SetCursor, ShowCursor, SetCursorPos, ClipCursor, blank and destroyed cursors, a window with a frame,
 #            four motions of the mouse, a cursor hidden as WM_SETCURSOR asks; each place as the runtime tells it the page
@@ -978,7 +989,7 @@
 #   without `build` first makes what `build` makes (its unit tests aside). tests/run.sh parts: each part's steps, a line each
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps gates build layout gen pagebuild spec store steam steam64 bigapp bigfile servecache pagereads stops node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 pointer win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput smallcalls steer chromeends clockthreads threadsend waits slots loopback regions ioport polls dos atari2600 atari800xl linux dotnet avx ffp glffp glarb opengl fna3d sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws viewformats uploads badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx uploadsgfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps gates build layout gen pagebuild spec store steam steam64 bigapp bigfile servecache pagereads stops node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 pointer win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput smallcalls steer chromeends clockthreads threadsend waits apcs slots loopback streams regions ioport polls dos atari2600 atari800xl linux dotnet avx ffp glffp glarb opengl fna3d sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws viewformats uploads badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx uploadsgfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
 # where CI's parts 2, 3 and 4 begin: 14 to 18 minutes each, by the steps' medians of eight runs (2026-12-27). A step may stand behind a cut from
 # the one that made its fixture, or from a `...gfx` step's twin in Node: each makes what is missing
 cuts="insnseq waits d3d11queries"
@@ -1796,6 +1807,7 @@ for s in ${*:-$default}; do case $s in
   steam)  if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=3 MINGW=$MINGW step steam tests/steam.sh; else echo "skip  steam: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   vc2010) if can vc2010 tests/vc2010.sh; then step vc2010 tests/vc2010.sh; fi ;;
   galaxy) if can galaxy tests/galaxy.sh; then LINES_SHOWN=5 step galaxy tests/galaxy.sh; fi ;;
+  galaxyown) if can galaxyown tests/galaxy-own.sh; then MINGW=$MINGW step galaxyown tests/galaxy-own.sh; fi ;;
   tag)    if [ -f "${TAG_SETUP:-$HOME/games/Tag_setup.exe}" ]; then LINES_SHOWN=10 step tag tests/gfx/tag.sh; else echo "skip  tag: no installer at TAG_SETUP=${TAG_SETUP:-$HOME/games/Tag_setup.exe}"; fi ;;
   tagplay) if [ -f out/img-tag/index.json ]; then LINES_SHOWN=4 step tagplay tests/gfx/tagplay.sh; else echo "skip  tagplay: out/img-tag is not built (the tag step builds it)"; fi ;;
   doom)   LINES_SHOWN=4 step doom tests/gfx/doom.sh ;;
@@ -1961,6 +1973,10 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW step slots tests/widths.sh slots "TLS and FLS slots: how many, 0 when allocated again, where the thread's block has them, FlsFree's callback"; fi ;;
   loopback) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  loopback: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW step loopback tests/widths.sh loopback "datagrams between a program's own sockets, and arguments with quotes, as Windows answers"; fi ;;
+  apcs)   if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  apcs: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW step apcs tests/widths.sh apcs "queued calls and the waits that make them, and no service, as Windows answers"; fi ;;
+  streams) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  streams: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW step streams tests/widths.sh streams "connections between a program's own sockets, names and addresses, as Windows answers"; fi ;;
   pointer) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  pointer: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW step pointer tests/pointer.sh; fi ;;
   regions) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  regions: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"

@@ -608,7 +608,8 @@ static int take_ready(Object *const *os, u32 n, int all, Thread *me) {
 typedef struct Waiter {
   struct Waiter *next, **link;      // the list; what points at this one
   Object *const *os; u32 n; int all; Thread *me;
-  int got;                          // what rt_signal took for it (take_ready), or -1
+  int got;                          // what rt_signal took for it (take_ready), or -1; WAIT_CALLS: calls were queued to its thread
+  int alert;                        // an alertable wait: a call queued to its thread ends it (rt_calls_queue)
   pthread_cond_t cv;
 } Waiter;
 static Waiter *wait_first, **wait_end = &wait_first;
@@ -639,11 +640,48 @@ void rt_timer_set(Object *o, int arm, u64 in, u64 period) {
   if (virt) { rt_clock_release(&rt_wait_cond); pthread_cond_broadcast(&rt_wait_cond); }
   pthread_mutex_unlock(&rt_wait_lock);
 }
+// The calls queued to a thread (QueueUserAPC), which it makes in its next alertable wait, before that wait looks at its
+// objects, and as it starts: all of them, and those they queue. Under rt_wait_lock
+enum { WAIT_CALLS = 0xC0 };         // WAIT_IO_COMPLETION
+typedef struct Queued { struct Queued *next; Thread *t; u64 fn, arg; } Queued;
+static Queued *queued, **queued_end = &queued;
+static int calls_wait(Thread *t) { for (Queued *q = queued; q; q = q->next) if (q->t == t) return 1; return 0; }
+int rt_calls_queue(Object *thread, u64 fn, u64 arg) { // 0: the thread has ended
+  Queued *q = malloc(sizeof *q); *q = (Queued){.fn = fn, .arg = arg, .t = thread->thread};
+  pthread_mutex_lock(&rt_wait_lock);
+  if (thread->signaled) { pthread_mutex_unlock(&rt_wait_lock); free(q); return 0; }
+  *queued_end = q; queued_end = &q->next;
+  int virt = rt_clock_virtual();
+  for (Waiter *w = wait_first; w; w = w->next) if (w->alert && w->me == q->t) { w->got = WAIT_CALLS; wait_leave(w); if (!virt) pthread_cond_signal(&w->cv); break; }
+  if (virt) { rt_clock_release(&rt_wait_cond); pthread_cond_broadcast(&rt_wait_cond); }
+  pthread_mutex_unlock(&rt_wait_lock);
+  return 1;
+}
+static Queued *calls_take(Thread *t) {   // (rt_wait_lock held)
+  for (Queued **p = &queued, *q; (q = *p); p = &q->next) if (q->t == t) { if (!(*p = q->next)) queued_end = p; return q; }
+  return 0;
+}
+int rt_calls_run(Cpu *c) {   // how many it made
+  int n = 0;
+  for (;;) {
+    if (!__atomic_load_n(&queued, __ATOMIC_ACQUIRE)) return n;
+    pthread_mutex_lock(&rt_wait_lock); Queued *q = calls_take(THREAD(c)); pthread_mutex_unlock(&rt_wait_lock);
+    if (!q) return n;
+    u64 fn = q->fn, arg = q->arg; free(q); n++; rt_guest_call(c, fn, arg, 0, 0, 0);
+  }
+}
 // WAIT_OBJECT_0 + i, WAIT_TIMEOUT (0x102) or WAIT_FAILED
 // A virtual clock: the wait counts as one (rt_clock_wait). After the first frame a time-out is the clock's: the
 // wait ends when the clock gets there, on any thread. Before it, the host's, as on the host's clock.
 __attribute__((weak)) u64 rt_wait_device(Object *const *os, u32 n);   // wasapi.c, in the bases that have it
-u32 rt_wait(Cpu *c, u32 n, const u64 *hs, int all, u32 ms) {
+static u32 wait_for(Cpu *c, u32 n, const u64 *hs, int all, u32 ms, int alert);
+u32 rt_wait(Cpu *c, u32 n, const u64 *hs, int all, u32 ms) { return wait_for(c, n, hs, all, ms, 0); }
+u32 rt_wait_alertable(Cpu *c, u32 n, const u64 *hs, int all, u32 ms) {
+  u32 r = wait_for(c, n, hs, all, ms, 1);
+  if (r == WAIT_CALLS) rt_calls_run(c);
+  return r;
+}
+static u32 wait_for(Cpu *c, u32 n, const u64 *hs, int all, u32 ms, int alert) {
   Thread *me = THREAD(c);
   Object *os[64];
   if (n == 0 || n > 64) return 0xFFFFFFFF;
@@ -658,12 +696,13 @@ u32 rt_wait(Cpu *c, u32 n, const u64 *hs, int all, u32 ms) {
     os[i] = hs[i] == PSEUDO_THREAD ? me->handle : rt_handle_get(hs[i]);
     if (!os[i]) { pthread_mutex_unlock(&rt_wait_lock); SET_LAST_ERROR(6); return 0xFFFFFFFF; }
   }
+  if (alert && calls_wait(me)) { pthread_mutex_unlock(&rt_wait_lock); return WAIT_CALLS; }
   int got = take_ready(os, n, all, me);
   if (got >= 0 || !ms) { pthread_mutex_unlock(&rt_wait_lock); return got >= 0 ? (u32)got : 0x102; }
   // the wait lets go of the lock from here on: it holds its objects, as rt_handle_hold does, so that a CloseHandle meanwhile
   // frees none. A completion port has a count of its own for this: the end of its last handle ends the waits on it
   for (u32 i = 0; i < n; i++) if (os[i]->type == OBJ_PORT) rt_port_held(os[i], 1); else os[i]->refs++;
-  Waiter w = {.link = wait_end, .os = os, .n = n, .all = all, .me = me, .got = -1, .cv = PTHREAD_COND_INITIALIZER};
+  Waiter w = {.link = wait_end, .os = os, .n = n, .all = all, .me = me, .got = -1, .alert = alert, .cv = PTHREAD_COND_INITIALIZER};
   if (os[0]->type == OBJ_PORT) { w.link = &wait_first; w.next = wait_first; if (w.next) w.next->link = &w.next; else wait_end = &w.next; wait_first = &w; }
   else { *wait_end = &w; wait_end = &w.next; }
   ClockWait cw = {0}; int slept = 0, timers = 0;
@@ -706,7 +745,7 @@ u32 rt_wait(Cpu *c, u32 n, const u64 *hs, int all, u32 ms) {
     else pthread_cond_wait(&w.cv, &rt_wait_lock);
   }
   if ((got = w.got) < 0) wait_leave(&w);   // it gave up: a signal from now on is another wait's
-  int by_timer = timers && got >= 0 && !all && os[got]->type == OBJ_TIMER;
+  int by_timer = timers && got >= 0 && got < 64 && !all && os[got]->type == OBJ_TIMER;
   for (u32 i = 0; i < n; i++) if (os[i]->type == OBJ_PORT) rt_port_held(os[i], 0); else object_drop(os[i]);
   rt_clock_wait_end(&cw);
   pthread_mutex_unlock(&rt_wait_lock);
@@ -863,6 +902,7 @@ static void run_guest(Thread *t, u64 fn, u64 arg) {
   t->exit_jmp = &jb;
   if (!setjmp(jb)) {
     rt_thread_attach(t, 2); // DLL_THREAD_ATTACH
+    rt_calls_run(&t->cpu);
     t->exit_code = (u32)rt_guest_call(&t->cpu, fn, arg, 0, 0, 0);
   }
   t->exit_jmp = 0;
@@ -896,6 +936,7 @@ static void *thread_main(void *p) {
   if (fls) rt_vfree(fls);
   pthread_mutex_lock(&rt_wait_lock);
   t->handle->signaled = 1;
+  for (Queued *q; queued && (q = calls_take(t));) free(q);   // (nobody makes them now)
   rt_signal();
   pthread_mutex_unlock(&rt_wait_lock);
   vc_thread_end(1);

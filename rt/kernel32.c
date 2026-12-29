@@ -120,7 +120,22 @@ IMP(kernel32, Sleep) {
   nanosleep(&ts, 0);
   rt_clock_slept(1000ull * ms);   // (a held clock: what the frame thread sleeps passes)
 }
-IMP(kernel32, SleepEx) { imp_kernel32_Sleep(c); RET(0); }
+// (ms, alertable): an alertable sleep makes the calls queued to the thread and ends (WAIT_IO_COMPLETION, 0xC0): those there
+// already, or, on the host's clock or for ever, the ones that come meanwhile
+IMP(kernel32, SleepEx) {
+  if (!(u32)ARG(1)) { imp_kernel32_Sleep(c); RET(0); return; }
+  u32 ms = (u32)ARG(0);
+  if (rt_calls_run(c)) { RET(0xC0); return; }
+  if (!ms || (rt_clock_virtual() && ms != 0xFFFFFFFFu)) { imp_kernel32_Sleep(c); RET(rt_calls_run(c) ? 0xC0 : 0); return; }
+  u64 never = rt_handle_new(rt_object_new(OBJ_EVENT)); u32 r = rt_wait_alertable(c, 1, &never, 0, ms); rt_handle_close(never);
+  RET(r == 0xC0 ? r : 0);
+}
+IMP(kernel32, QueueUserAPC) {   // (function, thread, argument)
+  Object *o = ARG(1) == PSEUDO_THREAD ? THREAD(c)->handle : rt_handle_get(ARG(1));
+  if (!o || o->type != OBJ_THREAD) { SET_LAST_ERROR(6); RET(0); return; }
+  int ok = rt_calls_queue(o, ARG(0), ARG(2)); if (!ok) SET_LAST_ERROR(31);   // ERROR_GEN_FAILURE
+  RET(ok);
+}
 // SYSTEM_INFO: 48 bytes for a 64-bit guest, 36 for a 32-bit one (whose pointers and mask are 4 bytes: writing the
 // 64-bit layout into a 32-bit caller's frame overwrote its saved EBP)
 IMP(kernel32, GetSystemInfo) {
@@ -319,14 +334,17 @@ static void create_mutex(Cpu *c, int owned, const char *name) {
 }
 IMP(kernel32, CreateMutexA) { create_mutex(c, ARG(1) != 0, ARG(2) ? GSTR(ARG(2)) : 0); }
 IMP(kernel32, CreateMutexW) { char *n = ARG(2) ? rt_narrow(GWSTR(ARG(2))) : 0; create_mutex(c, ARG(1) != 0, n); free(n); }
-// (access, inherit, name): a mutex made here by that name; ERROR_FILE_NOT_FOUND for none, ERROR_INVALID_PARAMETER without a name
-static void open_mutex(Cpu *c, const char *name) {
+// (access, inherit, name): a mutex or an event made here by that name; ERROR_FILE_NOT_FOUND for none, as for another program's
+// that does not run, ERROR_INVALID_PARAMETER without a name
+static void open_named(Cpu *c, int type, const char *name) {
   if (!name) { SET_LAST_ERROR(87); RET(0); return; }
-  Object *o = named_find(OBJ_MUTEX, name); if (!o) { SET_LAST_ERROR(2); RET(0); return; }
+  Object *o = named_find(type, name); if (!o) { SET_LAST_ERROR(2); RET(0); return; }
   RET(rt_handle_new(o));
 }
-IMP(kernel32, OpenMutexA) { open_mutex(c, ARG(2) ? GSTR(ARG(2)) : 0); }
-IMP(kernel32, OpenMutexW) { char *n = ARG(2) ? rt_narrow(GWSTR(ARG(2))) : 0; open_mutex(c, n); free(n); }
+IMP(kernel32, OpenMutexA) { open_named(c, OBJ_MUTEX, ARG(2) ? GSTR(ARG(2)) : 0); }
+IMP(kernel32, OpenMutexW) { char *n = ARG(2) ? rt_narrow(GWSTR(ARG(2))) : 0; open_named(c, OBJ_MUTEX, n); free(n); }
+IMP(kernel32, OpenEventA) { open_named(c, OBJ_EVENT, ARG(2) ? GSTR(ARG(2)) : 0); }
+IMP(kernel32, OpenEventW) { char *n = ARG(2) ? rt_narrow(GWSTR(ARG(2))) : 0; open_named(c, OBJ_EVENT, n); free(n); }
 IMP(kernel32, ReleaseMutex) {
   if (rt_handle_never(ARG(0))) { SET_LAST_ERROR(288); RET(0); return; }
   pthread_mutex_lock(&rt_wait_lock); Object *o = rt_handle_get(ARG(0));
@@ -336,15 +354,27 @@ IMP(kernel32, ReleaseMutex) {
   RET(1);
 }
 IMP(kernel32, WaitForSingleObject) { u64 h = ARG(0); RET(rt_wait(c, 1, &h, 0, (u32)ARG(1))); }
-IMP(kernel32, WaitForSingleObjectEx) { u64 h = ARG(0); RET(rt_wait(c, 1, &h, 0, (u32)ARG(1))); }
-// (count, handles, all, ms, alertable): an alertable wait ends early only for an APC or a completion routine queued
-// to the thread, and nothing here queues one, so it is the plain wait (as WaitForSingleObjectEx and SleepEx are)
-void imp_kernel32_WaitForMultipleObjects(Cpu *c);
-IMP(kernel32, WaitForMultipleObjectsEx) { imp_kernel32_WaitForMultipleObjects(c); }
-IMP(kernel32, WaitForMultipleObjects) {
+// An alertable wait ends as calls are queued to its thread, and makes them (rt_wait_alertable)
+static u32 wait_ex(Cpu *c, u32 n, const u64 *hs, int all, u32 ms, int alert) { return (alert ? rt_wait_alertable : rt_wait)(c, n, hs, all, ms); }
+IMP(kernel32, WaitForSingleObjectEx) { u64 h = ARG(0); RET(wait_ex(c, 1, &h, 0, (u32)ARG(1), (u32)ARG(2) != 0)); }
+static void wait_many(Cpu *c, int alert) {   // (count, handles, all, ms)
   u32 n = (u32)ARG(0); u64 hs[64];
   for (u32 i = 0; i < n && i < 64; i++) hs[i] = MP(ARG(1) + PTR_SIZE * i);
-  RET(rt_wait(c, n, hs, ARG(2) != 0, (u32)ARG(3)));
+  RET(wait_ex(c, n, hs, ARG(2) != 0, (u32)ARG(3), alert));
+}
+IMP(kernel32, WaitForMultipleObjectsEx) { wait_many(c, (u32)ARG(4) != 0); }
+IMP(kernel32, WaitForMultipleObjects) { wait_many(c, 0); }
+// (signal: an event, a semaphore or a mutex; wait for; ms, alertable): the first is signalled, let go by one or released, and then
+// the thread waits for the second. WAIT_FAILED when the first cannot be
+IMP(kernel32, SignalObjectAndWait) {
+  pthread_mutex_lock(&rt_wait_lock); Object *o = rt_handle_get(ARG(0)); u32 e = !o || (o->type != OBJ_EVENT && o->type != OBJ_SEMAPHORE && o->type != OBJ_MUTEX) ? 6 : 0;
+  if (!e && o->type == OBJ_SEMAPHORE) { if (o->count >= o->max) e = 298; else o->count++; }
+  if (!e && o->type == OBJ_MUTEX) { if (o->owner != THREAD(c)) e = 288; else if (--o->recursion == 0) o->owner = 0; }
+  if (!e && o->type == OBJ_EVENT) o->signaled = 1;
+  if (!e) rt_signal();
+  pthread_mutex_unlock(&rt_wait_lock);
+  if (e) { SET_LAST_ERROR(e); RET(0xFFFFFFFFu); return; }
+  u64 h = ARG(1); RET(wait_ex(c, 1, &h, 0, (u32)ARG(2), (u32)ARG(3) != 0));
 }
 
 // ---- waitable timers: an object no one signals, its time does (process.c: ready, rt_wait): the host's clock's, on a
@@ -359,13 +389,13 @@ IMP(kernel32, CreateWaitableTimerA) { create_timer(c, ARG(2) ? GSTR(ARG(2)) : 0,
 IMP(kernel32, CreateWaitableTimerW) { char *n = ARG(2) ? rt_narrow(GWSTR(ARG(2))) : 0; create_timer(c, n, ARG(1) != 0); free(n); }
 // (timer, LARGE_INTEGER *due, period in ms, completion routine, its argument, resume): a due time below zero is from
 // now, in units of 100 ns; one of zero or more is a date (a FILETIME, UTC). The timer stops being signalled, and is
-// signalled at that time, then every period if there is one. A completion routine would run as an APC in an alertable
-// wait of this thread, which nothing here makes: it is not called, and said so once. `resume` wakes no computer here.
+// signalled at that time, then every period if there is one. A completion routine would run as a call queued to
+// this thread: it is not called, and said so once. `resume` wakes no computer here.
 IMP(kernel32, SetWaitableTimer) {
   Object *o = rt_handle_get(ARG(0));
   if (!o || o->type != OBJ_TIMER) { SET_LAST_ERROR(6); RET(0); return; }
   if ((s32)ARG(2) < 0) { SET_LAST_ERROR(87); RET(0); return; }
-  if (ARG(3)) { static int told; if (!told++) rt_log("SetWaitableTimer: a completion routine is not called (no APCs here)"); }
+  if (ARG(3)) { static int told; if (!told++) rt_log("SetWaitableTimer: a completion routine is not called"); }
   s64 d = (s64)M64(ARG(1)); u64 in = 0;   // from now, in microseconds
   if (d < 0) in = ((0 - (u64)d) + 9) / 10;
   else { u64 date = (u64)d / 10, now = rt_now_us() + 11644473600000000ull; if (date > now) in = date - now; }
@@ -912,7 +942,7 @@ static const struct { const char *name; u64 h; } system_modules[] = {
   {"gdi32", 0x7FD00000ull}, {"winmm", 0x7FD30000ull}, {"dsound", 0x7FD60000ull}, {"dbghelp", 0x7FD70000ull}, {"ws2_32", 0x7FD80000ull}, {"ole32", 0x7FD90000ull},
   {"shell32", 0x7FDA0000ull}, {"dwmapi", 0x7FDB0000ull}, {"d3d11", 0x7FDC0000ull}, {"vulkan-1", 0x7FDD0000ull}, {"version", 0x7FDE0000ull},
   {"libxess", 0x7FDF0000ull}, {"galaxy64", GALAXY64},   // (libraries: module_handle)
-  {"xinput1_4", 0x7FCF0000ull}, {"xinput9_1_0", 0x7FCE0000ull},
+  {"xinput1_4", 0x7FCF0000ull}, {"xinput9_1_0", 0x7FCE0000ull}, {"secur32", 0x7FCD0000ull},
 #endif
   // API sets and console variants: the DLL behind them
   {"ntuser", 0x7FF70000ull}, {"minuser", 0x7FF70000ull}, {"advapi32legacy", 0x7FF80000ull}, {"api-ms-win-core", 0x7FF00000ull},
@@ -1033,6 +1063,13 @@ IMP(kernel32, QueryFullProcessImageNameW) {
   if (!ARG(2) || !ARG(3)) { SET_LAST_ERROR(87); RET(0); return; }
   n = (u32)rt_widen(module_path_of(0), w, 300); if (M32(ARG(3)) < n + 1) { SET_LAST_ERROR(122); RET(0); return; }
   memcpy(GWSTR(ARG(2)), w, 2ull * (n + 1)); M32(ARG(3)) = n; RET(1);
+}
+IMP(kernel32, QueryFullProcessImageNameA) {
+  Object *o = ARG(0) == PSEUDO_PROCESS ? 0 : rt_handle_get(ARG(0)); const char *p = module_path_of(0); u32 n = (u32)strlen(p);
+  if (ARG(0) != PSEUDO_PROCESS && (!o || o->type != OBJ_PROCESS)) { SET_LAST_ERROR(6); RET(0); return; }
+  if (!ARG(2) || !ARG(3)) { SET_LAST_ERROR(87); RET(0); return; }
+  if (M32(ARG(3)) < n + 1) { SET_LAST_ERROR(122); RET(0); return; }
+  strcpy(GSTR(ARG(2)), p); M32(ARG(3)) = n; RET(1);
 }
 IMP(kernel32, GetModuleFileNameW) {
   u32 n = (u32)ARG(2), i = 0; const char *p = module_path_of(ARG(0));
