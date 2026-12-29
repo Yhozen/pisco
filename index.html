@@ -16,6 +16,13 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Metro Exodus on Direct3D 12 without its stutters <span class="d">2026-12-29</span><span class="tag">PR #649</span></h3>
+<p>The slowest second of Metro Exodus's opening on Direct3D 12 went from 28 to 42 frames up to 45 to 49. The average is 61.</p>
+<ul>
+<li>What stuttered was work the graphics card's driver does the first time it sees a new material. The recipe has a list of it, so it is done while the videos and the menu play. The list was Direct3D 11's; it has Direct3D 12's too now, and those of the first tunnel.</li>
+<li>The first place one plays runs too: 73 frames a second while walking down the tunnel, in one run of 5 seconds.</li>
+</ul>
+
 <h3>Metro Exodus runs at 59 frames a second on Direct3D 12 <span class="d">2026-12-29</span><span class="tag">PR #648</span></h3>
 <p>The opening of Metro Exodus on Direct3D 12 went from 39 to 59 frames a second, at its highest quality, at 1920x1080 on a laptop's RTX
 5080. Its menu went from 51 to 100.</p>
