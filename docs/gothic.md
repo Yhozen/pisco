@@ -13,8 +13,9 @@ What held up the work, and what the next port should do sooner: [what-slows-a-po
 
 ## The files
 
-Installed, it is 2,390 files, 9,114,621,238 bytes; 7,661,212,320 of them are one archive, `G1R-Windows.ucas`. Every file
-had the MD5 that GOG's installer gives for it. The programs:
+Installed, it is 7,566 files, 11,024,649,389 bytes; 7,661,212,320 of them are one archive, `G1R-Windows.ucas`. Every file
+had the MD5 that GOG's installer gives for it, but two, which are empty. (This page said 2,390 files before 2026-12-29:
+that copy lacked the German, Polish and Russian voices and the installer's other set-ups.) The programs:
 
 | File | Size | What | Choice |
 |---|---|---|---|
@@ -48,12 +49,19 @@ of it one data file of 7.66 GB, and a module of 510 MB. An image holds a second 
 13.6 GB of the disk at most, 2.7 GB of it the cache. The installed folder it was made from lacked the voices of the other
 languages.
 
-The image was opened with `pisco open` in headless Chrome on the M1's graphics card. On a first visit the menu comes, and
+The recipe names the game's two folders, `Engine` and `G1R`, and the C++ runtime's set-up, 7,404 files and 10,906,052,985
+bytes, and holds their digest (2026-12-29). What GOG's installer puts beside them is left out, so its uninstaller and
+lists do not change the digest; nor does playing, because the game keeps its saves and settings in the person's own
+folders. Built from that whole folder, the image is 11.4 GB, its module is the same to the byte as the day before, and the
+build took 14.2 GB of the disk with its cache. It opens, and "Continue" loads a save up to the game's "Press any key"; the
+Mac was in use, and the run was ended there for want of memory.
+
+The first image was opened with `pisco open` in headless Chrome on the M1's graphics card. On a first visit the menu comes, and
 a new game reaches the first camp. The game then runs at the settings it picks by itself, the highest at 1920x1080, and the
 tab and the GPU process held 15.9 GB together when the run was ended, on a Mac with 16 GB. With medium settings at 1280x720,
 kept from an earlier run, "Continue" loads a save at the mouth of the mine: 23.9 frames a second standing, 19.0 while
 walking, no error of WebGPU's, 14.9 GB for the two. "Save Game" keeps a new save. The runs below are of modules built
-by hand with the same choices. The installed folder is not pinned yet.
+by hand with the same choices.
 
 ## The lift
 
@@ -91,10 +99,15 @@ Each is a change of its own in the [changelog](../changelog/README.md), and none
 
 The three opening films with their sound, the menu with its music, a new game, the two pages of text, and the first camp.
 Diego comes up to the player and talks, with the camera's cuts, moving faces, subtitles and answers to choose from (the
-number keys choose, Space skips a line). His last answer brings the first quest, "A Place to Sleep"; he walks away and the
-player goes where they like. The quest log, picking a thing up, the pause menu and "Save Game" work; the save (480 KB) is
-kept by the browser, and in a new page "Continue" goes on from it. The menu is there about 35 seconds after the page is
-opened.
+number keys choose, the right mouse button skips a line, and Space takes the first answer). His last answer brings the
+first quest, "A Place to Sleep"; he walks away and the player goes where they like. The quest log, picking a thing up, the
+pause menu and "Save Game" work; the save (480 KB) is kept by the browser, and in a new page "Continue" goes on from it.
+The menu is there about 35 seconds after the page is opened.
+
+Further on (2026-12-28, headless Chrome on the M1, the keys and the mouse sent by a script, one run of 37 minutes with no
+error of WebGPU's): the way on from the mouth of the mine, the conversations with Ratford and with Drax, the quest
+"Scavenger Hunt", a sword picked up, worn and used, and the first fight, three scavengers killed beside Drax. That ends
+the hunt and brings the quest "Finding Jorik". A fight lost shows "Game Over", and a save loads from there.
 
 ## The crash that came rarely
 
@@ -268,8 +281,7 @@ game sets that by itself after a normal first start was not seen yet.
 
 ## What is not known
 
-- Anything past the first camp, but the way to the mine and its first tunnel, where the picture looked right and a first
-  visit's stops were measured ([the speed](#the-speed)).
+- Anything past the start of the quest "Finding Jorik": the demo was not played to its end.
 - Its pictures were not compared with Windows'. Five of 1,200 made-up pixel shaders give another picture on the M1's
   graphics card than on the reference (`tools/diffcheck`).
 - Its sound was recorded and measured, not compared with Windows'.

@@ -46,7 +46,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | metro-exodus | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`; its menu and the opening of its first level in Chrome on a real GPU; nothing compared with Windows) | none yet | none yet; `dinput64`, `order` (programs of our own) |
 | rise-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`; runs in Node with no GPU; played by hand in Chrome on a real GPU from the first mountain to London; nothing compared with Windows) | none yet | `rottr` |
 | shadow-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`; runs in Node with no GPU; played in headless Chrome on a real GPU from its start to the flood after the first temple; nothing compared with Windows) | none yet | `sottr` |
-| gothic-nyras-prologue | windows-x64 | builds (its image by `pisco build`, 9.6 GB, starts a new game and loads a save in headless Chrome; its first conversation, its first quest and a save run in headless Chrome on a real GPU, and it was played by hand past the first camp; nothing compared with Windows) | none yet | none yet; `unreal64` (a program of our own) |
+| gothic-nyras-prologue | windows-x64 | builds (its image by `pisco build`, 11.4 GB, starts a new game and loads a save in headless Chrome; its first conversations, a hunt with its first fight and a save run in headless Chrome on a real GPU, and it was played by hand past the first camp; nothing compared with Windows) | none yet | none yet; `unreal64` (a program of our own) |
 | vkquake | windows-x64 | builds (locked; its three demos run in Node, strict, and in Chrome on a real GPU; its pictures not compared with a native run's) | none yet | none yet; `vulkan`, `vulkanw64` (programs of our own) |
 | crimsonland | windows-x64 | starts (its title beside Wine's; its menu and first quest, played by scripted keys in headless Chrome, by eye only) | Wine | `crimsonland` |
 | ez-mesh-render | windows-x64 | builds | Wine | none yet |
@@ -305,7 +305,8 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   from the save in a new page. At 1920x1080 it draws 4.6 to 5 frames a second at the settings it picks by itself and 8 to
   13 at medium: the graphics card is the limit. At 1280x720 and medium settings, which its recipe does not choose, the first
   conversation runs at about 16. It was played by hand past the first camp into the mine, whose tunnel was measured on a first visit.
-  `pisco build` makes its image, and `pisco open` plays it; its pictures were not compared with Windows', and it was not
+  `pisco build` makes its image from the installed game, whose digest the recipe holds, and `pisco open` plays it. A script
+  played it on past the first fight. Its pictures were not compared with Windows', and it was not
   played to its end.
 - **Crimsonland** ([crimsonland.md](crimsonland.md)), Steam's version 1.3.5.2: its four images build (796,814
   instructions, 6 not lifted) into a module of 13.7 MB, and `pisco build` makes its image from an installed copy. In
