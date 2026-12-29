@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Bodies, cables and everything else with more than four bones <span class="d">2026-12-29</span><span class="tag">PR #647</span></h3>
+<p>In Metro Exodus the dead bodies on the ice and the cables over the street were missing, and grey smudges lay in their place. They are
+there now, on Direct3D 11 and on Direct3D 12.</p>
+<ul>
+<li><b>What was wrong.</b> A shader says how large its table of numbers is. The game's say 4 bones and read all of a body's. Windows lets them, and the page's language for shaders does not. Tables read that way are now as large as Direct3D's largest, for every app.</li>
+<li><b>It is checked against Windows.</b> A small program of ours reads 25 rows in two kinds of shader, on Windows 11 and here: the same.</li>
+<li><b>It costs nothing that we can measure.</b> The same minute of the game runs at 39 frames a second, as before.</li>
+<li>Shaders with more than 16 inputs a vertex are drawn too, where the graphics card allows it.</li>
+</ul>
+
 <h3>Metro Exodus on Direct3D 12, in a page <span class="d">2026-12-29</span><span class="tag">PR #646</span></h3>
 <p>Metro Exodus now draws with its Direct3D 12 renderer, in Chrome: the videos, the menu and the flight over Moscow. That minute runs at
 39 frames a second at its highest quality, at 1920x1080 on a laptop's RTX 5080. The game itself makes about 134 there, on Windows.</p>
