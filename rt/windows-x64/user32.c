@@ -115,6 +115,7 @@ IMP(user32, SetWindowsHookExW) { // (kind, procedure, module, thread)
   if (!ARG(1)) { RET(fail(c, 1427)); return; }   // ERROR_INVALID_FILTER_PROC
   rt_log("user32: SetWindowsHookEx: the hook of kind %d is kept and never called", k); RET(__atomic_add_fetch(&next, 4, __ATOMIC_RELAXED));
 }
+IMP(user32, SetWindowsHookExA) { imp_user32_SetWindowsHookExW(c); }
 IMP(user32, UnhookWindowsHookEx) { RET((ARG(0) & 0xFFFF0003u) == 0x00050000 && (u32)ARG(0) != 0x00050000 ? 1 : fail(c, 1404)); }   // ERROR_INVALID_HOOK_HANDLE
 IMP(user32, CallNextHookEx) { RET(0); }
 IMP(user32, TrackMouseEvent) { // (TRACKMOUSEEVENT *, 24 bytes: size, TME_* flags, window, time): the cursor never leaves the page's canvas for the program
@@ -139,6 +140,7 @@ IMP(user32, DeleteMenu) { RET(fail(c, 1401)); }
 IMP(user32, EnableMenuItem) { SET_LAST_ERROR(1401); RET(0xFFFFFFFFu); }   // (-1: there is no such item)
 IMP(user32, TrackPopupMenu) { RET(fail(c, 1401)); }
 IMP(user32, CreateDialogParamW) { static int told; if (!told++) rt_log("user32: CreateDialogParam: dialogs are not made here"); RET(fail(c, 120)); }
+IMP(user32, CreateDialogParamA) { imp_user32_CreateDialogParamW(c); }
 IMP(user32, GetDlgItem) { RET(no_window(c, ARG(0)) ? 0 : fail(c, 1421)); }   // ERROR_CONTROL_ID_NOT_FOUND
 IMP(user32, GetDlgItemTextW) { if (ARG(2) && (s32)ARG(3) > 0) M16(ARG(2)) = 0; RET(no_window(c, ARG(0)) ? 0 : fail(c, 1421)); }
 IMP(user32, SetDlgItemTextW) { RET(no_window(c, ARG(0)) ? 0 : fail(c, 1421)); }

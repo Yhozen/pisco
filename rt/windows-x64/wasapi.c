@@ -15,6 +15,7 @@
 // thread that presents frames, and another thread waits for the clock to get there.
 // What Wine answers is the oracle (fixtures/wasapi): its device periods, its buffer sizes (at least three periods),
 // its error codes. No exclusive mode, no capture devices, no notifications of devices coming and going.
+#include <strings.h>
 #include "rt.h"
 #include "mixer.h"
 
@@ -66,6 +67,7 @@ static u32 guid_head(u64 p) { const u8 *g = (const u8 *)GP(p); return p ? (u32)(
 #define IID_STREAMVOLUME "93014887-242d-4068-8a15-cf5e93b90fe3"
 #define IID_SESSION "f4b1a599-7266-4319-a8ca-e70acb11e8cd"
 #define IID_SESSION2 "bfb7ff88-7239-4fc9-8fa2-07c950be9c6d"
+#define IID_OPERATION "72a22d78-cde4-431d-b8cc-843a71199b6d"
 #define SUBTYPE_PCM "00000001-0000-0010-8000-00aa00389b71"
 #define SUBTYPE_FLOAT "00000003-0000-0010-8000-00aa00389b71"
 
@@ -163,8 +165,8 @@ u64 rt_wait_device(Object *const *os, u32 n) {
 }
 
 // ---- the objects: one structure for all of them ----
-enum { K_ENUMERATOR, K_COLLECTION, K_DEVICE, K_ENDPOINT, K_PROPS, K_CLIENT, K_RENDER, K_CLOCK, K_SIMPLEVOLUME, K_STREAMVOLUME, K_SESSION, K_COUNT };
-typedef struct Obj { u64 vtbl; u32 magic, refs, kind, count; Stream *s; struct Obj *owner; } Obj;   // count: a collection's devices
+enum { K_ENUMERATOR, K_COLLECTION, K_DEVICE, K_ENDPOINT, K_PROPS, K_CLIENT, K_RENDER, K_CLOCK, K_SIMPLEVOLUME, K_STREAMVOLUME, K_SESSION, K_OPERATION, K_COUNT };
+typedef struct Obj { u64 vtbl; u32 magic, refs, kind, count; Stream *s; struct Obj *owner; u64 result; } Obj;   // count: a collection's devices, an operation's HRESULT; result: its interface
 #define OMAGIC 0x57415331u
 static Obj *self(Cpu *c) { Obj *o = (Obj *)GP(ARG(0)); return ARG(0) && o->magic == OMAGIC ? o : 0; }
 static const char *const UNKNOWN[] = {"QueryInterface", "AddRef", "Release"};
@@ -188,6 +190,7 @@ static Obj *make(u32 kind, Obj *owner) {
   static const char *const stream[] = {"GetChannelCount", "SetChannelVolume", "GetChannelVolume", "SetAllVolumes", "GetAllVolumes"};
   static const char *const session[] = {"GetState", "GetDisplayName", "SetDisplayName", "GetIconPath", "SetIconPath", "GetGroupingParam", "SetGroupingParam", "RegisterAudioSessionNotification", "UnregisterAudioSessionNotification",
                                         "GetSessionIdentifier", "GetSessionInstanceIdentifier", "GetProcessId", "IsSystemSoundsSession", "SetDuckingPreference"};
+  static const char *const operation[] = {"GetActivateResult"};
   if (!vts[kind]) switch (kind) {
     case K_ENUMERATOR: vts[kind] = vt("Enumerator_", enumerator, N(enumerator)); break;
     case K_COLLECTION: vts[kind] = vt("Collection_", collection, N(collection)); break;
@@ -200,6 +203,7 @@ static Obj *make(u32 kind, Obj *owner) {
     case K_SIMPLEVOLUME: vts[kind] = vt("SimpleVolume_", simple, N(simple)); break;
     case K_STREAMVOLUME: vts[kind] = vt("StreamVolume_", stream, N(stream)); break;
     case K_SESSION: vts[kind] = vt("Session_", session, N(session)); break;
+    case K_OPERATION: vts[kind] = vt("Operation_", operation, N(operation)); break;
   }
   Obj *o = calloc(1, sizeof *o); o->vtbl = vts[kind]; o->magic = OMAGIC; o->refs = 1; o->kind = kind; o->owner = owner;
   if (owner) { owner->refs++; o->s = owner->s; }
@@ -215,8 +219,8 @@ static void drop(Obj *o) {
     if (s->event_obj) { pthread_mutex_lock(&rt_wait_lock); if (--s->event_obj->refs == 0) free(s->event_obj); pthread_mutex_unlock(&rt_wait_lock); }
     free(s->ring); free(s->staging); free(s);
   }
-  Obj *owner = o->owner; o->magic = 0; free(o);
-  drop(owner);
+  Obj *owner = o->owner, *made = o->kind == K_OPERATION ? (Obj *)GP(o->result) : 0; o->magic = 0; free(o);
+  drop(owner); drop(made);
 }
 // what QueryInterface answers: each kind's own interfaces (and IUnknown); the device's IMMEndpoint is an object of its own
 static int answers(u32 kind, u64 iid) {
@@ -233,6 +237,7 @@ static int answers(u32 kind, u64 iid) {
     case K_SIMPLEVOLUME: return guid_is(iid, IID_SIMPLEVOLUME);
     case K_STREAMVOLUME: return guid_is(iid, IID_STREAMVOLUME);
     case K_SESSION: return guid_is(iid, IID_SESSION) || guid_is(iid, IID_SESSION2);
+    case K_OPERATION: return guid_is(iid, IID_OPERATION);
   }
   return 0;
 }
@@ -279,6 +284,9 @@ IMP(mmdevapi, StreamVolume_Release) { release(c); }
 IMP(mmdevapi, Session_QueryInterface) { query(c); }
 IMP(mmdevapi, Session_AddRef) { add_ref(c); }
 IMP(mmdevapi, Session_Release) { release(c); }
+IMP(mmdevapi, Operation_QueryInterface) { query(c); }
+IMP(mmdevapi, Operation_AddRef) { add_ref(c); }
+IMP(mmdevapi, Operation_Release) { release(c); }
 
 // ---- the enumerator and the one device ----
 u64 rt_mmdevice_enumerator(void) { return (uptr)make(K_ENUMERATOR, 0); }   // wic.c's CoCreateInstance
@@ -314,14 +322,38 @@ IMP(mmdevapi, Device_GetId) { if (!ARG(1)) { RET(E_POINTER); return; } M64(ARG(1
 IMP(mmdevapi, Device_GetState) { if (!ARG(1)) { RET(E_POINTER); return; } M32(ARG(1)) = 1; RET(S_OK); }   // DEVICE_STATE_ACTIVE
 IMP(mmdevapi, Endpoint_GetDataFlow) { if (!ARG(1)) { RET(E_POINTER); return; } M32(ARG(1)) = 0; RET(S_OK); }   // eRender
 IMP(mmdevapi, Device_OpenPropertyStore) { if (!ARG(2)) { RET(E_POINTER); return; } M64(ARG(2)) = (uptr)make(K_PROPS, 0); RET(S_OK); }
+static u64 client(void) {
+  Obj *o = make(K_CLIENT, 0); Stream *s = calloc(1, sizeof *s); s->volume = 1; for (int i = 0; i < 8; i++) s->channel_volume[i] = 1;
+  o->s = s; return (uptr)o;
+}
 IMP(mmdevapi, Device_Activate) { // (iid, context, params, &interface)
   if (!ARG(4)) { RET(E_POINTER); return; }
   if (guid_is(ARG(1), IID_CLIENT) || guid_is(ARG(1), IID_CLIENT2) || guid_is(ARG(1), IID_CLIENT3)) {
-    Obj *o = make(K_CLIENT, 0); Stream *s = calloc(1, sizeof *s); s->volume = 1; for (int i = 0; i < 8; i++) s->channel_volume[i] = 1;
-    o->s = s; M64(ARG(4)) = (uptr)o; RET(S_OK); return;
+    M64(ARG(4)) = client(); RET(S_OK); return;
   }
   rt_log("mmdevapi: IMMDevice::Activate of {%08x-...}, an interface not answered here", guid_head(ARG(1)));
   M64(ARG(4)) = 0; RET(E_NOINTERFACE);
+}
+// ActivateAudioInterfaceAsync(device's path, iid, params, IActivateAudioInterfaceCompletionHandler *, &operation), which
+// mmdevapi.dll exports by its ordinal too: the path is a device's id, or the GUID of a class of devices for its default one
+// (DEVINTERFACE_AUDIO_RENDER). Windows calls ActivateCompleted (slot 3) from a thread of its own; here it is called before
+// this returns, with the operation already stored
+IMP(mmdevapi, ActivateAudioInterfaceAsync) {
+  u64 path = ARG(0), iid = ARG(1), handler = ARG(3), out = ARG(4); if (!path || !iid || !handler || !out) { RET(E_POINTER); return; }
+  char *n = rt_narrow(GWSTR(path)); int ours = !strcasecmp(n, "{e6327cad-dcec-4949-ae8a-991e976a79d2}") || strstr(n, DEVICE_ID) != 0; free(n);
+  Obj *op = make(K_OPERATION, 0); op->count = E_NOTFOUND;
+  if (ours) {
+    if (guid_is(iid, IID_CLIENT) || guid_is(iid, IID_CLIENT2) || guid_is(iid, IID_CLIENT3)) { op->result = client(); op->count = S_OK; }
+    else { rt_log("mmdevapi: ActivateAudioInterfaceAsync of {%08x-...}, an interface not answered here", guid_head(iid)); op->count = E_NOINTERFACE; }
+  }
+  M64(out) = (uptr)op; op->refs++;
+  rt_guest_call(c, M64(M64(handler) + 24), handler, (uptr)op, 0, 0);
+  drop(op); RET(S_OK);
+}
+ALIAS(mmdevapi, "#17", ActivateAudioInterfaceAsync, -1);
+IMP(mmdevapi, Operation_GetActivateResult) { // (&HRESULT, &interface)
+  Obj *o = self(c); if (!o || !ARG(1) || !ARG(2)) { RET(E_POINTER); return; }
+  M32(ARG(1)) = o->count; M64(ARG(2)) = o->result; if (o->result) ((Obj *)GP(o->result))->refs++; RET(S_OK);
 }
 
 // ---- the property store: the device's names and the engine's format ----

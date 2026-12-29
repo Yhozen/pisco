@@ -135,9 +135,19 @@ IMP(user32, SystemParametersInfoW) {
   else if (p && (a == 0x10 || a == 0x2A || a == 0x3A || a == 0x34 || a == 0x32)) M32(p) = 0;
   RET(1);
 }
+IMP(user32, SystemParametersInfoA) { imp_user32_SystemParametersInfoW(c); }   // (none of the answers above is text)
 IMP(user32, GetDoubleClickTime) { RET(500); }
 IMP(user32, MessageBeep) { RET(1); }
 IMP(user32, SetProcessDPIAware) { RET(1); }
+// the common controls' window classes and GDI+ are asked for at a program's start: said to be there, and each function
+// that would then make or draw something is not answered (its name stops a strict run)
+IMP(comctl32, InitCommonControlsEx) { u64 p = ARG(0); RET(p && M32(p) == 8); }   // INITCOMMONCONTROLSEX
+IMP(gdiplus, GdiplusStartup) { // (&token, input, output or null); Ok 0, InvalidParameter 2, UnsupportedGdiplusVersion 17
+  if (!ARG(0) || !ARG(1)) { RET(2); return; }
+  u32 v = M32(ARG(1)); if (v < 1 || v > 3) { RET(17); return; }
+  M64(ARG(0)) = 0x6D100001; if (ARG(2)) { M64(ARG(2)) = 0; M64(ARG(2) + 8) = 0; } RET(0);
+}
+IMP(gdiplus, GdiplusShutdown) {}
 IMP(user32, SetProcessDpiAwarenessContext) { RET(1); }
 
 // ---- the cursor: shown, free to leave the window. The mouse's motion moves it (rt_window_input below), and so
@@ -472,6 +482,7 @@ IMP(user32, GetKeyNameTextW) { RET(key_name_text(c, 1)); }
 IMP(user32, GetKeyNameTextA) { RET(key_name_text(c, 0)); }
 // The keyboard layout: one, US English (HKL 0x04090409), whose keys are rt/input.c's
 IMP(user32, GetKeyboardLayout) { RET(0x04090409); }
+IMP(user32, LoadKeyboardLayoutA) { RET(0x04090409); }   // the one layout there is, whatever was asked for
 // (BYTE[256]): each virtual key's state, 0x80 when it is down (the toggles' low bits are not kept)
 IMP(user32, GetKeyboardState) {
   input_poll(); const u8 *k = input_keys(); u8 *out = (u8 *)GP(ARG(0));
@@ -748,6 +759,14 @@ IMP(kernel32, FindResourceW) {
 }
 IMP(kernel32, LoadResource) { const ModuleDef *m = ARG(0) ? rt_module_of(ARG(0)) : &rt_modules[0]; if (!m || !ARG(1)) { SET_LAST_ERROR(1812); RET(0); return; } RET(m->base + M32(ARG(1))); }   // (module, entry): the bytes
 IMP(kernel32, LockResource) { RET(ARG(0)); }
+// (module, name): a bitmap of the program's resources (RT_BITMAP 2). The answer for one that is not there; one that is
+// there is not made here, which is said
+IMP(user32, LoadBitmapA) {
+  u64 name = ARG(1), wide = name; if (name >= 0x10000) { size_t n = strlen(GSTR(name)); wchar16 *w = calloc(n + 1, 2); for (size_t i = 0; i < n; i++) w[i] = (u8)GSTR(name)[i]; wide = (uptr)w; }
+  R[RDX] = wide; R[8] = 2; imp_kernel32_FindResourceW(c); if (wide != name) free((void *)GP(wide));
+  static int told; if (R[RAX] && !told++) rt_log("user32: LoadBitmapA: the program's bitmap is not made here");
+  RET(0);
+}
 IMP(kernel32, SizeofResource) { if (!ARG(1)) { SET_LAST_ERROR(1812); RET(0); return; } RET(M32(ARG(1) + 4)); }
 
 // ---- the version of Windows: 10.0, build 19045, a workstation. One version everywhere: GetVersion(Ex),
@@ -819,6 +838,23 @@ void rt_peb_version(u64 peb) { M32(peb + 0x118) = WIN_MAJOR; M32(peb + 0x11C) = 
 // HeapSetInformation(heap, class, info, bytes): TRUE. The classes (the low-fragmentation heap, ending the process
 // on a corrupted heap) change nothing here
 IMP(kernel32, HeapSetInformation) { RET(1); }
+// mscoree.dll's _CorDllMain(module, reason, reserved): the start of a DLL built with /clr, native and managed code in one.
+// It calls the native start that the DLL's CLR header names (COMIMAGE_FLAGS_NATIVE_ENTRYPOINT 0x10, its RVA at +20). There
+// is no .NET runtime here: a DLL with managed code to start with fails to load, and one whose native code calls a managed
+// function stops there
+IMP(mscoree, _CorDllMain) {
+  u64 m = ARG(0), pe = m + M32(m + 60); u32 clr = M32(pe + 24 + 112 + 14 * 8);
+  if (!clr || !(M32(m + clr + 16) & 0x10)) { rt_log("mscoree: a DLL of managed code: there is no .NET runtime here"); RET(0); return; }
+  u32 start = M32(m + clr + 20); RET(start ? rt_guest_call(c, m + start, m, ARG(1), ARG(2), 0) : 1);
+}
+IMP(kernel32, HeapCompact) { RET(16u << 20); }   // the largest free block: there is always room for one more
+IMP(kernel32, SetProcessWorkingSetSize) { RET(1); }
+IMP(kernel32, ProcessIdToSessionId) { M32(ARG(1)) = 1; RET(1); }   // the first person signed in; services are in session 0
+// MEMORYSTATUS (56 bytes), the older question: GlobalMemoryStatusEx's numbers without its last one
+IMP(kernel32, GlobalMemoryStatus) {
+  u64 p = ARG(0); M32(p) = 56; M32(p + 4) = 25; M64(p + 8) = 8ull << 30; M64(p + 16) = 6ull << 30; M64(p + 24) = 16ull << 30; M64(p + 32) = 14ull << 30;
+  M64(p + 40) = 0x7FFFFFFE0000ull; M64(p + 48) = 0x7FFF00000000ull;
+}
 // SetHandleCount(count): the count asked for, as Windows NT answers
 IMP(kernel32, SetHandleCount) { RET(ARG(0)); }
 

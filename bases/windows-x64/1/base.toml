@@ -53,6 +53,13 @@ provides = ["dsound.dll"]
 [impl.libraries.dsound]
 sources = ["rt/windows/dsound.c"]
 
+[libraries.dinput8]
+description = "DirectInput 8, and 7 (dinput.dll): the keyboard and the mouse from the host's input ring"
+provides = ["dinput8.dll", "dinput.dll"]
+
+[impl.libraries.dinput8]
+sources = ["rt/windows/dinput8.c"]
+
 [libraries.tobii]
 description = "Tobii's Stream Engine (stream_engine.dll) and its Game Integration API (tobii_gameintegration_x64.dll), an eye tracker's client libraries, on a PC with no eye tracker: the first starts and finds no device, the second gives no object"
 provides = ["stream_engine.dll", "tobii_gameintegration_x64.dll"]

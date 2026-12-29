@@ -442,8 +442,12 @@ fn table_bound(prev: &[&Instruction], load_ip: u64, index: Register) -> Option<u
                 if arith_flags_modified(j) || j.flow_control() != FlowControl::Next { break; }
             }
             if !guards && k > 0 { continue; }
-            // the branch after it says whether N is in range
-            bound = Some(match after { Some(Mnemonic::Jae) | Some(Mnemonic::Jb) => i.immediate(1), _ => i.immediate(1) + 1 });
+            // the branch after it says whether N is in range. A table has an entry: a compare that leaves none is another
+            // value's (`cmp eax,-1; je` of what the register held before the index: Metro Exodus's switch at 0x140dd8ad5,
+            // whose index is a loop's counter, compared nowhere before the table)
+            let n = match after { Some(Mnemonic::Jae) | Some(Mnemonic::Jb) => i.immediate(1), _ => i.immediate(1).wrapping_add(1) };
+            if n == 0 { continue; }
+            bound = Some(n);
             break;
         }
     }
@@ -1080,8 +1084,33 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
         table_bound_by_branch(insns, &load, index), sim_at(load.ip(), index), table_bound(&prev, load.ip(), index), guard_bound(&prev, load.ip())); }
     let bound = bound.or_else(|| if chunk { path_bound(insns, &load, index, None) } else { None });
     let bound = bound.or_else(|| if in_block { table_bound(&prev_block, load.ip(), index) } else { None }).or(provable).or_else(|| table_bound_by_jump(insns, &load, index, chunk))
-        .or_else(|| sim_at(load.ip(), index)).or_else(|| table_bound(&prev, load.ip(), index))
+        .or_else(|| sim_at(load.ip(), index));
+    let bound = bound.or_else(|| table_bound(&prev, load.ip(), index))
         .or_else(|| guard_bound(&prev, load.ip())).or_else(|| path_bound(insns, &load, index, None));
+    // Any of these may have taken another value's compare: Metro Exodus's switch at 0x140176df5 has nine cases, and the
+    // compares above it said 2, then 23; the one at 0x140b09c81 has twelve, and a branch's compare said 2. Where MSVC put the table right behind its
+    // function, the table says its own length: its entries land on instructions between the function's first one and the
+    // table, and what follows (padding, the next function's code) does not. It overrules a bound when it is longer,
+    // or when the bound runs into what is no code. (Another table of the function right after it is read along: cases
+    // that no jump takes.)
+    let bound = match bound {
+        Some(n) if !img.elf && img.bits == 64 && img.is_base(rebase) && load.memory_index_scale() == 4 && table > jmp.ip() && table - jmp.ip() < 0x1_0000 => {
+            let first = insns.keys().next().copied().unwrap_or(jmp.ip());
+            let entry = |k: u64| img.u32(table + 4 * k).map(|e| if e == 0 { 0 } else { rebase.wrapping_add(u64::from(e)) });
+            let mut own = 0;
+            if table - first < 0x4_0000 {
+                let starts = sweep_starts(img, first, table);
+                for k in 0..1024 {
+                    match entry(k) { Some(0) => {} Some(t) if t >= first && t < table && starts.contains(&t) => own = k + 1, _ => break }
+                }
+            }
+            let runs_out = own >= 2 && own < n && entry(own).is_some_and(|t| t != 0 && !img.is_code(t));
+            let overrule = own >= 2 && own > n || runs_out;
+            if overrule && std::env::var_os("LIFTER_DEBUG").is_some() { eprintln!("table's own length: jmp at 0x{:x}, table 0x{table:x}, {own} entries, not {n}", jmp.ip()); }
+            Some(if overrule { own } else { n })
+        }
+        b => b,
+    };
     // last, and only where nothing else bounds the table and no range lets it be read without a bound (so only a
     // table that was left unresolved): a compare against a register the function keeps a constant in (kept_const), on
     // a 64-bit PE whose exception table says where the function starts. Its targets must then be code inside the
@@ -1135,13 +1164,20 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
     // next), up to where another object the code names starts (tables follow one another: the next one's entries,
     // taken against this base, would land inside the function too). Without the function's end, not trusted.
     let unbounded = bound.is_none();
-    let (lo, hi) = match (unbounded, range) { (false, _) => (0, u64::MAX), (true, Some(r)) => r, (true, None) => return None };
+    // MSVC puts a switch's table right behind its function, `int3` or the next function after it. So a table of offsets
+    // from the image base with no bound, a little after its jump, is read while its entries land between the first
+    // instruction of the jump's function and the table: the padding, taken against this base, does not. A small function
+    // that saves nothing has no exception-table entry, and so no range (Metro Exodus's switches on an enum, 0x1401fd7f4
+    // of twelve); one split into chunks has its cases in others (0x140e4b72c)
+    let first = insns.keys().next().copied().unwrap_or(jmp.ip());
+    let behind = !img.elf && img.bits == 64 && img.is_base(rebase) && load.memory_index_scale() == 4 && table > jmp.ip() && table - jmp.ip() < 0x1_0000 && table - first < 0x4_0000;
+    let (lo, hi) = match (unbounded, range) { (false, _) => (0, u64::MAX), (true, _) if behind => (first, table), (true, Some(r)) => r, (true, None) => return None };
     // (a bound found among the instructions before the load may be another compare's: no table reads past the next
     // object either, where Rust's next table starts with entries that land in code too)
     let next_obj = data_refs(img).range(table + 1..).next().copied().unwrap_or(u64::MAX);
     // (and, read with no bound, only where an instruction starts in a sweep of the function: an entry of the next
     // table taken against this base lands mid-instruction, and decoding there split libglycin's real code)
-    let starts: Option<BTreeSet<u64>> = unbounded.then(|| {
+    let starts: Option<BTreeSet<u64>> = (unbounded && !(behind && range.is_none())).then(|| {
         let mut set = BTreeSet::new();
         if let Some(b) = img.bytes(lo) {
             let b = &b[..b.len().min(hi.saturating_sub(lo).min(1 << 20) as usize)];
@@ -1209,7 +1245,8 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
             // behind the function, `int3` after them: Gothic 1 Remake's texture block decoder at 0x144a5dd42, eight
             // modes, the case kept on the stack, and an `and eax,0x3f` of another value before it): the entries
             // before it are the table when each is an instruction of the function
-            if out.len() >= 2 && img.is_base(rebase) && t == rebase.wrapping_add(0xcccc_cccc) && all_in_function(img, jmp.ip(), &out) { padded = true; break; }
+            if out.len() >= 2 && img.is_base(rebase) && t == rebase.wrapping_add(0xcccc_cccc)
+                && (all_in_function(img, jmp.ip(), &out) || behind && out.iter().all(|&t| t >= first && t < table)) { padded = true; break; }
             if dbg { eprintln!("  entry {k}: 0x{t:x} is no code of the function: no table"); }
             if bound.is_some() { return None; }
             break;

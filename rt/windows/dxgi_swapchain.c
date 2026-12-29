@@ -308,7 +308,7 @@ u64 rt_dxgi_output(u32 i) {   // IDXGIAdapter::EnumOutputs (rt/dxgi.c), with a r
 }
 IMP(dxgi, Output_QueryInterface) {
   u64 riid = ARG(1), ppv = ARG(2); if (!ppv) { RET(E_POINTER); return; }
-  if (rt_com_layout_has_iid(&rt_dxgi_layouts[DXGI_OUTPUT], riid)) { output_obj->refs++; MP(ppv) = ARG(0); RET(S_OK); return; }   // IDXGIOutput, IDXGIObject, IUnknown
+  if (rt_com_layout_has_iid(&rt_dxgi_layouts[DXGI_OUTPUT], riid)) { output_obj->refs++; MP(ppv) = ARG(0); RET(S_OK); return; }   // IDXGIOutput1, IDXGIOutput, IDXGIObject, IUnknown
   MP(ppv) = 0; RET(E_NOINTERFACE);
 }
 IMP(dxgi, Output_AddRef) { RET(++output_obj->refs); }
@@ -347,6 +347,17 @@ IMP(dxgi, Output_FindClosestMatchingMode) {
   for (u32 i = 0; i < MODES; i++) if (offered[i][0] == w && offered[i][1] == h) best = i;
   put_mode(out, best, format); RET(S_OK);
 }
+// IDXGIOutput1's: the same with DXGI_MODE_DESC1 (32 bytes: as DXGI_MODE_DESC, then stereo, which no mode here is)
+IMP(dxgi, Output_GetDisplayModeList1) {
+  u32 format = (u32)ARG(1); u64 pn = ARG(3), out = ARG(4); if (!pn) { RET(E_INVALIDARG); return; }
+  list_modes();
+  u32 n = scanout_format(format) ? MODES : 0;
+  if (!out) { M32(pn) = n; RET(S_OK); return; }
+  if (M32(pn) < n) { RET(0x887A0003u); return; }
+  for (u32 i = 0; i < n; i++) { put_mode(out + 32 * i, i, format); M32(out + 32 * i + 28) = 0; }
+  M32(pn) = n; RET(S_OK);
+}
+IMP(dxgi, Output_FindClosestMatchingMode1) { imp_dxgi_Output_FindClosestMatchingMode(c); if ((u32)R[RAX] == S_OK) M32(ARG(2) + 28) = 0; }
 IMP(dxgi, Output_WaitForVBlank) { rt_clock_vblank_wait((u32)rt_display_hz, 1); RET(S_OK); }
 IMP(dxgi, Output_TakeOwnership) { RET(S_OK); }
 IMP(dxgi, Output_ReleaseOwnership) {}

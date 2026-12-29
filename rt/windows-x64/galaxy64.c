@@ -17,6 +17,10 @@
 //   time limit, (bool requireOnline, IAuthListener *), and one sign-in less makes IsLoggedOn slot 24 and the tickets 25
 //   and 26. IApps has 4: IsDlcInstalled, GetCurrentGameLanguage, GetCurrentGameLanguageCopy. IStats has 35, without the
 //   three methods 1.152.10 put after the sixth. The others are the same. What a wrapper built with it calls agrees.
+// - 1.139.2 (Metro Exodus's): the slot counts of its shipped DLL's own vtables are IUser 28, IFriends 39, IStats 35, IApps 4,
+//   and the others as above. One sign-in fewer before SignInGalaxy, which is slot 6 with 1.150's arguments, and two fewer after
+//   it: IsLoggedOn is slot 21. Read from the game's own calls. IStats and IApps are 1.150's; no method of IFriends is named, since
+//   nothing here says which two it lacks.
 // The versions between have other interfaces again (GOG's pages of 2023: IUser as now, but no time limit), and which number
 // has which is not known here, nor what is older: Init stops the run with the version's number.
 // The numbers of slots below are 1.152.10's.
@@ -109,16 +113,18 @@ static void sdk_version(void) {
   if (!sdk) sdk = rt_file_version("C:\\title\\Galaxy64.dll");
   unsigned a = (unsigned)(sdk >> 48), b = (unsigned)(sdk >> 32) & 0xFFFF, c = (unsigned)(sdk >> 16) & 0xFFFF;
   if (!sdk) { sdk = SDK_1_152_10; if (rt_trace) rt_log("galaxy64: no version of Galaxy64.dll here: the interfaces are SDK 1.152.10's"); return; }
-  if (sdk < SDK_1_152_10 && (a != 1 || b != 150)) rt_fatal("galaxy64.dll: the app has the GOG Galaxy SDK %u.%u.%u, whose interfaces are not known here (1.150 and 1.152.10 are)", a, b, c);
+  if (sdk < SDK_1_152_10 && (a != 1 || (b != 150 && (b != 139 || c != 2)))) rt_fatal("galaxy64.dll: the app has the GOG Galaxy SDK %u.%u.%u, whose interfaces are not known here (1.139.2, 1.150 and 1.152.10 are)", a, b, c);
   if (rt_trace) rt_log("galaxy64: the app has the SDK %u.%u.%u", a, b, c);
 }
 static void files_at(const char *client_id);
 static void objects(void) {
   if (user_obj) return;
-  sdk_version(); int old = sdk < SDK_1_152_10;
+  sdk_version(); int old = sdk < SDK_1_152_10, older = sdk < SDK(1, 150, 0);
   static const char *const user[38] = {[1] = "SignedIn", [2] = "GetGalaxyID", [7] = "SignInGalaxy", [25] = "IsLoggedOn", "RequestEncryptedAppTicket",
     "GetEncryptedAppTicket"};
   static const char *const user_150[31] = {[1] = "SignedIn", [2] = "GetGalaxyID", [7] = "SignInGalaxy", [24] = "IsLoggedOn", "RequestEncryptedAppTicket",
+    "GetEncryptedAppTicket"};
+  static const char *const user_139[28] = {[1] = "SignedIn", [2] = "GetGalaxyID", [6] = "SignInGalaxy", [21] = "IsLoggedOn", "RequestEncryptedAppTicket",
     "GetEncryptedAppTicket"};
   static const char *const friends[41] = {[3] = "RequestUserInformation", "IsUserInformationAvailable", "GetPersonaName", [7] = "GetPersonaState",
     "GetFriendPersonaName", [10] = "GetFriendPersonaState", [13] = "GetFriendAvatarImageID", [16] = "RequestFriendList", "IsFriend", "GetFriendCount", "GetFriendByIndex",
@@ -142,7 +148,7 @@ static void objects(void) {
     "GetLeaderboardEntryCount", "FindLeaderboard", "FindOrCreateLeaderboard", "RequestUserTimePlayed", "GetUserTimePlayed"};
   static const char *const error[4] = {[1] = "GetName", [2] = "GetMsg", [3] = "GetType"};
   static const char *const apps[7] = {[3] = "GetCurrentGameLanguage", [5] = "GetCurrentGameLanguageCode"};
-  static const char *const apps_150[4] = {[2] = "GetCurrentGameLanguage"};
+  static const char *const apps_150[4] = {[1] = "IsDlcInstalled", "GetCurrentGameLanguage", "GetCurrentGameLanguageCopy"};
   static const char *const storage[20] = {[1] = "FileWrite", "FileRead", "FileDelete", "FileExists", "GetFileSize", "GetFileTimestamp",
     "GetFileCount", "GetFileNameByIndex", "GetFileNameCopyByIndex"};
   unauthorized_obj = error_object(error, 0, "UnauthorizedAccessError", "The user is not signed in");
@@ -150,12 +156,12 @@ static void objects(void) {
   invalid_state_obj = error_object(error, 2, "InvalidStateError", "The overlay is not initialized");
   runtime_error_obj = error_object(error, 3, "RuntimeError", "The file is not there or cannot be used");
   language = text("english"); language_code = text("en-US"); empty_name = text(""); name_buf = (uptr)calloc(1, 1024);
-  friends_obj = object("IFriends", 41, friends); matchmaking_obj = object("IMatchmaking", 34, matchmaking);
+  friends_obj = older ? object("IFriends", 39, 0) : object("IFriends", 41, friends); matchmaking_obj = object("IMatchmaking", 34, matchmaking);
   const char *stats_150[35]; memcpy(stats_150, stats, 7 * sizeof *stats); memcpy(stats_150 + 7, stats + 10, 28 * sizeof *stats);
   stats_obj = old ? object("IStats", 35, stats_150) : object("IStats", 38, stats);
   utils_obj = object("IUtils", 10, utils); storage_obj = object("IStorage", 20, storage); apps_obj = old ? object("IApps", 4, apps_150) : object("IApps", 7, apps);
   logger_obj = object("ILogger", 7, logger); registrar_obj = object("IListenerRegistrar", 3, registrar);
-  user_obj = old ? object("IUser", 31, user_150) : object("IUser", 38, user);
+  user_obj = older ? object("IUser", 28, user_139) : old ? object("IUser", 31, user_150) : object("IUser", 38, user);
 }
 
 // (const InitOptions &): clientID, clientSecret, configFilePath, ... Only the first is read, for the storage's folder:
@@ -522,4 +528,12 @@ IMP(galaxy64, IError_GetType) { RET(M64(ARG(0) + 8)); }
 
 // ---- IApps (this, ProductID: 64 bits) ----
 IMP(galaxy64, IApps_GetCurrentGameLanguage) { last_error = 0; RET(language); }
+// (char *buffer, uint32_t length, ProductID)
+IMP(galaxy64, IApps_GetCurrentGameLanguageCopy) {
+  const char *s = GSTR(language); u32 n = (u32)strlen(s) + 1; last_error = 0;
+  if (!ARG(1) || (u32)ARG(2) < n) { last_error = invalid_argument_obj; return; }
+  memcpy(GSTR(ARG(1)), s, n);
+}
+// (ProductID): what is installed and owned is the client's to say, and there is none: no
+IMP(galaxy64, IApps_IsDlcInstalled) { last_error = 0; if (rt_trace) rt_log("galaxy64: IsDlcInstalled(%llu): no client here to say so", (unsigned long long)ARG(1)); RET(0); }
 IMP(galaxy64, IApps_GetCurrentGameLanguageCode) { last_error = 0; RET(language_code); }

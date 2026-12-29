@@ -99,6 +99,7 @@ IMP(kernel32, SetConsoleMode) { RET(bad(c, 6)); }
 IMP(kernel32, SetConsoleScreenBufferSize) { RET(bad(c, 6)); }
 IMP(kernel32, SetConsoleWindowInfo) { RET(bad(c, 6)); }
 IMP(kernel32, SetConsoleTitleW) { RET(bad(c, 6)); }
+IMP(kernel32, SetConsoleTitleA) { RET(bad(c, 6)); }
 IMP(kernel32, ReadConsoleA) { RET(bad(c, 6)); }
 
 // ---- names of files ----
