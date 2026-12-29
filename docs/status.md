@@ -272,7 +272,8 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   M1's GPU at first, 805 to 838 since the work on what a draw costs ([its page](vkquake.md#next)).
 - **Metro Exodus** ([metro-exodus.md](metro-exodus.md)), GOG's build: a first iteration. It starts, and the opening of its
   first level runs at about 60 frames a second with Direct3D 12 (about 45 with 11) at its highest quality, 1920x1080, on an RTX 5080
-  Laptop. Next: played past the first tunnel, its language, its image made by `pisco build`.
+  Laptop. Next: played past the first tunnel, its image made by `pisco build`.
+  Open debt: its texts are Ukrainian ([what is known, and four guesses](metro-exodus.md#open-debt-its-texts-are-ukrainian)).
 - **Rise of the Tomb Raider** ([rise-of-the-tomb-raider.md](rise-of-the-tomb-raider.md)), GOG's build: census
   done (RT0), and its code builds from an installed folder (RT1): `tests/run.sh rottr` lifts its six images (3.87
   million instructions, 77 not lifted, 958 jump tables) and compiles a wasm64 module of 67 MB in about 2 minutes on
@@ -603,6 +604,8 @@ What it brought to the runtime so far:
   bigread, nor the reading of large files. The build and the half in Node
   passed that time, and the same commit passed when run again. Cause not known. Since then `run-chrome` says at a timeout
   what Chrome answered to `Page.navigate` and which address the page is at: the next hang's log has both.
+- Metro Exodus shows its texts in Ukrainian; on Windows they are English. A check of the game's own is not passed here. Cause not
+  known; left open on 2026-12-29 ([what was ruled out, and four guesses](metro-exodus.md#open-debt-its-texts-are-ukrainian)).
 - A movie Bink 2 plays through DirectSound loses about a second of its sound on a virtual clock, at other places in
   each run; on the host's clock it is whole. Cause not known ([spec/sessions.md](spec/sessions.md), Time).
 - A malformed cabinet can stop `pisco` with a panic of the `cab` library (0.6.0) where an error should be said: a file
