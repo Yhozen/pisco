@@ -110,6 +110,17 @@ for (const verify of [false, true]) {
   book.gpuWrote(uav); uav.held = rangesWith([], 4096, 8192); uav.gpu.fill(0xEE, 4096, 8192);
   book.upload(uav, 0, 16384);
   check(gpuIs(uav, 0, 4096) && gpuIs(uav, 8192, 16384) && uav.gpu.subarray(4096, 8192).every((b) => b === 0xEE), `${name}: the GPU's bytes (held) are not sent over, the others are`);
+  // the rest of a block the GPU wrote part of goes once, and again only after a report of it; a hold that ends is guest memory's
+  {
+    const e = make(book, 0x40000020, 4096, REPORTED | WRITE_ONLY, uav.backing + 65536); fill(e, 0, 4096, 5); book.gpuWrote(e);
+    e.held = rangesWith(rangesWith(rangesWith([], 36, 64), 100, 200), 600, 1100); for (const [a, z] of e.held) e.gpu.fill(0xEE, a, z);
+    const rest = (what) => { let ok = true; for (let i = 0; i < 4096; i++) { const h = e.held.some(([a, z]) => i >= a && i < z); if (e.gpu[i] !== (h ? 0xEE : G[e.backing + i])) ok = false; } check(ok, `${name}: ${what}`); };
+    book.upload(e, 0, 4096); rest('the parts beside held bytes are sent'); let w = e.writes;
+    book.upload(e, 0, 4096); book.upload(e, 64, 96); check(e.writes === w, `${name}: and are not sent again (${e.writes - w} writes)`);
+    fill(e, 64, 96, 6); book.reported(e, 64, 32); book.upload(e, 68, 72); rest('a reported part is sent, and held bytes beside it are not');
+    w = e.writes; book.upload(e, 0, 4096); check(e.writes === w, `${name}: once`);
+    fill(e, 640, 704, 7); book.reported(e, 640, 64); e.held = [[36, 64], [100, 200], [600, 640], [704, 1100]]; book.upload(e, 0, 4096); rest('bytes the app wrote over held ones are sent');
+  }
 
   // a dynamic buffer: compared page by page once written
   const dyn = make(book, 0x40000004, 1 << 20, REPORTED, 8 << 20); fill(dyn, 0, 1 << 20, 6);

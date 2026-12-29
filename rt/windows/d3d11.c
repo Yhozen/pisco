@@ -1941,12 +1941,13 @@ static int texture_due(Res *r, u32 sub, int no_wait) {
 }
 // Map for reading: the read asked for before, if no work used the texture since, else one asked now. Waiting: until
 // it is done. Without waiting (D3D11_MAP_FLAG_DO_NOT_WAIT, as a game polls a measurement of a frame
-// before): 1 (DXGI_ERROR_WAS_STILL_DRAWING) until then. A texture mapped so once has its read asked for at each copy
-// into it (copied_into): a game that copies a frame's measurement and maps it a frame later finds it there.
+// before): 1 (DXGI_ERROR_WAS_STILL_DRAWING) until then. A texture mapped once for reading has its read asked for at each
+// copy into it (copied_into): a game that copies a frame's measurement and maps it a frame later finds it there, or waits
+// for that frame's work and not for what it recorded since (Metro Exodus, whose render thread waited 84 % of the time).
 static int texture_read(Ctx *x, Res *r, u32 sub, int no_wait) {
   u32 *rd = r->reads ? r->reads + 3 * sub : 0;
   if (!rd || !rd[2] || (s32)(r->last - rd[1]) >= 0) ask_read(x, r, sub);
-  if (no_wait) r->polled = 1;
+  r->polled = 1;
   return texture_due(r, sub, no_wait);
 }
 static void copied_into(Ctx *x, Res *r, int sub) {

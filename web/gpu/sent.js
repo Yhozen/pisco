@@ -179,14 +179,21 @@ export function sentBook({ memory, wide, g, log, write = null, verify = false })
   // whether all of a buffer is current (a static one after its first frame): nothing any work reads of it is to be sent
   // (asked without `sends`: r.unsent is there only on a buffer for which that is true, and the flags it asks never change)
   const settled = (r) => r.unsent === 0 && !r.held?.length && !verify;
+  // A block with bytes the GPU wrote (held): the rest of it, [a, e), is sent as it is, and the block marked once every
+  // part of it was looked at (`upload`: a range read is of whole blocks, so all its parts are in it). It is current then as
+  // any other: a hold ends only by a report, which marks its blocks. (These parts were sent again in each segment that
+  // read them: Metro Exodus keeps instances the GPU writes among its own in a buffer of 465 MiB, and 2,500 parts of
+  // about 128 bytes went each frame, each a copy of its own for the browser's GPU process)
+  const edges = []; let nEdges = 0;
+  const edge = (r, k, a, e) => { if (r.sentMap[k]) { if (verify && r.shadow) check(r, a, e); return; } sendPart(r, a, e); edges[nEdges++] = k; };
   // [x, y) of a buffer whose sent bytes are kept, held by nothing: its blocks that are not current sent, and marked so
   const blocks = (r, x, y) => {
     const m = r.sentMap, size4 = Math.ceil(r.size / 4) * 4, full = r.full, fast = !(verify && r.shadow);   // (fast: no current run to check)
-    // the blocks wholly in [x, y) (the last block: to the buffer's end); a part of one beside held bytes is sent as it is
+    // the blocks wholly in [x, y) (the last block: to the buffer's end); a part of one beside held bytes: `edge`
     const b0 = Math.ceil(x / BLOCK), b1 = y >= size4 ? m.length : Math.floor(y / BLOCK);
-    if (b0 >= b1) { sendPart(r, x, y); return; }
-    if (x < b0 * BLOCK) sendPart(r, x, b0 * BLOCK);
-    if (b1 < m.length && b1 * BLOCK < y) sendPart(r, b1 * BLOCK, y);
+    if (x < b0 * BLOCK) edge(r, b0 - 1, x, Math.min(y, b0 * BLOCK));
+    if (b1 < m.length && b1 >= b0 && b1 * BLOCK < y) edge(r, b1, b1 * BLOCK, y);
+    if (b0 >= b1) return;
     let run = -1, last = -1, cur = -1;   // (the run of blocks to send: its first and its last not current; cur: a run of current ones, checked)
     for (let k = b0; k < b1; k++) {
       // (a whole group all current is passed; one with none current is a run's 64 blocks at once)
@@ -221,7 +228,9 @@ export function sentBook({ memory, wide, g, log, write = null, verify = false })
       if (!r.sentMap) r.sentMap = (r.unsent = Math.ceil(r.size / BLOCK), r.full = new Uint16Array(Math.ceil(r.unsent / GROUP)), new Uint8Array(r.unsent));
       if (settled(r)) return;
       const A = a - a % BLOCK, E = Math.min(Math.ceil(r.size / 4) * 4, Math.ceil(e / BLOCK) * BLOCK);
-      if (r.held?.length) for (const [x, y] of rangesPart(r.held, A, E, false)) blocks(r, x, y); else blocks(r, A, E);
+      if (!r.held?.length) { blocks(r, A, E); return; }
+      nEdges = 0; for (const [x, y] of rangesPart(r.held, A, E, false)) blocks(r, x, y);
+      for (let i = 0; i < nEdges; i++) setBlocks(r, edges[i], edges[i] + 1, 1);
     },
     settled,
     // whether an upload of [off, off + n) would send nothing: every block of it was sent and not written since
