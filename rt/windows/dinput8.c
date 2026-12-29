@@ -12,9 +12,19 @@
 // in the methods that carry text (device and object names), none of which is implemented for either, so an
 // object remembers which it was asked as and answers QueryInterface for that one. (A method that is not
 // implemented is named by its ANSI interface in the log.)
-#include "../windows/com.h"
-#include "win32.h"
+#include "com.h"
+#include "../input.h"
 #include "dinput8_layout.gen.h"
+
+// a guest pointer written where the app asked for one, and the sizes of the structures that hold pointers
+#if PTR_SIZE == 4
+#define PUT(at, v) (M32(at) = (u32)(v))
+enum { FORMAT_SIZE = 24, FORMAT_OBJECT = 16, EVENT_SIZE = 20 };   // DIDATAFORMAT, DIOBJECTDATAFORMAT, DIDEVICEOBJECTDATA
+#else
+#define PUT(at, v) (M64(at) = (u64)(v))
+enum { FORMAT_SIZE = 32, FORMAT_OBJECT = 24, EVENT_SIZE = 24 };
+#endif
+int win32_client_size(u32 hwnd, s32 *width, s32 *height);   // the base's user32.c: 0 if there is no such window
 
 #define DI_OK 0u
 #define S_FALSE 1u                        // DI_NOEFFECT, DI_BUFFEROVERFLOW, DI_POLLEDDEVICE
@@ -22,6 +32,7 @@
 #define E_POINTER 0x80004003u
 #define E_HANDLE 0x80070006u
 #define DIERR_INVALIDPARAM 0x80070057u
+#define DIERR_OBJECTNOTFOUND 0x80070002u
 #define DIERR_NOTACQUIRED 0x8007000Cu
 #define DIERR_NOTBUFFERED 0x80040207u
 #define DIERR_ACQUIRED 0x800700AAu
@@ -49,10 +60,10 @@
 // what an object was asked as, in one field: the runtime's blocks lie among a 32-bit app's, so a larger one moves the
 // app's (rt/rt.h, Object)
 enum { WIDE = 1, OLD = 2 };   // a Unicode interface; one of DirectInput 7's (DirectInputCreateA)
-typedef struct { u32 vtable; s32 refs; int as; } DirectInput;
+typedef struct { gptr vtable; s32 refs; int as; } DirectInput;
 enum { MOUSE = 1, KEYBOARD = 2 };
 typedef struct {
-  u32 vtable; s32 refs; int kind;
+  gptr vtable; s32 refs; int kind;
   u32 data_size;                          // of the data format set: 16 or 20 (mouse), 256 (keyboard); 0 before SetDataFormat
   int relative;                           // axes as motion since the last read (the mouse's default) or as a position
   u32 cooperative, window;
@@ -62,18 +73,18 @@ typedef struct {
   u32 next_event;                         // the first event GetDeviceData has not returned yet
   int as;                                 // its IDirectInput's
 } Device;
-_Static_assert(sizeof(DirectInput) == 12 && sizeof(Device) == 56, "a 32-bit app's blocks would move");
+_Static_assert(PTR_SIZE != 4 || sizeof(DirectInput) == 12 && sizeof(Device) == 56, "a 32-bit app's blocks would move");
 
 // DirectInput8Create(instance, version, riid, void **, outer)
 IMP(dinput8, DirectInput8Create) {
   u64 out = ARG(3);
   if (!out) { RET(E_POINTER); return; }
-  M32(out) = 0;
+  PUT(out, 0);
   if ((u32)ARG(1) != 0x0800) { com_unsure("DirectInput8Create: version 0x%x is not DirectInput 8's", (u32)ARG(1)); RET(DIERR_OLDDIRECTINPUTVERSION); return; }
   int wide = com_is_iid(ARG(2), IID_IDirectInput8W_text);
   if (!wide && !com_is_iid(ARG(2), IID_IDirectInput8A_text) && !com_is_iid(ARG(2), IID_IUnknown_text)) { RET(E_NOINTERFACE); return; }
   DirectInput *d = (DirectInput *)GP(com_new("dinput8", &IDirectInput8A_interface, sizeof(DirectInput)));
-  d->refs = 1; d->as = wide ? WIDE : 0; M32(out) = (u32)(uptr)d; RET(DI_OK);
+  d->refs = 1; d->as = wide ? WIDE : 0; PUT(out, (uptr)d); RET(DI_OK);
 }
 // CLSID_DirectInput8 or not, for CoCreateInstance (ole32.c): the same object, which the app then initialises (SDL 2)
 u32 rt_dinput8_class(u64 clsid, u64 iid, u64 out) {
@@ -81,13 +92,13 @@ u32 rt_dinput8_class(u64 clsid, u64 iid, u64 out) {
   int wide = com_is_iid(iid, IID_IDirectInput8W_text);
   if (!wide && !com_is_iid(iid, IID_IDirectInput8A_text) && !com_is_iid(iid, IID_IUnknown_text)) return E_NOINTERFACE;
   DirectInput *d = (DirectInput *)GP(com_new("dinput8", &IDirectInput8A_interface, sizeof(DirectInput)));
-  d->refs = 1; d->as = wide ? WIDE : 0; M32(out) = (u32)(uptr)d; return DI_OK;
+  d->refs = 1; d->as = wide ? WIDE : 0; PUT(out, (uptr)d); return DI_OK;
 }
 #define DI ((DirectInput *)GP(ARG(0)))
 IMP(dinput8, IDirectInput8A_QueryInterface) {
   if (!ARG(2)) { RET(E_POINTER); return; }
-  if (com_is_iid(ARG(1), DI->as & WIDE ? IID_IDirectInput8W_text : IID_IDirectInput8A_text) || com_is_iid(ARG(1), IID_IUnknown_text)) { DI->refs++; M32(ARG(2)) = (u32)ARG(0); RET(DI_OK); return; }
-  M32(ARG(2)) = 0; RET(E_NOINTERFACE);
+  if (com_is_iid(ARG(1), DI->as & WIDE ? IID_IDirectInput8W_text : IID_IDirectInput8A_text) || com_is_iid(ARG(1), IID_IUnknown_text)) { DI->refs++; PUT(ARG(2), ARG(0)); RET(DI_OK); return; }
+  PUT(ARG(2), 0); RET(E_NOINTERFACE);
 }
 IMP(dinput8, IDirectInput8A_AddRef) { RET(++DI->refs); }
 IMP(dinput8, IDirectInput8A_Release) { DirectInput *d = DI; u32 n = (u32)--d->refs; if (!n) { d->vtable = 0; free(d); } RET(n); }
@@ -95,12 +106,12 @@ IMP(dinput8, IDirectInput8A_Initialize) { RET(DI_OK); }
 // CreateDevice(GUID, IDirectInputDevice8A **, outer)
 static void create_device(Cpu *c, u64 guid, u64 out) {
   if (!out || !guid) { RET(E_POINTER); return; }
-  M32(out) = 0;
+  PUT(out, 0);
   int kind = com_is_iid(guid, GUID_SysMouse_text) ? MOUSE : com_is_iid(guid, GUID_SysKeyboard_text) ? KEYBOARD : 0;
   if (!kind) { RET(DIERR_DEVICENOTREG); return; }   // no other device exists
   Device *d = (Device *)GP(com_new("dinput8", DI->as & OLD ? &IDirectInputDevice7A_interface : &IDirectInputDevice8A_interface, sizeof(Device)));
   d->refs = 1; d->kind = kind; d->relative = kind == MOUSE; d->as = DI->as;
-  M32(out) = (u32)(uptr)d; RET(DI_OK);
+  PUT(out, (uptr)d); RET(DI_OK);
 }
 IMP(dinput8, IDirectInput8A_CreateDevice) { create_device(c, ARG(1), ARG(2)); }
 // EnumDevices(type, callback, context, flags): there are no game controllers (DI8DEVCLASS_GAMECTRL 4, or the
@@ -117,8 +128,8 @@ IMP(dinput8, IDirectInput8A_GetDeviceStatus) { RET(com_is_iid(ARG(1), GUID_SysMo
 IMP(dinput8, IDirectInputDevice8A_QueryInterface) {
   if (!ARG(2)) { RET(E_POINTER); return; }
   int as = DEV->as, old = as & OLD && (com_is_iid(ARG(1), IID_IDirectInputDeviceA_text) || com_is_iid(ARG(1), IID_IDirectInputDevice2A_text) || com_is_iid(ARG(1), IID_IDirectInputDevice7A_text));
-  if (old || (!(as & OLD) && com_is_iid(ARG(1), as & WIDE ? IID_IDirectInputDevice8W_text : IID_IDirectInputDevice8A_text)) || com_is_iid(ARG(1), IID_IUnknown_text)) { DEV->refs++; M32(ARG(2)) = (u32)ARG(0); RET(DI_OK); return; }
-  M32(ARG(2)) = 0; RET(E_NOINTERFACE);
+  if (old || (!(as & OLD) && com_is_iid(ARG(1), as & WIDE ? IID_IDirectInputDevice8W_text : IID_IDirectInputDevice8A_text)) || com_is_iid(ARG(1), IID_IUnknown_text)) { DEV->refs++; PUT(ARG(2), ARG(0)); RET(DI_OK); return; }
+  PUT(ARG(2), 0); RET(E_NOINTERFACE);
 }
 IMP(dinput8, IDirectInputDevice8A_AddRef) { RET(++DEV->refs); }
 // Access to the device given up: Unacquire, and the last Release of a device that is still acquired (a device that
@@ -129,12 +140,12 @@ static u32 unacquire(Device *d) {
   return was;
 }
 IMP(dinput8, IDirectInputDevice8A_Release) { Device *d = DEV; u32 n = (u32)--d->refs; if (!n) { unacquire(d); d->vtable = 0; free(d); } RET(n); }
-// SetDataFormat(DIDATAFORMAT *): size 24, object size 16, flags (DIDF_ABSAXIS 1, DIDF_RELAXIS 2), data size, objects, their list
+// SetDataFormat(DIDATAFORMAT *): size 24, object size 16 (32 and 24 for a 64-bit app), flags (DIDF_ABSAXIS 1, DIDF_RELAXIS 2), data size, objects, their list
 IMP(dinput8, IDirectInputDevice8A_SetDataFormat) {
   Device *d = DEV; u64 f = ARG(1);
   if (!f) { RET(E_POINTER); return; }
   if (d->acquired) { RET(DIERR_ACQUIRED); return; }
-  if (M32(f) != 24 || M32(f + 4) != 16) { RET(DIERR_INVALIDPARAM); return; }
+  if (M32(f) != FORMAT_SIZE || M32(f + 4) != FORMAT_OBJECT) { RET(DIERR_INVALIDPARAM); return; }
   u32 size = M32(f + 12);
   if (d->kind == MOUSE ? (size != 16 && size != 20) : size != 256) {
     com_unsure("DirectInput: a data format of %u bytes for the %s is not one of the standard ones", size, d->kind == MOUSE ? "mouse" : "keyboard"); RET(DIERR_INVALIDPARAM); return;
@@ -163,10 +174,41 @@ IMP(dinput8, IDirectInputDevice8A_SetProperty) {
   }
   com_unsure("DirectInput: SetProperty of property %u is not implemented", prop); RET(DIERR_UNSUPPORTED);
 }
+// DIPROP_KEYNAME's names, by a key's place in the keyboard's data: Windows 11's with the US layout, as it gave them
+static const char *const key_names[256] = {
+  [0x01] = "Esc", [0x02] = "1", [0x03] = "2", [0x04] = "3", [0x05] = "4", [0x06] = "5", [0x07] = "6", [0x08] = "7",
+  [0x09] = "8", [0x0A] = "9", [0x0B] = "0", [0x0C] = "-", [0x0D] = "=", [0x0E] = "Backspace", [0x0F] = "Tab",
+  [0x10] = "Q", [0x11] = "W", [0x12] = "E", [0x13] = "R", [0x14] = "T", [0x15] = "Y", [0x16] = "U", [0x17] = "I",
+  [0x18] = "O", [0x19] = "P", [0x1A] = "[", [0x1B] = "]", [0x1C] = "Enter", [0x1D] = "Ctrl", [0x1E] = "A",
+  [0x1F] = "S", [0x20] = "D", [0x21] = "F", [0x22] = "G", [0x23] = "H", [0x24] = "J", [0x25] = "K", [0x26] = "L",
+  [0x27] = ";", [0x28] = "'", [0x29] = "`", [0x2A] = "Shift", [0x2B] = "\\", [0x2C] = "Z", [0x2D] = "X",
+  [0x2E] = "C", [0x2F] = "V", [0x30] = "B", [0x31] = "N", [0x32] = "M", [0x33] = ",", [0x34] = ".", [0x35] = "/",
+  [0x36] = "Right Shift", [0x37] = "*", [0x38] = "Alt", [0x39] = "Space", [0x3A] = "Caps Lock", [0x3B] = "F1",
+  [0x3C] = "F2", [0x3D] = "F3", [0x3E] = "F4", [0x3F] = "F5", [0x40] = "F6", [0x41] = "F7", [0x42] = "F8",
+  [0x43] = "F9", [0x44] = "F10", [0x45] = "Num Lock", [0x46] = "Scroll Lock", [0x47] = "Num 7", [0x48] = "Num 8",
+  [0x49] = "Num 9", [0x4A] = "-", [0x4B] = "Num 4", [0x4C] = "Num 5", [0x4D] = "Num 6", [0x4E] = "+",
+  [0x4F] = "Num 1", [0x50] = "Num 2", [0x51] = "Num 3", [0x52] = "Num 0", [0x53] = "Num Del", [0x56] = "\\",
+  [0x57] = "F11", [0x58] = "F12", [0x7E] = "F15", [0x90] = "Prev Track", [0x99] = "Next Track", [0x9C] = "Num Enter",
+  [0x9D] = "Right Ctrl", [0xA0] = "Mute", [0xA1] = "Calculator", [0xA2] = "Play/Pause", [0xA4] = "Media Stop",
+  [0xAE] = "Volume -", [0xB0] = "Volume +", [0xB2] = "Web/Home", [0xB5] = "Num /", [0xB7] = "Prnt Scrn",
+  [0xB8] = "Right Alt", [0xC5] = "Pause", [0xC7] = "Home", [0xC8] = "Up", [0xC9] = "Page Up", [0xCB] = "Left",
+  [0xCD] = "Right", [0xCF] = "End", [0xD0] = "Down", [0xD1] = "Page Down", [0xD2] = "Insert", [0xD3] = "Delete",
+  [0xDB] = "Left Windows", [0xDC] = "Right Windows", [0xDD] = "Application", [0xDE] = "Power", [0xDF] = "Sleep",
+  [0xE3] = "Wake", [0xE5] = "Search", [0xE6] = "Favorites", [0xE7] = "Refresh", [0xE8] = "Web Stop",
+  [0xE9] = "Forward", [0xEA] = "Back", [0xEB] = "My Computer", [0xEC] = "Mail", [0xED] = "Media",
+};
 IMP(dinput8, IDirectInputDevice8A_GetProperty) {
   Device *d = DEV; u32 prop = (u32)ARG(1); u64 h = ARG(2);
   if (!h || M32(h + 4) != 16) { RET(DIERR_INVALIDPARAM); return; }
   if ((prop == 1 || prop == 2) && M32(h) == 20) { M32(h + 16) = prop == 1 ? d->buffer : (u32)d->relative; RET(DI_OK); return; }
+  if (prop == 20 && M32(h) == 536 && d->kind == KEYBOARD) {   // DIPROP_KEYNAME into a DIPROPSTRING: the key by its offset (DIPH_BYOFFSET 1)
+    u32 key = M32(h + 8); const char *n = M32(h + 12) == 1 && d->data_size && key < 256 ? key_names[key] : 0;
+    if (M32(h + 12) != 1 && M32(h + 12) != 2) { RET(DIERR_INVALIDPARAM); return; }
+    if (M32(h + 12) == 2) com_unsure("DirectInput: a key's name by its id is not implemented");
+    if (!n) { RET(DIERR_OBJECTNOTFOUND); return; }
+    for (u32 i = 0; ; i++) { M16(h + 16 + 2 * i) = (u8)n[i]; if (!n[i]) break; }
+    RET(DI_OK); return;
+  }
   com_unsure("DirectInput: GetProperty of property %u is not implemented", prop); RET(DIERR_UNSUPPORTED);
 }
 // Acquire: needs a data format; a second Acquire has no effect. What moved before does not count afterwards.
@@ -209,14 +251,14 @@ IMP(dinput8, IDirectInputDevice8A_GetDeviceState) {
   RET(DI_OK);
 }
 // GetDeviceData(size of an item, items or null, count in / out, flags): the events since the last read, as
-// DIDEVICEOBJECTDATA (offset in the data format, data, time stamp, sequence, application data: 20 bytes; 16
+// DIDEVICEOBJECTDATA (offset in the data format, data, time stamp, sequence, application data: 20 bytes, 24 for a 64-bit app; 16
 // before DirectInput 8). With no room for items they are only counted; DIGDD_PEEK (flag 1) leaves them unread.
 // A device keeps `buffer` events: if more happened since the last read the oldest are lost and it says so.
 IMP(dinput8, IDirectInputDevice8A_GetDeviceData) {
   Device *d = DEV; u32 item = (u32)ARG(1); u64 out = ARG(2), count = ARG(3);
   input_poll();   // what the page sent since
   if (!count) { RET(E_POINTER); return; }
-  if (item != 20 && item != 16) { RET(DIERR_INVALIDPARAM); return; }
+  if (item != EVENT_SIZE && item != 16) { RET(DIERR_INVALIDPARAM); return; }
   if (!d->acquired) { RET(DIERR_NOTACQUIRED); return; }
   if (!d->buffer) { RET(DIERR_NOTBUFFERED); return; }
   u32 room = M32(count), given = 0, end = input_event_count(), at = d->next_event, mine = 0, lost = 0;
@@ -229,7 +271,7 @@ IMP(dinput8, IDirectInputDevice8A_GetDeviceData) {
       u64 p = out + (u64)item * given;
       M32(p) = e->kind == INPUT_KEY ? e->code : e->kind == INPUT_AXIS ? 4u * e->code : 12u + e->code;
       M32(p + 4) = e->kind == INPUT_AXIS ? (u32)(d->relative ? e->value : e->position) : e->value ? 0x80u : 0;
-      M32(p + 8) = e->time_ms; M32(p + 12) = e->sequence; if (item == 20) M32(p + 16) = 0xFFFFFFFFu;
+      M32(p + 8) = e->time_ms; M32(p + 12) = e->sequence; if (item == EVENT_SIZE) PUT(p + 16, ~(u64)0);
     }
     given++;
   }
@@ -239,17 +281,17 @@ IMP(dinput8, IDirectInputDevice8A_GetDeviceData) {
 }
 
 // ---- DirectInput 7: dinput.dll ----
-static u32 old_object(void) {
+static gptr old_object(void) {
   DirectInput *d = (DirectInput *)GP(com_new("dinput8", &IDirectInput7A_interface, sizeof(DirectInput)));
-  d->refs = 1; d->as = OLD; return (u32)(uptr)d;
+  d->refs = 1; d->as = OLD; return (gptr)(uptr)d;
 }
 // DirectInputCreateA(instance, version, IDirectInputA **, outer): versions up to 7
 IMP(dinput, DirectInputCreateA) {
   u64 out = ARG(2);
   if (!out) { RET(E_POINTER); return; }
-  M32(out) = 0;
+  PUT(out, 0);
   if ((u32)ARG(1) > 0x0700) { com_unsure("DirectInputCreateA: version 0x%x is past DirectInput 7's", (u32)ARG(1)); RET(DIERR_OLDDIRECTINPUTVERSION); return; }
-  M32(out) = old_object(); RET(DI_OK);
+  PUT(out, old_object()); RET(DI_OK);
 }
 // DirectInputCreateEx(instance, version, interface, void **, outer): the same object, by an interface of DirectInput 7 or
 // before. Windows refuses a version of 0 and one past 7 too; the wide interfaces it has are not here, which is said
@@ -260,15 +302,15 @@ IMP(dinput, DirectInputCreateEx) {
     RET(E_NOINTERFACE); return;
   }
   if (!out) { RET(E_POINTER); return; }
-  M32(out) = 0;
+  PUT(out, 0);
   if (!(u32)ARG(1)) { RET(DIERR_NOTINITIALIZED); return; }
   if ((u32)ARG(1) > 0x0700) { RET(DIERR_OLDDIRECTINPUTVERSION); return; }
-  M32(out) = old_object(); RET(DI_OK);
+  PUT(out, old_object()); RET(DI_OK);
 }
 IMP(dinput8, IDirectInput7A_QueryInterface) {
   if (!ARG(2)) { RET(E_POINTER); return; }
-  if (com_is_iid(ARG(1), IID_IDirectInputA_text) || com_is_iid(ARG(1), IID_IDirectInput2A_text) || com_is_iid(ARG(1), IID_IDirectInput7A_text) || com_is_iid(ARG(1), IID_IUnknown_text)) { DI->refs++; M32(ARG(2)) = (u32)ARG(0); RET(DI_OK); return; }
-  M32(ARG(2)) = 0; RET(E_NOINTERFACE);
+  if (com_is_iid(ARG(1), IID_IDirectInputA_text) || com_is_iid(ARG(1), IID_IDirectInput2A_text) || com_is_iid(ARG(1), IID_IDirectInput7A_text) || com_is_iid(ARG(1), IID_IUnknown_text)) { DI->refs++; PUT(ARG(2), ARG(0)); RET(DI_OK); return; }
+  PUT(ARG(2), 0); RET(E_NOINTERFACE);
 }
 IMP(dinput8, IDirectInput7A_AddRef) { imp_dinput8_IDirectInput8A_AddRef(c); }
 IMP(dinput8, IDirectInput7A_Release) { imp_dinput8_IDirectInput8A_Release(c); }
@@ -277,7 +319,7 @@ IMP(dinput8, IDirectInput7A_CreateDevice) { create_device(c, ARG(1), ARG(2)); }
 // CreateDeviceEx(GUID, interface, void **, outer): one of the device interfaces of DirectInput 7 or before
 IMP(dinput8, IDirectInput7A_CreateDeviceEx) {
   if (!ARG(3)) { RET(E_POINTER); return; }
-  if (!com_is_iid(ARG(2), IID_IDirectInputDeviceA_text) && !com_is_iid(ARG(2), IID_IDirectInputDevice2A_text) && !com_is_iid(ARG(2), IID_IDirectInputDevice7A_text)) { M32(ARG(3)) = 0; RET(E_NOINTERFACE); return; }
+  if (!com_is_iid(ARG(2), IID_IDirectInputDeviceA_text) && !com_is_iid(ARG(2), IID_IDirectInputDevice2A_text) && !com_is_iid(ARG(2), IID_IDirectInputDevice7A_text)) { PUT(ARG(3), 0); RET(E_NOINTERFACE); return; }
   create_device(c, ARG(1), ARG(3));
 }
 IMP(dinput8, IDirectInput7A_EnumDevices) { imp_dinput8_IDirectInput8A_EnumDevices(c); }   // (type 4: DIDEVTYPE_JOYSTICK)

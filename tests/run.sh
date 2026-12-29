@@ -802,7 +802,7 @@
 #   d3d11pipesgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): the frame read back, 400
 #            pipelines made, most asked for ahead of their draws, none skipped; then a second run with the page's
 #            storage kept (the record warmed up, the shaders from the page's store, the same frame), a third with
-#            the store emptied (foresight compiles the record's pixel shaders), and one of an image
+#            the store emptied (the record's pipelines made as the app makes their shaders), and one of an image
 #            pisco build made from a recipe with [shaders] pipelines and pipeline_wait (both read by the page)
 #            measurements are expected-pools.txt's for both, drawn on the immediate context and from deferred
 #            contexts' lists. Not a default step
@@ -898,6 +898,7 @@
 #            strict, on the virtual clock, with each output FMOD has (DirectSound, WinMM, its own WAV writer, none,
 #            the one it picks, WASAPI: not there, as on Windows XP): what FMOD says, and the tones, the bank's sound
 #            and the reverb's tail in the recording at the times the program says. Skipped without the DLL
+#   dinput64 fixtures/dinput64: DirectInput 8 in a 64-bit program, its answers compared with those of real Windows
 #   rawinput tests/rawinput.sh: fixtures/rawinput (raw input as ezEngine reads it) in Node, strict, playing its
 #            session: each key and mouse event as WM_INPUT and as the legacy message (and TranslateMessage's
 #            WM_CHAR), then with RIDEV_NOLEGACY and
@@ -1089,8 +1090,15 @@ calls() { # fixtures/calls in both widths: the table of targets under four threa
   [ $ok = 0 ] && echo "calls: 64-bit and 32-bit: 10 million calls to 3,000 functions, each the right one, with four threads; a null pointer, one inside a function, one to data and (64-bit) one 4 GiB too high are said as no lifted function"
   return $ok
 }
+dinput64() { # fixtures/dinput64: DirectInput 8's keyboard and mouse as a 64-bit program sees them, against real Windows' output
+  local d=out/dinput64 got; MINGW="$MINGW" fixtures/dinput64/build.sh $d > /dev/null || return 1
+  BASE=windows-x64 tools/build-app.sh $d/dinput64.exe $d/app > $d/build.log 2>&1 || { echo "dinput64: build failed ($d/build.log)"; return 1; }
+  got=$(SW_STRICT=1 timeout 120 node web/run-node.mjs $d/app/app.wasm $d/dinput64.exe 2>/dev/null | tr -d '\r')
+  diff <(tr -d '\r' < fixtures/dinput64/expected.txt) <(echo "$got") > $d/diff.txt || { echo "dinput64: prints otherwise than Windows ($d/diff.txt): $(head -4 $d/diff.txt | tr '\n' ' ')"; return 1; }
+  echo "dinput64: $(wc -l < fixtures/dinput64/expected.txt) lines as on Windows 11"
+}
 order() { # fixtures/order: what the lifter says of the list, two runs with it, one without
-  local d=out/order got said plain; mkdir -p $d
+  local d=out/order got said plain k n; mkdir -p $d
   "$MINGW/bin/x86_64-w64-mingw32-clang" -O1 -Wall fixtures/order/order.c fixtures/order/listed.s -o $d/order.exe || return 1
   BASE=windows-x64 tools/build-app.sh $d/order.exe $d/app > $d/build.log 2>&1 || { echo "order: build failed ($d/build.log)"; return 1; }
   said=$(grep -o "[0-9]* instructions whose order.*" $d/build.log)
@@ -1100,6 +1108,13 @@ order() { # fixtures/order: what the lifter says of the list, two runs with it, 
     [ "$got" = "$(tr -d '\r' < fixtures/order/expected.txt)" ] || { echo "order: prints otherwise than fixtures/order/expected.txt: $(head -3 <<<"$got" | tr '\n' ' ')"; return 1; }
   done
   plain=$(SW_STRICT=1 timeout 300 node web/run-node.mjs $d/app/app.wasm $d/order.exe plain 2>&1 | grep -o "older than the flag.*")
+  # a recipe's cpu.ordered: the lifter writes it in each file it makes, and the compiler then keeps a store that a later one covers
+  target/release/lifter $d/order.exe $d/ordered.c --ordered > /dev/null 2>&1; grep -q '^#define ORDERED_CODE 1' $d/ordered.c || { echo "order: --ordered is not in the lifted C"; return 1; }
+  printf '#include "cpu.h"\nvoid f(u64 a) { M32(a) = 1; M32(a + 64) = 2; M32(a) = 3; }\n' > $d/stores.c
+  for k in 2: 3:-DORDERED_CODE; do
+    n=$("${WASI_SDK:-$HOME/tools/wasi-sdk-34.0-x86_64-linux}/bin/clang" --target=wasm32-wasip1-threads -matomics -mbulk-memory -msimd128 -O2 -mllvm -wasm-enable-sjlj -Wno-everything -DLIFTED_CODE -DGUEST_BITS=64 ${k#*:} -Irt -S $d/stores.c -o - | grep -c 'i32.store')
+    [ "$n" = "${k%:*}" ] || { echo "order: $n stores where ${k%:*} are to be (${k#*:})"; return 1; }
+  done
   echo "order: 22 listed instructions, 8,192,000 places twice: never older than the flag; without the list ${plain#older than the flag }"
 }
 memgrow() { # fixtures/memgrow, several times: what it looks for depends on when the threads meet
@@ -1934,6 +1949,7 @@ for s in ${*:-$default}; do case $s in
           elif [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  fmodex: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else LINES_SHOWN=4 MINGW=$MINGW FMODEX_DLL=$FMODEX_DLL step fmodex tests/audio/fmodex.sh; fi ;;
   rawinput) step rawinput tests/rawinput.sh ;;
+  dinput64) if [ -d "$MINGW" ]; then step dinput64 dinput64; else echo "skip  dinput64: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   smallcalls) step smallcalls tests/smallcalls.sh ;;
   steer)  LINES_SHOWN=2 step steer tests/steer.sh ;;
   chromeends)  LINES_SHOWN=6 step chromeends tests/chrome-ends.sh ;;

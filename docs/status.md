@@ -43,6 +43,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | simple-triangle-desktop | windows-x64 | starts | Wine | `st` |
 | simple-pbr | windows-x64 | starts | Wine | `pbr` |
 | desire | windows-x64 | plays | Wine | `desireplay`, `desire` |
+| metro-exodus | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`; its menu and the opening of its first level in Chrome on a real GPU; nothing compared with Windows) | none yet | none yet; `dinput64`, `order` (programs of our own) |
 | rise-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`; runs in Node with no GPU; played by hand in Chrome on a real GPU from the first mountain to London; nothing compared with Windows) | none yet | `rottr` |
 | shadow-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`; runs in Node with no GPU; played in headless Chrome on a real GPU from its start to the flood after the first temple; nothing compared with Windows) | none yet | `sottr` |
 | gothic-nyras-prologue | windows-x64 | builds (its image by `pisco build`, 11.4 GB, starts a new game and loads a save in headless Chrome; its first conversations, a hunt with its first fight and a save run in headless Chrome on a real GPU, and it was played by hand past the first camp; nothing compared with Windows) | none yet | none yet; `unreal64` (a program of our own) |
@@ -269,6 +270,9 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   demos in Node, strict, windowed or full screen. In Chrome it draws them too (67 of its 77 SPIR-V
   modules translate; the other 10 need features the device does not report): about 110 frames a second on the
   M1's GPU at first, 805 to 838 since the work on what a draw costs ([its page](vkquake.md#next)).
+- **Metro Exodus** ([metro-exodus.md](metro-exodus.md)), GOG's build: a first iteration. It starts, and the opening of its
+  first level runs at 42 to 48 frames a second at its highest quality on an RTX 5080 Laptop. Next: played past the opening, its
+  language, its image made by `pisco build`.
 - **Rise of the Tomb Raider** ([rise-of-the-tomb-raider.md](rise-of-the-tomb-raider.md)), GOG's build: census
   done (RT0), and its code builds from an installed folder (RT1): `tests/run.sh rottr` lifts its six images (3.87
   million instructions, 77 not lifted, 958 jump tables) and compiles a wasm64 module of 67 MB in about 2 minutes on

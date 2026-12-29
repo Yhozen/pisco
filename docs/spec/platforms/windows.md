@@ -212,7 +212,7 @@ nobody is signed in, a sign-in fails, and what needs a user is refused. It says 
   (`galaxy64_x.dll`), `LoadLibrary` fails with error 126.
 - The methods' places in the SDK's interfaces changed between its versions. The library takes them from the file version of
   the app's own `Galaxy64.dll`: the first one `LoadLibrary` was given a path to, else the one beside the exe. It reads
-  nothing else of that file. Versions 1.150 and 1.152.10 are known, and a later one is taken to be as 1.152.10; without a
+  nothing else of that file. Versions 1.139.2, 1.150 and 1.152.10 are known, and a later one is taken to be as 1.152.10; without a
   file, or without a version in it, it is 1.152.10. Another version stops the run at `Init`, with its number.
 
 ## Steam
@@ -301,6 +301,10 @@ which keep no such order for plain loads and stores. What an app gets:
   `VolatileMetadataPointer`. The build says how many it found.
 - **Any other plain load or store** has no order to rely on: a 32-bit program's, one built earlier or by another compiler, and code of a
   listed program that its list does not cover. Such a program may, rarely, see a flag before the data it stands for.
+- **A recipe's `cpu.ordered = true`** has the compiler do every load and store of the app's code, each in its place. On an
+  x86 host other threads then see them as on Windows. On an ARM host the processor may still move them. Metro Exodus
+  (Visual Studio 2017, no list), told of 12 processors, read a render command before it was written in each of 5 runs, and
+  in none of 6 with this. In `fixtures/bench` it costs 7 to 9 % of the sort and nothing that can be measured of the other four.
 
 `tests/run.sh order` checks a list of our own.
 
@@ -618,6 +622,8 @@ or `dxgi.dll` by name finds it then. Both give the same Direct3D 11:
   area, at creation and in `ResizeBuffers`.
 - Shaders are DXBC (shader models 4 and 5). An image may carry their translation ([recipe.md](../recipe.md#shaders));
   a host translates the others when the app makes them.
+- `SetPrivateData`, `SetPrivateDataInterface` and `GetPrivateData` keep an object's data until it is released; an interface kept
+  so has a reference for as long.
 - A blend, depth, rasterizer or sampler state made again while one of the same description is there is that object, with a
   reference more.
 - Deferred contexts are refused: `CreateDeferredContext` fails with `E_NOTIMPL` and gives no context.
@@ -630,6 +636,6 @@ The display differs, as the bases' windows do:
 |---|---|---|
 | `IDXGIAdapter::EnumOutputs` | one output, `\\.\DISPLAY1`, whose desktop is the screen's mode: 1024x768 until the app changes it | one output, `\\.\DISPLAY1`, whose desktop is the screen user32 tells of (1920x1080); its `HMONITOR` is the one `MonitorFromWindow` and `GetMonitorInfo` take |
 | `GetDisplayModeList`, `FindClosestMatchingMode` | at 60 Hz, for the formats a display shows: of 16 sizes from 640x480 to 1920x1200, those that fit `run.display`, and `run.display`'s own size last when it is none of them; all 16 when the recipe names no display. An app that takes the largest mode it is offered draws at the recipe's size | |
-| `SetFullscreenState` | the window fills the screen at the swap chain's size, and goes back to its place | accepted; the state stays windowed |
+| `SetFullscreenState` | the window fills the screen at the swap chain's size, and goes back to its place | the window is the whole display already: `GetFullscreenState` says what was asked for (Direct3D 11), and nothing moves; a Direct3D 12 swap chain's state stays windowed |
 | `ResizeTarget` | the window's client area takes the size (`WM_SIZE`) | not answered (`E_NOTIMPL`) |
 

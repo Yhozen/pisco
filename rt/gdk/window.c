@@ -443,6 +443,8 @@ static void rect(u64 h, u64 r, int screen) {
   Window *w = window(h); s32 x = w && screen ? w->x : 0, y = w && screen ? w->y : 0;
   M32(r) = (u32)x; M32(r + 4) = (u32)y; M32(r + 8) = (u32)(x + (w ? w->w : 1920)); M32(r + 12) = (u32)(y + (w ? w->h : 1080));
 }
+// for DirectInput (rt/windows/dinput8.c), as the 32-bit base's user32 has it: 0 if there is no such window
+int win32_client_size(u32 h, s32 *width, s32 *height) { Window *w = window(h); if (!w) return 0; *width = w->w; *height = w->h; return 1; }
 IMP(user32, GetClientRect) { rect(ARG(0), ARG(1), 0); RET(1); }
 IMP(user32, GetWindowRect) { rect(ARG(0), ARG(1), 1); RET(1); }
 // The title's window is the one in front, never minimised. On the console the cursor rests at its centre; on the

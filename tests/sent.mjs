@@ -72,6 +72,23 @@ const make = (book, id, size, flags, backing) => { const r = { id, dim: 0, size,
   check(book.stats.verify.missed === 1 && logged.length === 1 && /byte 10:/.test(logged[0]), `a write with no report beside slots written every frame is said once (${book.stats.verify.missed}: ${logged[0]})`);
 }
 
+// An app ahead of the page: it appends to a buffer of 1 MiB, publishes a report of the whole buffer after each piece, and
+// a draw of what is there so far; the page runs the records later, a random number behind. What a compare saw of a
+// report published before it is not looked at again, and each draw has the bytes written before it. (The places wrap at 2^32)
+for (const [how, place] of [['as it is', (s) => ({ head: () => s.head >>> 0, at: () => s.at >>> 0 })], ['with no place', () => null], ['with a head too far on', (s) => ({ head: () => (s.head + 4000) >>> 0, at: () => s.at >>> 0 })]]) {
+  const s = { head: 2 ** 32 - 5000, at: 2 ** 32 - 5000 }, book = sentBook({ memory, wide: false, g, log: () => {}, place: place(s), write: (r, off, buf, at, n) => { r.gpu.set(new Uint8Array(buf, at, n), off); } });
+  const size = 1 << 20, r = make(book, 0x40000011, size, REPORTED, 12 << 20), scan = book.copies.scan; let looks = 0, lost = 0, draws = 0, seed = 5;
+  book.copies.scan = (...a) => { looks++; return scan(...a); };
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) >>> 0; return (seed >>> 8) % n; }, todo = []; let to = 0, k = 0;
+  const app = () => { const n = 256 + 4 * rnd(800); if (to + n > size) return false; fill(r, to, to + n, 40 + ++k); const bytes = G.slice(r.backing + to, r.backing + to + n); todo.push({ op: 'report' }, { op: 'draw', from: to, bytes }); s.head += 32; to += n; return true; };
+  const page = () => { const x = todo.shift(); if (x.op === 'report') book.reported(r, 0, size); else { book.upload(r, 0, size); draws++; if (Buffer.compare(r.gpu.subarray(x.from, x.from + x.bytes.length), x.bytes)) lost++; } s.at += 16; };
+  fill(r, 0, size, 40); book.reported(r, 0, size); book.upload(r, 0, size);
+  for (let more = true; more || todo.length;) { if (more && (todo.length < 2 || rnd(3))) more = app(); else for (let n = 1 + rnd(12); n && todo.length; n--) page(); }
+  if (how === 'as it is') check(!lost && draws > 400 && looks < draws && book.stats.seen > draws / 2, `an app ahead of the page: each of ${draws} draws has its bytes (${lost} lost), with ${looks} looks for differences; ${book.stats.seen} reports were seen already`);
+  else if (!place(s)) check(!lost && looks > draws && !book.stats.seen, `and ${how}: ${lost} lost, ${looks} looks`);
+  else check(lost > 0, `and ${how}, which claims writes not there yet: the test finds ${lost} lost`);
+}
+
 for (const verify of [false, true]) {
   const name = verify ? 'with SW_GPU_VERIFY' : 'plain';
   const logged = [], writes = [];
@@ -110,6 +127,17 @@ for (const verify of [false, true]) {
   book.gpuWrote(uav); uav.held = rangesWith([], 4096, 8192); uav.gpu.fill(0xEE, 4096, 8192);
   book.upload(uav, 0, 16384);
   check(gpuIs(uav, 0, 4096) && gpuIs(uav, 8192, 16384) && uav.gpu.subarray(4096, 8192).every((b) => b === 0xEE), `${name}: the GPU's bytes (held) are not sent over, the others are`);
+  // the rest of a block the GPU wrote part of goes once, and again only after a report of it; a hold that ends is guest memory's
+  {
+    const e = make(book, 0x40000020, 4096, REPORTED | WRITE_ONLY, uav.backing + 65536); fill(e, 0, 4096, 5); book.gpuWrote(e);
+    e.held = rangesWith(rangesWith(rangesWith([], 36, 64), 100, 200), 600, 1100); for (const [a, z] of e.held) e.gpu.fill(0xEE, a, z);
+    const rest = (what) => { let ok = true; for (let i = 0; i < 4096; i++) { const h = e.held.some(([a, z]) => i >= a && i < z); if (e.gpu[i] !== (h ? 0xEE : G[e.backing + i])) ok = false; } check(ok, `${name}: ${what}`); };
+    book.upload(e, 0, 4096); rest('the parts beside held bytes are sent'); let w = e.writes;
+    book.upload(e, 0, 4096); book.upload(e, 64, 96); check(e.writes === w, `${name}: and are not sent again (${e.writes - w} writes)`);
+    fill(e, 64, 96, 6); book.reported(e, 64, 32); book.upload(e, 68, 72); rest('a reported part is sent, and held bytes beside it are not');
+    w = e.writes; book.upload(e, 0, 4096); check(e.writes === w, `${name}: once`);
+    fill(e, 640, 704, 7); book.reported(e, 640, 64); e.held = [[36, 64], [100, 200], [600, 640], [704, 1100]]; book.upload(e, 0, 4096); rest('bytes the app wrote over held ones are sent');
+  }
 
   // a dynamic buffer: compared page by page once written
   const dyn = make(book, 0x40000004, 1 << 20, REPORTED, 8 << 20); fill(dyn, 0, 1 << 20, 6);

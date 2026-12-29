@@ -38,17 +38,18 @@ export function pipelinePolicy(v) {
 // asked for; translated: shaders translated here (no translation in the image or the
 // page's store); stored: shaders read from the page's store. warm: the warm-up's: the pipelines in the records (records), asked for, made,
 // asked for by a draw before the warm-up came to them (before), failed, without their shaders in the image (noShader),
+// made once the app had made their shaders (late: LateShaders),
 // made by it and then used by a draw (hit), and how long it took (ms)
 // foresight: the shaders the app made (GPU_R_SHADER_MADE: vertex, pixel), the pipelines guessed for the pixel ones
 // (asked, made, failed), those passed over (made again, drawn with, in a record before their turn and not translated
 // in this run, without a translation, or with too many textures), those then drawn with (hit), and the milliseconds
 // from the first asked to the last made
 export const pipelineStats = (policy = 'wait') => ({ policy, made: 0, compute: 0, failed: 0, asked: 0, scouted: 0, waits: 0, waited: 0, longest: 0, skipped: 0, skippedSeen: 0, modules: 0, modulesAgain: 0, modulesCollected: 0, collections: 0, translated: 0, stored: 0,
-  warm: { records: 0, asked: 0, made: 0, before: 0, failed: 0, noShader: 0, hit: 0, ms: 0 },
+  warm: { records: 0, asked: 0, made: 0, before: 0, failed: 0, noShader: 0, late: 0, hit: 0, ms: 0 },
   foresight: { vertex: 0, pixel: 0, asked: 0, made: 0, failed: 0, passed: 0, hit: 0, ms: 0 } });
 export const statsLine = (s) => `${s.made} made (${s.asked} at a draw, ${s.scouted} ahead of their draws, ${s.compute} compute${s.failed ? `, ${s.failed} failed` : ''}), `
   + `${s.waits} waits of ${Math.round(s.waited)} ms in all (the longest ${Math.round(s.longest)} ms), ${s.skipped} draws skipped (${s.policy}), ${s.modules} shader modules (${s.modulesAgain} once more, ${s.modulesCollected} let go and freed, ${s.translated} shaders translated here, ${s.stored} from the page's store); `
-  + `warm-up: ${s.warm.made} of ${s.warm.records} recorded made (${s.warm.hit} then used by a draw), ${s.warm.before} drawn with before${s.warm.failed ? `, ${s.warm.failed} failed` : ''}${s.warm.noShader ? `, ${s.warm.noShader} without their shaders` : ''}`
+  + `warm-up: ${s.warm.made} of ${s.warm.records} recorded made (${s.warm.hit} then used by a draw), ${s.warm.before} drawn with before${s.warm.failed ? `, ${s.warm.failed} failed` : ''}${s.warm.noShader ? `, ${s.warm.noShader} without their shaders` : ''}${s.warm.late ? `, ${s.warm.late} once the app had made their shaders` : ''}`
   + (s.foresight.pixel + s.foresight.vertex ? `; foresight: ${s.foresight.made} of ${s.foresight.pixel} pixel shaders compiled ahead (${s.foresight.hit} then drawn with), ${s.foresight.passed} passed over${s.foresight.failed ? `, ${s.foresight.failed} failed` : ''}` : '');
 
 // The shader modules in use. The browser's GPU process keeps a module's whole translation as long as the page has the
@@ -227,6 +228,26 @@ export function warmUp(record, { make, concurrency = 6, max = 8192, stats, log =
     if (list.length) log(`gpu: warm-up: ${stats.made} of the record's ${list.length} pipelines made in ${(stats.ms / 1000).toFixed(1)} s${stats.before ? `, ${stats.before} drawn with before` : ''}${stats.noShader ? `, ${stats.noShader} without their shaders` : ''}${stats.failed ? `, ${stats.failed} failed` : ''}`);
   });
   return done;
+}
+
+// A record's pipelines whose shaders the image has no translation of, as those an app keeps in archives of its own: the
+// app gives the shaders' bytes when it makes them (GPU_R_SHADER_MADE), and a pipeline can be made once all of its are
+// there. wants(digest): a recorded pipeline has it, and it has not come; came(digest): it is there now -> the keys of
+// the pipelines that waited for it last
+export class LateShaders {
+  constructor(record) {
+    this.of = new Map(); this.left = new Map();
+    for (const key of record.map.keys()) {
+      const all = new Set(stageNames(key).map((n) => parseName(n)[0]).filter((d) => /^[0-9a-f]{16,}(\+[0-9a-f]{16,})?$/.test(d))); if (!all.size) continue;
+      this.left.set(key, all.size); for (const d of all) { const l = this.of.get(d); if (l) l.push(key); else this.of.set(d, [key]); }
+    }
+  }
+  wants(digest) { return this.of.has(digest); }
+  came(digest) {
+    const l = this.of.get(digest), out = []; if (!l) return out; this.of.delete(digest);
+    for (const key of l) { const n = this.left.get(key) - 1; if (n) this.left.set(key, n); else { this.left.delete(key); out.push(key); } }
+    return out;
+  }
 }
 
 // A file's text (or what its JSON says), as { is }, or { why } when it cannot be had: there is none (absent), the server

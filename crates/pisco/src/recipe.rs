@@ -76,6 +76,7 @@ pub struct Recipe {
     pub cwd: Option<String>,
     pub cpu: Option<Vec<String>>, pub dll: BTreeMap<String, String>, pub registry: Vec<RegValue>,
     pub processors: Option<u32>, // cpu.processors: the processors Windows reports to the app (one when not said)
+    pub ordered: bool, // cpu.ordered: the app's loads and stores stay in the order its code has them
     pub split: usize, pub entries: Vec<u64>, pub base_address: Option<u64>, pub opt: String,
     /// [hints.pisco] width: the module's memory, "wasm32" (the default: at most 4 GiB) or "wasm64" (Memory64, up to
     /// 16 GiB: a 64-bit Windows app on base/windows-x64; docs/memory.md)
@@ -214,7 +215,7 @@ pub const KEYS: &[&str] = &["schema", "name", "from", "libraries",
     "input.id", "input.kind", "input.file", "input.files", "input.sha256", "input.built_by", "input.unpinned", "input.url", "input.size", "input.where", "input.steam", "input.beside",
     "extract.kind", "extract.input", "extract.app", "extract.map", "extract.language", "extract.root", "extract.groups", "extract.from", "extract.files", "extract.to",
     "run.exe", "run.cwd", "run.display", "run.args",
-    "cpu.features", "cpu.processors", "dll", "registry", "files", "quirks",
+    "cpu.features", "cpu.processors", "cpu.ordered", "dll", "registry", "files", "quirks",
     "code.entries", "code.base", "code.load", "warmup.frames", "warmup.session", "shaders.translate", "shaders.pipelines", "shaders.pipeline_wait", "permissions.network", "hints"];
 /// [hints.pisco] opt as clang's arguments: its level (-O0 to -O3, -Os, -Oz), then any of LLVM's own options, each as
 /// `-mllvm -<name>` or `-mllvm -<name>=<value>` (ezEngine's recipes turn off GVN's memory dependence, which is most
@@ -475,6 +476,12 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
         Some(_) if !platform.starts_with("windows-") => return Err(format!("{at}: cpu.processors: for a Windows app (base/windows-x86, base/windows-x64)")),
         Some(v) => Some(v.as_integer().filter(|n| (1..=32).contains(n)).ok_or(format!("{at}: cpu.processors: a number, 1 to 32"))? as u32),
     };
+    let ordered = match table(&t, "cpu")?.and_then(|c| c.get("ordered")) {
+        None => false,
+        Some(_) if !platform.starts_with("windows-") => return Err(format!("{at}: cpu.ordered: for a Windows app (base/windows-x86, base/windows-x64)")),
+        Some(toml::Value::Boolean(true)) => true,
+        Some(_) => return Err(format!("{at}: cpu.ordered: true (loads and stores stay in the order the code has them)")),
+    };
     if let Some(f) = cpu.iter().flatten().find(|f| !CPU_FEATURES.contains(&f.as_str())) { return Err(format!("{at}: cpu.features: {f} is not one of {}", CPU_FEATURES.join(" "))); }
     let quirks = table(&t, "quirks")?.cloned().unwrap_or_default();
     if let Some(k) = quirks.keys().find(|k| !QUIRKS.contains(&k.as_str())) { return Err(format!("{at}: [quirks] {k}: not a quirk ({})", QUIRKS.join(", "))); }
@@ -503,7 +510,7 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
             Some(Value::String(d)) if d.starts_with("C:\\") && !d.contains('/') && !d[3..].split('\\').any(|p| p.is_empty() || p == "." || p == "..") => Some(d.clone()),
             Some(_) => return Err(format!("{at}: run.cwd: a folder of C:, as 'C:\\Games\\X'")),
         },
-        cpu, processors, dll, files,
+        cpu, processors, ordered, dll, files,
         registry: registry(table(&t, "registry")?)?,
         split: ours.get("split").map(|v| v.as_integer().filter(|n| *n >= 1).ok_or(format!("{at}: hints.pisco.split: a number from 1"))).transpose()?.unwrap_or(8) as usize,
         entries: match code.get("entries") { Some(Value::Array(a)) => a.iter().map(|v| int(v, "code.entries")).collect::<R<_>>()?, Some(_) => return Err(format!("{at}: code.entries: a list")), None => vec![] },

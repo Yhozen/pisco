@@ -38,6 +38,19 @@ IMP(ucrtbase, _get_initial_narrow_environment) { init_globals(); RET(MP(environ_
 IMP(ucrtbase, _set_app_type) {}
 IMP(ucrtbase, _set_invalid_parameter_handler) { RET(0); }
 IMP(ucrtbase, _set_new_mode) { RET(0); }
+// (category, locale or null): the only locale is "C", as setlocale's (msvcrt.c)
+IMP(ucrtbase, _wsetlocale) { static u64 name; if (!name) { name = (uptr)calloc(2, 2); M16(name) = 'C'; } RET(name); }
+IMP(ucrtbase, _heapmin) { RET(0); }   // (nothing to give back)
+// (dst, size, src, count): at most count characters (_TRUNCATE: what fits) after dst's, and a zero; 0, EINVAL 22, ERANGE 34, STRUNCATE 80
+IMP(ucrtbase, strncat_s) {
+  u64 size = ARG(1), n = ARG(3); char *d = GSTR(ARG(0));
+  if (!ARG(0) || !size) { RET(22); return; }
+  u64 l = strnlen(d, size); if (l == size) { d[0] = 0; RET(22); return; }
+  if (!ARG(2)) { if (!n) { RET(0); return; } d[0] = 0; RET(22); return; }
+  u64 room = size - l - 1, k = strnlen(GSTR(ARG(2)), n == GUEST_SIZE_MAX ? room + 1 : n);
+  if (k > room) { if (n == GUEST_SIZE_MAX) { memcpy(d + l, GSTR(ARG(2)), room); d[size - 1] = 0; RET(80); return; } d[0] = 0; RET(34); return; }
+  memcpy(d + l, GSTR(ARG(2)), k); d[l + k] = 0; RET(0);
+}
 IMP(ucrtbase, _configthreadlocale) { RET(2); }
 IMP(ucrtbase, _fpreset) {}
 IMP(ucrtbase, _seh_filter_exe) { RET(0); } // EXCEPTION_CONTINUE_SEARCH
@@ -216,6 +229,7 @@ IMP(ucrtbase, _wremove) { WIDE_NAME(vfs_remove(n, 0)); }
 IMP(ucrtbase, _rmdir) { RET(file_result(c, vfs_remove(GSTR(ARG(0)), 1))); }
 IMP(ucrtbase, _wrmdir) { WIDE_NAME(vfs_remove(n, 1)); }
 IMP(ucrtbase, _chdir) { RET(file_result(c, vfs_chdir(GSTR(ARG(0))))); }
+IMP(ucrtbase, _chdrive) { u32 d = (u32)ARG(0); if (d == 3) { RET(0); return; } M32(THREAD(c)->teb + TEB_ERRNO) = d < 1 || d > 26 ? 22 : 13; RET(-1); }   // 3 is C:, the only drive
 IMP(ucrtbase, _wchdir) { WIDE_NAME(vfs_chdir(n)); }
 IMP(ucrtbase, rename) { RET(file_result(c, vfs_rename(GSTR(ARG(0)), GSTR(ARG(1)), 0))); }
 IMP(ucrtbase, _wrename) { char *a = rt_narrow(GWSTR(ARG(0))), *b = rt_narrow(GWSTR(ARG(1))); RET(file_result(c, vfs_rename(a, b, 0))); free(a); free(b); }
@@ -521,6 +535,7 @@ IMP(ucrtbase, atol) { RET((u64)(s64)(s32)atol(GSTR(ARG(0)))); }
 IMP(ucrtbase, strtold) { const char *s = GSTR(ARG(0)); char *e; double v = strtod(s, &e); if (ARG(1)) MP(ARG(1)) = ARG(0) + (u64)(e - s); DRET(v); }   // (a long double is a double on Windows)
 IMP(ucrtbase, strtof) { const char *s = GSTR(ARG(0)); char *e; float v = strtof(s, &e); if (ARG(1)) MP(ARG(1)) = ARG(0) + (u64)(e - s); FRET(v); }
 IMP(ucrtbase, btowc) { s32 ch = (s32)ARG(0); RET(ch < 0 || ch > 255 ? 0xffff : (u16)ch); }
+IMP(ucrtbase, wctob) { u16 ch = (u16)ARG(0); RET(ch > 255 ? (u32)-1 : ch < 128 ? ch : (u32)(s32)(signed char)ch); }   // EOF; a char's value, which is signed
 IMP(ucrtbase, strcspn) { RET(strcspn(GSTR(ARG(0)), GSTR(ARG(1)))); }
 IMP(ucrtbase, __strncnt) { const char *s = GSTR(ARG(0)); u64 n = ARG(1), i = 0; while (i < n && s[i]) i++; RET(i); }
 IMP(ucrtbase, wcsncmp) { const wchar16 *a = GWSTR(ARG(0)), *b = GWSTR(ARG(1)); u64 n = ARG(2); for (u64 i = 0; i < n; i++) { if (a[i] != b[i]) { RET(a[i] < b[i] ? (u64)-1 : 1); return; } if (!a[i]) break; } RET(0); }
