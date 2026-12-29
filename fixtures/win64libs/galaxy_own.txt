@@ -1,0 +1,15 @@
+before Init: User NULL, Apps NULL
+Init: error none
+User an object, Stats an object, Utils an object, Apps an object, ListenerRegistrar an object
+GetCurrentGameLanguage(0): "english" (GalaxyRuntimeError, type 3, "Failed to get current game language")
+IsDlcInstalled(1): 0 (none)
+Register(AUTH): none
+SignedIn 0 (none)
+SignInGalaxy: error none; answered at once 0
+the sign-in: its listener 0 success, 1 failure (reason 1); the registered one 0 success, 1 failure (reason 1)
+SignedIn 0 (none), IsLoggedOn 0 (none)
+GetGalaxyID: 0x0 (none)
+RequestUserStatsAndAchievements: GalaxyUnauthorizedAccessError, type 0, "RequestUserStatsAndAchievements: not signed in"
+GetCurrentGameLanguage(0) after it: "english"
+GetOverlayState: 0 (none)
+after Shutdown: User NULL
