@@ -16,6 +16,15 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Metro Exodus runs at 59 frames a second on Direct3D 12 <span class="d">2026-12-29</span><span class="tag">PR #648</span></h3>
+<p>The opening of Metro Exodus on Direct3D 12 went from 39 to 59 frames a second, at its highest quality, at 1920x1080 on a laptop's RTX
+5080. Its menu went from 51 to 100.</p>
+<ul>
+<li><b>The page sent the same bytes again and again.</b> The game writes a frame's numbers into a few buffers, and each of its 18 lists of work reads most of them. 88 MiB went to the graphics card each frame, where 6 had changed. Now only what changed is sent.</li>
+<li><b>Every Direct3D 12 app on a PC gets this.</b> An app needs no change.</li>
+<li><b>The picture is the game's.</b> For the first 30 seconds ours differs from the real game's by 2 to 3 steps of 255. The game with its own tessellation on differs from itself without by 4 to 5.</li>
+</ul>
+
 <h3>Bodies, cables and everything else with more than four bones <span class="d">2026-12-29</span><span class="tag">PR #647</span></h3>
 <p>In Metro Exodus the dead bodies on the ice and the cables over the street were missing, and grey smudges lay in their place. They are
 there now, on Direct3D 11 and on Direct3D 12.</p>
