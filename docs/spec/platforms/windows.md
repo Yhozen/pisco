@@ -163,7 +163,7 @@ Windows base: a game whose client and server are one process plays over it.
 
 - **Datagrams (UDP) to `127.0.0.0/8`** go into the queue of the app's socket bound to that port, whole and in order: the one
   bound to that address, else the one bound to any. `getsockname` says the address it is bound to (`0.0.0.0`: any), and `WSAEINVAL`
-  before it is; `gethostbyname` says `127.0.0.1` for every name (`getaddrinfo` finds none). `SO_RCVBUF` bounds the queue (64 KiB when not set): what does not fit
+  before it is; `gethostbyname` says `127.0.0.1` for every name ([below](#names) for `getaddrinfo`). `SO_RCVBUF` bounds the queue (64 KiB when not set): what does not fit
   is lost, as on Windows. `select`, `WSAPoll`, `FIONREAD` and `FD_READ` tell of what waits; `MSG_PEEK` leaves it there;
   a buffer too small takes the start and says `WSAEMSGSIZE`, as does one of more than 65,507 bytes sent.
 - `select` and `WSAPoll` wait for their time-out, and a datagram that arrives ends the wait. On a virtual clock it is told when the
@@ -175,12 +175,32 @@ Windows base: a game whose client and server are one process plays over it.
 - An address and port are one socket's: another's bind is `WSAEADDRINUSE`, unless both have `SO_REUSEADDR`
   (`WSAEACCES` when only the second has it). IPv6 has ports of its
   own, and no datagram arrives there. Port 0 is one from 49152 on.
-- A receive that blocks with nothing to read stops the app with a message: it is not implemented. Nor is TCP between
-  an app's own sockets: no connection is made. `connect` is refused (`WSAECONNREFUSED`) for a socket of datagrams too.
+- A receive that blocks waits for a datagram: for ever, for `SO_RCVTIMEO`'s time (`WSAETIMEDOUT`), or until another thread
+  closes the socket (`WSAEINTR`).
+- **A connection (TCP) to an app's own socket that listens** on `127.0.0.0/8` or on `::1` is made, both sides at once: the
+  listener's waits to be accepted, as many as `listen` allows. What one side sends the other reads in order; a side takes
+  64 KiB before its reader must read, and a send that blocks waits for room. `recv` gives 0 once the other side shut down or
+  closed. One that closed with bytes unread broke off: `WSAECONNRESET`. An IPv6 socket meets IPv6 ones only.
+- `select`, `WSAPoll` and the events (`FD_ACCEPT`, `FD_CONNECT`, `FD_READ`, `FD_WRITE`, `FD_CLOSE`) tell of streams as Windows
+  does: one that is not connected can be neither read nor written.
+- Where nobody listens, `connect` is refused (`WSAECONNREFUSED`), and at once: Windows tries for two seconds. A socket that
+  does not block says `WSAEWOULDBLOCK` for a loopback address, and `select`'s except set and `SO_ERROR` tell how it went. For
+  any other address it is refused at once, whether it blocks or not. A socket of datagrams cannot be connected: it is refused too.
+- A connected stream's send or receive with an `OVERLAPPED` stops the app with a message: it is not implemented. `AcceptEx` is a
+  stub.
 - A send or a receive given an `OVERLAPPED` ends at once and sets its event; a completion port gets no packet for it,
   and a completion routine is not called. With
   nothing to read, a receive does not stay pending: `WSAEWOULDBLOCK` on a socket that does not block, and one that blocks
-  stops the app, as above.
+  waits first, as above.
+
+### Names
+
+`getaddrinfo` answers what needs no server as Windows does: an address written as one, `localhost` (`::1`, then `127.0.0.1`), and
+no name at all (this computer, or any address of it with `AI_PASSIVE`). Every other name is not found (`WSAHOST_NOT_FOUND`), the
+computer's own (`gethostname`: `pisco`) too. A service is a number, `http` or `https`: there is no list of services.
+`tests/run.sh streams` compares this section's connections and names with Windows 11.
+
+### Other parts of it
 
 In `base/windows-x64`: WinINet has no connection and resolves no name, WinHTTP has no proxy, no other
 computer's name is found, there is no network adapter (`GetAdaptersInfo` and `GetAdaptersAddresses` say
@@ -193,9 +213,11 @@ connection: an app may take one that fails for "connected".
   and `IDispatch`'s four (a call by name). They are `E_NOTIMPL`. It has no connection points, so it tells of no
   change, and no `INetworkCostManager`: `E_NOINTERFACE`, which `SW_TRACE` shows with the interface's id.
 - A socket's event (`WSACreateEvent` and its kin) is an event object of the system, reset by hand:
-  `WaitForMultipleObjects` takes it too. `WSAEventSelect` makes the socket one that does not block. Of the network
-  events only a datagram socket's happen: `FD_WRITE`, at once, and `FD_READ` when a datagram waits: as it arrives, after a read
+  `WaitForMultipleObjects` takes it too. `WSAEventSelect` makes the socket one that does not block. A stream's
+  events are said above. A datagram socket's are `FD_WRITE`, at once, and `FD_READ` when a datagram waits: as it arrives, after a read
   that leaves one, and when the event is asked for and it was not told before.
+- secur32's `InitSecurityInterfaceA` gives its table of functions, as libcurl takes it at its start. No server is reached to sign
+  in to, and each function stops by its name.
 - crypt32's certificate stores open and are empty, the system's too: no certificate is found (`CRYPT_E_NOT_FOUND`).
 - A network call the base does not have (WinINet's `InternetAttemptConnect`) is a stub like any
   other: it is said in the log, `SW_STRICT` stops there, and else its 0 can read as a success.
@@ -204,7 +226,16 @@ connection: an app may take one that fails for "connected".
 A COM class a base does not have is `REGDB_E_CLASSNOTREG`. `base/windows-x64` says it in the log once for each class,
 by its whole id; `SW_TRACE` shows each later time with the count.
 
+## Services
+
+The service control manager (`OpenSCManager`) can be asked by a program without an administrator's rights, and has no service: any
+name is `ERROR_SERVICE_DOES_NOT_EXIST`, those of Windows itself too. To make or change one is `ERROR_ACCESS_DENIED`.
+
 ## GOG Galaxy
+
+An app's own `Galaxy64.dll` can run as shipped (SDK 1.139.2 does: Metro Exodus), with no library and no `[dll]` line. It is told what
+is so here: no client's service is installed, nobody listens on its port of this computer, and no network. It says by itself
+that nobody is signed in. Or the base answers for it:
 
 The library `galaxy` of `base/windows-x64` answers for `galaxy64.dll` as GOG's SDK does on a PC without the Galaxy client:
 nobody is signed in, a sign-in fails, and what needs a user is refused. It says nothing about ownership.
@@ -322,6 +353,11 @@ mutexes and threads' ends, for `WaitForSingleObject` and for `WaitForMultipleObj
 - A wait for all of several objects takes none of them until it can take them all. Here it ends too when the last
   one is set and reset at once; on Windows Server 2025 it did so 1 or 2 times of 10, so no program can count on it.
 - A wait whose time limit ends as the signal comes either has the signal or leaves it for the next wait.
+- **Calls queued to a thread** (`QueueUserAPC`) are made in its next alertable wait, which ends (`WAIT_IO_COMPLETION`) before it looks at
+  what it waits for: `SleepEx`, `WaitForSingleObjectEx`, `WaitForMultipleObjectsEx`, `SignalObjectAndWait`,
+  `WSAWaitForMultipleEvents`, and `GetQueuedCompletionStatusEx`, which fails with that error. A plain wait leaves them. One queued
+  before the thread starts is made first; to a thread that has ended, `ERROR_GEN_FAILURE`. On a virtual clock an alertable
+  `SleepEx` with a time makes the calls that are there before and after it (`tests/run.sh apcs`, compared with Windows 11).
 - A wait holds what it waits for: when another thread closes the handle meanwhile, the wait goes on. Only a completion
   port's last handle ends the waits on it.
 - Of several threads that wait, the one that began first is taken first. Windows promises no order. A completion port is
@@ -329,7 +365,7 @@ mutexes and threads' ends, for `WaitForSingleObject` and for `WaitForMultipleObj
 
 A waitable timer (`CreateWaitableTimerA`, `W`) is signalled by its time: at a date or a time from now, once or every
 period. Periods that pass with no wait are not counted: it is signalled once. Setting it again clears its signal;
-cancelling it does not. A completion routine is not called (nothing here makes an alertable wait's calls), and the log
+cancelling it does not. A completion routine is not called, and the log
 says so. Its time is the host's, as a `Sleep`'s, also where `longest_frame` holds the clock; on a virtual clock it is
 that clock's, and passes as a `Sleep`'s does ([sessions.md](../sessions.md)).
 

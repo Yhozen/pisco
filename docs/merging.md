@@ -82,7 +82,8 @@ What tests/gates.json says (`node tools/gate.mjs --table`; `tests/run.sh gates` 
 | `rt/windows/station.c` | fast | `win32api`, `unreal64`: window stations |
 | `rt/windows/user32_more.c` | fast | `pointer`, `smallcalls`: small functions of user32 |
 | `rt/windows/registry.c` | fast | `win64api`, `unreal64`, `registrykept`, `registrykeptgfx`: the registry |
-| `rt/windows/ws2_32.c` | fast | `win32api`, `win64api`, `unreal64`, `loopback`: sockets |
+| `rt/windows/ws2_32.c` | fast | `win32api`, `win64api`, `unreal64`, `loopback`, `streams`: sockets |
+| `rt/windows/services.c` | fast | `apcs`: the service control manager |
 | `rt/windows/dsound.c` | fast | `winaudio`, `dsound3d`: DirectSound |
 | `rt/windows-x64/wasapi.c` | fast | `wasapi`: WASAPI |
 | `rt/windows-x64/network.c`, `rt/windows-x64/security.c`, `rt/windows-x64/winhttp.c` | fast | `win64api`, `unreal64`: a PC without a network, security descriptors |
@@ -145,9 +146,11 @@ What tests/gates.json says (`node tools/gate.mjs --table`; `tests/run.sh gates` 
 | `fixtures/clockthreads/**`, `tests/clockthreads.sh` | fast | `clockthreads` |
 | `fixtures/threads-end/**`, `tests/threads-end.sh` | fast | `threadsend` |
 | `fixtures/waits/**`, `tests/waits.sh` | fast | `waits` |
-| `tests/widths.sh` | fast | `slots`, `loopback`, `regions` |
+| `tests/widths.sh` | fast | `apcs`, `slots`, `loopback`, `streams`, `regions` |
 | `fixtures/slots/**` | fast | `slots` |
+| `fixtures/apcs/**` | fast | `apcs` |
 | `fixtures/loopback/**` | fast | `loopback` |
+| `fixtures/streams/**` | fast | `streams` |
 | `fixtures/regions/**` | fast | `regions` |
 | `fixtures/ioport/**`, `tests/ioport.sh` | fast | `ioport` |
 | `fixtures/polls/**`, `tests/polls.sh` | fast | `polls` |

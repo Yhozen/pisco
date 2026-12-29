@@ -1872,7 +1872,7 @@ fn decode_until(img: &Image, entry: u64, entries: &BTreeSet<u64>, ends: &BTreeSe
                         }
                         f.leaders.insert(next);
                         f.rets.insert(next);
-                        if !m32 && is_import_thunk(img, ins.near_branch_target(), "_CxxThrowException") { calls.extend(throw_info_functions(img, &f.insns, &ins)); }
+                        if !m32 { calls.extend(throw_info_functions(img, &f.insns, &ins)); }
                     }
                     FlowControl::IndirectCall => {
                         f.leaders.insert(next);
@@ -4891,9 +4891,7 @@ fn landing_pads(img: &Image, entry: u64) -> Vec<u64> {
     let data = h + 4;
     // MSVC C++ (__CxxFrameHandler3, also behind the /GS check): a catch block is a funclet that returns where
     // the function resumes (`lea rax,[continuation]` before its `ret`); the FuncInfo lists the funclets
-    if ["__CxxFrameHandler3", "__GSHandlerCheck_EH"].iter().any(|n| is_import_thunk(img, handler, n)) {
-        return msvc_continuations(img, ib, img.u32(data).map(|r| ib + u64::from(r)).unwrap_or(0), &held);
-    }
+    if let Some(fi) = fh3_info(img, handler, ib, data) { return msvc_continuations(img, ib, fi, &held); }
     // FH4 (__CxxFrameHandler4, the default of current MSVC for x64): the compressed FuncInfo4 names each catch's
     // continuations itself; the funclets' own `lea rax,[continuation]` are read as for FH3 too
     if handler_is(img, handler, "__CxxFrameHandler4") {
@@ -4903,15 +4901,46 @@ fn landing_pads(img: &Image, entry: u64) -> Vec<u64> {
         for x in funclet_continuations(img, &f.handlers, &held) { if !out.contains(&x) { out.push(x); } }
         return out;
     }
-    // __C_specific_handler (through its import thunk): a scope table; jump targets are the __except blocks
-    if is_import_thunk(img, handler, "__C_specific_handler") {
-        let n = img.u32(data).unwrap_or(0).min(4096) as u64;
-        return (0..n).filter_map(|k| img.u32(data + 4 + 16 * k + 12)).filter(|&j| j != 0).map(|j| ib + u64::from(j)).collect();
-    }
+    // __C_specific_handler: a scope table; jump targets are the __except blocks
+    if let Some(scopes) = scope_table(img, handler, ib, data, &held) { return scopes.into_iter().map(|(_, j)| j).filter(|&j| j != 0).collect(); }
     gcc_lsda(img, data, entry, end).unwrap_or_default()
 }
-/// FH3's FuncInfo (magic, max state, unwind map, try blocks {low, high, catch high, catches, handlers},
-/// ...): each handler's funclet, decoded up to its `ret`, gives the continuations it can return.
+/// FH3's FuncInfo (magic, max state, unwind map, try blocks {low, high, catch high, catches, handlers}, ...) of a
+/// function whose handler's data is at `data`: by the handler's name when the C++ runtime is a DLL's. An image with the
+/// runtime linked into it (/MT) has a handler with no name: the FuncInfo says what it is by its magic number, and every
+/// table it names must be there.
+fn fh3_info(img: &Image, handler: u64, ib: u64, data: u64) -> Option<u64> {
+    let fi = ib + u64::from(img.u32(data)?);
+    if !(0x19930520..=0x19930522).contains(&img.u32(fi)?) { return None; }
+    if ["__CxxFrameHandler3", "__GSHandlerCheck_EH"].iter().any(|n| is_import_thunk(img, handler, n)) { return Some(fi); }
+    let table = |count: u64, at: u64, size: u64| -> Option<bool> {
+        let (n, t) = (u64::from(img.u32(fi + count)?), img.u32(fi + at)?);
+        Some(if n == 0 { t == 0 } else { n <= 0xFFFF && t != 0 && img.u32(ib + u64::from(t) + n * size - 4).is_some() })
+    };
+    (table(4, 8, 8)? && table(12, 16, 20)?).then_some(fi)
+}
+/// __C_specific_handler's scope table at `data`, the pairs {filter or __finally block, __except block or 0}: by the
+/// handler's name, or (the handler linked into the image) when every scope is a range of the function with a filter that
+/// is code, or 1 for "always"
+fn scope_table(img: &Image, handler: u64, ib: u64, data: u64, held: &[(u64, u64)]) -> Option<Vec<(u64, u64)>> {
+    let n = u64::from(img.u32(data)?);
+    let named = is_import_thunk(img, handler, "__C_specific_handler");
+    if !named && !(1..=4096).contains(&n) { return None; }
+    let mut out = Vec::new();
+    for k in 0..n.min(4096) {
+        let at = |o: u64| img.u32(data + 4 + 16 * k + o).map(u64::from);
+        let (Some(begin), Some(end), Some(filter), Some(jump)) = (at(0), at(4), at(8), at(12)) else { if named { break } else { return None } };
+        let (b, e) = (ib + begin, ib + end);
+        let ok = begin < end && held.iter().any(|&(x, y)| b >= x && e <= y) && if filter == 1 { jump != 0 } else { img.is_code(ib + filter) } && (jump == 0 || img.is_code(ib + jump));
+        if !named && !ok { return None; }
+        out.push((if filter > 1 { ib + filter } else { 0 }, if jump != 0 { ib + jump } else { 0 }));
+    }
+    Some(out)
+}
+/// Where a jump an incremental link put in front of a function (`jmp rel32`, in a table of such) leads: the function
+fn past_link_jump(img: &Image, at: u64) -> u64 {
+    match img.bytes(at) { Some(b) if b.len() >= 5 && b[0] == 0xE9 => (at + 5).wrapping_add(i32::from_le_bytes([b[1], b[2], b[3], b[4]]) as i64 as u64), _ => at }
+}
 /// The functions an MSVC throw site's ThrowInfo names (`lea rdx,[ThrowInfo]` before the call to
 /// _CxxThrowException): the thrown type's destructor and each catchable type's copy constructor, as image-
 /// relative addresses vcruntime calls. ThrowInfo: attributes, destructor, forward compat, catchable type array
@@ -4921,6 +4950,7 @@ fn throw_info_functions(img: &Image, insns: &BTreeMap<u64, Instruction>, call: &
     let Some(lea) = insns.range(..call.ip()).rev().take(8).map(|(_, i)| i).find(|i| i.mnemonic() == Mnemonic::Lea && i.op0_register() == Register::RDX && i.is_ip_rel_memory_operand()) else { return out };
     let ti = lea.ip_rel_memory_address();
     let ib = img.base_of(call.ip());
+    if !is_import_thunk(img, call.near_branch_target(), "_CxxThrowException") && call.op0_kind() != OpKind::Memory && !is_throw_info(img, ib, ti) { return out; }
     let mut add = |r: Option<u32>| if let Some(r) = r.filter(|&r| r != 0) { let a = ib + u64::from(r); if img.is_code(a) { out.push(a); } };
     add(img.u32(ti + 4));
     if let Some(cta) = img.u32(ti + 12).filter(|&r| r != 0).map(|r| ib + u64::from(r)) {
@@ -4930,20 +4960,38 @@ fn throw_info_functions(img: &Image, insns: &BTreeMap<u64, Instruction>, call: &
     }
     out
 }
-/// The catch funclets FH3's FuncInfo lists for the function at `entry` (vcruntime calls them by address)
+/// A ThrowInfo by its contents, for a throw through a _CxxThrowException linked into the image, which has no name: its
+/// catchable types are there, and each has a type descriptor whose decorated name begins with a dot
+fn is_throw_info(img: &Image, ib: u64, ti: u64) -> bool {
+    let code_or_none = |r: Option<u32>| r.is_some_and(|r| r == 0 || img.is_code(ib + u64::from(r)));
+    if !img.u32(ti).is_some_and(|a| a < 32) || !code_or_none(img.u32(ti + 4)) || !code_or_none(img.u32(ti + 8)) { return false; }
+    let Some(cta) = img.u32(ti + 12).filter(|&r| r != 0).map(|r| ib + u64::from(r)) else { return false };
+    let n = img.u32(cta).unwrap_or(0);
+    (1..=64).contains(&n) && (0..u64::from(n)).all(|k| {
+        let Some(ct) = img.u32(cta + 4 + 4 * k).filter(|&r| r != 0).map(|r| ib + u64::from(r)) else { return false };
+        let Some(td) = img.u32(ct + 4).filter(|&r| r != 0).map(|r| ib + u64::from(r)) else { return false };
+        code_or_none(img.u32(ct + 24)) && img.bytes(td + 16).is_some_and(|b| b.first() == Some(&b'.'))
+    })
+}
+/// The catch funclets FH3's FuncInfo lists for the function at `entry` (vcruntime calls them by address), and the
+/// filters and __finally blocks of a scope table
 fn msvc_funclets(img: &Image, entry: u64) -> Vec<u64> {
     let mut out = Vec::new();
     let (Some(&info), Some(h)) = (img.unwind.get(&entry), unwind_handler(img, entry)) else { return out };
     let Some(b) = img.bytes(info) else { return out };
     let ib = img.base_of(entry);
     let data = info + 4 + 2 * ((b[2] as u64 + 1) & !1) + 4;
-    let Some(fi) = img.u32(data).map(|r| ib + u64::from(r)) else { return out };
+    let Some(raw) = img.u32(data).map(|r| ib + u64::from(r)) else { return out };
     if handler_is(img, h, "__CxxFrameHandler4") {
+        let fi = raw;
         if let Some(f) = fh4(img, ib, fi, entry) { out.extend(f.actions.into_iter().chain(f.handlers).filter(|&a| img.is_code(a))); }
         return out;
     }
-    if !["__CxxFrameHandler3", "__GSHandlerCheck_EH"].iter().any(|n| is_import_thunk(img, h, n)) { return out; }
-    if !(0x19930520..=0x19930522).contains(&img.u32(fi).unwrap_or(0)) { return out; }
+    let Some(fi) = fh3_info(img, h, ib, data) else {
+        let held = func_ranges(img, entry).or_else(|| img.pdata.get(&entry).map(|&e| vec![(entry, e)])).unwrap_or_default();
+        out.extend(scope_table(img, h, ib, data, &held).unwrap_or_default().into_iter().map(|(f, _)| f).filter(|&f| f != 0 && img.is_code(f)));
+        return out;
+    };
     // the unwind map's cleanup actions (destructors run while unwinding): {to state, action}
     let (n_state, umap) = (img.u32(fi + 4).unwrap_or(0).min(4096) as u64, ib + u64::from(img.u32(fi + 8).unwrap_or(0)));
     for k in 0..n_state { if let Some(r) = img.u32(umap + 8 * k + 4) { if r != 0 { let a = ib + u64::from(r); if img.is_code(a) { out.push(a); } } } }
@@ -5010,7 +5058,7 @@ fn fh4(img: &Image, ib: u64, fi: u64, entry: u64) -> Option<Fh4> {
 fn funclet_continuations(img: &Image, funclets: &[u64], held: &[(u64, u64)]) -> Vec<u64> {
     let mut out = Vec::new();
     for &start in funclets {
-        let mut ip = start;
+        let mut ip = past_link_jump(img, start);
         for _ in 0..4096 {
             let Some(b) = img.bytes(ip) else { break };
             let mut d = Decoder::with_ip(64, &b[..b.len().min(16)], ip, DecoderOptions::NONE);
@@ -5026,6 +5074,7 @@ fn funclet_continuations(img: &Image, funclets: &[u64], held: &[(u64, u64)]) -> 
     }
     out
 }
+/// Each catch funclet of FH3's FuncInfo, decoded up to its `ret`: the continuations it can return
 fn msvc_continuations(img: &Image, ib: u64, info: u64, held: &[(u64, u64)]) -> Vec<u64> {
     let mut out = Vec::new();
     let Some(magic) = img.u32(info) else { return out };
@@ -5036,7 +5085,7 @@ fn msvc_continuations(img: &Image, ib: u64, info: u64, held: &[(u64, u64)]) -> V
         let (n_catch, handlers) = (img.u32(e + 12).unwrap_or(0).min(64) as u64, ib + u64::from(img.u32(e + 16).unwrap_or(0)));
         for k in 0..n_catch {
             let Some(rva) = img.u32(handlers + 20 * k + 12) else { continue };
-            let mut ip = ib + u64::from(rva);
+            let mut ip = past_link_jump(img, ib + u64::from(rva));
             for _ in 0..4096 {
                 let Some(b) = img.bytes(ip) else { break };
                 let mut d = Decoder::with_ip(64, &b[..b.len().min(16)], ip, DecoderOptions::NONE);
@@ -5677,6 +5726,59 @@ mod tests {
         assert_eq!(polls(&counts(13)), []);
         // a jump back into code that does not come back to it (`jmp f; g: jmp out; f: mov rax,[rcx]; jmp g; out: ret`)
         assert_eq!(polls("eb03eb0690488b01ebf8c3"), []);
+    }
+    /// A 64-bit image with its bytes at RVA 0x1000, code up to 0x1080, and tables after it: 32-bit values at the RVAs given
+    fn image_with_tables(base: u64, code: &[(u64, &str)], tables: &[(u64, &[u32])], pdata: &[(u64, u64)], unwind: &[(u64, u64)]) -> Image {
+        let mut text = vec![0xccu8; 0x200];
+        let mut put = |rva: u64, b: &[u8]| text[(rva - 0x1000) as usize..][..b.len()].copy_from_slice(b);
+        for (rva, h) in code { put(*rva, &hex(h)); }
+        for (rva, v) in tables { put(*rva, &v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>()); }
+        let at = |v: &[(u64, u64)]| v.iter().map(|&(a, b)| (base + a, base + b)).collect::<BTreeMap<u64, u64>>();
+        image64(base, text, 0x200, 0x80, at(pdata), at(unwind))
+    }
+    /// C++ exceptions of an image with Visual C++'s runtime linked into it (/MT), by an incremental link: the handler at 0x1020 has
+    /// no name, and the tables name the funclets through `jmp rel32` (GOG's Galaxy64.dll). The function at 0x1000 has a catch
+    /// (0x1040, by 0x1030) that goes on at 0x1008, and a destructor (0x1050, by 0x1038). Without FH3's magic number it has neither
+    #[test]
+    fn exceptions_of_a_runtime_linked_into_the_image() {
+        let of = |magic: u32| {
+            let base = 0x1_4900_0000u64;
+            let img = image_with_tables(base, &[(0x1000, "90909090909090909090909090909090c3"), (0x1020, "c3"), (0x1030, "e90b000000"), (0x1038, "e913000000"), (0x1040, "488d05c1ffffffc3"), (0x1050, "c3")],
+                &[(0x1080, &[0x19, 0x1020, 0x1090]), (0x1090, &[magic, 2, 0x10c0, 1, 0x10d0, 0, 0]), (0x10c0, &[u32::MAX, 0x1038, u32::MAX, 0]), (0x10d0, &[0, 0, 1, 1, 0x10e4]), (0x10e4, &[0, 0, 0, 0x1030, 0])],
+                &[(0x1000, 0x1011), (0x1040, 0x1048), (0x1050, 0x1051)], &[(0x1000, 0x1080)]);
+            let rva = |v: Vec<u64>| v.into_iter().map(|a| a - base).collect::<BTreeSet<u64>>();
+            (rva(landing_pads(&img, base + 0x1000)), rva(msvc_funclets(&img, base + 0x1000)))
+        };
+        assert_eq!(of(0x1993_0522), (BTreeSet::from([0x1008]), BTreeSet::from([0x1030, 0x1038])));
+        assert_eq!(of(0x1234_5678), (BTreeSet::new(), BTreeSet::new()));
+    }
+    /// __C_specific_handler linked into the image: its scope table is known by its contents. The function at 0x1000 has an __except
+    /// block at 0x100c for "always" and one at 0x100e with a filter at 0x1050. A scope outside the function makes it no scope table
+    #[test]
+    fn a_scope_table_whose_handler_has_no_name() {
+        let of = |end: u32| {
+            let base = 0x1_4a00_0000u64;
+            let img = image_with_tables(base, &[(0x1000, "90909090909090909090909090909090c3"), (0x1020, "c3"), (0x1050, "c3")],
+                &[(0x1080, &[0x09, 0x1020, 2, 0x1000, 0x1004, 1, 0x100c, 0x1004, end, 0x1050, 0x100e])], &[(0x1000, 0x1011), (0x1050, 0x1051)], &[(0x1000, 0x1080)]);
+            (landing_pads(&img, base + 0x1000).iter().map(|a| a - base).collect::<Vec<_>>(), msvc_funclets(&img, base + 0x1000).iter().map(|a| a - base).collect::<Vec<_>>())
+        };
+        assert_eq!(of(0x1008), (vec![0x100c, 0x100e], vec![0x1050]));
+        assert_eq!(of(0x1018), (vec![], vec![]));
+    }
+    /// A throw through a _CxxThrowException linked into the image: `lea rdx,[ThrowInfo]; call`. The thrown type's destructor (0x1050)
+    /// and copy constructor (0x1058) are functions, as the ThrowInfo's own contents say what it is: a type's name begins with a dot
+    #[test]
+    fn a_throw_whose_function_has_no_name() {
+        let of = |name: &str| {
+            let base = 0x1_4b00_0000u64;
+            let img = image_with_tables(base, &[(0x1000, "488d1579000000e814000000cc"), (0x1020, "c3"), (0x1050, "c3"), (0x1058, "c3")],
+                &[(0x1080, &[0, 0x1050, 0, 0x1090]), (0x1090, &[1, 0x1098]), (0x1098, &[0, 0x10c0, 0, u32::MAX, 0, 8, 0x1058]), (0x10d0, &[u32::from_le_bytes(name.as_bytes().try_into().unwrap())])],
+                &[(0x1000, 0x100d)], &[]);
+            let f = base + 0x1000;
+            decode_func(&img, f, &BTreeSet::from([f])).1.into_iter().map(|a| a - base).collect::<BTreeSet<u64>>()
+        };
+        assert_eq!(of(".?AV"), BTreeSet::from([0x1020, 0x1050, 0x1058]));
+        assert_eq!(of("none"), BTreeSet::from([0x1020]));
     }
     /// A 32-bit switch whose compare and branch have x87 code between them (MSVC 6, MOHAA's 0x4e78a7..0x4e78fc, written
     /// again here by hand): `cmp eax,5; fild; fsubr; fstp; fld; ja; jmp [eax*4+T]`. The x87 instructions write C1,
