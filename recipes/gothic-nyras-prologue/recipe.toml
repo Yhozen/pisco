@@ -9,14 +9,17 @@ libraries = ["dsound", "galaxy"]
 [about]
 display_name = "Gothic 1 Remake: Nyras Prologue"
 version = "1.1"
-revision = 1
+revision = 2
 notes = "GOG's DRM-free build, ported unmodified. The publisher's own wrapper of Steam's API runs as shipped; the runtime answers GOG Galaxy as on a PC without its client: nobody is signed in."
 
 [[input]]
 id = "game"
 kind = "folder"
 file = "GOTHIC"
-unpinned = "not measured yet: the folder's tree digest"
+# the game's own two folders and Microsoft's C++ runtime. What GOG's installer puts beside them is left out: a small
+# starter of the exe, its other set-ups (__redist), its own lists and uninstaller
+files = ["Engine/", "G1R/", "__redist/MSVC2015_x64/VC_redist.x64.exe"]
+sha256 = "sha256:963615deb23c73beba07d616587564c990d51aeb43d33143aec7adcc714529c4"
 where = "your own copy from GOG, installed: the folder that holds G1R and Engine (pisco build --input game=<folder>, or the environment variable GAME)"
 
 [[extract]]
