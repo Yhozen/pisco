@@ -45,6 +45,18 @@ objects: R11G11B10 1x1x1, 1 mips, from 0, base 0: 4 bytes
 objects:   0: at 0, format 26, 1x1x1, pitch 256, 1 rows of 4
 objects: a buffer 1000x1x1, 1 mips, from 0, base 0: 1000 bytes
 objects:   0: at 0, format 0, 1000x1x1, pitch 1024, 1 rows of 1000
+objects: RGBA8, all levels 16x8x2, 0 mips, from 3, base 0: 3872 bytes
+objects:   3: at 0, format 28, 2x1x1, pitch 256, 1 rows of 8
+objects:   4: at 512, format 28, 1x1x1, pitch 256, 1 rows of 4
+objects:   5: at 1024, format 28, 16x8x1, pitch 256, 8 rows of 64
+objects:   6: at 3072, format 28, 8x4x1, pitch 256, 4 rows of 32
+objects: a target 4096x4096x1, 0 levels asked: 0x00000000, it has 13, 4096x4096x1, format 61, 1 samples, alignment 65536, layout 0, flags 1
+objects: a texture 100x7x3, 0 levels asked: 0x00000000, it has 7, 100x7x3, format 28, 1 samples, alignment 65536, layout 0, flags 0
+objects: a texture 256x256x1, 3 levels asked: 0x00000000, it has 3, 256x256x1, format 71, 1 samples, alignment 65536, layout 0, flags 0
+objects: a 3D texture 4x8x64, 0 levels asked: 0x00000000, it has 7, 4x8x64, format 54, 1 samples, alignment 65536, layout 0, flags 0
+objects: a 1D texture 300x1x1, 0 levels asked: 0x00000000, it has 9, 300x1x1, format 61, 1 samples, alignment 65536, layout 0, flags 0
+objects: four samples 64x64x1, 0 levels asked: 0x80070057
+objects: a buffer 1000x1x1, 1 levels asked: 0x00000000, it has 1, 1000x1x1, format 0, 1 samples, alignment 65536, layout 1, flags 0
 objects: private data not set: 0x887a0002, size 0
 objects: set: 0x00000000
 objects: its size: 0x00000000, 6

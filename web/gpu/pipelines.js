@@ -336,8 +336,9 @@ export function guessDescriptor(io, common) {
 }
 
 // Direct3D's topologies 33 to 64: lists of patches of 1 to 32 control points, which a hull and a domain shader make
-// triangles of. WebGPU has neither stage, and their vertex shader alone draws nothing of them: such a draw is left out
-export const isPatches = (topology) => topology >= 33 && topology <= 64;
+// triangles of. WebGPU has neither stage: such a draw is left out, but for one of triangles (PATCHES_OF_3) whose vertex
+// shader does all its pixel shader needs (dxbc2wgsl.js drawnFlat): each patch is drawn as the triangle it is
+export const isPatches = (topology) => topology >= 33 && topology <= 64, PATCHES_OF_3 = 35;
 
 // The null back end's count (Node, null.js): the different pipelines the draws of Direct3D 11's and 12's lists need,
 // as the page's back end keys them (a pipeline state, its topology, the strides of the vertex buffers its input layout

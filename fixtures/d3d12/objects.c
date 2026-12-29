@@ -5,6 +5,7 @@
 // that says who it is. expected-objects.txt is what it prints on Windows 11 (build 26200, an NVIDIA card).
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
+#define WIDL_EXPLICIT_AGGREGATE_RETURNS   // (GetDesc gives its structure through a pointer, as Windows has it)
 #include <windows.h>
 #include <d3d12.h>
 #include <dxgi1_4.h>
@@ -21,6 +22,15 @@ static void parts(ID3D12Device *dev, const char *name, DXGI_FORMAT f, int dim, u
   printf("objects: %s %ux%ux%u, %u mips, from %u, base %u: %u bytes\n", name, w, h, d, mips, first, (unsigned)base, (unsigned)total);
   for (unsigned i = 0; i < n; i++)
     printf("objects:   %u: at %u, format %u, %ux%ux%u, pitch %u, %u rows of %u\n", first + i, (unsigned)l[i].Offset, l[i].Footprint.Format, l[i].Footprint.Width, l[i].Footprint.Height, l[i].Footprint.Depth, l[i].Footprint.RowPitch, rows[i], (unsigned)row[i]);
+}
+// what a texture says it is: asked for with 0 levels it has them all, and with alignment 0 it says which it got
+static void made(ID3D12Device *dev, const char *name, int dim, unsigned w, unsigned h, unsigned d, unsigned mips, unsigned samples, DXGI_FORMAT f, D3D12_RESOURCE_FLAGS flags) {
+  D3D12_HEAP_PROPERTIES hp = {D3D12_HEAP_TYPE_DEFAULT, D3D12_CPU_PAGE_PROPERTY_UNKNOWN, D3D12_MEMORY_POOL_UNKNOWN, 1, 1};
+  D3D12_RESOURCE_DESC r = {dim, 0, w, h, (UINT16)d, (UINT16)mips, f, {samples, 0}, dim == D3D12_RESOURCE_DIMENSION_BUFFER ? D3D12_TEXTURE_LAYOUT_ROW_MAJOR : D3D12_TEXTURE_LAYOUT_UNKNOWN, flags}, g;
+  ID3D12Resource *t; HRESULT hr = ID3D12Device_CreateCommittedResource(dev, &hp, D3D12_HEAP_FLAG_NONE, &r, D3D12_RESOURCE_STATE_COMMON, 0, &IID_ID3D12Resource, (void **)&t);
+  printf("objects: %s %ux%ux%u, %u levels asked: 0x%08lx", name, w, h, d, mips, (unsigned long)hr); if (FAILED(hr)) { printf("\n"); return; }
+  t->lpVtbl->GetDesc(t, &g);
+  printf(", it has %u, %ux%ux%u, format %u, %u samples, alignment %u, layout %u, flags %u\n", g.MipLevels, (unsigned)g.Width, g.Height, g.DepthOrArraySize, g.Format, g.SampleDesc.Count, (unsigned)g.Alignment, g.Layout, g.Flags); ID3D12Resource_Release(t);
 }
 // an object of the program's own, counted
 typedef struct { const IUnknownVtbl *lpVtbl; LONG refs; } Own;
@@ -49,6 +59,14 @@ int main(void) {
   parts(dev, "BC4", DXGI_FORMAT_BC4_UNORM, T3, 16, 16, 4, 5, 0, 5, 512);
   parts(dev, "R11G11B10", DXGI_FORMAT_R11G11B10_FLOAT, T2, 1, 1, 1, 1, 0, 1, 0);
   parts(dev, "a buffer", DXGI_FORMAT_UNKNOWN, D3D12_RESOURCE_DIMENSION_BUFFER, 1000, 1, 1, 1, 0, 1, 0);
+  parts(dev, "RGBA8, all levels", DXGI_FORMAT_R8G8B8A8_UNORM, T2, 16, 8, 2, 0, 3, 4, 0);
+  made(dev, "a target", T2, 4096, 4096, 1, 0, 1, DXGI_FORMAT_R8_UNORM, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+  made(dev, "a texture", T2, 100, 7, 3, 0, 1, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_FLAG_NONE);
+  made(dev, "a texture", T2, 256, 256, 1, 3, 1, DXGI_FORMAT_BC1_UNORM, D3D12_RESOURCE_FLAG_NONE);
+  made(dev, "a 3D texture", T3, 4, 8, 64, 0, 1, DXGI_FORMAT_R16_FLOAT, D3D12_RESOURCE_FLAG_NONE);
+  made(dev, "a 1D texture", D3D12_RESOURCE_DIMENSION_TEXTURE1D, 300, 1, 1, 0, 1, DXGI_FORMAT_R8_UNORM, D3D12_RESOURCE_FLAG_NONE);
+  made(dev, "four samples", T2, 64, 64, 1, 0, 4, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+  made(dev, "a buffer", D3D12_RESOURCE_DIMENSION_BUFFER, 1000, 1, 1, 1, 1, DXGI_FORMAT_UNKNOWN, D3D12_RESOURCE_FLAG_NONE);
 
   ID3D12Resource *r = buffer(dev, 65536), *s = buffer(dev, 256); char got[16] = {0}; UINT n = sizeof got;
   printf("objects: private data not set: 0x%08lx, size %u\n", (unsigned long)ID3D12Resource_GetPrivateData(r, &A, &n, got), n);

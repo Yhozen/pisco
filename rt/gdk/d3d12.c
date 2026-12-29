@@ -408,13 +408,21 @@ static u32 fmt_bytes(u32 f, u32 *block) {
   default: return 4;
   }
 }
+// the levels of a texture whose description asks for 0: all, down to one texel (a 3D one's depth counts too)
+static u32 desc_mips(const u8 *desc) {
+  u32 n = *(u16 *)(desc + 30), dim = *(u32 *)desc; if (n || dim == 1) return n ? n : 1;
+  u64 m = *(u64 *)(desc + 16); u32 h = *(u32 *)(desc + 24), d = *(u16 *)(desc + 28);
+  if (h > m) m = h;
+  if (dim == 4 && d > m) m = d;
+  for (n = 1; m > 1; m >>= 1) n++;
+  return n;
+}
 // Where each subresource lies in a buffer. A compressed one is whole 4x4 blocks, its smallest mips too: an app copies
 // height / 4 rows, and 0 rows of a mip told as 1 texel high left what was in the buffer (Metro Exodus' sky, whose last mip
 // is its ambient light, was blue or red). The offsets are aligned from `base`, not from 0, and the total ends with the last
 // row's bytes, not with its pitch (fixtures/d3d12/objects.c, on Windows)
 void d3d12_footprints(const u8 *desc, u32 first, u32 num, u64 base, u64 layouts, u64 rows, u64 sizes, u64 total) {
-  u32 dim = *(u32 *)desc; u64 width = *(u64 *)(desc + 16); u32 height = *(u32 *)(desc + 24); u16 da = *(u16 *)(desc + 28), mips = *(u16 *)(desc + 30); u32 fmt = *(u32 *)(desc + 32);
-  if (!mips) mips = 1;
+  u32 dim = *(u32 *)desc; u64 width = *(u64 *)(desc + 16); u32 height = *(u32 *)(desc + 24); u16 da = *(u16 *)(desc + 28); u32 mips = desc_mips(desc), fmt = *(u32 *)(desc + 32);
   u64 off = 0, end = 0;
   for (u32 i = 0; i < num; i++) {
     u32 sub = first + i, mip = sub % mips;
@@ -435,7 +443,7 @@ void d3d12_footprints(const u8 *desc, u32 first, u32 num, u64 base, u64 layouts,
 }
 IMP(d3d12, Device_GetCopyableFootprints) { d3d12_footprints((u8 *)GP(ARG(1)), (u32)ARG(2), (u32)ARG(3), ARG(4), ARG(5), ARG(6), ARG(7), ARG(8)); }
 // every subresource: a 3D texture's depth is not slices
-u64 d3d12_alloc_info(const u8 *desc) { u64 t = 0; u16 mips = *(u16 *)(desc + 30); d3d12_footprints(desc, 0, (*(u32 *)desc == 4 ? 1 : *(u16 *)(desc + 28)) * (mips ? mips : 1), 0, 0, 0, 0, (uptr)&t); return (t + 65535) & ~65535ull; }
+u64 d3d12_alloc_info(const u8 *desc) { u64 t = 0; d3d12_footprints(desc, 0, (*(u32 *)desc == 4 ? 1 : *(u16 *)(desc + 28)) * desc_mips(desc), 0, 0, 0, 0, (uptr)&t); return (t + 65535) & ~65535ull; }
 IMP(d3d12, Device_GetResourceAllocationInfo) { // hidden return pointer (PC), then (visible mask, count, descs)
   u64 ret = ARG(1); u64 n = ARG(3), descs = ARG(4), size = 0;
   for (u64 i = 0; i < n; i++) size += d3d12_alloc_info((u8 *)GP(descs + 56 * i));
@@ -451,12 +459,15 @@ static u64 va_next = sizeof(uptr) == 8 ? 1ull << 40 : 0x200000000ull;
 // upload and readback buffers up to 64 MiB go to the coherent window 3 (XCL's rule), the rest to window 0.
 // A texture placed at app memory (CreatePlacedResourceX) has its texels there.
 u32 d3d12_create_resource(Obj *dev, u32 heap, u32 cpu_page, u64 desc, u64 at, u64 riid, u64 ppv) {
+  if (M32(desc) != 1 && M32(desc + 36) > 1 && desc_mips((u8 *)GP(desc)) > 1) return E_INVALIDARG;   // (several samples: one level)
   Resource *r = obj_new(C_RESOURCE, sizeof(Resource), dev->console);
-  memcpy(r->desc, (void *)GP(desc), 56);
-  r->dim = M32(desc); r->width = M64(desc + 16); r->height = M32(desc + 24); r->depth = M16(desc + 28); r->mips = M16(desc + 30);
+  // (GetDesc tells the levels and the alignment it got, not the 0 it asked for: Metro Exodus draws each level of its
+  // terrain's mask, as many as GetDesc says, and had none but the first)
+  memcpy(r->desc, (void *)GP(desc), 56); *(u16 *)(r->desc + 30) = (u16)desc_mips((u8 *)GP(desc));
+  if (!*(u64 *)(r->desc + 8)) *(u64 *)(r->desc + 8) = M32(desc) != 1 && M32(desc + 36) > 1 ? 4194304 : 65536;
+  r->dim = M32(desc); r->width = M64(desc + 16); r->height = M32(desc + 24); r->depth = M16(desc + 28); r->mips = *(u16 *)(r->desc + 30);
   r->format = M32(desc + 32); r->samples = M32(desc + 36); r->flags = M32(desc + 48);
   r->heap = heap ? heap : 1;
-  if (!r->mips) { u64 m = r->width > r->height ? r->width : r->height; r->mips = 1; while (m > 1) { m >>= 1; r->mips++; } if (r->dim == 1) r->mips = 1; }
   if (!r->depth) r->depth = 1;
   listed(r, 1);
   u32 cpu = r->heap == 2 || r->heap == 3 || (r->heap == 4 && cpu_page >= 2);
