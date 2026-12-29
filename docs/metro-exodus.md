@@ -30,11 +30,12 @@ the opening of its first level, to its first tunnel, in Chrome on a real GPU. Th
 
 ## Open debt: its texts are Ukrainian
 
-Left open on 2026-12-29: the first iteration is done without it. The game plays the same; its menu, hints and settings are in Ukrainian.
+Left open on 2026-12-29: the first iteration is done without it. Its menu, hints and settings are in
+Ukrainian. What has been played, to the first tunnel, plays as on Windows. Later it may matter more: see the resources below.
 
 **What is seen.** The game chooses English at its start, from `user.cfg` and from our Galaxy's answer. When its menu loads, its own code sets
-the texts and the voices to Ukrainian, as a check of its own has not been passed. The same check refuses to sell some resources. No plain
-code that sets the check's result was found. English chosen in the game's options does not hold: the hints of the level started after it
+the texts and the voices to Ukrainian, as a check of its own has not been passed. The same check refuses to sell some resources (read in
+its code, not met in play). No plain code that sets the check's result was found. English chosen in the game's options does not hold: the hints of the level started after it
 were Ukrainian, and so were both settings when the menu had loaded again.
 
 **What it is not.**
