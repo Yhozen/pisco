@@ -3540,7 +3540,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
   // frees after it must have had its last write).
   // coming: the value each fence will have once its waiting signals are written. A wait in the ring for a value that a
   // record before it signals has nothing to wait for: the ring's order is the GPU's
-  const early = new Set(), EARLY = 24, coming = new Map(); let waiting = 0, behind = Promise.resolve();   // (behind: the last write that waits)
+  const early = new Set(), EARLY = 24, coming = new Map(), signalled = new Map(); let waiting = 0, behind = Promise.resolve();   // (behind: the last write that waits; signalled: each fence's greatest value of a GPU_R_SIGNAL, book.waited)
   // ---- GenerateMips: a texel of a level is the average of the 2 x 2 texels above it (an odd edge repeats its last) ----
   const mipModule = device.createShaderModule({ code: `
 @group(0) @binding(0) var t: texture_2d<f32>;
@@ -3754,13 +3754,13 @@ ${body}  let sum = ${taps.join('\n    + ')};
     case GPU.R_SUBMIT: book.submit(); break;
     case GPU.R_SHADER_MADE: shaderMade(at); break;
     case GPU.R_SIGNAL: {
-      const fence = g.addr(g.u32[at / 4], g.u32[at / 4 + 3]), v = BigInt(g.u32[at / 4 + 1]) | BigInt(g.u32[at / 4 + 2]) << 32n, wait = pending; pending = [];
+      const fence = g.addr(g.u32[at / 4], g.u32[at / 4 + 3]), v = BigInt(g.u32[at / 4 + 1]) | BigInt(g.u32[at / 4 + 2]) << 32n, wait = pending; pending = []; if (!(signalled.get(fence) >= v)) signalled.set(fence, v);
       const done = device.queue.onSubmittedWorkDone(), set = () => { g.refresh(); g.dv.setBigUint64(fence + GPU.FENCE_VALUE, v, true); ring.bump(); };
       if (!wait.length && !waiting && early.size < EARLY) { set(); const d = done.then(() => early.delete(d)); early.add(d); stats.earlySignals = (stats.earlySignals || 0) + 1; }
       else { waiting++; coming.set(fence, v); behind = Promise.all([behind, done, ...wait]).then(() => { set(); waiting--; if (coming.get(fence) === v) coming.delete(fence); }); }
       break;
     }
-    case GPU.R_WAIT: { const fence = g.addr(g.u32[at / 4], g.u32[at / 4 + 3]), v = BigInt(g.u32[at / 4 + 1]) | BigInt(g.u32[at / 4 + 2]) << 32n; while (g.u64(fence + GPU.FENCE_VALUE) < v && !(coming.get(fence) >= v)) await answered(ring.waitEpoch()); break; }
+    case GPU.R_WAIT: { const fence = g.addr(g.u32[at / 4], g.u32[at / 4 + 3]), v = BigInt(g.u32[at / 4 + 1]) | BigInt(g.u32[at / 4 + 2]) << 32n; if (!(signalled.get(fence) >= v)) book.waited(); while (g.u64(fence + GPU.FENCE_VALUE) < v && !(coming.get(fence) >= v)) await answered(ring.waitEpoch()); break; }
     case GPU.R_PRESENT: explicit.flush(); nextGroups(); times.presented(); await present(words(g, at, 4)); break;
     case GPU.R_MARK: explicit.flush(); await mark(new TextDecoder().decode(g.copy(at, n)).replace(/\0+$/, '')); break;
     default: break;

@@ -362,7 +362,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
       return execute(w);
     }
     case GPU.R_SIGNAL: { const f = g.addr(w[0], w[3]), v = BigInt(w[1]) | BigInt(w[2]) << 32n; if (tracing()) trace(`signal fence ${f.toString(16)} ${v}`); writeFence(f, v); fences.set(f, v); break; }
-    case GPU.R_WAIT: { const f = g.addr(w[0], w[3]), v = BigInt(w[1]) | BigInt(w[2]) << 32n; if (tracing()) trace(`wait fence ${f.toString(16)} ${v}`); return g.u64(f + GPU.FENCE_VALUE) < v ? (async () => { while (g.u64(f + GPU.FENCE_VALUE) < v) await ring.waitEpoch(); })() : undefined; }
+    case GPU.R_WAIT: { const f = g.addr(w[0], w[3]), v = BigInt(w[1]) | BigInt(w[2]) << 32n; if (tracing()) trace(`wait fence ${f.toString(16)} ${v}`); if (!(fences.get(f) >= v)) book.waited(); return g.u64(f + GPU.FENCE_VALUE) < v ? (async () => { while (g.u64(f + GPU.FENCE_VALUE) < v) await ring.waitEpoch(); })() : undefined; }
     case GPU.R_PRESENT: {
       if (tracing()) trace(`present ${w[0]} token ${w[1]}`); presents++; book.present();
       if (tracing()) { const f = book.stats.last; trace(`sent ${f.bytes} bytes in ${f.writes} writes: ${Object.entries(f).filter(([k, v]) => v && k !== 'bytes' && k !== 'writes').map(([k, v]) => `${k} ${v}`).join(', ')}`); }

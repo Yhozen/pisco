@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // tests/sent.mjs: web/gpu/sent.js, what a GPU back end sends of buffers in guest memory, with a GPU that is a copy
 // of each buffer's bytes as they were written to it (the bytes a write sent, where it sent them):
-//   - a buffer not reported (Direct3D 12's) is sent each time work reads it, all of the range read
+//   - a buffer not reported (Direct3D 12's) is sent each time work reads it, all of the range read; one of an upload
+//     heap, once large ranges of it were sent 4 times, is compared page by page and only the pages that differ are sent
 //   - a reported one (GPU_RESOURCE_REPORTED, Direct3D 11's) is sent once; after a report of a write only the blocks
 //     the report touched are sent again, and runs of them a few KiB apart go in one write; after any upload the GPU's
 //     bytes in the range read are guest memory's
@@ -14,7 +15,7 @@
 //   - SW_GPU_VERIFY: a write with no report is said once it is still there 6 presents later; a write reported is not,
 //     nor one the front end may still report (the app ahead of the back end by a few frames); a write with no report
 //     is said too when another slot of the same 4 KiB is written and reported every frame (Direct3D 11's slabs)
-const { sentBook, mergeSpans, rangesWith, REPORTED, WRITE_ONLY } = await import(new URL('../web/gpu/sent.js', import.meta.url));
+const { sentBook, mergeSpans, rangesWith, REPORTED, WRITE_ONLY, UPLOAD } = await import(new URL('../web/gpu/sent.js', import.meta.url));
 const { sameModule } = await import(new URL('../web/gpu/shadow.js', import.meta.url));
 const { Addresses } = await import(new URL('../web/gpu/addresses.js', import.meta.url));
 const { leave } = await import(new URL('../web/leave.mjs', import.meta.url));
@@ -89,6 +90,26 @@ for (const [how, place] of [['as it is', (s) => ({ head: () => s.head >>> 0, at:
   else check(lost > 0, `and ${how}, which claims writes not there yet: the test finds ${lost} lost`);
 }
 
+// The same with a Direct3D 12 upload heap (GPU_RESOURCE_UPLOAD), written with no report: the app writes pieces around a ring of
+// 1 MiB and publishes a list that reads all of it after each; it writes over a piece once the page ran the list that read
+// it (a fence), and is some lists ahead most of the time. Then with lists that wait for a fence the CPU signals: the app writes the piece after it published the list
+for (const how of ['as it is', 'with no place', 'gated by the CPU', 'gated, and nobody says it']) {
+  const s = { head: 2 ** 32 - 5000, at: 2 ** 32 - 5000 }, place = how === 'with no place' ? null : { head: () => s.head >>> 0, at: () => s.at >>> 0 };
+  const book = sentBook({ memory, wide: false, g, log: () => {}, place, write: (r, off, buf, at, n) => { r.gpu.set(new Uint8Array(buf, at, n), off); } });
+  const size = 1 << 20, P = 16384, slots = size / P, r = make(book, 5, size, UPLOAD, 12 << 20), scan = book.copies.scan, gated = how.startsWith('gated'); let looks = 0, lost = 0, draws = 0, seed = 9, k = 0;
+  book.copies.scan = (c, ga, a, e, eq) => { looks += eq ? e - a : 0; return scan(c, ga, a, e, eq); };
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) >>> 0; return (seed >>> 8) % n; }, todo = [];
+  const put = (x) => { for (let i = 0; i < x.n; i++) G[r.backing + x.from + i] = (i * 7 + x.k * 31) & 255; x.bytes = G.slice(r.backing + x.from, r.backing + x.from + x.n); };
+  const app = () => { const x = { k: ++k, from: (k % slots) * P, n: 64 + 4 * rnd(P / 4 - 16), bytes: null }; if (!gated) put(x); todo.push(x); s.head += 16; };
+  const page = () => { const x = todo.shift(); if (gated) { put(x); if (how === 'gated by the CPU') book.waited(); } book.upload(r, 0, size); draws++; if (Buffer.compare(r.gpu.subarray(x.from, x.from + x.n), x.bytes)) lost++; s.at += 16; };
+  for (let j = 0; j < 6; j++) { app(); page(); }
+  looks = 0; for (let j = 0; j < 1500 || todo.length;) { if (j < 1500 && todo.length < slots - 1 && rnd(9)) { app(); j++; } else for (let n = 1 + rnd(12); n && todo.length; n--) page(); }
+  const each = looks / draws / size;
+  if (how === 'as it is') check(!lost && each < 0.5, `an upload heap: each of ${draws} lists has its bytes (${lost} lost), ${each.toFixed(2)} of the heap looked at for each`);
+  else if (how === 'gated, and nobody says it') check(lost > 0, `and gated by a fence of the CPU's that the back end does not know of: the test finds ${lost} lost`);
+  else check(!lost && each > 0.9, `and ${how}: ${lost} lost, ${each.toFixed(2)} of it looked at for each`);
+}
+
 for (const verify of [false, true]) {
   const name = verify ? 'with SW_GPU_VERIFY' : 'plain';
   const logged = [], writes = [];
@@ -99,6 +120,24 @@ for (const verify of [false, true]) {
   const d12 = make(book, 1, 8192, 0, 65536); fill(d12, 0, 8192, 1);
   book.upload(d12, 0, 4096); book.upload(d12, 0, 4096);
   check(d12.writes === 2 && gpuIs(d12, 0, 4096), `${name}: a buffer not reported is sent each time it is read (${d12.writes} writes)`);
+
+  // Direct3D 12's of an upload heap, 1 MiB: whole 4 times, then the pages that differ; what is read is on the GPU
+  // whatever the app wrote and the work reads, small ranges too
+  { const own = sentBook({ memory, wide: false, g, log() {}, verify, write: (r, off, buf, at, n) => { r.gpu.set(new Uint8Array(buf, at, n), off); r.writes++; } });
+    const up = { id: 2, dim: 0, size: 1 << 20, flags: UPLOAD, backing: 14 << 20, gpu: new Uint8Array(1 << 20), writes: 0 }; own.created(up); fill(up, 0, up.size, 21);
+    const flip = (a, e) => { for (let i = a; i < e; i++) G[up.backing + i] ^= 0xA5; }, sentOf = (f) => { const was = own.stats.frame.mapped; f(); return own.stats.frame.mapped - was; }, whole = () => own.upload(up, 0, up.size);
+    check(sentOf(() => { for (let k = 0; k < 4; k++) whole(); }) === 4 * up.size && !up.shadow, `${name}: an upload heap's is sent whole the first 4 times, with no copy`);
+    whole(); check(sentOf(whole) === 0, `${name}: then nothing, as nothing changed`);
+    flip(5000, 5004); flip(800000, 800064); const n = sentOf(whole);
+    check(n === 2 * 4096 && gpuIs(up, 0, up.size), `${name}: two pages of 256 written: ${n} bytes sent`);
+    let seed = 5, bad = 0; const rnd = (n) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+    for (let k = 0; k < 400; k++) {
+      for (let j = rnd(4); j > 0; j--) { const a = 4 * rnd(260000); flip(a, Math.min(up.size, a + 4 * (1 + rnd(3000)))); }
+      const a = 4 * rnd(200000), e = Math.min(up.size, a + 4 * (1 + rnd(k % 2 ? 2000 : 200000))); own.upload(up, a, e); if (!gpuIs(up, a, e)) bad++;
+    }
+    check(!bad, `${name}: 400 ranges read after writes anywhere are on the GPU (${bad} are not)`);
+    const back = { ...up, id: 3, flags: 0, backing: 15 << 20, gpu: new Uint8Array(1 << 20), writes: 0, shadow: null, larges: 0 }; for (let k = 0; k < 9; k++) own.upload(back, 0, back.size);
+    check(!back.shadow && back.writes === 9, `${name}: a read back heap's is sent each time (${back.writes} writes)`); }
 
   // an immutable pool: once
   const pool = make(book, 0x40000001, 1 << 20, REPORTED | WRITE_ONLY, 1 << 20); fill(pool, 0, 1 << 20, 2);
