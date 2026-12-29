@@ -138,8 +138,12 @@ static void make_buffers(SwapChain *s) {
 // full screen and back, where the window layer has it: the display's mode becomes the back buffer's size (the page's
 // canvas is the display, as for Direct3D 9's full screen on the 32-bit runtime) and the window covers it; its
 // procedure gets the messages (WM_SIZE), from which an app calls ResizeBuffers
+// Where the window layer has no full screen (the 64-bit runtime: a window is the whole display already), a Direct3D 11
+// swap chain still says what it was asked for: Metro Exodus compares GetFullscreenState with its setting at every
+// frame, and makes its swap chain and all its targets again while they differ.
 static void set_fullscreen(Cpu *c, SwapChain *s, int on) {
-  if (!rt_window_fullscreen || !s->hwnd || s->fullscreen == (u32)on) return;
+  if (!s->hwnd || s->fullscreen == (u32)on) return;
+  if (!rt_window_fullscreen) { if (s->d3d11) s->fullscreen = (u32)on; return; }
   s->fullscreen = (u32)on;
   rt_window_fullscreen(c, s->hwnd, on, s->w, s->h);
 }
