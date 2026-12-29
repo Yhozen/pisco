@@ -576,6 +576,17 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   const many = rec(...Array.from({ length: 16390 }, (_, i) => `${i + 1} 0 ${key(D(1), null, { multisample: { count: 1, mask: i } })}`)), m = merge([['many', many]]);
   check(m.pipelines === 16384 && m.left === 6 && m.text.split('\n').length === 16386, 'at most 16,384 pipelines, the least used left out');
 }
+// ---- a record's pipelines whose shaders come from the app (LateShaders) ----
+{
+  const D = (n) => String(n).repeat(32), key = (v, f) => P.keyOf({ layout: 'auto', vertex: { module: v, entryPoint: 'main' }, ...(f ? { fragment: { module: f, entryPoint: 'main', targets: [] } } : {}) });
+  const a = key(D(1), `${D(2)}|s`), b = key(D(1), D(3)), c = key(D(4)), d = P.keyOf({ layout: 'auto', compute: { module: D(5), entryPoint: 'main' } }), e = key(D(3), D(3));
+  const l = new P.LateShaders({ map: new Map([a, b, c, d, e].map((k) => [k, {}])) });
+  check(l.wants(D(2)) && l.wants(D(5)) && !l.wants(D(9)), 'late shaders: those a recorded pipeline has are wanted, whatever was done to them, and no other');
+  check(same(l.came(D(9)), []) && same(l.came(D(1)), []), 'late shaders: one of two does not make a pipeline');
+  check(same(l.came(D(3)), [b, e]) && same(l.came(D(2)), [a]), 'late shaders: the last one does, one that is both stages too');
+  check(same(l.came(D(4)), [c]) && same(l.came(D(5)), [d]) && same(l.came(D(1)), []) && !l.wants(D(1)), 'late shaders: of one stage, of a dispatch; and each comes once');
+}
+
 // ---- who is told of a frame's waits (web/gpu/stops.js) ----
 {
   const told = [], b = new P.FrameBudget(P.pipelinePolicy(), P.pipelineStats()); check(await b.wait(Promise.resolve(1)), 'a wait nobody is told of'); b.around = (kind, p) => { told.push(kind); return p; };

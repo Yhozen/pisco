@@ -32,7 +32,7 @@ import { isSpirv, shaderDigest, psoTrailer, specValue } from './spirv.js';
 import { passProbe as makePassProbe } from './probe.js';
 import { floatScan as makeFloatScan } from './floatscan.js';
 import { groupCheck } from './group-check.js';
-import { pipelinePolicy, pipelineStats, keyOf, stageNames, parseName, withoutPlaces, PipelineRecord, FrameBudget, KeptModules, collection, warmUp, shaderFiles, shippedRecord, sayFirst, pixelIo, vertexFor, commonState, guessDescriptor, isPatches, layersAPass, severalNow, depthAlone, stripNow } from './pipelines.js';
+import { pipelinePolicy, pipelineStats, keyOf, stageNames, parseName, withoutPlaces, PipelineRecord, FrameBudget, KeptModules, collection, warmUp, LateShaders, shaderFiles, shippedRecord, sayFirst, pixelIo, vertexFor, commonState, guessDescriptor, isPatches, layersAPass, severalNow, depthAlone, stripNow } from './pipelines.js';
 // (the name of the fragment stage that has no output: no shader's digest)
 const NO_OUTPUT = 'none';
 
@@ -1795,11 +1795,32 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
   // than the guess's (docs/rendering.md)
   const FORESIGHT = 2, fore = pipeStats.foresight, foreQueue = [], foreQueued = new Set(), foreMade = new Set(), foreVertex = new Map();
   let foreBusy = 0, foreT0 = 0, foreSaid = 0, recorded = null, common = null, commonAt = -1;
+  // (a recorded pipeline whose shaders the image has no translation of is made when the app has made them, LATE at a time:
+  // they are translated then, and a game that makes all of its at its start has its pipelines before its level. Those
+  // made before the record was read wait for it: `soon`)
+  const LATE = 8, lateLine = []; let late = null, lateBusy = 0, soon = [];
+  const lateNext = () => {
+    while (lateBusy < LATE && lateLine.length) {
+      lateBusy++;
+      const { digest, bytes } = lateLine.shift();
+      (async () => {
+        const sh = await shader(digest, bytes), keys = late.came(digest); if (!sh) return;
+        for (const key of keys) { const pl = await warmPipeline(key); if (pl && pl !== true) pipeStats.warm.late++; }
+      })().catch((e) => { pipeStats.warm.failed++; once('late', `gpu: warm-up: a pipeline of shader ${digest}: ${e.message}`); }).finally(() => { lateBusy--; lateNext(); });
+    }
+  };
+  const lateShader = (digest, bytes) => {
+    if (late) { if (!late.wants(digest)) return false; lateLine.push({ digest, bytes: bytes.slice() }); lateNext(); return true; }
+    if (!soon.length) readRecords().then(() => { late = new LateShaders(given); const l = soon; soon = []; for (const x of l) if (late.wants(x.digest)) lateLine.push(x); lateNext(); });
+    soon.push({ digest, bytes: bytes.slice() }); return false;
+  };
   const shaderMade = (at) => {
     const h = at / 4, stage = g.u32[h], flags = g.u32[h + 1], size = g.u32[h + 2];
     if (stage === 0) fore.vertex++; else if (stage === 1) fore.pixel++;
-    if (stage !== 1 || !foresight) return;
+    if (!warm && (stage !== 1 || !foresight)) return;
     const bytes = g.bytes(at + 12, size), digest = shaderDigest(bytes);
+    if (warm && lateShader(digest, bytes)) { if (stage === 1) fore.passed++; return; }
+    if (stage !== 1 || !foresight) return;
     if (shaders.has(digest) || foreQueued.has(digest)) { fore.passed++; return; }   // (met before)
     foreQueued.add(digest);
     foreQueue.push({ digest, bytes: bytes.slice(), apart: !!(flags & GPU.SHADER_STAGES_APART) });
@@ -1808,6 +1829,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
   const guess = async ({ digest, bytes, apart }) => {
     await readRecords();
     recorded ??= new Set(Array.from(given.map.keys(), (k) => stageNames(k).map((n) => parseName(n)[0])).flat());
+    if (warm && recorded.has(digest)) { fore.passed++; return; }   // (its recorded pipelines are made: lateShader)
     // (a recorded one that is not there yet is looked for as the warm-up would, no draw waiting: translated here, it would
     // be guessed for and made by the warm-up too)
     if (recorded.has(digest) && !lacking.has(digest) && (shaders.has(digest) || await shaderByDigest(digest))) { fore.passed++; return; }
