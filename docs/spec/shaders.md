@@ -96,6 +96,24 @@ A range of inputs or outputs that an instruction indexes with a register (`dcl_i
 an array of `vec4<u32>` in the WGSL (`vreg`, `oreg`), filled from the stage's inputs and copied to its outputs. Each
 register keeps its own `@location`, so the other stage links as it would without the range.
 
+## The rows of a constant buffer
+
+A shader declares how many rows of 16 bytes each constant buffer has (`dcl_constantbuffer cb1[13]`), and whether it reads
+one at a row that it works out (`dynamicIndexed`).
+
+- **Direct3D does not hold such a row to the declared size.** It reads what is bound, and zeros past the end of the view.
+  Measured on 2026-12-29 on Windows 11 (build 26200), the same on an NVIDIA card and on Microsoft's software device, in
+  a vertex and a pixel shader, through a view in a table and a root view. Metro Exodus counts on it: its shaders declare
+  the matrices of 4 bones and are drawn with all those of a body.
+- **WGSL does hold it:** a row past an array's end is another row of the array. So a buffer read at a row the shader works out is
+  declared with 4,096 rows, 64 KiB, the largest that Direct3D has. One read only at rows known in the code keeps
+  its declared size.
+- **The host binds 64 KiB** from where the view begins. A buffer that may hold constants has 64 KiB of zeros behind it. A
+  row past the view's end but inside its buffer therefore gives what the buffer has there, and not Direct3D's zeros: the size of
+  a binding is the layout's, not the draw's.
+
+`tests/run.sh d3d12gfx` (`fixtures/d3d12/rows.c`).
+
 ## The elements of a vertex
 
 A program's input layout says where each input of the vertex shader is and in which format. The host matches them by
@@ -107,6 +125,9 @@ semantic name and index.
   that kind: a fourth one is 1 of the shader's kind. An element of smaller numbers of another kind stays refused.
 - **An input named twice.** A WebGPU pipeline takes one element for an input: the first in the layout counts. This is our
   choice. What Direct3D 11 does with such a layout is not known to us.
+- **More than 16 inputs.** Direct3D allows 32, and WebGPU's default is 16. A host asks for what the adapter has
+  (`maxVertexAttributes`: 30 in Chrome on an NVIDIA card). A shader with an input at a location past the device's limit is
+  refused.
 
 `tests/run.sh d3d11numbers d3d11numbersgfx` checks both.
 

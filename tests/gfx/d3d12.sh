@@ -1,10 +1,11 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# tests/gfx/d3d12.sh: Direct3D 12's front end (rt/gdk/d3d12.c) on four programs of our own, with no game file and no
+# tests/gfx/d3d12.sh: Direct3D 12's front end (rt/gdk/d3d12.c) on five programs of our own, with no game file and no
 # shader compiler: fixtures/d3d12/copy.c (buffer copies, two queues, fences) and lists.c (unordered access views
 # cleared, command signatures and ExecuteIndirect, targets' array slices) and objects.c (where a texture's parts lie in
 # a buffer, a texture's levels, private data, versioned root signatures, the adapter) and patches.c (patches of 3
-# points through a hull and a domain shader that change nothing: drawn as triangles). Lifted on base/windows-x64.
+# points through a hull and a domain shader that change nothing: drawn as triangles) and rows.c (a constant buffer read
+# past the size its shader declares). Lifted on base/windows-x64.
 # node    strict, in Node (the null back end: it draws nothing and runs no shader): fixtures/d3d12/expected.txt and
 #         expected-lists.txt without the lines that say "gpu", and in the GPU trace the two commands of an
 #         ExecuteIndirect 16 bytes apart, the slices each clear names, and a raw view's flag.
@@ -12,7 +13,7 @@
 # D3D12_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL. Wine's words for copy.c
 # are checked by tests/gfx/d3d11.sh; lists.c has not run under Wine or Windows: its numbers are what
 # Microsoft's documentation says, but for the two refusals, whose codes (0x80070057, 0x887a0001) no page gives. What
-# objects.c and patches.c print is what they printed on Windows 11 (build 26200).
+# objects.c, patches.c and rows.c print is what they printed on Windows 11 (build 26200).
 # Environment: MINGW (see fixtures/d3d12/build.sh), JOBS (compiles, default 2), CHROME, GPU.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root"
@@ -23,7 +24,7 @@ for x in ${parts//,/ }; do case $x in node|chrome) ;; *) echo "D3D12_PARTS: no p
 result() { printf '%-6s %-10s %s%s\n' "$1" "$2" "$3" "${4:+ ($4)}"; [ "$3" = PASS ] || fail=1; }
 mkdir -p $d
 fixtures/d3d12/build.sh $d > $d.fixture.log 2>&1 || { tail -5 $d.fixture.log; echo "the fixtures did not build ($d.fixture.log)"; echo FAIL; exit 1; }
-for p in copy lists objects patches; do
+for p in copy lists objects patches rows; do
   app=$d/$p/app.wasm; want=fixtures/d3d12/expected.txt; [ $p = copy ] || want=fixtures/d3d12/expected-$p.txt; gpu=; [ $p = copy ] && gpu=--gpu
   if [ ! -f $app ] || [ ! $app -nt $d/$p.exe ] || [ -n "$(find rt bases/windows-x64 tools/build-app.sh target/release/lifter -newer $app -print 2>/dev/null | head -1)" ]; then
     env JOBS=${JOBS:-2} BASE=windows-x64 tools/build-app.sh $d/$p.exe $d/$p > $d/build-$p.log 2>&1 || { tail -5 $d/build-$p.log; echo "$p.exe did not lift or compile ($d/build-$p.log)"; echo FAIL; exit 1; }
@@ -36,6 +37,7 @@ for p in copy lists objects patches; do
     elif [ $p = copy ]; then result node $p PASS "64 KiB copied twice, two queues"
     elif [ $p = patches ]; then
       if ! node tests/gfx/flat.mjs > $d/flat.txt 2>&1; then result node $p FAIL "$(head -1 $d/flat.txt)"; else result node $p PASS "$(cut -d' ' -f2- $d/flat.txt) of what can be drawn without tessellation"; fi
+    elif [ $p = rows ]; then result node $p PASS "drawn (the rows are the page's)"
     elif [ $p = objects ]; then result node $p PASS "$(wc -l < $want | tr -d ' ') lines as on Windows"
     else
       # a dispatch: buffer, offset lo, hi; a clear: kind, resource, format, dimension, mip, mips, first slice, slices, ...
