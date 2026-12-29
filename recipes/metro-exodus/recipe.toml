@@ -44,8 +44,9 @@ ordered = true
 # functions the renderer calls without asking whether it was loaded
 load = ["AnselSDK64.dll", "BugTrap.dll", "NvHairWorksDx11.win64.dll", "NvHairWorksDx12.win64.dll"]
 
-# The pipelines of the first level's opening, made while the game loads: its shaders are in its archives, and come to the
-# page when it makes them at its start. Written by runs (PIPELINES=, tools/pipelines-record.mjs)
+# The pipelines of the first level's opening and its first tunnel, on Direct3D 11 and 12, made while the game loads: its
+# shaders are in its archives, and come to the page when it makes them at its start. Written by runs (PIPELINES=,
+# tools/pipelines-record.mjs)
 [shaders]
 pipelines = "pipelines.txt"
 

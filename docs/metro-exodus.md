@@ -104,8 +104,10 @@ The first 60 seconds of the level again, one run each, at **1920x1080**, `r_qual
 
 | | Average | Median | Worst second | By 10 seconds |
 |---|---|---|---|---|
-| Direct3D 12 | 59.9 | 56 | 42 | 73.2, 68.7, 55.8, 51.8, 49.4, 60.7 |
-| Direct3D 12, a second run | 58.5 | 55 | 28 | 72.3, 67.1, 53.9, 50.8, 47.3, 59.6 |
+| Direct3D 12 | 60.7 | 56 | 45 | 72.5, 67.9, 57.2, 52.4, 50.7, 63.3 |
+| Direct3D 12, a second run | 61.5 | 60 | 49 | 73.1, 69.8, 58.7, 53.1, 50.1, 64.2 |
+| Direct3D 12, with the menu's check of the speed, nothing kept from before | 60.4 | 56 | 48 | 71.9, 67.3, 56.4, 52.0, 50.3, 64.2 |
+| Direct3D 12 with Direct3D 11's record of pipelines (2 runs) | 58.5, 59.9 | 55, 56 | 28, 42 | 72.3, 67.1, 53.9, 50.8, 47.3, 59.6 (the first) |
 | Direct3D 12 before upload heaps were compared | 39.4 | 40 | 27 | 41.8, 41.1, 37.8, 36.9, 38.1, 40.4 |
 | Direct3D 11 | 44.5 | 41 | 27 | 57.4, 51.0, 41.0, 39.0, 34.7, 43.7 |
 
@@ -115,7 +117,14 @@ sends the 4 KiB pages that differ: 6 MiB, and 45 frames a second. Then 30 % of t
 same bytes. What a list reads is written before it is submitted, so what a compare saw is not looked at again for the lists that
 were there when it began. The menu went from 51 to 100 frames a second.
 
-These are of a build that leaves out the menu's check of the speed, as in a second start (above). The game itself, on Windows, showed 134 frames a second in the same minute with Direct3D 12 (counted from the
+**The worst second** was pipelines made in the middle of the flight. The recipe's record was Direct3D 11's, and Direct3D 12 needed about 110
+more. The record has both now, with the first tunnel's, walked and with the torch on: 1,449 pipelines, made in 27 s while the
+videos and the menu are shown. 6 are left for the flight. In the tunnel, 73 frames a second were
+counted over 5 s of walking (one run; 140 in the next 5 s, which end at a wall that fills the view).
+
+Rows without that note are of a build that leaves out the menu's check of the speed, as in a second start (above). The check lowers the
+quality where the menu makes fewer than 60 frames a second. It makes 89 to 100 now, and the third row's draws are those of the first two: the
+quality stays as it was. The game itself, on Windows, showed 134 frames a second in the same minute with Direct3D 12 (counted from the
 screen while it was filmed, so a little low).
 
 What was wrong, each found by comparing with Direct3D 11 here or with Windows:

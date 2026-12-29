@@ -54,8 +54,8 @@ reason = "the store mock's recording of Doom: Freedoom (BSD-3-Clause) played in 
 [[allow]]
 rule = "size"
 path = "recipes/metro-exodus/pipelines.txt"
-max = 1600000
-reason = "the pipelines Metro Exodus's opening draws with (1,189, as text: shader digests and states, nothing of the game's), 63 KB compressed; the page makes them before the level (docs/metro-exodus.md)"
+max = 1900000
+reason = "the pipelines Metro Exodus's opening draws with on Direct3D 11 and 12 (1,449, as text: shader digests and states, nothing of the game's), 76 KB compressed; the page makes them before the level (docs/metro-exodus.md)"
 
 [[allow]]
 rule = "size"
