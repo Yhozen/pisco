@@ -22,6 +22,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 was played still matches, because the game keeps its saves and settings elsewhere.</p>
 <p>The demo was also played further: a hunt, the first fight, and the start of the quest after it.</p>
 
+<h3>Metro Exodus flies over Moscow, in a page <span class="d">2026-12-29</span><span class="tag">PR #643</span></h3>
+<p>Metro Exodus (2019) starts from its owner's GOG copy, shows its videos and its menu, and plays the opening of its first level
+in Chrome. At its highest settings, at 1920x1080 on a laptop's RTX 5080, that opening runs at 42 to 48 frames a second.
+On the morning of the same day it was 4.5.</p>
+<ul>
+<li><b>The largest step was a wrong answer of ours.</b> The game asks each frame whether it has the whole screen. We said no, so it made all its pictures again, every frame.</li>
+<li><b>The first start is as fast as the second.</b> The page now makes what the graphics card needs while the game loads.</li>
+<li>It is a first iteration: tessellation is not drawn, and nobody has played past the opening yet.</li>
+</ul>
+
 <h3>Gothic 1 Remake's demo is a whole image <span class="d">2026-12-28</span><span class="tag">PR #641</span></h3>
 <p><code>pisco build</code> makes the image of Gothic 1 Remake's demo with all its files, from the installed game: 9.6 GB, in 20 minutes on
 an M1. <code>pisco open</code> then starts it in the browser. A new game reaches the first camp, and a save loads and is saved
