@@ -12,6 +12,7 @@
 #include <time.h>
 #include "rt.h"
 #include "d3d12_cmd.h"
+#include "private_data.h"
 #include "d3d12_layout.gen.h"
 #include "input.h"
 
@@ -155,7 +156,7 @@ u64 rt_dxgi_device(u64 d3d_device); // dxgi.c: the device's IDXGIDevice
 int rt_d3d12_is_device_iid(u64 riid) { return has_iid(C_DEVICE, riid); }
 IMP(d3d12, Object_QueryInterface) {
   Obj *o = d3d12_obj(ARG(0));
-  if (o && has_iid((int)o->cls, ARG(1))) { o->refs++; M64(ARG(2)) = ARG(0); RET(S_OK); return; }
+  if (o && has_iid((int)o->cls, ARG(1))) { __atomic_add_fetch(&o->refs, 1, __ATOMIC_RELAXED); M64(ARG(2)) = ARG(0); RET(S_OK); return; }
   // IDXGIDevice, IDXGIDevice1..4: the display side of the device (dxgi.c)
   if (o && o->cls == C_DEVICE && (iid_is(ARG(1), "54ec77fa-1377-44e6-8c32-88fd5f44c84c") || iid_is(ARG(1), "77db970f-6276-48ba-ba28-070143b4392c") || iid_is(ARG(1), "05008617-fbfd-4051-a790-144884b4f6a9") || iid_is(ARG(1), "6007896c-3244-4afd-bf18-a6d3beda5023") || iid_is(ARG(1), "95b4f95f-d8da-4ca4-9ee6-3b76d5968a10"))) {
     M64(ARG(2)) = rt_dxgi_device(ARG(0)); RET(S_OK); return; }
@@ -163,16 +164,19 @@ IMP(d3d12, Object_QueryInterface) {
   if (ARG(2)) M64(ARG(2)) = 0;
   RET(E_NOINTERFACE);
 }
-IMP(d3d12, Object_AddRef) { Obj *o = d3d12_obj(ARG(0)); RET(o ? ++o->refs : 1); }
+// (counted atomically: an app lets its objects go on whatever thread it is, two at once for one of them)
+IMP(d3d12, Object_AddRef) { Obj *o = d3d12_obj(ARG(0)); RET(o ? __atomic_add_fetch(&o->refs, 1, __ATOMIC_RELAXED) : 1); }
 IMP(d3d12, Object_Release) {
   Obj *o = d3d12_obj(ARG(0)); if (!o) { RET(0); return; }
-  s32 r = --o->refs;
+  s32 r = __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
+  if (r == 0) { rt_privates_gone(o); rt_private_release(c); }
   if (r == 0 && o->cls == C_RESOURCE) { listed((Resource *)o, 0); u32 w = o->id; rec_words(GPU_R_DESTROY, &w, 1); } // its guest backing is kept: the GPU may still read it
   RET(r < 0 ? 0 : r);
 }
-IMP(d3d12, Object_GetPrivateData) { RET(0x887A0002u); } // DXGI_ERROR_NOT_FOUND
-IMP(d3d12, Object_SetPrivateData) { RET(S_OK); }
-IMP(d3d12, Object_SetPrivateDataInterface) { RET(S_OK); }
+// (rt/private_data.c; an interface kept so is counted by its own AddRef and Release, ours or the app's)
+IMP(d3d12, Object_GetPrivateData) { rt_private_get(c, 0); }
+IMP(d3d12, Object_SetPrivateData) { rt_private_set(c, 0, 0); }
+IMP(d3d12, Object_SetPrivateDataInterface) { rt_private_set(c, 1, 0); }
 IMP(d3d12, Object_SetName) { RET(S_OK); }
 IMP(d3d12, Object_GetDevice) { Obj *o = d3d12_obj(ARG(0)); Device *d = the_device[o && o->console]; RET(d ? d3d12_give(&d->o, ARG(1), ARG(2)) : E_INVALIDARG); if (d) d->o.refs++; }
 
@@ -217,33 +221,36 @@ IMP(d3d12, Blob_Release) { Blob *b = (Blob *)GP(ARG(0)); s32 r = --b->refs; if (
 IMP(d3d12, Blob_GetBufferPointer) { RET(((Blob *)GP(ARG(0)))->data); }
 IMP(d3d12, Blob_GetBufferSize) { RET(((Blob *)GP(ARG(0)))->size); }
 
-// D3D12SerializeRootSignature(desc, version, &blob, &errors): the RTS0 bytes of a version 1.0 description
+// D3D12SerializeRootSignature(desc, version, &blob, &errors) and D3D12SerializeVersionedRootSignature({version, desc},
+// &blob, &errors): the description as RTS0 bytes. Version 2 (1.1) has flags in its tables' ranges, before the offset, and
+// in its root descriptors; version 3 (1.2) has them in its static samplers too
 static void put32(u8 **p, u32 v) { memcpy(*p, &v, 4); *p += 4; }
-static void serialize_root(Cpu *c) {
-  u64 d = ARG(0); u32 np = M32(d), ns = M32(d + 16); u64 params = M64(d + 8), samplers = M64(d + 24);
-  size_t cap = 24 + 12 * np + 52 * ns; for (u32 i = 0; i < np; i++) cap += 8 + 12 + 20ull * (M32(params + 32 * i) == 0 ? M32(params + 32 * i + 8) : 0);
+static void serialize_root(Cpu *c, u32 version, u64 d, u64 blob, u64 errors) {
+  if (errors) M64(errors) = 0;
+  if (version < 1 || version > 3) { rt_log("d3d12: a root signature of version %u is not known", version); if (blob) M64(blob) = 0; RET(E_INVALIDARG); return; }
+  u32 np = M32(d), ns = M32(d + 16), range = version == 1 ? 20 : 24, desc = version == 1 ? 8 : 12, sampler = version == 3 ? 56 : 52; u64 params = M64(d + 8), samplers = M64(d + 24);
+  size_t cap = 24 + 12 * np + (size_t)sampler * ns; for (u32 i = 0; i < np; i++) cap += 8 + 12 + (u64)range * (M32(params + 32 * i) == 0 ? M32(params + 32 * i + 8) : 0);
   u8 *buf = calloc(1, cap), *p = buf;
-  put32(&p, 1); put32(&p, np); put32(&p, 24); put32(&p, ns); put32(&p, 0); put32(&p, M32(d + 32));
+  put32(&p, version); put32(&p, np); put32(&p, 24); put32(&p, ns); put32(&p, 0); put32(&p, M32(d + 32));
   u32 data = 24 + 12 * np;
   for (u32 i = 0; i < np; i++) { // the parameters, their data after them
-    u64 q = params + 32 * i; u32 type = M32(q), n = type == 0 ? 8 + 20 * M32(q + 8) : type == 1 ? 12 : 8;
+    u64 q = params + 32 * i; u32 type = M32(q), n = type == 0 ? 8 + range * M32(q + 8) : type == 1 ? 12 : desc;
     put32(&p, type); put32(&p, M32(q + 24)); put32(&p, data);
     u8 *e = buf + data;
-    if (type == 0) { u32 k = M32(q + 8); put32(&e, k); put32(&e, data + 8); memcpy(e, (void *)GP(M64(q + 16)), 20ull * k); }
-    else if (type == 1) { put32(&e, M32(q + 8)); put32(&e, M32(q + 12)); put32(&e, M32(q + 16)); }
-    else { put32(&e, M32(q + 8)); put32(&e, M32(q + 12)); }
+    if (type == 0) { u32 k = M32(q + 8); put32(&e, k); put32(&e, data + 8); memcpy(e, (void *)GP(M64(q + 16)), (size_t)range * k); }
+    else memcpy(e, (void *)GP(q + 8), n);
     data += n;
   }
   u32 *hdr = (u32 *)buf; hdr[4] = data;
-  if (ns) memcpy(buf + data, (void *)GP(samplers), 52ull * ns);
-  data += 52 * ns;
-  if (ARG(2)) M64(ARG(2)) = rt_blob_new(buf, data);
-  if (ARG(3)) M64(ARG(3)) = 0;
+  if (ns) memcpy(buf + data, (void *)GP(samplers), (size_t)sampler * ns);
+  data += sampler * ns;
+  if (blob) M64(blob) = rt_blob_new(buf, data);
   free(buf);
   RET(S_OK);
 }
-IMP(d3d12, D3D12SerializeRootSignature) { serialize_root(c); }
-IMP(d3d12_xs, D3D12SerializeRootSignature) { serialize_root(c); }
+IMP(d3d12, D3D12SerializeRootSignature) { serialize_root(c, 1, ARG(0), ARG(2), ARG(3)); }
+IMP(d3d12_xs, D3D12SerializeRootSignature) { serialize_root(c, 1, ARG(0), ARG(2), ARG(3)); }
+IMP(d3d12, D3D12SerializeVersionedRootSignature) { serialize_root(c, M32(ARG(0)), ARG(0) + 8, ARG(1), ARG(2)); }
 IMP(d3d12, D3D12EnableExperimentalFeatures) { RET(E_NOINTERFACE); }
 
 // ---- device ----
@@ -554,6 +561,7 @@ IMP(d3d12, Device_CreateFence) { // (initial value, flags, riid, ppv)
 IMP(d3d12, Device_GetDeviceRemovedReason) { RET(S_OK); }
 IMP(d3d12, Device_MakeResident) { RET(S_OK); }
 IMP(d3d12, Device_Evict) { RET(S_OK); }
+IMP(d3d12, Device_SetResidencyPriority) { RET(S_OK); }   // (count, objects, priorities): which to keep on the card first, when it is full
 IMP(d3d12, Device_SetStablePowerState) { RET(S_OK); }
 IMP(d3d12, Device_GetAdapterLuid) { u64 ret = ARG(1); M64(ret) = 0x5357; RET(ret); }
 IMP(d3d12, Device_GetCustomHeapProperties) { u64 ret = ARG(1); M32(ret) = 4; M32(ret + 4) = M32(ret + 8) = 0; M32(ret + 12) = 1; M32(ret + 16) = 1; u32 t = (u32)ARG(3); if (t == 2 || t == 3) { M32(ret + 4) = t == 2 ? 2 : 3; M32(ret + 8) = 1; } else { M32(ret + 4) = 1; M32(ret + 8) = 1; } RET(ret); }
