@@ -72,6 +72,23 @@ const make = (book, id, size, flags, backing) => { const r = { id, dim: 0, size,
   check(book.stats.verify.missed === 1 && logged.length === 1 && /byte 10:/.test(logged[0]), `a write with no report beside slots written every frame is said once (${book.stats.verify.missed}: ${logged[0]})`);
 }
 
+// An app ahead of the page: it appends to a buffer of 1 MiB, publishes a report of the whole buffer after each piece, and
+// a draw of what is there so far; the page runs the records later, a random number behind. What a compare saw of a
+// report published before it is not looked at again, and each draw has the bytes written before it. (The places wrap at 2^32)
+for (const [how, place] of [['as it is', (s) => ({ head: () => s.head >>> 0, at: () => s.at >>> 0 })], ['with no place', () => null], ['with a head too far on', (s) => ({ head: () => (s.head + 4000) >>> 0, at: () => s.at >>> 0 })]]) {
+  const s = { head: 2 ** 32 - 5000, at: 2 ** 32 - 5000 }, book = sentBook({ memory, wide: false, g, log: () => {}, place: place(s), write: (r, off, buf, at, n) => { r.gpu.set(new Uint8Array(buf, at, n), off); } });
+  const size = 1 << 20, r = make(book, 0x40000011, size, REPORTED, 12 << 20), scan = book.copies.scan; let looks = 0, lost = 0, draws = 0, seed = 5;
+  book.copies.scan = (...a) => { looks++; return scan(...a); };
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) >>> 0; return (seed >>> 8) % n; }, todo = []; let to = 0, k = 0;
+  const app = () => { const n = 256 + 4 * rnd(800); if (to + n > size) return false; fill(r, to, to + n, 40 + ++k); const bytes = G.slice(r.backing + to, r.backing + to + n); todo.push({ op: 'report' }, { op: 'draw', from: to, bytes }); s.head += 32; to += n; return true; };
+  const page = () => { const x = todo.shift(); if (x.op === 'report') book.reported(r, 0, size); else { book.upload(r, 0, size); draws++; if (Buffer.compare(r.gpu.subarray(x.from, x.from + x.bytes.length), x.bytes)) lost++; } s.at += 16; };
+  fill(r, 0, size, 40); book.reported(r, 0, size); book.upload(r, 0, size);
+  for (let more = true; more || todo.length;) { if (more && (todo.length < 2 || rnd(3))) more = app(); else for (let n = 1 + rnd(12); n && todo.length; n--) page(); }
+  if (how === 'as it is') check(!lost && draws > 400 && looks < draws && book.stats.seen > draws / 2, `an app ahead of the page: each of ${draws} draws has its bytes (${lost} lost), with ${looks} looks for differences; ${book.stats.seen} reports were seen already`);
+  else if (!place(s)) check(!lost && looks > draws && !book.stats.seen, `and ${how}: ${lost} lost, ${looks} looks`);
+  else check(lost > 0, `and ${how}, which claims writes not there yet: the test finds ${lost} lost`);
+}
+
 for (const verify of [false, true]) {
   const name = verify ? 'with SW_GPU_VERIFY' : 'plain';
   const logged = [], writes = [];
