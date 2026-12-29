@@ -770,9 +770,8 @@ containers copied, the vertex shader's kept; nothing was ever let go.
   depth and primitive most drawn with in the records (a plain target of the output's kind where none fits). In the
   order the shaders were made, two at a time, none while draws have four or more pipelines being made; no draw waits
   for one. A shader made again, one already drawn with, or one a record has a pipeline of (the warm-up makes that
-  one) is passed over. One the warm-up cannot have is not, though a record names it: neither the page's store nor the
-  image had a translation of it when the warm-up asked, and it goes over the record once (2026-12-25; below, the shaders
-  kept). A recorded shader nobody has asked for yet is looked for in those two places first. Metal keeps
+  one) is passed over: also one that neither the page's store nor the image had a translation of when the warm-up asked. Its
+  recorded pipelines are made once the app has made their shaders (2026-12-29; below, the shaders kept). Metal keeps
   what it compiled of the shader, so the first pipeline a draw then asks for costs less (what carries over, and the
   game, below). `&foresight=0` turns it off.
 - **No guess for a vertex shader.** It was tried, with a plain buffer for its inputs and with the first input layout
@@ -828,13 +827,14 @@ containers copied, the vertex shader's kept; nothing was ever let go.
 - **The shaders the page translates are kept**, in the Cache API (`pisco-shaders-<the translator's digest>`, at most
   32,768, the browser may drop them), so a later run does not translate them again, and the warm-up can make their
   pipelines. After a change of the translator the store begins empty, and the record is still there: in that one run,
-  where the image has no translations either, the warm-up passes over most of the record, and foresight compiles the pixel
-  shaders as in a first run. Before 2026-12-25 it passed over them too, as the record names them (`fixtures/d3d11-pipes`:
-  0 of 100 pixel shaders compiled ahead, now 40, as many as in a first run). In that fixture on SwiftShader no draw then
-  used one of the 40: each was ready after the draw had asked for its own pipeline, and the draws waited as long as
-  before (about 13 s). What a game gains was not measured. The same holds for the first run of an image that has a record
-  of pipelines and no translations of its shaders: foresight takes those pixel shaders too (2 of 100 in the fixture's run
-  with a record from its recipe).
+  where the image has no translations either, the warm-up cannot make most of the record at the start. It makes those
+  pipelines later (`LateShaders`, 2026-12-29): when the app makes a vertex or a pixel shader the record names, the page
+  translates it, and makes each recorded pipeline whose shaders are then all there, eight shaders at a time. The same holds
+  for the first run of an image that has a record of pipelines and no translations of its shaders. Before, foresight
+  guessed a pipeline for those pixel shaders. `fixtures/d3d11-pipes` on SwiftShader, the store emptied, one run each: 4 of
+  400 pipelines made at a draw instead of 18, 62 waits instead of 86, 3.1 s of waiting instead of 3.3. Metro Exodus, which
+  makes its shaders about 80 s before its first level: 43 frames a second in the level's first minute instead of 20 to 24
+  ([metro-exodus.md](metro-exodus.md)).
 - **When the store is emptied during a run** (the browser is short of space, or the player clears it), a translation that
   is needed again comes from the image's files, if their JSON says the same of the shader: then the WGSL has the
   same bindings. If it says another thing, or there is no file, the log says `its translation is gone`, and what needs a

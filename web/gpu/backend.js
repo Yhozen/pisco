@@ -1789,8 +1789,8 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
   // Foresight (pipelines.js): each pixel shader the app makes (GPU_R_SHADER_MADE) compiled once, on a guessed pipeline,
   // in the background: in the order made, FORESIGHT at a time and none while draws have 4 or more pipelines being made,
   // so that a loading screen's frames go on and a draw's own pipeline is not held behind them. Not with foresight false
-  // (&foresight=0). A shader a record has a pipeline of is the warm-up's, but for one it cannot have (lacking: the page's
-  // store is empty after a change of the translator, and the image has none): the warm-up goes over the record once.
+  // (&foresight=0). A shader a record has a pipeline of is the warm-up's, also one it could not have at the start (the page's
+  // store is empty after a change of the translator, and the image has none): lateShader, below, makes its pipelines.
   // One drawn with is passed over. A vertex shader is only counted: Metal compiles it again for other vertex buffers
   // than the guess's (docs/rendering.md)
   const FORESIGHT = 2, fore = pipeStats.foresight, foreQueue = [], foreQueued = new Set(), foreMade = new Set(), foreVertex = new Map();

@@ -352,6 +352,13 @@ mod tests {
         assert!(c.contains("rt_display_w = 0, rt_display_h = 0;") && c.contains("rt_processors = 1;"), "{c}");
     }
     #[test]
+    fn recipe_ordered_is_a_lifter_option() {
+        let j = |s: &str| lifter_options(&serde_json::from_str(s).unwrap());
+        assert_eq!(j(r#"{"cpu":{"processors":4}}"#), "");
+        assert_eq!(j(r#"{"cpu":{"ordered":true}}"#), "--ordered");
+        assert_eq!(j(r#"{"cpu":{"ordered":true},"dll":{"a.dll":"builtin","b.dll":"native"}}"#), "--builtin a.dll --ordered");
+    }
+    #[test]
     fn recipe_processors() {
         let c = recipe_c(Some(&serde_json::json!({ "cpu": { "features": ["fpu"], "processors": 4 } })), None).unwrap();
         assert!(c.contains("rt_processors = 4;"), "{c}");

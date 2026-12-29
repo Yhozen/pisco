@@ -11,7 +11,10 @@ the opening of its first level in Chrome on a real GPU. The game's files and its
 - **Not drawn:** tessellation (WebGPU has no hull or domain stage; the game asks once and goes on without). No ray tracing and no
   DLSS: they are Direct3D 12's.
 - **Not known:** how far it can be played. Nobody has played past the opening. Nothing was compared with a picture from Windows.
-- **Wrong:** the menu comes up in Ukrainian although the settings say English. The cause was not found.
+- **Wrong:** the menu comes up in Ukrainian, its text and the labels painted on its props. The cause was not found. Ruled out on
+  2026-12-29: `user.cfg` says `us`, our Galaxy answers "english", and in Node each call that sets the game's language up to its
+  first frames sets `us`, for text and for sound (its image is loaded at 0x10000000; `SW_BREAK` takes addresses from there).
+  `g_localizable_signs on` changes nothing. Next: which `stable_<language>.lng` the game reads from its archives.
 - **The image** was not made by `pisco build` yet: what ran is the module of `tools/build-app.sh` beside an installed copy.
 - GOG Galaxy answers as on a PC without its client: nobody is signed in, and no download is said to be owned.
 
