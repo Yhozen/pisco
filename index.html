@@ -16,6 +16,15 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Metro Exodus on Direct3D 12, in a page <span class="d">2026-12-29</span><span class="tag">PR #646</span></h3>
+<p>Metro Exodus now draws with its Direct3D 12 renderer, in Chrome: the videos, the menu and the flight over Moscow. That minute runs at
+39 frames a second at its highest quality, at 1920x1080 on a laptop's RTX 5080. The game itself makes about 134 there, on Windows.</p>
+<ul>
+<li><b>Five answers of ours were wrong</b>, and are right for every Direct3D 12 app now. One made walls red or blue. Another took the snow from the ground.</li>
+<li><b>They are checked against Windows.</b> A small program of ours prints 76 lines about what Direct3D 12 says, the same here and on Windows 11.</li>
+<li>Tessellation is still not drawn: what is seen is the game with that setting off.</li>
+</ul>
+
 <h3>GOG's own Galaxy DLL runs <span class="d">2026-12-29</span><span class="tag">PR #645</span></h3>
 <p>Metro Exodus can now run with the <code>Galaxy64.dll</code> it ships, lifted as it is, where PISCO answered for it before. GOG's code looks
 for the Galaxy client, finds none, and says that nobody is signed in.</p>
@@ -32,12 +41,13 @@ was played still matches, because the game keeps its saves and settings elsewher
 
 <h3>Metro Exodus flies over Moscow, in a page <span class="d">2026-12-29</span><span class="tag">PR #643</span></h3>
 <p>Metro Exodus (2019) starts from its owner's GOG copy, shows its videos and its menu, and plays the opening of its first level
-in Chrome. At its highest settings, at 1920x1080 on a laptop's RTX 5080, that opening runs at 42 to 48 frames a second.
+in Chrome. At its highest settings, at 1280x720 on a laptop's RTX 5080, that opening runs at 42 to 48 frames a second.
 On the morning of the same day it was 4.5.</p>
 <ul>
 <li><b>The largest step was a wrong answer of ours.</b> The game asks each frame whether it has the whole screen. We said no, so it made all its pictures again, every frame.</li>
 <li><b>The first start is as fast as the second.</b> The page now makes what the graphics card needs while the game loads.</li>
 <li>It is a first iteration: tessellation is not drawn, and nobody has played past the opening yet.</li>
+<li>*Corrected later the same day:* this said 1920x1080. The game had fallen back to 1280x720.</li>
 </ul>
 
 <h3>Gothic 1 Remake's demo is a whole image <span class="d">2026-12-28</span><span class="tag">PR #641</span></h3>
