@@ -329,7 +329,7 @@ grep -q "not installed" $K/refused.log || bad "install.sh refused, but not sayin
 [ -e $K/refused/kit/$V ] && bad "install.sh kept a refused archive"
 export PISCO_HOME=$K/home
 # 9. wasi-sdk from its publisher's archive (kept in $TOOLS/archives once fetched), served here: once with a byte changed
-host=$(case "$(uname -s)-$(uname -m)" in Darwin-arm64) echo arm64-macos ;; Darwin-*) echo x86_64-macos ;; *-aarch64|*-arm64) echo arm64-linux ;; *) echo x86_64-linux ;; esac)
+host=$(case "$(uname -s)-$(uname -m)" in (Darwin-arm64) echo arm64-macos ;; (Darwin-*) echo x86_64-macos ;; (*-aarch64|*-arm64) echo arm64-linux ;; (*) echo x86_64-linux ;; esac)
 url=$(awk -v h="$host" '$0 == "[wasi-sdk]" {on = 1; next} /^\[/ {on = 0} on && $1 == h' packaging/toolchain.lock | sed 's/.*url = "\([^"]*\)".*/\1/')
 A=${TOOLS:-$HOME/tools}/archives; mkdir -p $A; wasi=${url##*/}
 [ -f $A/$wasi ] || curl -fsSL -o $A/$wasi.part "$url" && mv -f $A/$wasi.part $A/$wasi 2> /dev/null
