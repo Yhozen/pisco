@@ -20,9 +20,10 @@ the opening of its first level in Chrome on a real GPU. The game's files and its
   some resources. What it checks is not known (2026-12-29). It may be the game's protection of its copies: PISCO does not set its
   result by hand. It is not our Galaxy: with the game's own `Galaxy64.dll` the menu is Ukrainian too
   ([below](#with-gogs-own-galaxy64dll)). Next: the game from GOG's offline installer.
-- **The game lowers its own settings.** Its menu measures the speed once, and under 60 frames a second it takes a lower quality, no
-  tessellation and a smaller picture. The settings are not kept here from one start to the next, so it does this at each start. (Its
-  highest quality, `r_quality_level 4`, is called Extreme in its menu.)
+- **The game lowers its own settings at its very first start.** Its menu measures the speed, and under 60 frames a second it takes a
+  lower quality, no tessellation and a smaller picture. With a profile from an earlier start it does not measure, and has the
+  settings of `user.cfg` (as installed: `r_quality_level 4`, called Extreme in its menu). Seen in two starts on one browser
+  profile. A test that begins with an empty profile measures the lower settings, unless it is told not to.
 - **The image** was not made by `pisco build` yet: what ran is the module of `tools/build-app.sh` beside an installed copy.
 - GOG Galaxy answers as on a PC without its client: nobody is signed in, and no download is said to be owned.
 
@@ -106,8 +107,7 @@ The first 60 seconds of the level again, one run each, at **1920x1080**, `r_qual
 | Direct3D 12 | 39.1 | 40 | 20 | 42.8, 42.0, 36.4, 36.3, 36.2, 40.7 |
 | Direct3D 11 | 44.5 | 41 | 27 | 57.4, 51.0, 41.0, 39.0, 34.7, 43.7 |
 
-These are of a build that leaves out the menu's check of the speed, which lowers the settings (above). It stands for a player who sets
-them back to Extreme. The game itself, on Windows, showed 134 frames a second in the same minute with Direct3D 12 (counted from the
+These are of a build that leaves out the menu's check of the speed, as in a second start (above). The game itself, on Windows, showed 134 frames a second in the same minute with Direct3D 12 (counted from the
 screen while it was filmed, so a little low).
 
 What was wrong, each found by comparing with Direct3D 11 here or with Windows:
