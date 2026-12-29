@@ -2,7 +2,7 @@
 
 A 64-bit Windows game of 2019 by 4A Games, on Direct3D 11, 12 or Vulkan; here on Direct3D 11 and 12. GOG's build 1.0.8.39, linked by
 Visual Studio 2017 (14.16). This is a first iteration: it starts, shows its videos and its menu, begins a new game and plays
-the opening of its first level in Chrome on a real GPU. The game's files and its disassembly stay outside the repository.
+the opening of its first level, to its first tunnel, in Chrome on a real GPU. The game's files and its disassembly stay outside the repository.
 
 ## What works, and what does not
 
@@ -12,14 +12,21 @@ the opening of its first level in Chrome on a real GPU. The game's files and its
   installs it.
 - **Not drawn:** tessellation (WebGPU has no hull or domain stage). The game's "Tessellation: off" is what is seen, on both
   renderers. No ray tracing and no DLSS.
-- **Not known:** how far it can be played. Nobody has played past the opening.
-- **Compared with Windows** (the game itself on the same PC, Extreme, 1920x1080, Direct3D 12, tessellation off): the view over Moscow
-  20 seconds into the first level. Light, sky, fog, snow and buildings are the same to the eye. The rest is not compared yet.
+- **Played** (2026-12-29, by scripts, on Direct3D 12): the first tunnel, some minutes of it. Walking, looking about, the torch, the gun,
+  the mask, dying for want of air, the pause menu, its settings, back to the main menu, where "continue" is offered then, and a quit.
+- **Not known:** how far it can be played. Nobody has gone past the first tunnel, and no save was loaded.
+- **Its settings are kept** when the player quits in the game's menu, which is when it writes `user.cfg`. A window that is only closed
+  keeps the progress, not the settings.
+- **Compared with Windows** (the game itself on the same PC, Extreme, 1920x1080, Direct3D 12, tessellation off): the first
+  45 seconds of the level by number and the tunnel by eye ([below](#next-to-the-real-game)). The rest is not compared yet.
 - **Wrong:** the menu comes up in Ukrainian. On Windows, on the same PC, it is English. The game chooses English at its start, from `user.cfg` and from our Galaxy's answer.
   When the menu loads, it sets Ukrainian itself, as a check of its own has not been passed; the same check also refuses to sell
   some resources. What it checks is not known (2026-12-29). It may be the game's protection of its copies: PISCO does not set its
   result by hand. It is not our Galaxy: with the game's own `Galaxy64.dll` the menu is Ukrainian too
-  ([below](#with-gogs-own-galaxy64dll)). Next: the game from GOG's offline installer.
+  ([below](#with-gogs-own-galaxy64dll)). It is not the copy: GOG's offline installer of the same version has the same program, byte for
+  byte (its exe, `Galaxy64.dll` and the rest of its code that was compared). The player cannot change it for good: English chosen in
+  the game's options left the menu and the level's hints Ukrainian, and was Ukrainian again when the menu had loaded once more. Next: the
+  game on Windows without GOG's client running. If its menu is Ukrainian there too, this is what the game does when nobody is signed in.
 - **The game lowers its own settings at its very first start.** Its menu measures the speed, and under 60 frames a second it takes a
   lower quality, no tessellation and a smaller picture. With a profile from an earlier start it does not measure, and has the
   settings of `user.cfg` (as installed: `r_quality_level 4`, called Extreme in its menu). Seen in two starts on one browser
