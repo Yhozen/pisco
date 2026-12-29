@@ -104,8 +104,16 @@ The first 60 seconds of the level again, one run each, at **1920x1080**, `r_qual
 
 | | Average | Median | Worst second | By 10 seconds |
 |---|---|---|---|---|
-| Direct3D 12 | 39.1 | 40 | 20 | 42.8, 42.0, 36.4, 36.3, 36.2, 40.7 |
+| Direct3D 12 | 59.9 | 56 | 42 | 73.2, 68.7, 55.8, 51.8, 49.4, 60.7 |
+| Direct3D 12, a second run | 58.5 | 55 | 28 | 72.3, 67.1, 53.9, 50.8, 47.3, 59.6 |
+| Direct3D 12 before upload heaps were compared | 39.4 | 40 | 27 | 41.8, 41.1, 37.8, 36.9, 38.1, 40.4 |
 | Direct3D 11 | 44.5 | 41 | 27 | 57.4, 51.0, 41.0, 39.0, 34.7, 43.7 |
+
+**What the 20 frames were.** The game writes a frame's constants and vertices into a few upload buffers, and its 18 lists a frame each
+read most of them. The page sent what a list reads before each: 88 MiB a frame, where Direct3D 11 sends 7. Now it keeps a copy and
+sends the 4 KiB pages that differ: 6 MiB, and 45 frames a second. Then 30 % of the page's time was that compare, 18 times over the
+same bytes. What a list reads is written before it is submitted, so what a compare saw is not looked at again for the lists that
+were there when it began. The menu went from 51 to 100 frames a second.
 
 These are of a build that leaves out the menu's check of the speed, as in a second start (above). The game itself, on Windows, showed 134 frames a second in the same minute with Direct3D 12 (counted from the
 screen while it was filmed, so a little low).
@@ -131,6 +139,24 @@ What was wrong, each found by comparing with Direct3D 11 here or with Windows:
   more now.
 
 Not done: 2 geometry shaders make points and lines (on Direct3D 11 too), and tessellation.
+
+### Next to the real game
+
+Our pictures against films of the game on Windows on the same PC, 1920x1080, `r_quality_level 4`, tessellation off (2026-12-29): each
+picture against the nearest frame of the film, the mean difference of the colours, of 255.
+
+| Second of the level | Ours to Windows | Windows, Direct3D 11 to 12 | Windows, tessellation on to off |
+|---|---|---|---|
+| 5 to 25 | 2.1 to 2.9 | 1.3 to 1.6 | 4.4 to 4.9 |
+| 30 | 3.4 | 1.9 | 4.0 |
+| 35 | 5.9 | 4.0 | 3.7 |
+| 40 | 9.9 | 6.0 | 8.2 |
+| 45 | 6.3 | 6.5 | 5.6 |
+
+From 35 s on snow and dust drift before the camera, other ones each run. The film is wider than ours by 10/9: `r_aspect_ratio_mode 0`
+takes the screen's shape, 16:10 on this laptop, and the page's is 16:9. That was taken out first. Ours is about 2 brighter, most where
+there is fog. The first place one plays, the tunnel, was compared by eye: the light, the gun, the watch, the counter and the drops on the
+mask are the same. Left alone there the player runs out of air, as on Windows.
 
 ## Building it
 

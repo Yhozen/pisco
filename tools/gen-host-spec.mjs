@@ -267,6 +267,12 @@ move, before the bytes and the counts the list writes there are in guest memory,
 the list names is written until they are, nor one of a later signal. A \`GPU_R_WAIT\` for a value that a signal before it
 in the ring writes has nothing to wait for. A host that has written the bytes when the tail moves is right as well.
 
+A buffer of a PC app's Direct3D 12 upload heap has \`GPU_RESOURCE_UPLOAD\` (since 2026-12-29). Only the CPU writes it, and no
+record says when. What a list reads of it is there before the list's record is published, or, where a \`GPU_R_WAIT\` ahead
+of the list is for a value that no \`GPU_R_SIGNAL\` writes, before the CPU writes that value. Bytes a list may still read are not
+written. A host that sends the bytes before each list that reads them is right. One that keeps a copy may look for what
+changed once for all the lists whose records are in the ring when it begins, up to such a wait.
+
 The host also says in the header what its device can do: \`GPU_H_FEATURES\`, set before it reads the first record.
 \`GPU_FEATURE_BC\` says that textures of the block-compressed formats can be made; OpenGL's S3TC textures are sent as
 their blocks where it is set, and decoded by the runtime where it is not (as with a host that does not know the word).

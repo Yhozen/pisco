@@ -92,6 +92,11 @@
 // it may come home after the tail has moved too, but before any fence is written that a GPU_R_SIGNAL after the list
 // names: Direct3D 12's buffers of a read back heap, which an app reads once a fence says so
 #define GPU_RESOURCE_READ_LATE 0x08000000u
+// a buffer in a PC app's Direct3D 12 upload heap: only the CPU writes it, with no call, and what a list reads of it is
+// written before that list's record is published, or before the CPU signals a fence that a GPU_R_WAIT ahead of the list
+// waits for (Direct3D 12's rule: bytes a list may still read are not written). So the back end may keep a copy, send the
+// pages that differ, and not look again at what it saw after a later list's record was there (web/gpu/sent.js)
+#define GPU_RESOURCE_UPLOAD 0x04000000u
 // id
 #define GPU_R_DESTROY 2
 // id, bytes, the serialized root signature (RTS0 part or a whole container holding one)
