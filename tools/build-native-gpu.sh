@@ -16,8 +16,18 @@ arch() { case $(uname -m) in x86_64) echo x64;; aarch64|arm64) echo arm64;; *) u
 case ${1:-this} in
   this)
     # (on a Mac nothing is stripped: what Rust's strip leaves there macOS 27 does not load, "mis-aligned LINKEDIT string pool")
-    if [ "$(uname)" = Darwin ]; then export CARGO_PROFILE_RELEASE_STRIP=none; fi
-    (cd "$root/crates/native-gpu" && cargo build --release --locked)
+    over=()
+    if [ "$(uname)" = Darwin ]; then
+      export CARGO_PROFILE_RELEASE_STRIP=none
+      # wgpu's Metal half with crates/native-gpu/wgpu-hal-metal.patch (what for: the patch says it), in place of the crate as it is
+      hal=$(cd "$root/crates/native-gpu" && cargo metadata --locked --format-version 1 | node -pe 'JSON.parse(require("fs").readFileSync(0)).packages.find((p) => p.name === "wgpu-hal").manifest_path.replace(/.Cargo.toml$/, "")')
+      if ! cmp -s "$root/crates/native-gpu/wgpu-hal-metal.patch" "$out/wgpu-hal/pisco.patch" || [ "$(cat "$out/wgpu-hal/pisco.from")" != "$hal" ]; then
+        rm -rf "$out/wgpu-hal" "$out/wgpu-hal.new"; cp -R "$hal" "$out/wgpu-hal.new"; patch -s -d "$out/wgpu-hal.new" -p1 < "$root/crates/native-gpu/wgpu-hal-metal.patch"
+        echo "$hal" > "$out/wgpu-hal.new/pisco.from"; cp "$root/crates/native-gpu/wgpu-hal-metal.patch" "$out/wgpu-hal.new/pisco.patch"; mv "$out/wgpu-hal.new" "$out/wgpu-hal"
+      fi
+      over=(--config "paths = ['$out/wgpu-hal']")
+    fi
+    (cd "$root/crates/native-gpu" && cargo build --release --locked ${over[@]+"${over[@]}"})
     if [ "$(uname)" = Darwin ]; then lib=libpisco_native_gpu.dylib os=darwin; else lib=libpisco_native_gpu.so os=linux; fi
     to=$out/pisco-native-gpu-$os-$(arch).node; cp "$CARGO_TARGET_DIR/release/$lib" "$to.new"; mv "$to.new" "$to" ;;
   windows)

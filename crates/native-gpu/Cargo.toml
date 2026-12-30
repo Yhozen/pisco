@@ -27,6 +27,8 @@ winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "
 cpal = "0.18.2"
 # a Mac told that a game is played (window.rs)
 [target.'cfg(target_os = "macos")'.dependencies]
+# (nothing of it is used here: wgpu-hal-metal.patch needs its fences, a feature wgpu does not ask for)
+objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLFence"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString", "NSObject"] }
 
 [profile.release]
