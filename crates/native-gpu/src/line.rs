@@ -45,8 +45,13 @@ impl Line {
     pub fn made(&mut self, b: &wgpu::Buffer) {
         if self.raw.is_some() { self.copies.get_or_insert_with(|| self.device.create_command_encoder(&Default::default())).clear_buffer(b, 0, None); }
     }
-    /// A volume was made that passes will draw into as layers: volumes.rs says why it is cleared
+    /// A volume was made that passes will draw into as layers: twins.rs says why it is cleared
     pub fn cleared(&mut self, t: &wgpu::Texture) { self.copies.get_or_insert_with(|| self.device.create_command_encoder(&Default::default())).clear_texture(t, &Default::default()); }
+    /// A texture of twins.rs `wide` was made: zeros in it, as wgpu's own have
+    pub fn zeros(&mut self, t: &wgpu::Texture) {
+        self.copied(); let here = !self.scopes.is_empty();
+        if let Some(raw) = &self.raw { for e in raw.zeros(&self.device, t) { self.held.push(self.encodes.finish(e, here)); } }
+    }
     fn copied(&mut self) {
         let Some(e) = self.copies.take() else { return }; let here = !self.scopes.is_empty();
         match self.raw.as_ref().filter(|_| !self.regions.is_empty()) {

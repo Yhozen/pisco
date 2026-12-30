@@ -133,6 +133,29 @@ export const texelWords = (name, binding, atomic) => [`@group(3) @binding(${bind
   `fn ${name}_at(p: vec3<u32>) -> u32 { return select((p.z * ${name}_size.y + p.y) * ${name}_size.w + p.x, arrayLength(&${name}) - 1u, any(p >= ${name}_size.xyz)); }`];
 export const texelSize = (register) => ({ kind: 'uavsize', space: 0, register, count: 1, resourceKind: 0, group: 3, binding: 64 + register });
 
+// The same texture as one, for a device with atomics on textures (the native host's: small, of 32 bits; large, of 64): no copies
+// to and fro. Such an atomic gives nothing back there, so a shader that takes what one gives keeps its words, and a signed
+// one's or an exchange has none. Returned: { code, info }, the given ones where nothing changes
+export function texelsOnTexture(code, info, { small, large }) {
+  const RK = { 2: '2d', 4: '3d', 7: '2d_array' }, AT = { '2d': 'p.xy', '3d': 'p', '2d_array': 'p.xy, p.z' }, OPS = { max: 'Max', min: 'Min', add: 'Add', and: 'And', or: 'Or', xor: 'Xor' }, done = new Set();
+  for (const r of info.resources) {
+    if (!r.texels || !(r.wide ? large : small) || !RK[r.resourceKind]) continue;
+    const n = `u${r.binding}`, used = Array.from(code.matchAll(new RegExp(`^fn ${n}_(\\w+)\\(`, 'gm')), (m) => m[1]), ops = used.filter((w) => !['at', 'load', 'store', 'dims'].includes(w));
+    if (ops.some((w) => !OPS[w] || (r.wide && w !== 'max' && w !== 'min'))) continue;
+    // (each call: its result has a name nothing in the rest of the function says again)
+    const calls = ops.length ? [...code.matchAll(new RegExp(`^(.*)\\b${n}_(?:${ops.join('|')})\\(`, 'gm'))].filter((m) => !m[1].startsWith('fn ')) : [];
+    if (calls.some((m) => { const name = /^\s*let (\w+) = $/.exec(m[1])?.[1]; if (!name) return !/^\s*_ = $/.test(m[1]); const end = code.indexOf('\n}\n', m.index); return new RegExp(`\\b${name}\\b`).test(code.slice(m.index + m[0].length, end < 0 ? undefined : end)); })) continue;
+    const dim = RK[r.resourceKind], at = AT[dim], [T, zero] = r.wide ? ['u64', '0lu'] : ['u32', '0u'];
+    code = code.replace(new RegExp(`^@group\\(3\\) @binding\\(${r.binding}\\) var<storage, read_write> ${n}: .*$`, 'm'), `@group(3) @binding(${r.binding}) var ${n}: texture_storage_${dim}<${r.wide ? 'r64uint' : 'r32uint'}, atomic>;`)
+      .replace(new RegExp(`^@group\\(3\\) @binding\\(${64 + r.binding}\\) var<uniform> ${n}_size: .*\\n`, 'm'), '').replace(new RegExp(`^fn ${n}_at\\(.*\\n`, 'm'), '')
+      .replace(new RegExp(`^fn ${n}_(\\w+)\\(.*$`, 'gm'), (x, w) => ({ load: `fn ${n}_load(p: vec3<u32>) -> vec4<${T}> { return textureLoad(${n}, ${at}); }`, store: `fn ${n}_store(p: vec3<u32>, v: vec4<${T}>) { textureStore(${n}, ${at}, v); }`, dims: `fn ${n}_dims() -> vec3<u32> { return ${dim === '3d' ? `textureDimensions(${n})` : `vec3<u32>(textureDimensions(${n}), ${dim === '2d' ? '1u' : `textureNumLayers(${n})`})`}; }` }[w]
+        ?? `fn ${n}_${w}(p: vec3<u32>, v: ${T}) -> ${T} { textureAtomic${OPS[w]}(${n}, ${at}, v); return ${zero}; }`));
+    done.add(r.binding);
+  }
+  if (!done.size) return { code, info };
+  return { code, info: { ...info, resources: info.resources.flatMap((r) => (r.kind === 'uavsize' && done.has(r.binding - 64) ? [] : r.texels && done.has(r.binding) ? [{ ...r, texels: undefined, wide: undefined, atomic: true, ...(r.wide ? { words64: true } : {}) }] : [r])) } };
+}
+
 // ---- typed buffers ----
 // What a typed buffer's view says, in the override tN_view or uN_view of the translation: its format (DXGI_FORMAT) in
 // the low 8 bits, then its place: the bytes from the bound range's start to the view's first element (0 to 255: WebGPU

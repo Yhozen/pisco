@@ -26,6 +26,16 @@ impl Raw {
         unsafe { e.as_hal_mut::<Vulkan, _, _>(|e| if let Some(e) = e { self.record(e.raw_handle(), regions) }) };
         [before, e]
     }
+    /// The lists that fill a colour texture with zeros
+    pub fn zeros(&self, device: &wgpu::Device, texture: &wgpu::Texture) -> [wgpu::CommandEncoder; 2] {
+        let mut before = device.create_command_encoder(&Default::default());
+        before.transition_resources(std::iter::empty(), std::iter::once(wgpu::TextureTransition { texture, selector: None, state: wgpu::TextureUses::COPY_DST }));
+        let mut e = device.create_command_encoder(&Default::default());
+        let all = [vk::ImageSubresourceRange::default().aspect_mask(vk::ImageAspectFlags::COLOR).level_count(vk::REMAINING_MIP_LEVELS).layer_count(vk::REMAINING_ARRAY_LAYERS)];
+        // SAFETY: the image is this device's, is held by `before` and in the layout it brought it to
+        unsafe { e.as_hal_mut::<Vulkan, _, _>(|e| if let (Some(e), Some(t)) = (e, texture.as_hal::<Vulkan>()) { self.device.cmd_clear_color_image(e.raw_handle(), t.raw_handle(), vk::ImageLayout::TRANSFER_DST_OPTIMAL, &vk::ClearColorValue::default(), &all) }) };
+        [before, e]
+    }
     unsafe fn record(&self, list: vk::CommandBuffer, regions: &[Region]) {
         let raw = |b: &wgpu::Buffer| unsafe { b.as_hal::<Vulkan>().map(|b| b.raw_handle()) };
         // (each buffer's regions, and what of it they write: from, to)

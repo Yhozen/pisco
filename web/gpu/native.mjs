@@ -37,7 +37,7 @@ class Words {
   long(x) { this.need(2); this.u[this.n++] = x >>> 0; this.u[this.n++] = Math.floor(x / 4294967296); }
   double(x) { this.need(2); this.v.setFloat64(4 * this.n, x, true); this.n += 2; }
 }
-const OP = { COPY_BB: 1, COPY_BT: 2, COPY_TB: 3, COPY_TT: 4, CLEAR: 5, RESOLVE: 6, RENDER: 7, COMPUTE: 8, BUILD: 9, END: 20, PIPELINE: 21, GROUP: 22, VB: 23, IB: 24, VIEWPORT: 25, SCISSOR: 26, BLEND: 27, STENCIL: 28,
+const OP = { COPY_BB: 1, COPY_BT: 2, COPY_TB: 3, COPY_TT: 4, CLEAR: 5, RESOLVE: 6, RENDER: 7, COMPUTE: 8, BUILD: 9, STORED: 10, END: 20, PIPELINE: 21, GROUP: 22, VB: 23, IB: 24, VIEWPORT: 25, SCISSOR: 26, BLEND: 27, STENCIL: 28,
   DRAW: 29, DRAW_INDEXED: 30, DRAW_INDIRECT: 31, DRAW_INDEXED_INDIRECT: 32, QUERY: 33, QUERY_END: 34, DISPATCH: 35, DISPATCH_INDIRECT: 36 };
 const ASPECT = { all: 0, 'stencil-only': 1, 'depth-only': 2 };
 const extent = (s) => (typeof s === 'number' ? [s, 1, 1] : Array.isArray(s) ? [s[0], s[1] ?? 1, s[2] ?? 1] : [s.width, s.height ?? 1, s.depthOrArrayLayers ?? 1]);
@@ -78,7 +78,7 @@ class GPUTexture extends Thing {
   constructor(device, d) {
     super(device, d.label); [this.width, this.height, this.depthOrArrayLayers] = extent(d.size); this.format = d.format; this.usage = d.usage;
     this.mipLevelCount = d.mipLevelCount ?? 1; this.sampleCount = d.sampleCount ?? 1; this.dimension = d.dimension ?? '2d';
-    device.native.create('texture', this.id, JSON.stringify(d));
+    device.native.create('texture', this.id, JSON.stringify(d.wide ? { ...d, id: this.id } : d));
   }
   createView(d = {}) { return new GPUTextureView(this.device, this, d); }
   destroy() { this.device.native.destroy(this.id); }
@@ -141,6 +141,8 @@ class Encoder {
     if (d.occlusionQuerySet) this.refs.push(d.occlusionQuerySet);
     w.put(d.occlusionQuerySet?.id ?? 0); this.times(d.timestampWrites); w.put(d.views ?? 0); this.open = true; return new RenderPass(this, from);
   }
+  /** These textures' words of 64 bits are for the passes that follow (twins.rs) */
+  stored(textures) { this.words.put(OP.STORED, textures.length); for (const t of textures) { this.refs.push(t); this.words.put(t.id); } }
   beginComputePass(d) { this.words.put(OP.COMPUTE); this.times(d?.timestampWrites); this.open = true; return new ComputePass(this); }
   copyBufferToBuffer(s, sa, d, da, n) {
     if (typeof sa === 'object') [d, sa, da, n] = [sa, 0, 0, d];   // (source, destination[, size])
@@ -197,7 +199,9 @@ class GPUQueue {
 
 class GPUDevice {
   constructor(native, about) {
-    this.native = native; this.features = new Set(about.features); this.readWrite = new Set(about.readWrite); this.filters16 = about.filters16; this.volumes = about.volumes; this.views = this.features.has('wgpu-multiview') ? Math.min(31, about.limits.maxMultiviewViewCount ?? 0) : 0; this.limits = about.limits; this.adapterInfo = infoOf(about); this.rays = this.features.has(RAYS); this.waves = about.waves;   // (waves: the threads of one, at least and at most)
+    this.native = native; this.features = new Set(about.features); this.readWrite = new Set(about.readWrite); this.filters16 = about.filters16; this.volumes = about.volumes;
+    // (atomics on textures, which no page has: of words of 32 bits, and of 64, twins.rs)
+    this.atomics = this.features.has('wgpu-texture-atomic'); this.atomics64 = this.features.has('wgpu-texture-int64-atomic') && about.backend === 'vulkan'; this.views = this.features.has('wgpu-multiview') ? Math.min(31, about.limits.maxMultiviewViewCount ?? 0) : 0; this.limits = about.limits; this.adapterInfo = infoOf(about); this.rays = this.features.has(RAYS); this.waves = about.waves;   // (waves: the threads of one, at least and at most)
     this.free = []; this.top = 1; this.gone = []; this.waiting = new Map(); this.nextDone = 0; this.nextScope = 0; this.spare = []; this.onuncapturederror = null; this.lost = new Promise((r) => { this.sayLost = r; });
     this.named = LOAD > 1 ? new Map() : null; this.registry = new FinalizationRegistry((id) => { this.gone.push(id); }); this.queue = new GPUQueue(this);
   }

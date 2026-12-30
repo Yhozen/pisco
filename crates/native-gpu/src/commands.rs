@@ -39,6 +39,7 @@ pub fn encode(h: &Host, list: &[u32]) -> Result<wgpu::CommandEncoder> {
             7 => render(h, w, &mut e)?,
             8 => compute(h, w, &mut e)?,
             9 => build(h, w, &mut e)?,
+            10 => { let mut all = vec![]; for _ in 0..w.u()? { all.push(h.texture(w.u()?)?); } crate::twins::stored(&mut e, all.into_iter()); }
             _ => return bad(format!("no command {op}")),
         }
     }
@@ -59,7 +60,7 @@ fn render(h: &Host, w: &mut Words, e: &mut wgpu::CommandEncoder) -> Result<()> {
         depth_ops: if dl == 0 { None } else { Some(wgpu::Operations { load: if dl == 1 { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(dc) }, store: store(ds) }) },
         stencil_ops: if sl == 0 { None } else { Some(wgpu::Operations { load: if sl == 1 { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(sc) }, store: store(ss) }) } }) };
     let (occlusion, times, first, last) = (w.u()?, w.u()?, w.u()?, w.u()?); let views = w.u()?;
-    if !volumes.is_empty() { crate::volumes::transition(e, volumes.into_iter()); }
+    if !volumes.is_empty() { crate::twins::transition(e, volumes.into_iter()); }
     let mut p = e.begin_render_pass(&wgpu::RenderPassDescriptor { label: None, color_attachments: &colors, depth_stencil_attachment: depth,
         occlusion_query_set: if occlusion != 0 { Some(h.queries(occlusion)?) } else { None }, multiview_mask: crate::describe::views(views),
         timestamp_writes: if times != 0 { Some(wgpu::RenderPassTimestampWrites { query_set: h.queries(times)?, beginning_of_pass_write_index: Some(first).filter(|x| *x != !0), end_of_pass_write_index: Some(last).filter(|x| *x != !0) }) } else { None } });

@@ -30,7 +30,7 @@ import { uploads } from './uploads.js';
 import { piecesOf, encoderOf } from './pieces.js';
 import { lateStorage } from './storage.js';
 import { isExplicit } from './records.js';
-import { translate, isDxbc, drawnFlat, withoutClipDistances, typedView, typedFault, smallWritten, smallStores, typedBytes, elementBytes, bufferClear, texelWords, texelSize, earlyDepth, layered, severalLayers, allLayers, overStrip as stripShader, inItsRow, pitchOf, ROOM, primitiveIdFrom, primitiveOf, viewsAnywhere, rangeFrom, readingVertices, FETCH, FIRST_SHIFT, EARLY_DEPTH, ROW_TEXELS } from './dxbc2wgsl.js';
+import { translate, isDxbc, drawnFlat, withoutClipDistances, typedView, typedFault, smallWritten, smallStores, typedBytes, elementBytes, bufferClear, texelWords, texelSize, texelsOnTexture, earlyDepth, layered, severalLayers, allLayers, overStrip as stripShader, inItsRow, pitchOf, ROOM, primitiveIdFrom, primitiveOf, viewsAnywhere, rangeFrom, readingVertices, FETCH, FIRST_SHIFT, EARLY_DEPTH, ROW_TEXELS } from './dxbc2wgsl.js';
 import { isSpirv, shaderDigest, psoTrailer, specValue } from './spirv.js';
 import { passProbe as makePassProbe } from './probe.js';
 import { floatScan as makeFloatScan } from './floatscan.js';
@@ -495,12 +495,14 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       if ((flags & 3) || samples > 1 || ((flags & 4) && renderable(f))) usage |= GPUTextureUsage.RENDER_ATTACHMENT;
       const stored = (flags & 4) && samples <= 1 && storable(f);
       if (stored) usage |= GPUTextureUsage.STORAGE_BINDING;
+      if (stored && device.atomics && f === 'r32uint') usage |= 0x10000;   // (STORAGE_ATOMIC: texelsOnTexture)
+      r.words64 = stored && device.atomics64 && f === 'rg32uint' && dim === 2;
       // a target the front end lets the host draw larger (GPU_RESOURCE_SCALABLE): r.scale texels a pixel each way, as
       // many as the device's largest texture allows. r.width and r.height stay the app's: the records' pixels
       if (scale > 1 && dim === 2 && (flags & 0x20000000) && (flags & 3) && depth === 1 && mips === 1 && samples <= 1) { r.scale = Math.max(1, Math.min(scale, Math.floor(device.limits.maxTextureDimension2D / Math.max(r.width, height)))); if (r.scale > 1) stats.scaled.targets++; }
       const k = r.scale || 1, size = { width: r.width * k, height: dim === 1 ? 1 : height * k, depthOrArrayLayers: depth };
       const viewFormats = SRGB[f] ? [SRGB[f]] : [];
-      r.made = { size, format: f, usage, mipLevelCount: mips, sampleCount: samples, dimension: dim === 3 ? '3d' : dim === 1 ? '1d' : '2d', viewFormats };   // (explicit.js makes it again)
+      r.made = { size, format: f, usage, mipLevelCount: mips, sampleCount: samples, dimension: dim === 3 ? '3d' : dim === 1 ? '1d' : '2d', viewFormats, ...(r.words64 ? { wide: true } : {}) };   // (explicit.js makes it again)
       // (a render target: without that until a shader writes it, storage.js. Not one of Vulkan's, whose sets are bound elsewhere, nor one with texels in app memory)
       if (stored && (flags & 1) && !backing && id < GPU.ID_VULKAN) storages.made(r);
       r.gpu = device.createTexture(r.made);
@@ -519,6 +521,9 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     else if (aspect === 'stencil-only' && format.includes('stencil8')) format = 'stencil8';
     const d = { format, dimension: dim, baseMipLevel: mip, mipLevelCount: mips, baseArrayLayer: slice, arrayLayerCount: dim === '3d' ? 1 : slices, aspect };
     if (dim === 'cube') d.arrayLayerCount = 6;
+    // (no sRGB format is one a shader can write: the view of a texture that one writes says that it is for the rest)
+    if (format.endsWith('-srgb') && r.gpu.usage & GPUTextureUsage.STORAGE_BINDING) d.usage = r.gpu.usage & ~GPUTextureUsage.STORAGE_BINDING;
+    if (format === 'r64uint') d.wide = true;   // (over an rg32uint one: texelsOnTexture)
     if (r.dim === 3 && dim === '2d-array') d.flat = true;   // (its slices as layers: the native host's, openLayers)
     // DXGI_FORMAT_A8_UNORM reads as (0, 0, 0, a). WebGPU has no such format: the texture is r8unorm, and a view of
     // it a shader reads (alpha) gives its red as alpha where the device can (texture-component-swizzle). Without that it reads as red
@@ -616,7 +621,10 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     return { why: `the page's store no longer has it, and ${f.why ?? 'the image\'s file is of another translation'}` };
   };
   // a vertex shader's clip distances need the device's 'clip-distances'; without it they are dropped
+  // (and a texture with atomics is one on a device that has them: texelsOnTexture)
+  const onTexture = (code, info) => (device.atomics && info.resources.some((b) => b.texels) ? texelsOnTexture(code, info, { small: device.atomics, large: device.atomics64 }) : { code, info });
   const prepared = (digest, code, info) => {
+    code = onTexture(code, info).code;
     if (!clipDistances && info.clipDistances && code.includes('enable clip_distances;')) { code = withoutClipDistances(code); once('noclip', `gpu: the device has no clip-distances: SV_ClipDistance is dropped (shader ${digest} and others)`); }
     return code;
   };
@@ -624,7 +632,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
   // translation says of it (info): the image's may be an older translator's, with other bindings)
   const typesOf = (code) => Object.fromEntries(Array.from(code.matchAll(/@group\((\d+)\) @binding\((\d+)\)\s*var(?:<[^>]*>)?\s+\w+\s*:\s*([^;]+);/g), (m) => [`${m[1]}/${m[2]}`, m[3].trim()]));
   const made = (digest, code, info, again) => {
-    code = prepared(digest, code, info);
+    const own = onTexture(code, info); code = prepared(digest, code, info); info = own.info;
     if (info.notes?.some((x) => x.startsWith('SV_ViewportArrayIndex is dropped'))) once('viewports', `gpu: shader ${digest} (others are not named) chooses a viewport: all it draws goes to the first`);
     const types = {};
     // (which bindings are buffers is said by their address space: SPIR-V's translations, and DXIL's, have structs there)
@@ -2370,15 +2378,18 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       log(`gpu: shader ${stg.digest} (${stg.info?.stage ?? '?'}): ${b.kind} register ${b.register} space ${b.space}: ` + (!st.rs[bp] ? 'no root signature is set' : !w ? 'the root signature has none' : !rr ? `root argument ${w.i} is not set`
         : d ? `descriptor ${[...d].map((x) => x.toString(16)).join(' ')}${b.kind === 'cbv' ? `, no buffer at that address` : r ? `, resource ${d[1]}: dim ${r.dim}, ${r.format ?? ''} ${r.width ?? ''}x${r.height ?? ''}, ${r.size ?? ''} bytes` : ', no such resource'}` : `address ${(rr.va ?? 0).toString(16)}, no buffer there`));
     };
+    // (one whose shader has them as words of 64 bits, words64: nothing to copy, but it is made ready for them outside of a pass)
+    const words64Of = (r) => r.words64Use ??= (() => { const t = { r, own: true, gen: 0 }, use = (how) => ({ mip: 0, mips: r.mips, slice: 0, slices: r.depth, how, words: t, apart: false }); t.write = use(2); t.both = use(3); return t; })();
     let texelUse = [];   // (what the last bindGroups took from texelsOf)
     // the texels as words, before a pass whose shaders write them, and back in their textures after it
     const texelsIn = (all) => {
       for (const t of all) {
+        if (t.own) { enc.stored([t.r.gpu]); continue; }
         if (t.gen !== (t.r.gen ?? 0)) { enc.copyTextureToBuffer(t.texture, t.rows, t.extent); countCopy('texels', t.last); }
         enc.clearBuffer(t.words.buffer, t.last, t.texel);   // (what is outside the texture reads as 0)
       }
     };
-    const texelsBack = (all) => { for (const t of all) { enc.copyBufferToTexture(t.rows, t.texture, t.extent); wroteTexture(t.r); t.gen = t.r.gen; countCopy('texels', t.last); } };
+    const texelsBack = (all) => { for (const t of all) { if (t.own) { wroteTexture(t.r); continue; } enc.copyBufferToTexture(t.rows, t.texture, t.extent); wroteTexture(t.r); t.gen = t.r.gen; countCopy('texels', t.last); } };
     // A structured or raw buffer's view for a shader of the form viewsAnywhere: its resource, first byte and bytes, and the
     // range bound for it (null: no such view). root: a root view, which has no size: to its buffer's end
     const viewOn = (rr, descKind, how) => {
@@ -2518,7 +2529,15 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
         // (nor is a view made of no resource, or of one that is gone: Direct3D 12's descriptors keep their other words)
         else if (rr?.desc && rr.desc[0] && (kind === 'cbv' ? !rr.desc[2] && !rr.desc[3] : kind !== 'sampler' && !res.has(rr.desc[1]))) rr = { desc: new Uint32Array(8) };
         let resource = null;
-        if (b.texels || kind === 'uavsize') {   // a texture's texels as a buffer, and its size
+        if (b.words64) {   // an rg32uint texture's texels, each one word of 64 bits
+          const r = rr?.desc && rr.desc[0] ? res.get(rr.desc[1]) : null, d = rr?.desc;
+          if (r && r.dim !== 0) {
+            if (!r.words64) { lack = `a ${r.format} texture of ${r.width}x${r.height} with atomics of 64 bits`; rec = null; return null; }
+            const t = words64Of(r); syncTitleTexture(r); clearedFirst(r); if (!texelUse.includes(t)) texelUse.push(t); touch(r, list[k].loads ? t.both : t.write);
+            resource = view(r, { format: 'r64uint', dim: dimension, mip: d[4], slice: d[6], slices: dimension === '2d-array' ? Math.min(d[7] || 1, r.depth - d[6]) : 1 });
+          } else resource = nullResource('uav', type, b.binding);
+          rec.no = true;
+        } else if (b.texels || kind === 'uavsize') {   // a texture's texels as a buffer, and its size
           const r = rr?.desc && rr.desc[0] ? res.get(rr.desc[1]) : null;
           if (r && r.dim !== 0) {
             const t = !(b.wide ? !isDepth(r.format) && blockOf(r.format) === 1 && texelBytes(r.format) === 8 : wordTexel(r.format)) ? null : texelsOf(r, rr.desc[4], rr.desc[6], rr.desc[7]);

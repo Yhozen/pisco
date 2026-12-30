@@ -66,8 +66,8 @@ export function entryOf(b, type, sampled, stored = false) {
   if (b.kind === 'uav' || b.kind === 'uavsize') {
     if (type === 'vec4<u32>') return { binding, buffer: { type: 'uniform', minBindingSize: 16 } };   // (a texture's size: dxbc2wgsl.js texelWords)
     if (type.startsWith('array<')) return { binding, buffer: { type: 'storage' } };
-    const t = /^texture_storage_(1d|2d_array|2d|3d)<(\w+), (read|write|read_write)>$/.exec(type);
-    return t && { binding, storageTexture: { access: { read: 'read-only', write: 'write-only', read_write: 'read-write' }[t[3]], format: t[2], viewDimension: DIM[t[1]] } };
+    const t = /^texture_storage_(1d|2d_array|2d|3d)<(\w+), (read|write|read_write|atomic)>$/.exec(type);
+    return t && { binding, storageTexture: { access: { read: 'read-only', write: 'write-only', read_write: 'read-write', atomic: 'atomic' }[t[3]], format: t[2], viewDimension: DIM[t[1]] } };
   }
   if (b.kind !== 'srv') return null;
   if (type === 'acceleration_structure') return { binding, accelerationStructure: {} };   // (the native host's)

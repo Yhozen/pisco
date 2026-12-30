@@ -24,15 +24,22 @@ pub fn make(h: &Host, kind: &str, d: &Value) -> Result<Object> {
     Ok(match kind {
         "texture" => {
             let formats = list(&d["viewFormats"]).iter().map(name).collect::<Result<Vec<_>>>()?;
-            Object::Texture(device.create_texture(&wgpu::TextureDescriptor {
+            let own = wgpu::TextureDescriptor {
                 label, size: size(&d["size"]), mip_level_count: num(&d["mipLevelCount"], 1), sample_count: num(&d["sampleCount"], 1), format: name(&d["format"])?,
                 dimension: match d["dimension"].as_str() { Some("1d") => wgpu::TextureDimension::D1, Some("3d") => wgpu::TextureDimension::D3, _ => wgpu::TextureDimension::D2 },
-                usage: wgpu::TextureUsages::from_bits_truncate(num(&d["usage"], 0)), view_formats: &formats, texture_binding_view_dimension: None }))
+                usage: wgpu::TextureUsages::from_bits_truncate(num(&d["usage"], 0)), view_formats: &formats, texture_binding_view_dimension: None };
+            // (wide: a shader has two of its words as one of 64 bits)
+            if d["wide"] == true { if let Some((t, twin)) = crate::twins::wide(device, &own) { h.twins.borrow_mut().insert(num(&d["id"], 0), twin); return Ok(Object::Texture(t)); } }
+            Object::Texture(device.create_texture(&own))
+        }
+        "view" if d["wide"] == true => {
+            let all = h.twins.borrow(); let Some(t) = all.get(&num(&d["texture"], 0)) else { return bad("no words of 64 bits over this texture") };
+            Object::View(t.create_view(&wgpu::TextureViewDescriptor { label, dimension: maybe(&d["dimension"])?, base_mip_level: num(&d["baseMipLevel"], 0), mip_level_count: Some(1), base_array_layer: num(&d["baseArrayLayer"], 0), array_layer_count: d["arrayLayerCount"].as_u64().map(|n| n as u32), ..Default::default() }))
         }
         // (the layers of `flat` are a volume's slices)
         "view" if d["flat"] == true => {
-            let id = num(&d["texture"], 0); let t = h.texture(id)?; let mip = num(&d["baseMipLevel"], 0); let mut all = h.flats.borrow_mut();
-            if !all.contains_key(&id) { all.insert(id, crate::volumes::flat(device, t, &maybe(&d["format"])?.into_iter().filter(|f| *f != t.format()).collect::<Vec<_>>()).ok_or_else(|| Error::from_reason("no layers over a volume here"))?); }
+            let id = num(&d["texture"], 0); let t = h.texture(id)?; let mip = num(&d["baseMipLevel"], 0); let mut all = h.twins.borrow_mut();
+            if !all.contains_key(&id) { all.insert(id, crate::twins::flat(device, t, &maybe(&d["format"])?.into_iter().filter(|f| *f != t.format()).collect::<Vec<_>>()).ok_or_else(|| Error::from_reason("no layers over a volume here"))?); }
             Object::Flat(all[&id].create_view(&wgpu::TextureViewDescriptor { label, format: maybe(&d["format"])?, dimension: Some(wgpu::TextureViewDimension::D2Array), base_mip_level: mip, mip_level_count: Some(1),
                 base_array_layer: num(&d["baseArrayLayer"], 0), array_layer_count: d["arrayLayerCount"].as_u64().map(|n| n as u32), ..Default::default() }), t.clone(), mip)
         }
