@@ -345,6 +345,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_D3D9_STATS` | debug | Direct3D 9's calls between checkpoints |
 | `SW_DEBUG_READ` | debug | Node: every file read that finds nothing or less than asked |
 | `SW_DISPLAY` | run | the screen a 64-bit Windows app is told of, `<w>x<h>@<Hz>` (1920x1080@60 when it is not there); `SW_WINDOW` sets it to the real one |
+| `SW_DLLS` | run | Node: the folder of the DLLs lifted with an app that a PC has in its system folder (Visual C++'s libraries), where the app's own folder has none |
 | `SW_DOS_DRIVER_LOG` | debug | a DOS app: each call into the HMI music driver (not volume changes), its arguments and what it returned (rt/dos/blob.c) |
 | `SW_DUMP_RAW` | debug | Node: every presented frame as packed RGBA, to this file |
 | `SW_ENVIRON` | process | the environment of the program an execve starts, or of a 64-bit Windows app (GetEnvironmentVariable), its values separated by 0x1e |
@@ -386,7 +387,8 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_SEED` | run | the seed of the random source after SW_RANDOM's values (default 1) |
 | `SW_SESSION` | run | a session to play ([sessions.md](sessions.md)): the host turns it into SW_SESSION_STEPS |
 | `SW_SESSION_STEPS` | run | the steps of a session as the runtime's player reads them, separated by `;` |
-| `SW_SHADER_DUMP` | debug | with `SW_GPU=native`: the folder the shaders without a translation are written to as the app makes them, for tools/shader-prep.mjs |
+| `SW_SHADER_DUMP` | debug | with `SW_GPU=native`: the folder the shaders without a translation are written to as the app makes them, for tools/shader-prep.mjs (a raytracing pipeline as `<digest>.rays`) |
+| `SW_SHADERS` | run | Node, without an image: the folder of the shaders translated ahead (tools/shader-prep.mjs), when it is not `shaders/` beside the app |
 | `SW_SHOT` | test | a React Native app in Node: the last frame presented, as a PNG file |
 | `SW_SHOT_EVERY` | debug | the page saves every nth flip |
 | `SW_SHOTS` | run | with `SW_GPU=native`: the folder a session's shots go to (default: `shots/` beside the module) |

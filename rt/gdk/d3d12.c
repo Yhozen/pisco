@@ -17,7 +17,7 @@
 #include "input.h"
 
 #include "d3d12.h"
-static const char *const cls_name[C_COUNT] = {"Device", "CommandQueue", "CommandAllocator", "CommandList", "Fence", "Resource", "DescriptorHeap", "RootSignature", "PipelineState", "Heap", "QueryHeap", "CommandSignature"};
+static const char *const cls_name[C_COUNT] = {"Device", "CommandQueue", "CommandAllocator", "CommandList", "Fence", "Resource", "DescriptorHeap", "RootSignature", "PipelineState", "Heap", "QueryHeap", "CommandSignature", "StateObject", "StateObjectProperties"};
 static Device *the_device[2]; // [console]
 static u32 next_id = 1;
 static pthread_mutex_t d3d_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -121,6 +121,7 @@ static void *obj_new(int cls, size_t size, int flavour) {
   pthread_mutex_lock(&d3d_lock); o->id = next_id++; pthread_mutex_unlock(&d3d_lock);
   return o;
 }
+void *d3d12_new(int cls, size_t size, int console) { return obj_new(cls, size, console); }
 Obj *d3d12_obj(u64 p) { Obj *o = (Obj *)GP(p); return p && o->magic == OMAGIC ? o : 0; }
 u32 d3d12_id_of(u64 p) { Obj *o = d3d12_obj(p); return o ? o->id : 0; }
 // the resources alive, by id: a view's descriptor says no more of its resource
@@ -144,6 +145,7 @@ static int has_iid(int cls, u64 riid) {
   for (unsigned i = 0; i < l->iid_count; i++) if (iid_is(riid, l->iids[i])) return 1;
   return 0;
 }
+int d3d12_has_iid(int cls, u64 riid) { return has_iid(cls, riid); }
 // hands out `o` through (riid, ppv) as QueryInterface does
 u32 d3d12_give(Obj *o, u64 riid, u64 ppv) {
   if (!ppv) return S_FALSE;
@@ -156,7 +158,11 @@ u64 rt_dxgi_device(u64 d3d_device); // dxgi.c: the device's IDXGIDevice
 int rt_d3d12_is_device_iid(u64 riid) { return has_iid(C_DEVICE, riid); }
 IMP(d3d12, Object_QueryInterface) {
   Obj *o = d3d12_obj(ARG(0));
-  if (o && has_iid((int)o->cls, ARG(1))) { __atomic_add_fetch(&o->refs, 1, __ATOMIC_RELAXED); M64(ARG(2)) = ARG(0); RET(S_OK); return; }
+  // (a pipeline's properties are the pipeline by every other interface, IUnknown too: that says which objects are one)
+  if (o && o->cls == C_STATEPROPS && d3d12_state_other(o, ARG(1), ARG(2))) { RET(S_OK); return; }
+  if (o && has_iid((int)o->cls, ARG(1))) { __atomic_add_fetch(&d3d12_state_whole(o)->refs, 1, __ATOMIC_RELAXED); M64(ARG(2)) = ARG(0); RET(S_OK); return; }
+  // a raytracing pipeline's properties, and back: two interfaces of one object (d3d12_rays.c)
+  if (o && o->cls == C_STATEOBJ && d3d12_state_other(o, ARG(1), ARG(2))) { RET(S_OK); return; }
   // IDXGIDevice, IDXGIDevice1..4: the display side of the device (dxgi.c)
   if (o && o->cls == C_DEVICE && (iid_is(ARG(1), "54ec77fa-1377-44e6-8c32-88fd5f44c84c") || iid_is(ARG(1), "77db970f-6276-48ba-ba28-070143b4392c") || iid_is(ARG(1), "05008617-fbfd-4051-a790-144884b4f6a9") || iid_is(ARG(1), "6007896c-3244-4afd-bf18-a6d3beda5023") || iid_is(ARG(1), "95b4f95f-d8da-4ca4-9ee6-3b76d5968a10"))) {
     M64(ARG(2)) = rt_dxgi_device(ARG(0)); RET(S_OK); return; }
@@ -165,9 +171,9 @@ IMP(d3d12, Object_QueryInterface) {
   RET(E_NOINTERFACE);
 }
 // (counted atomically: an app lets its objects go on whatever thread it is, two at once for one of them)
-IMP(d3d12, Object_AddRef) { Obj *o = d3d12_obj(ARG(0)); RET(o ? __atomic_add_fetch(&o->refs, 1, __ATOMIC_RELAXED) : 1); }
+IMP(d3d12, Object_AddRef) { Obj *o = d3d12_state_whole(d3d12_obj(ARG(0))); RET(o ? __atomic_add_fetch(&o->refs, 1, __ATOMIC_RELAXED) : 1); }
 IMP(d3d12, Object_Release) {
-  Obj *o = d3d12_obj(ARG(0)); if (!o) { RET(0); return; }
+  Obj *o = d3d12_state_whole(d3d12_obj(ARG(0))); if (!o) { RET(0); return; }
   s32 r = __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
   if (r == 0) { rt_privates_gone(o); rt_private_release(c); }
   if (r == 0 && o->cls == C_RESOURCE) { listed((Resource *)o, 0); u32 w = o->id; rec_words(GPU_R_DESTROY, &w, 1); } // its guest backing is kept: the GPU may still read it

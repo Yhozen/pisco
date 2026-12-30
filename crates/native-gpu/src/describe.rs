@@ -96,7 +96,7 @@ pub fn pipeline(h: &Host, kind: &str, d: &Value) -> Result<Box<dyn FnOnce(&wgpu:
     fn options<'a>(c: &'a [(&'a str, f64)]) -> wgpu::PipelineCompilationOptions<'a> { wgpu::PipelineCompilationOptions { constants: c, zero_initialize_workgroup_memory: true } }
     if kind == "compute" {
         let s = stage(&d["compute"])?;
-        return Ok(Box::new(move |device| { let c = constants(&s); Object::Compute(device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: label.as_deref(), layout: layout.as_ref(), module: &s.module.module, entry_point: s.entry.as_deref(), compilation_options: options(&c), cache: None })) }));
+        return Ok(Box::new(move |device| { let own = s.module.with(device, &s.constants); let c = if own.is_some() { vec![] } else { constants(&s) }; Object::Compute(device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: label.as_deref(), layout: layout.as_ref(), module: own.as_ref().unwrap_or(&s.module.module), entry_point: s.entry.as_deref(), compilation_options: options(&c), cache: None })) }));
     }
     let v = stage(&d["vertex"])?; let f = if d["fragment"].is_object() { Some(stage(&d["fragment"])?) } else { None };
     type Slot = Option<(u64, wgpu::VertexStepMode, Vec<wgpu::VertexAttribute>)>;
@@ -119,11 +119,12 @@ pub fn pipeline(h: &Host, kind: &str, d: &Value) -> Result<Box<dyn FnOnce(&wgpu:
     } else { None };
     let m = &d["multisample"]; let multisample = wgpu::MultisampleState { count: num(&m["count"], 1), mask: m["mask"].as_f64().map_or(!0, |x| x as u64), alpha_to_coverage_enabled: m["alphaToCoverageEnabled"] == true };
     Ok(Box::new(move |device| {
-        let (vc, fc) = (constants(&v), f.as_ref().map(constants).unwrap_or_default());
+        let (vm, fm) = (v.module.with(device, &v.constants), f.as_ref().and_then(|f| f.module.with(device, &f.constants)));
+        let (vc, fc) = (if vm.is_some() { vec![] } else { constants(&v) }, if fm.is_some() { vec![] } else { f.as_ref().map(constants).unwrap_or_default() });
         let slots: Vec<_> = buffers.iter().map(|b| b.as_ref().map(|(stride, step, a)| wgpu::VertexBufferLayout { array_stride: *stride, step_mode: *step, attributes: a })).collect();
         let layout = layout.or_else(|| { let f = f.as_ref()?; crate::auto::layout(device, v.module.read()?, v.entry.as_deref(), f.module.read()?, f.entry.as_deref()) });
         Object::Render(device.create_render_pipeline(&wgpu::RenderPipelineDescriptor { label: label.as_deref(), layout: layout.as_ref(),
-            vertex: wgpu::VertexState { module: &v.module.module, entry_point: v.entry.as_deref(), compilation_options: options(&vc), buffers: &slots }, primitive, depth_stencil, multisample,
-            fragment: f.as_ref().map(|f| wgpu::FragmentState { module: &f.module.module, entry_point: f.entry.as_deref(), compilation_options: options(&fc), targets: &targets }), multiview_mask: None, cache: None }))
+            vertex: wgpu::VertexState { module: vm.as_ref().unwrap_or(&v.module.module), entry_point: v.entry.as_deref(), compilation_options: options(&vc), buffers: &slots }, primitive, depth_stencil, multisample,
+            fragment: f.as_ref().map(|f| wgpu::FragmentState { module: fm.as_ref().unwrap_or(&f.module.module), entry_point: f.entry.as_deref(), compilation_options: options(&fc), targets: &targets }), multiview_mask: None, cache: None }))
     }))
 }

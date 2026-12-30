@@ -46,8 +46,44 @@ pub enum Object {
 }
 
 /// A shader module, and its WGSL read (when a default layout asks for it: auto.rs)
-pub struct Shader { pub module: wgpu::ShaderModule, code: String, read: OnceLock<Option<auto::Read>> }
-impl Shader { pub fn read(&self) -> Option<&auto::Read> { self.read.get_or_init(|| auto::read(&self.code)).as_ref() } }
+pub struct Shader { pub module: wgpu::ShaderModule, code: String, checks: wgpu::ShaderRuntimeChecks, read: OnceLock<Option<auto::Read>> }
+impl Shader {
+    pub fn read(&self) -> Option<&auto::Read> { self.read.get_or_init(|| auto::read(&self.code)).as_ref() }
+    /// The module with a pipeline's values for its overrides written into the WGSL, when it has any: naga 31 puts them in
+    /// itself (back/pipeline_constants.rs), and makes some functions wrong as it does ("Expression can't be introduced -
+    /// it's already in scope": four shaders of Metro Exodus). None: as it is
+    pub fn with(&self, device: &wgpu::Device, values: &[(String, f64)]) -> Option<wgpu::ShaderModule> {
+        let code = overridden(&self.code, values)?;
+        // SAFETY: as in shader(): the same code, with constants in place of overrides
+        Some(unsafe { device.create_shader_module_trusted(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(code.into()) }, self.checks) })
+    }
+}
+/// WGSL with each `override name: type = default;` (`@id(n)` before it or not) a constant: the value given by its name or its
+/// number, else its default. None where there is none, or one that is written otherwise
+fn overridden(code: &str, values: &[(String, f64)]) -> Option<String> {
+    let mut out = String::with_capacity(code.len()); let mut any = false;
+    for line in code.split_inclusive('\n') {
+        let (id, rest) = match line.strip_prefix("@id(") { Some(x) => { let (n, rest) = x.split_once(')')?; (Some(n.trim()), rest.trim_start()) } None => (None, line) };
+        let Some(rest) = rest.strip_prefix("override ") else { out.push_str(line); continue };
+        let (name, rest) = rest.split_once(':')?; let (ty, end) = rest.split_once([';', '='])?; let (name, ty) = (name.trim(), ty.trim());
+        let given = values.iter().find(|(k, _)| k == name || Some(k.as_str()) == id).map(|(_, v)| *v);
+        any = true;
+        let Some(v) = given else { if !rest.contains('=') { return None } out.push_str(&format!("const {name}: {ty} ={end}")); continue };
+        let v = match ty { "u32" => format!("{}u", v as u32), "i32" => format!("i32({})", v as i32), "bool" => (v != 0.0).to_string(), "f32" if (v as f32).is_finite() => format!("f32({:?})", v as f32), _ => return None };
+        out.push_str(&format!("const {name}: {ty} = {v};\n"));
+    }
+    any.then_some(out)
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn overrides() {
+        let v = [("a_view".to_string(), 42.0), ("7".to_string(), 1.0), ("k".to_string(), -0.5), ("n".to_string(), -3.0)];
+        let code = "override a_view: u32 = 3u;\n@id(7) override yes: bool = false;\noverride k: f32 = 1f;\noverride n: i32;\noverride kept: u32 = 9u;\nfn f() {}\n";
+        assert_eq!(super::overridden(code, &v).unwrap(), "const a_view: u32 = 42u;\nconst yes: bool = true;\nconst k: f32 = f32(-0.5);\nconst n: i32 = i32(-3);\nconst kept: u32 = 9u;\nfn f() {}\n");
+        assert_eq!(super::overridden("fn f() {}\n", &v), None); assert_eq!(super::overridden("override gone: u32;\n", &v), None);
+    }
+}
 
 enum Wait { For(wgpu::SubmissionIndex), Look }
 type Wake = ThreadsafeFunction<(), (), (), Status, false, true>;
@@ -260,7 +296,7 @@ pub fn shader(id: u32, code: String, label: String) -> Result<()> {
         let checks = wgpu::ShaderRuntimeChecks { force_loop_bounding: false, ray_query_initialization_tracking: !h.dx12, ..wgpu::ShaderRuntimeChecks::checked() };
         // SAFETY: the shaders are the app's, written for a driver that has neither check: its loops end and its queries are started
         let m = unsafe { h.device.create_shader_module_trusted(d, checks) };
-        h.put(id, Object::Shader(Arc::new(Shader { module: m, code, read: OnceLock::new() }))); Ok(())
+        h.put(id, Object::Shader(Arc::new(Shader { module: m, code, checks, read: OnceLock::new() }))); Ok(())
     })
 }
 /// A shader module's messages, as JSON

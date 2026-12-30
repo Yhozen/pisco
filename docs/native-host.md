@@ -65,11 +65,20 @@ address worked out in the shader is refused.
 the device it saw before.
 
 **Direct3D 12** has ray queries as `RayQuery` in HLSL (DXR 1.1). dxil-spirv makes the same SPIR-V operations of them, and the
-rest is as for Vulkan. A device says raytracing tier 1.1 and shader model 6.5. That says more than there is: the tier also
-means raytracing pipelines, and Direct3D 12 has no way to say "queries only". An app that makes a state object is refused it
-(`E_NOTIMPL`), and the log says why. A compacted structure is the same one under a second address: it saves no memory. Its
+rest is as for Vulkan. A device says raytracing tier 1.1 and shader model 6.5. A compacted structure is the same one under a second address: it saves no memory. Its
 instances may be in a buffer that is the GPU's only; wgpu wants them on the processor, so they are read back, which waits
 for the GPU at each such build.
+
+**A raytracing pipeline becomes a compute shader** (DXR 1.0: a state object and `DispatchRays`). wgpu 31 has such pipelines on Vulkan
+alone, and has no arguments in their shader tables. So none is made. The ray generation shader is called for each ray of a compute
+dispatch, and `TraceRay` is a function: a ray query that asks the any-hit shaders and then calls the closest hit or the miss shader.
+Which shader stands in which record of the tables is written into the shader ([the rules](spec/shaders.md#a-raytracing-pipeline)).
+Its parts are `rt/gdk/d3d12_rays.c` (the state object), `web/gpu/rays-pipeline.js` (the tables, at the dispatch), `rays-state.js` (the
+name of the shader) and `rays-join.js` (the shader, made by `tools/shader-prep.mjs`). Our own program, `fixtures/d3d12/pipeline.c`,
+prints what NVIDIA's and Intel's drivers do.
+
+**A pipeline's values are written into the WGSL.** Where a pipeline sets overrides, the add-on makes them constants first. naga 31 puts
+them in itself otherwise, and four shaders of Metro Exodus came out broken ("Expression can't be introduced").
 
 **wgpu has a thread of its own.** The back end's calls are gathered there and answered by events, as a browser's are by its GPU
 process, so the page's thread pays for none of the encoding and submitting. What is read back is read where it is mapped. An
@@ -156,7 +165,9 @@ first level's opening, at 49.5 frames a second in 1920x1200, and next to the rea
   Play needs that ([launcher/PLAN.md](../launcher/PLAN.md)).
 - The pointer in a menu begins in the picture's corner until the mouse moves: on Windows it is where it was before.
 - Direct3D 12 as the back end for shaders with 16-bit integers: naga 31 stops at a float made one of them when it writes HLSL.
-- Ray tracing pipelines (`DispatchRays`, DXR 1.0; `VK_KHR_ray_tracing_pipeline`): wgpu 31 has none on Direct3D 12.
+- Of raytracing pipelines: callable shaders, boxes, collections, arguments that differ from one record to the next, and Vulkan's
+  (`VK_KHR_ray_tracing_pipeline`). With Direct3D 12 as the back end every instance has the first hit group: wgpu takes its number on
+  Vulkan only.
 - Rays in a browser: the same calls answered by a tree of boxes walked in WGSL.
 - Boxes as geometry, vertices other than three floats, structures serialized or built on the processor, and for Vulkan
   structures copied or compacted.
