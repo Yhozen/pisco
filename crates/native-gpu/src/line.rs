@@ -25,8 +25,7 @@ pub enum Ends { Buffer(wgpu::Buffer), Texture(wgpu::Texture), Queries(wgpu::Quer
 /// Bytes for a buffer: where to, where from among the bytes given, how many
 pub struct Copy { pub to: wgpu::Buffer, pub at: u64, pub from: u64, pub size: u64 }
 /// Destroys kept back at most; the submissions the GPU has when more is held back; the lists held at most; the lists of a submission at most
-const KEPT: usize = 512; const AHEAD: u64 = 1; const HELD: usize = 256;
-fn part() -> usize { static P: std::sync::OnceLock<usize> = std::sync::OnceLock::new(); *P.get_or_init(|| std::env::var("SW_PART").ok().and_then(|s| s.parse().ok()).unwrap_or(48)) }
+const KEPT: usize = 512; const AHEAD: u64 = 1; const HELD: usize = 256; const PART: usize = 48;
 impl Line {
     /// Lists of commands, sent with what is sent next
     pub fn lists(&mut self, l: Vec<Encoded>) { self.copied(); self.held.extend(l); }
@@ -71,7 +70,7 @@ impl Line {
         let n = self.held.len(); let mut held = std::mem::take(&mut self.held).into_iter(); let mut after = std::mem::take(&mut self.after).into_iter().peekable(); let (mut with, mut at, mut lost) = (with, 0, 0);
         self.writes.close();
         while at < n || with.is_some() {
-            let k = (n - at).min(part()); let mut lists: Vec<_> = load::spent(8, || held.by_ref().take(k).filter_map(Encoded::there).collect()); lost += k - lists.len(); at += k;
+            let k = (n - at).min(PART); let mut lists: Vec<_> = load::spent(8, || held.by_ref().take(k).filter_map(Encoded::there).collect()); lost += k - lists.len(); at += k;
             if at == n { lists.extend(with.take()); }
             self.submit(lists);
             while let Some((_, f)) = after.next_if(|(from, _)| *from <= at) { f(&self.queue); }
@@ -80,7 +79,7 @@ impl Line {
         if lost > 0 { wrong(format!("{lost} lists of commands could not be encoded")); }
     }
     fn submit(&mut self, lists: Vec<wgpu::CommandBuffer>) {
-        let t = crate::trace::now(); crate::trace::span(3, format!("send {} of {} lists", self.sent + 1, lists.len()), t, t); self.submitted = true; self.sent += 1; let (n, sent) = (self.sent, &self.queue);
+        self.submitted = true; self.sent += 1; let (n, sent) = (self.sent, &self.queue);
         let i = load::spent(2, || { if let Some(d) = &self.done { d.signal(sent, n); } sent.submit(lists) });
         let _ = self.waits.send(i.map_or(Wait::Look, |i| Wait::For(i, n)));
     }
@@ -151,7 +150,7 @@ pub struct Ahead { encodes: Encodes, line: mpsc::Sender<Work> }
 impl Ahead {
     /// waits: where what is sent is waited for: that thread sets `over` to the number of the last submission that is over, and gives the line a job then
     pub fn new(device: wgpu::Device, queue: wgpu::Queue, waits: mpsc::Sender<Wait>, done: Option<Done>, over: Arc<AtomicU64>, (line, works): (mpsc::Sender<Work>, mpsc::Receiver<Work>)) -> std::io::Result<Self> {
-        let encodes = Encodes::new()?; let own = encodes.clone(); let raw = if std::env::var_os("SW_NORAW").is_some() { None } else { Raw::of(&device) };
+        let encodes = Encodes::new()?; let own = encodes.clone(); let raw = Raw::of(&device);
         std::thread::Builder::new().name("gpu line".into()).stack_size(16 << 20).spawn(move || {
             let mut l = Line { device, queue, waits, scopes: vec![], submitted: false, done, sent: 0, over, ends: vec![], encodes: own, held: vec![], after: vec![], copies: None, writes: Writes::new(), raw, regions: vec![] };
             for w in works { load::spent(7, || { if let Some(Err(e)) = caught(|| w(&mut l)) { wrong(e.reason.to_string()); } caught(|| l.turn()); }); }

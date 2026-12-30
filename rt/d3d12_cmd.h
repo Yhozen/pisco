@@ -39,7 +39,7 @@
 // end without it (SETTLES 0) has written it all when the tail moves.
 #define GPU_H_SETTLES 8
 #define GPU_H_SETTLED 9
-#define GPU_ANSWERS_DUE 16
+#define GPU_ANSWERS_DUE 96
 // What the back end's device can do, set before it reads the first record (so it is there once any record was read:
 // rt_gpu_drain); 0 from a back end that does not say
 #define GPU_H_FEATURES 10

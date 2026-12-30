@@ -21,7 +21,6 @@ mod load;
 mod raw;
 mod rest;
 mod twins;
-mod trace;
 mod sound;
 mod translate;
 mod window;
@@ -161,10 +160,8 @@ fn asked<T: Send + 'static>(f: impl FnOnce(&mut Host) -> Result<T> + Send + 'sta
 }
 fn wrong(message: String) { if let Some(ev) = EVENTS.get() { ev.say(json!({ "what": "error", "message": message })); } }
 fn work(mut h: Host, jobs: mpsc::Receiver<Vec<Job>>) {
-    let mut first = true;
     for j in jobs.into_iter().flatten() {
-        let t0 = trace::now(); if first { first = false; trace::here(); }
-        let r = load::spent(0, || std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| j(&mut h)))); trace::span(1, "job".into(), t0, trace::now());
+        let r = load::spent(0, || std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| j(&mut h))));
         match r {
             Ok(Ok(())) => {} Ok(Err(e)) => wrong(e.reason.to_string()),
             Err(p) => wrong(format!("wgpu panicked: {}", p.downcast_ref::<String>().map(String::as_str).or(p.downcast_ref::<&str>().copied()).unwrap_or("?"))),
@@ -287,7 +284,7 @@ pub fn request(options: String) -> Result<String> {
     std::thread::Builder::new().name("gpu waits".into()).spawn(move || {
         for w in todo {
             // (after ours wgpu's own is there within microseconds: the same submission signals both)
-            let _ = match w { Wait::For(i, n) => { if let Some(s) = &watched { s.wait(n); } let t = trace::now(); trace::span(3, format!("done {n}"), t, t); let r = d.poll(wgpu::PollType::Wait { submission_index: Some(i), timeout: None }); past.store(n, Ordering::Release); let _ = wake.send(Box::new(|_| Ok(()))); r } Wait::Look => d.poll(wgpu::PollType::Poll) };
+            let _ = match w { Wait::For(i, n) => { if let Some(s) = &watched { s.wait(n); } let r = d.poll(wgpu::PollType::Wait { submission_index: Some(i), timeout: None }); past.store(n, Ordering::Release); let _ = wake.send(Box::new(|_| Ok(()))); r } Wait::Look => d.poll(wgpu::PollType::Poll) };
         }
     }).map_err(|e| Error::from_reason(e.to_string()))?;
     // (its error scopes are the thread's that opens them, so the host is made there)
@@ -381,7 +378,7 @@ pub fn map(id: u32, write: bool, offset: f64, size: f64) -> Result<()> {
         let (a, n) = (offset as u64, size as u64); let b = h.buffer(id)?; MAPPED.lock().unwrap().insert(id, b.clone());
         let b = b.clone();
         h.ahead.then(move |l| {
-            l.then(move |_| b.slice(a..a + n).map_async(if write { wgpu::MapMode::Write } else { wgpu::MapMode::Read }, move |r| { let t = trace::now(); trace::span(3, format!("mapped {id}"), t, t);
+            l.then(move |_| b.slice(a..a + n).map_async(if write { wgpu::MapMode::Write } else { wgpu::MapMode::Read }, move |r| {
                 if let Some(ev) = EVENTS.get() { ev.say(json!({ "what": "mapped", "id": id, "error": r.err().map(|e| e.to_string()) })); }
             }));
             l.look(); Ok(())

@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 /// since 2020), without the system: its shortest sleep is far longer. Else the thread yields until the time is over.
 #[napi]
 pub fn rest(us: u32) {
-    N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);   // TRACE
     #[cfg(target_arch = "x86_64")]
     if let Some(rate) = ticks() {
         // SAFETY: the instructions are there (ticks), and touch no memory
@@ -48,6 +47,3 @@ pub fn fine_sleeps() {
         SetProcessInformation(GetCurrentProcess(), 4, &[1, 4, 0], 12);   // (ProcessPowerThrottling: version, IGNORE_TIMER_RESOLUTION, never)
     }
 }
-
-static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);   // TRACE
-#[napi] pub fn rested() -> u32 { N.load(std::sync::atomic::Ordering::Relaxed) }   // TRACE

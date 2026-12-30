@@ -2671,8 +2671,7 @@ impl Emit<'_> {
             return format!("X[{d}].{fld}[0]=X[{d}].{fld}[0]{op}{};", fsrc(1, t), d = i.op0_register().number());
         }
         match m {
-            M::Nop | M::Endbr64 => String::new(),
-            M::Pause => "{void rt_pause(void); rt_pause();}".into(),   // (a thread that waits for another in a loop: rt/core.c)
+            M::Nop | M::Endbr64 | M::Pause => String::new(),
             M::Mov => wr(i, 0, &rd(i, 1)),
             M::Movzx => wr(i, 0, &rd(i, 1)),
             M::Movsx | M::Movsxd => wr(i, 0, &format!("(s{})(s{}){}", bits, opsize(i, 1) * 8, rd(i, 1))),

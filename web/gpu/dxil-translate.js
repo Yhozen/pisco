@@ -19,8 +19,13 @@ const nothing = () => { const b = new Uint8Array(32), v = new DataView(b.buffer)
 // are its vertex shader's
 export async function translateDxil(bytes, geometry, tools) {
   const rays = isPacked(bytes), container = rays ? nothing() : bytes;
-  const passed = geometry ? passedOnDxil((await tools.spirv(geometry)).bytes, geometry) : null;
+  // (a geometry shader: one that passes its triangle on, else one that makes triangles, in its vertex shader's module)
+  let passed = null, makes = null;
+  if (geometry) {
+    const g = await tools.spirv(geometry); try { passed = passedOnDxil(g.bytes, geometry); } catch { passed = null; }
+    if (!passed) { const r = rewriteDxil(g.bytes, g.json, geometry); makes = finishDxil(await tools.wgsl(r.bytes), r.made); }
+  }
   const module = rays ? joinPacked(unpack(bytes), tools.spirvNow) : await tools.spirv(bytes);
-  const r = rewriteDxil(module.bytes, module.json, container, passed), done = finishDxil(await tools.wgsl(r.bytes), r.made);
+  const r = rewriteDxil(module.bytes, module.json, container, passed), done = finishDxil(await tools.wgsl(r.bytes), r.made, makes);
   await tools.check(done.wgsl); return { code: done.wgsl, info: done.info };
 }

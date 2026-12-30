@@ -9,12 +9,12 @@
 //   - sign-*: a shift to the right that keeps the sign, of numbers whose type has none: naga 31 moves zeros in
 //   - long-*: the bits of a 64-bit integer as two of 32 and back, and by how many bits one is moved
 //   - constants-*: a constant buffer read as rows and as single numbers is one of rows
-//   - geometry-*: a geometry shader that passes its triangle on to a layer, or to each of n (web/gpu/dxil-geometry.js), and
+//   - geometry-*: a geometry shader that passes its triangle on to a layer, or to each of n (web/gpu/dxil-geometry.js), one that makes others, and
 //     what it does more, which is refused
 //   - pipeline-*: the name of a raytracing pipeline's shader (web/gpu/rays-state.js) is of all a library says but the names of its values
 // Each module that comes out is read by naga, where one is installed (NAGA, naga), and the WGSL is checked by it again.
 import { writeFileSync, readFileSync, mkdtempSync, rmSync } from 'node:fs'; import { execFileSync } from 'node:child_process'; import { tmpdir } from 'node:os'; import path from 'node:path';
-import { rewriteDxil, finishDxil } from '../web/gpu/dxil-prep.js'; import { passedOnDxil } from '../web/gpu/dxil-geometry.js'; import { layered } from '../web/gpu/dxbc2wgsl.js';
+import { rewriteDxil, finishDxil } from '../web/gpu/dxil-prep.js'; import { passedOnDxil } from '../web/gpu/dxil-geometry.js'; import { layered, readingVertices, typedParts, typedFault, smallWritten, smallStores } from '../web/gpu/dxbc2wgsl.js';
 import { pack, unpack, packedDigest, isPacked } from '../web/gpu/rays-state.js';
 import { leave } from '../web/leave.mjs';
 
@@ -103,14 +103,36 @@ function geometry(layers, { spoil = null } = {}) {
 cases.push(['geometry-layer', () => { const p = passedOnDxil(geometry(0), osg()); return p.each || p.layer?.reg !== 2 || p.layer.c !== 0 || p.layer.to?.register !== 2 || String([...p.regs]) !== '1' ? JSON.stringify({ ...p, regs: [...p.regs] }) : null; }]);
 cases.push(['geometry-each', () => { const p = passedOnDxil(geometry(3), osg()); return p.layer || p.each?.n !== 3 || JSON.stringify(p.each.at) !== '[{"reg":2,"c":0}]' || String([...p.regs]) !== '1' ? JSON.stringify({ ...p, regs: [...p.regs] }) : null; }]);
 for (const [name, layers, spoil] of [['turned', 2, 'turned'], ['moved', 1, 'moved']]) cases.push([`geometry-${name}`, () => { try { passedOnDxil(geometry(layers, { spoil }), osg()); return 'it is taken for one that passes its triangle on'; } catch (e) { return /does more than pass them on/.test(e.message) ? null : e.message; } }]);
+// (a vertex shader for it: a position, and a varying at register 1)
+const before = () => module(40, [op(17, 1), op(14, 0, 1), op(15, 0, 1, ...str('main'), 20, 21), op(71, 20, 11, 0), op(71, 21, 30, 1), op(19, 2), op(33, 3, 2), op(22, 6, 32), op(23, 8, 6, 4), op(23, 9, 6, 2), op(32, 10, 3, 8), op(32, 11, 3, 9), op(59, 10, 20, 3), op(59, 11, 21, 3), op(43, 6, 12, 0x3F800000), op(44, 8, 13, 12, 12, 12, 12), op(44, 9, 14, 12, 12),
+    op(54, 2, 1, 0, 3), op(248, 5), op(62, 20, 13), op(62, 21, 14), op(253), op(56)]);
 // (its WGSL, joined to a vertex shader: a pass draws the layer it has, and there is no form for several layers a pass)
 cases.push(['geometry-drawn', () => {
-  const vs = module(40, [op(17, 1), op(14, 0, 1), op(15, 0, 1, ...str('main'), 20, 21), op(71, 20, 11, 0), op(71, 21, 30, 1), op(19, 2), op(33, 3, 2), op(22, 6, 32), op(23, 8, 6, 4), op(23, 9, 6, 2), op(32, 10, 3, 8), op(32, 11, 3, 9), op(59, 10, 20, 3), op(59, 11, 21, 3), op(43, 6, 12, 0x3F800000), op(44, 8, 13, 12, 12, 12, 12), op(44, 9, 14, 12, 12),
-    op(54, 2, 1, 0, 3), op(248, 5), op(62, 20, 13), op(62, 21, 14), op(253), op(56)]);
-  if (!has) return null;
+  const vs = before(); if (!has) return null;
   const r = rewriteDxil(vs, { stage: 'vertex', entry: 'main', resources: [], workgroup: [0, 0, 0], inputs: [] }, EMPTY, passedOnDxil(geometry(3), osg())), n = read(r.bytes); if (n.no) return n.no;
   const { wgsl, info } = finishDxil(n.wgsl, r.made), one = layered(wgsl, 5); writeFileSync(path.join(dir, 'l.wgsl'), one); try { execFileSync(naga, [path.join(dir, 'l.wgsl')], { stdio: ['ignore', 'ignore', 'pipe'] }); } catch (e) { return String(e.stderr).slice(0, 300); }
   return !info.layer ? 'it is not said to choose a layer' : !/layer = i\.layer\.x;\n  if \(layer >= 3u\)/.test(one) ? 'the layer is not the pass\'s' : !/o\.l2 = vec4<u32>\(layer,/.test(one) ? 'the pixel shader is not told' : layered(wgsl, 5, { layers: 3, slot: 6 }) ? 'a form for several layers a pass' : null;
+}]);
+// (one that works its positions out: two strips of three vertices, each to a layer. The vertex shader reads its vertices, three for each call, and
+// the shader that comes of the two is one naga reads, also with a draw's vertices in it, for the layer a pass has)
+cases.push(['geometry-made', () => {
+  if (!has) return null;
+  const json = (stage) => ({ stage, entry: 'main', resources: [], workgroup: [0, 0, 0], inputs: [] }), g = rewriteDxil(geometry(2, { spoil: 'moved' }), json('geometry'), osg()), m = g.made.makes; if (m.length !== 3 || m.triangles !== 2 || m.calls !== 6 || m.vertices !== 3) return JSON.stringify(m);
+  const gn = read(g.bytes); if (gn.no) return gn.no; const r = rewriteDxil(before(), json('vertex'), EMPTY), n = read(r.bytes); if (n.no) return n.no;
+  const { wgsl, info } = finishDxil(n.wgsl, r.made, finishDxil(gn.wgsl, g.made)), one = layered(readingVertices(wgsl, info.inputs, '4h').code, 5); writeFileSync(path.join(dir, 'g.wgsl'), one);
+  try { execFileSync(naga, [path.join(dir, 'g.wgsl')], { stdio: ['ignore', 'ignore', 'pipe'] }); } catch (e) { return String(e.stderr).slice(0, 300); }
+  const calls = (wgsl.match(/^  run\(\);$/gm) ?? []).length, emits = (wgsl.match(/^ +g_emit\(\);$/gm) ?? []).length;
+  return calls !== 3 ? `the vertex shader is called ${calls} times` : emits !== 6 ? `${emits} vertices are emitted` : info.primitives?.calls !== 6 ? 'it is not said what is drawn' : !info.layer || !/o\.l2\.x|o\.l2 = vec4<u32>\(g__lead/.test(wgsl) ? 'the layer is not the triangle\'s' : !/g_from_\d\[2\] = to_\d/.test(wgsl) ? 'the third vertex is not given' : null;
+}]);
+// (a typed buffer a pixel shader writes, bound with a view of 16-bit numbers: it is made again with atomics, for one of 32-bit numbers it is not.
+// Unreal Engine's Lumen puts its distance fields into the cells of a grid so)
+cases.push(['small-stores', () => {
+  if (!has) return null;
+  const res = { kind: 'uav', group: 3, binding: 1 }, t = typedParts('pixel', [{ name: 'u1', group: 3, binding: 1, cls: 'u', atomic: false, used: new Set(['store']), res }], 0), info = { resources: [res] };
+  const code = [...t.head, ...t.functions, '@fragment fn main(@builtin(position) p: vec4<f32>) { u1_store(u32(p.x), vec4<u32>(u32(p.y), 0u, 0u, 1u)); }'].join('\n'), ok = (text) => { writeFileSync(path.join(dir, 's.wgsl'), text); try { execFileSync(naga, [path.join(dir, 's.wgsl')], { stdio: ['ignore', 'ignore', 'pipe'] }); return null; } catch (e) { return String(e.stderr).slice(0, 300); } };
+  const names = smallWritten(info, { u1_view: 57 }); if (names.join() !== 'u1' || smallWritten(info, { u1_view: 42 }).length) return `made again for ${names}`;
+  if (typedFault(res, 57, true) || !typedFault(res, 57)) return 'what is refused';
+  const made = smallStores(code, info, names); return ok(code) ?? ok(made) ?? (/u1: array<atomic<u32>>/.test(made) && /atomicCompareExchangeWeak/.test(made) ? null : 'its stores are no atomics');
 }]);
 
 // (a DXIL library made here: a module's bit code with a function that has one record and the names of its values)

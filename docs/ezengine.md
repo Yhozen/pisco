@@ -352,7 +352,7 @@ there are zeros and are not compared.
   last ([gothic.md](gothic.md#the-speed)). The back end reads on while counts are on their way
   ([spec/host.md](spec/host.md#rings), `GPU_H_SETTLED`; `web/gpu/counts.js`): until 2026-12-20 it waited for them before
   the next record, and the page and the GPU worked in turns
-  ([bioshock.md](bioshock.md#the-frame-rate-at-the-dock)). At most `GPU_ANSWERS_DUE` (16) are owed at once: until
+  ([bioshock.md](bioshock.md#the-frame-rate-at-the-dock)). At most `GPU_ANSWERS_DUE` (96) are owed at once: until
   2026-12-21 an answer stopped counting a step before the ring stopped owing it, and a reader that read on in between
   (the null back end, once it read Direct3D 9's records with no promise) owed 17. A long list is sent to the GPU in
   parts, where its targets change (2026-12-20), and the ring says how far the parts' answers are written (2026-12-25).

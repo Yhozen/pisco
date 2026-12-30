@@ -55,9 +55,8 @@ impl Meter {
         Some(move || { let from = read.clone(); from.slice(0..n).map_async(wgpu::MapMode::Read, move |r| {
             if let (Ok(()), Ok(v), Some(seen)) = (r, read.slice(0..n).get_mapped_range(), SEEN.lock().unwrap().as_mut()) {
                 let t: Vec<u64> = v.chunks_exact(8).map(|b| u64::from_le_bytes(b.try_into().unwrap())).collect(); let ns = |a: u64, b: u64| (b.saturating_sub(a) as f64 * tick) as u64;
-                if crate::trace::ON.load(Relaxed) { crate::trace::span(2, format!("gpu {} {}", n / 8, crate::trace::now()), t[0] as f64 * tick / 1e6, t[t.len() - 1] as f64 * tick / 1e6); }
                 seen.busy += ns(t[0], t[t.len() - 1]); seen.submissions += 1;
-                for (k, w) in keys.iter().zip(t.windows(2)) { if keys.len() > 2 && crate::trace::ON.load(Relaxed) { crate::trace::span(4, format!("k{k}"), w[0] as f64 * tick / 1e6, w[1] as f64 * tick / 1e6); } let e = seen.by.entry(*k).or_default(); e.0 += 1; e.1 += ns(w[0], w[1]); }
+                for (k, w) in keys.iter().zip(t.windows(2)) { let e = seen.by.entry(*k).or_default(); e.0 += 1; e.1 += ns(w[0], w[1]); }
             }
             read.unmap(); free.store(true, Relaxed);
         }) })

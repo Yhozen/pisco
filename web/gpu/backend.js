@@ -1459,7 +1459,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
     if (Object.keys(constants).length) out.constants = constants;
     return out;
   };
-  // (a compute shader with the stores of smallStores in it, once for each set of its buffers)
+  // (a compute or pixel shader with the stores of smallStores in it, once for each set of its buffers)
   const storesSmall = (sh, names) => {
     const m = (sh.smalls ??= new Map()), k = names.join(','); let v = m.get(k);
     if (!v) { const code = smallStores(sh.code, sh.info, names); m.set(k, v = formOf(sh, `n=${k}`, () => code, { code, types: typesOf(code) })); }
@@ -1654,7 +1654,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
     return written.concat(sh.info.resources.filter((x) => x.texel).map((r) => ({ kind: r.kind, space: r.space, register: r.register, vis: r.vis ?? vis, rests: sh.info.spirv || r.place !== undefined ? 'format' : 'range', part: (d) => {
       if (sh.info.spirv) return `${slot}.${r.texel}=${d[2]}`;
       // (the view the translation is made for says nothing: such a pipeline is keyed as one without typed buffers)
-      const fault = typedFault(r, d[2], !!bp), at = r.place === undefined ? typedRange(d) : { first: 0, tail: 0 };   // (its place: the uniform's, placeSet)
+      const fault = typedFault(r, d[2], !!bp || slot === 1), at = r.place === undefined ? typedRange(d) : { first: 0, tail: 0 };   // (its place: the uniform's, placeSet)
       if (fault) once(`typed|${sh.digest}|${r.texel}|${d[2]}`, `gpu: shader ${sh.digest}: ${r.texel.replace('_view', '')} is a view of format ${d[2]}, ${fault}`);
       const v = typedView(d[2], at.first, at.tail); return v !== r.texelDefault ? `${slot}.${r.texel}=${v}` : '';
     } })));
@@ -1672,6 +1672,9 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
     const written = ps && texels.includes('~') ? texels.split(',').filter((x) => x.startsWith('1.~')).map((x) => x.slice(3)).join(',') : '';
     const again = (waits) => Promise.all(waits).then((had) => (had.every(Boolean) ? keyed(p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels, askedVs, asked, ahead) : { promise: Promise.resolve(null), pl: null })), asked = ps, askedVs = vs;
     if (ofDirect3D12(p)) { const waits = [vs, ps].filter(unplaced); if (waits.length) return again(waits.map(reload)); vs = placed(vs); if (ps) ps = placed(ps); }
+    // (a typed buffer the pixel shader writes through a view of small elements)
+    const small = ps && !p.spirv && texels ? smallWritten(ps.info, viewsOf(texels, 1)) : [];
+    if (small.length) { if (ps.code == null && !ps.smalls?.has(small.join(','))) return again([reload(ps)]); ps = storesSmall(ps, small); }
     if (vs.info.primitives) {   // (it reads its vertices itself)
       const how = fetchOf(p, vs, k, ibFormat); if (!how) once(`fetched|${vs.digest}|${k.topo}`, `gpu: shader ${vs.digest} is not drawn from topology ${k.topo}: its geometry shader takes ${['', 'points', 'lines', 'triangles'][vs.info.primitives.vertices]}`);
       if (how && vs.code == null && !vs.fetchForms?.has(how)) return again([reload(vs)]);
@@ -1820,7 +1823,8 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
         sh = placed(sh);
       }
       // (until it is there: another form of it made meanwhile lets its WGSL go again)
-      while ((v.fetch || v.primitiveId || v.formats || v.early || v.kinds || v.lacks || v.read || v.stored || v.layered || v.views || v.strip !== undefined) && sh.code == null) if (!(await reload(sh))) return null;
+      while ((v.small || v.fetch || v.primitiveId || v.formats || v.early || v.kinds || v.lacks || v.read || v.stored || v.layered || v.views || v.strip !== undefined) && sh.code == null) if (!(await reload(sh))) return null;
+      if (v.small) sh = storesSmall(sh, v.small.split(','));
       if (v.fetch) { if (!sh.info.primitives || !(sh = fetched(sh, v.fetch))) return undefined; }
       if (v.primitiveId) sh = primitiveIdForm(sh, v.primitiveId);
       if (v.alias) sh = aliased(sh, v.alias);
@@ -2668,7 +2672,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
               if (kind === 'srv' && !copied && r.flags & 3 && !ofDirect3D11(r.id)) {
                 const part = r.dim === 3 || !shape.slices ? null : [d[6], shape.slices], l = ownLevel(r, d[4], mips, part);
                 if (mips > 1) { if (bp === 0) rec.no = true; else rec.no ||= 1; } else rec.push(5, r, d[4], part);   // (one level: found again at each draw that has the view)
-                if (l === d[4]) ownRead = true;
+                if (l === d[4]) ownRead = `t${b.register}, ${r.format} ${r.width}x${r.height}, level ${l}`;
                 else if (l > d[4]) { levels = l - d[4]; if (l + 1 < d[4] + mips) once(`own|${stg.digest}|${b.register}`, `gpu: shader ${stg.digest} draws into level ${l} of the texture it reads as t${b.register} (${r.format} ${r.width}x${r.height}): of its view, levels ${d[4]} to ${d[4] + mips - 1}, it can read those above`); }
               }
               resource = view(c, { format: copied ? c.format : f, dim: dimension, mip: d[4], mips: kind === 'uav' ? 1 : levels, slice: d[6], slices: shape.slices, aspect: !copied && isDepth(r.format) ? 'depth-only' : 'all', alpha: kind === 'srv' && !copied && (r.dxgi === 65 || d[2] === 65) });
@@ -2713,7 +2717,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       }
       if (texN && !settle(list, got, bp, pl)) return null;
       // (a texture read from the level and slice the draw is into: the draw is left out, or the whole list would be)
-      if (ownRead) { lack = 'a texture read from the level the draw is into'; once(`own|${pl.name}`, `gpu: shaders ${list.length ? [...new Set(list.map((x) => x.stg.digest))].join(' and ') : '?'}: ${lack}: not drawn`); return null; }
+      if (ownRead) { lack = 'a texture read from the level the draw is into'; once(`own|${pl.name}`, `gpu: shaders ${list.length ? [...new Set(list.map((x) => x.stg.digest))].join(' and ') : '?'}: ${lack} (${ownRead}): not drawn`); return null; }
       // (a buffer bound to be written is not bound to be read at the same time: Direct3D 11 takes the read view away, which
       // then reads zeros, and WebGPU refuses the two together)
       if (plan.writesBuffers && !pl.stages[0].info.spirv) for (let k = 0; k < list.length; k++) {

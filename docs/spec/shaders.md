@@ -629,7 +629,8 @@ have. So a translation takes the view's format (`DXGI_FORMAT`) as a pipeline ove
   that puts the element into its word.
 - A shader of signed integers may have a view of unsigned ones, and the other way round (a `Buffer<int>` with a view of
   `R32_UINT`): the format says how an element is read and stored, and the shader has its bits.
-- **Not done**: such a store in a pixel shader writes nothing. A view of floats for a shader of integers, one of integers
+  It does so for a compute shader and for a pixel shader; a vertex shader's writes nothing.
+- **Not done**: a view of floats for a shader of integers, one of integers
   for a shader of floats, and a format not known here read as zeros. `pisco`'s page says each once for a shader and a format.
 
 ## Structured and raw buffers that start anywhere
@@ -872,8 +873,9 @@ time (`web/gpu/pipelines.js`; [rendering.md](../rendering.md#pipelines)). A reci
   ([above](#a-layer-of-the-target)), `|l=<layers>:<location>`, and `:<targets>` after it in a pixel shader, in a pipeline
   that draws several layers a pass (the same place); `|t`, or `|t=<location>` when the pixel shader reads its position, in
   its place in a pipeline that draws depth alone over a strip of the layers (the same place), and `|c=<register>,...` when constant buffers of its are read as
-  storage buffers, in a vertex shader too ([rendering.md](../rendering.md#constants)). The order is `b`, `g`, `p`, `a`, `f`, `e`,
+  storage buffers, in a vertex shader too ([rendering.md](../rendering.md#constants)). The order is `b`, `n`, `g`, `p`, `a`, `f`, `e`,
   `o`, `i`, `m`, `l` or `t`, `c`, `s`.
+  A pixel shader's has `|n=<name>,...` where a compute shader's has it (below).
 - A compute pipeline's `key` is its `GPUComputePipelineDescriptor`, `compute` where a draw's has `vertex`, and its frames
   are those that dispatched with it. Its shader's name has `|b` and `|f=` as above, and between them
   `|n=<name>,...` when it writes to typed buffers through views of elements smaller than a word: the buffers' names. A

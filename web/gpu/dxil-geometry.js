@@ -3,7 +3,9 @@
 // #a-geometry-shader-that-passes-a-triangle-on; dxbc2wgsl.js passedOn is the same for DXBC). Read from its SPIR-V: each
 // output of the three vertices has to be the same output of the vertex shader's, of its own vertex. Unreal Engine fills the
 // slices of a volume that way.
-import { parse, opOf } from './spirv-prep.js';
+//   And any other that makes strips of triangles (docs/spec/shaders.md#a-geometry-shader-that-makes-triangles): what it makes at
+// most, and its SPIR-V as a function that a vertex shader calls; dxil-prep.js writes the shader of the two.
+import { parse, opOf, ins } from './spirv-prep.js'; import { trianglesFrom } from './dxbc2wgsl.js';
 import { outputsOf } from './dxil-prep.js';
 
 const OP = { Mode: 16, Constant: 43, Variable: 59, Load: 61, Store: 62, AccessChain: 65, InBounds: 66, Decorate: 71, Composite: 80, Extract: 81, Bitcast: 124, Emit: 218, End: 219, Label: 248, Branch: 249, Return: 253, FunctionEnd: 56, Function: 54 };
@@ -51,4 +53,30 @@ export function passedOnDxil(bytes, container) {
   if (each) { const to = named(); each.at.push({ reg: to.register, c: Math.log2(to.mask & -to.mask) | 0 }); if (each.at.some((x) => regs.has(x.reg))) no('a layer\'s number shares its register'); }
   if (layer) layer.to = named();
   return { layer, each, regs };
+}
+
+// What a geometry shader makes (dxbc2wgsl.js trianglesOf says what each is), from its module, which then has no geometry stage: an emit and
+// a cut are calls of two functions, returned with it. Throws, and says what it is, when it cannot be drawn so
+const PRIMITIVES = { 19: 1, 20: 2, 21: 0, 22: 3, 23: 0 }, WHAT = { 21: 'lines with their neighbours', 23: 'triangles with their neighbours', 27: 'points', 28: 'line strips' };
+export function trianglesOfDxil(m, B) {
+  let vertices = 0, most = 0, instances = 1, emits = 0, cuts = 0, loops = false, run = 0, length = 0;   // (run: the emits since the last cut, in this block; length: -1 for strips that differ)
+  const strip = () => { if (run) length = length && length !== run ? -1 : run; run = 0; }, modes = m.insts.filter((i) => opOf(i) === OP.Mode);
+  for (const i of modes) {
+    if (i[2] === 0) instances = Math.max(1, i[3]); else if (i[2] === 26) most = i[3];
+    else if (i[2] in PRIMITIVES) { vertices = PRIMITIVES[i[2]]; if (!vertices) throw new Error(`a geometry shader of ${WHAT[i[2]]}: only one of points, lines or triangles is drawn (WebGPU has no geometry stage)`); }
+    else if (i[2] === 27 || i[2] === 28) throw new Error(`a geometry shader that makes ${WHAT[i[2]]}: only triangle strips are drawn`);
+  }
+  if (!vertices || !most) throw new Error('a geometry shader without its primitive or its greatest number of vertices');
+  const nothing = B.type(19), type = B.type(33, nothing), emit = B.id(), cut = B.id();
+  const at = m.insts.findIndex((i) => opOf(i) === OP.Function), body = m.insts.splice(at).map((i) => {
+    const op = opOf(i);
+    if (op === OP.Emit) { emits++; run++; return ins(57, nothing, B.id(), emit); } if (op === OP.End) { cuts++; strip(); return ins(57, nothing, B.id(), cut); }
+    if (op === 220 || op === 221) throw new Error('a geometry shader of more than one stream');
+    if (op === OP.Return || op === OP.FunctionEnd) strip(); else if (op === 246) loops = true;
+    if (op === OP.Label) { if (run) length = -1; run = 0; } return i;   // (a block ends with vertices of no strip's end)
+  });
+  const empty = (f) => [ins(OP.Function, nothing, f, 0, type), ins(OP.Label, B.id()), ins(OP.Return), ins(OP.FunctionEnd)];
+  // (capabilities: Geometry, GeometryStreams)
+  m.insts = m.insts.filter((i) => opOf(i) !== OP.Mode && !(opOf(i) === 17 && (i[1] === 2 || i[1] === 54))).concat(body, empty(emit), empty(cut));
+  return { ...trianglesFrom({ vertices, most, instances, emits, cuts, loops, length }), emit, cut };
 }
