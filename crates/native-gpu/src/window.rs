@@ -7,7 +7,7 @@
 //! like the GPU's (lib.rs, `take`): `{ what: "window", kind, ... }`, and web/gpu/window.mjs writes it into the app's
 //! rings as the page does. The frame is a texture of the size it is shown at (the page's back end made it so): it is
 //! drawn here in the middle of the window, black around it, the system's pointer over it when the app shows one.
-use crate::{bad, now, Events, Host, EVENTS, OPENED};
+use crate::{bad, now, Events, Host, Wait, EVENTS, OPENED};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 use serde_json::{json, Value};
@@ -280,7 +280,9 @@ impl Screen {
                 ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })], ..Default::default() });
             p.set_pipeline(&d.pipeline); p.set_bind_group(0, &d.group.as_ref().unwrap().1, &[]); p.draw(0..3, 0..1);
         }
-        h.queue.submit([e.finish()]); h.queue.present(t);
+        // (waited for as every other submission is: an answer asked for after it, `done`, comes with it. After the last frame of a
+        // run nothing else is sent that would bring it, and the process stayed for ever)
+        let sent = h.queue.submit([e.finish()]); h.queue.present(t); let _ = h.waits.send(sent.map_or(Wait::Look, Wait::For));
         Ok(true)
     }
 }
