@@ -1,9 +1,8 @@
 # Notes for agents in cloud/
 
-cloud/ is PISCO's site on Cloudflare: one Worker at https://pisco.rccpr.tech that serves the pages and, from an R2
-bucket, the apps' files (`/images/`, `/files/`, `/play/`, `/media/`) and the catalogue (`/catalogue/`, at `/` too),
-with the headers a page needs to run them. It is
-a pnpm workspace of its own; nothing outside cloud/ depends on it. What it serves and how is in [README.md](README.md).
+cloud/ is PISCO's site on Cloudflare: one Worker at https://pisco.rccpr.tech and one R2 bucket, and the pages of the
+store and the launcher. What it serves, the commands and the deploy are in [README.md](README.md). Before working in
+`apps/store/` or `apps/launcher/`, read that folder's `AGENTS.md`.
 
 ## Effect
 
@@ -12,37 +11,11 @@ Before writing any Effect code, first read `node_modules/effect/AGENTS.md` **com
 `effect` is pinned at 4.2.0 in `pnpm-workspace.yaml`'s catalog and is a dependency of cloud/'s root, so both paths
 above are there after `pnpm install` in cloud/.
 
-## Layout
-
-```text
-apps/infra/alchemy.run.ts   the Stack "Pisco": the bucket and the Worker. Nothing imports it
-apps/site/src/              the Worker (workers types; imports nothing of Alchemy or Node)
-apps/site/public/           the static pages, served through the Worker
-apps/site/scripts/          Node scripts: put a tree in the bucket (put.ts), the site locally (dev.ts), the smoke file
-apps/site/test/             Vitest: the real Worker in miniflare; smoke.test.ts runs against a deployed site
-apps/store/                 the store's frontend (Effect UI, prerendered by Vite); its AGENTS.md first
-apps/launcher/              the launcher, PISCO Play (Effect UI, client-rendered, served by pisco serve at
-                            /launcher/); its AGENTS.md first
-apps/launcher-mocks/        three directions for PISCO Play's look (Effect UI's kit and Tailwind, client-rendered);
-                            docs/design/launcher/
-packages/local/             @pisco-cloud/local: PISCO on this computer (Local), an install's steps (BuildSteps,
-                            BuildProgress), the version probe; shared by the store and the launcher
-.agents/skills/             skills (learn-alchemy, test-behaviour; port-a-mock, add-a-listing for the store);
-                            UPSTREAM.md
-```
-
-## Commands (from cloud/)
+## The store's pages (from cloud/)
 
 ```sh
-pnpm install                 # also installs the git hooks (lefthook.yml at the repository's root, cloud/** only)
-pnpm check                   # types, lint, format
-pnpm test                    # the Worker in miniflare, the uploader, the rules
-CI=true pnpm infra:plan --stage prod   # read-only: what a deploy of prod would do
 pnpm --filter @pisco-cloud/store build # the store's pages, prerendered to apps/store/dist/
 pnpm --filter @pisco-cloud/store dev   # the store with Vite, rendered on each request
-pnpm --filter @pisco-cloud/launcher build # the launcher's pages, to apps/launcher/dist/ (pisco serve serves them)
-pnpm --filter @pisco-cloud/launcher dev   # the launcher with Vite; the API and the player from the PISCO running here
-pnpm --filter @pisco-cloud/launcher-mocks dev # the launcher's mocks (docs/design/launcher/), nothing from anywhere
 # The store's pages are made from the site's catalogue. PISCO_SITE=<origin> takes another site's (and, in dev, its
 # player and files); PISCO_CATALOGUE=<URL or file> another index.json.
 # A build also asks GitHub for pisco's newest release (its tags and its files) and fails if it cannot
