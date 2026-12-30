@@ -27,6 +27,19 @@ the 2019 Metro Exodus lights its first tunnel with it: about 60 frames a second 
 </ul>
 <p>The mist on the mask has darker dots than in the real game; why is not known. Callable shaders and boxes are not there.</p>
 
+<h3>the native host has a window on a Mac <span class="d">2026-12-30</span><span class="tag">PR #667</span></h3>
+<p>A game drawn by the native host is now played in a window of its own on macOS too, as on Windows: <code>pisco run vkquake --window</code>, once
+<code>tools/build-native-gpu.sh</code> has built the add-on.</p>
+<ul>
+<li><b>Full screen is the system's own</b>, without the Dock and the menu bar. Control+Command+F changes to a window and back, and Command+Q closes the game as its window's button does, so that it keeps its settings.</li>
+<li><b>vkQuake with ray traced shadows</b> ran at 60 frames a second in full screen on an M1, 2880x1800.</li>
+<li><b>Why there was none:</b> macOS tells of a window on a process's first thread only, and that one is Node's. It now looks after the window between its own jobs.</li>
+</ul>
+<ul>
+<li><b>Rays hit the right things on Metal:</b> a bug of wgpu's turned some objects edge-on to every ray. PISCO works around it, and its test of ray queries through Vulkan prints on an M1 what it prints elsewhere.</li>
+</ul>
+<p>PISCO's application for macOS does not have the native host in it yet.</p>
+
 <h3>Metro Exodus Enhanced Edition, lit by ray tracing <span class="d">2026-12-30</span><span class="tag">PR #661</span></h3>
 <p>A game that does not start without ray tracing hardware now runs: its menu, a new game, the flight over Moscow and the first tunnel, on
 the native host with an RTX 5080 Laptop. In the tunnel it makes 49.5 frames a second at 1920x1200.</p>
