@@ -32,7 +32,7 @@ pub fn make(h: &Host, kind: &str, d: &Value) -> Result<Object> {
         "view" => Object::View(h.texture(num(&d["texture"], 0))?.create_view(&wgpu::TextureViewDescriptor {
             label, format: maybe(&d["format"])?, dimension: maybe(&d["dimension"])?, usage: d["usage"].as_u64().filter(|u| *u != 0).map(|u| wgpu::TextureUsages::from_bits_truncate(u as u32)),
             aspect: or(&d["aspect"], wgpu::TextureAspect::All)?, base_mip_level: num(&d["baseMipLevel"], 0), mip_level_count: d["mipLevelCount"].as_u64().map(|n| n as u32),
-            base_array_layer: num(&d["baseArrayLayer"], 0), array_layer_count: d["arrayLayerCount"].as_u64().map(|n| n as u32), ..Default::default() })),
+            base_array_layer: num(&d["baseArrayLayer"], 0), array_layer_count: d["arrayLayerCount"].as_u64().map(|n| n as u32), swizzle: swizzle(&d["swizzle"]) })),
         "sampler" => Object::Sampler(device.create_sampler(&wgpu::SamplerDescriptor {
             label, address_mode_u: or(&d["addressModeU"], Default::default())?, address_mode_v: or(&d["addressModeV"], Default::default())?, address_mode_w: or(&d["addressModeW"], Default::default())?,
             mag_filter: or(&d["magFilter"], Default::default())?, min_filter: or(&d["minFilter"], Default::default())?, mipmap_filter: or(&d["mipmapFilter"], Default::default())?,
@@ -127,4 +127,11 @@ pub fn pipeline(h: &Host, kind: &str, d: &Value) -> Result<Box<dyn FnOnce(&wgpu:
             vertex: wgpu::VertexState { module: vm.as_ref().unwrap_or(&v.module.module), entry_point: v.entry.as_deref(), compilation_options: options(&vc), buffers: &slots }, primitive, depth_stencil, multisample,
             fragment: f.as_ref().map(|f| wgpu::FragmentState { module: fm.as_ref().unwrap_or(&f.module.module), entry_point: f.entry.as_deref(), compilation_options: options(&fc), targets: &targets }), multiview_mask: None, cache: None }))
     }))
+}
+
+/// A view's components as WebGPU names them: four of `r`, `g`, `b`, `a`, `0` and `1` ("rgba" where nothing is said)
+fn swizzle(v: &Value) -> wgpu::TextureComponentSwizzle {
+    use wgpu::ComponentSwizzle::*;
+    let of = |k: usize, own| match v.as_str().and_then(|s| s.as_bytes().get(k)) { Some(b'r') => R, Some(b'g') => G, Some(b'b') => B, Some(b'a') => A, Some(b'0') => Zero, Some(b'1') => One, _ => own };
+    wgpu::TextureComponentSwizzle { r: of(0, R), g: of(1, G), b: of(2, B), a: of(3, A) }
 }

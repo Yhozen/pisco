@@ -497,19 +497,19 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     if (lacked || res.has(id)) { resEpoch++; lacked = false; }
     res.set(id, r);
   }
-  const view = (r, { format, dim, mip = 0, mips = 1, slice = 0, slices = 1, aspect = 'all' }) => {
+  const view = (r, { format, dim, mip = 0, mips = 1, slice = 0, slices = 1, aspect = 'all', alpha = false }) => {
     // (a resource's views by the first level and layer, each with what else it is of: a key string made each time was garbage)
     const at = slice * 32 + mip, list = r.views.get(at);
-    if (list) for (let k = 0; k < list.length; k++) { const e = list[k]; if (e.format === format && e.dim === dim && e.mips === mips && e.slices === slices && e.aspect === aspect) return e.v; }
-    const entry = { format, dim, mips, slices, aspect, v: null };
+    if (list) for (let k = 0; k < list.length; k++) { const e = list[k]; if (e.format === format && e.dim === dim && e.mips === mips && e.slices === slices && e.aspect === aspect && e.alpha === alpha) return e.v; }
+    const entry = { format, dim, mips, slices, aspect, alpha, v: null };
     // a view of one aspect of a depth and stencil texture is in that aspect's format (WebGPU refuses the texture's)
     if (aspect === 'depth-only') format = { 'depth24plus-stencil8': 'depth24plus', 'depth32float-stencil8': 'depth32float' }[format] || format;
     else if (aspect === 'stencil-only' && format.includes('stencil8')) format = 'stencil8';
     const d = { format, dimension: dim, baseMipLevel: mip, mipLevelCount: mips, baseArrayLayer: slice, arrayLayerCount: dim === '3d' ? 1 : slices, aspect };
     if (dim === 'cube') d.arrayLayerCount = 6;
     // DXGI_FORMAT_A8_UNORM reads as (0, 0, 0, a). WebGPU has no such format: the texture is r8unorm, and a view of
-    // it gives its red as alpha where the device can (texture-component-swizzle). Without that it reads as red
-    if (r.dxgi === 65 && !(r.gpu.usage & GPUTextureUsage.RENDER_ATTACHMENT)) {
+    // it a shader reads (alpha) gives its red as alpha where the device can (texture-component-swizzle). Without that it reads as red
+    if (alpha) {
       if (device.features.has('texture-component-swizzle')) d.swizzle = '000r';
       else if (!warned.a8) { warned.a8 = true; log('gpu: a texture of alpha only (A8_UNORM) on a device without texture-component-swizzle: it reads as red'); }
     }
@@ -683,6 +683,8 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
   // d3d11.c) can bind different resources to the same register in the two stages, where the WGSL of both says the
   // same @group/@binding. The pixel shader's bindings then move up by 500 (shader model 5.0's registers are below
   // 128; WebGPU's limit is 1000): its own module, its resources' bindings and its types' keys.
+  // (a register of space 5 and on has a binding of 500 and more itself)
+  const ownPlace = (b) => b.binding < STAGE_SHIFT || b.binding === 100 * b.space + b.register;
   const STAGE_SHIFT = 500, movedUp = (k) => { const [g, b] = k.split('/'); return `${g}/${+b + STAGE_SHIFT}`; };
   const shifted = (sh) => sh.shifted ??= formOf(sh, 's', () => sh.code.replace(/@binding\((\d+)\)/g, (m, b) => `@binding(${+b + STAGE_SHIFT})`), {
     info: { ...sh.info, resources: sh.info.resources.map((b) => ({ ...b, binding: b.binding + STAGE_SHIFT })) },
@@ -1593,7 +1595,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
     // stages share a set's descriptors: never). Always then, not only where the vertex shader's bindings meet its: the
     // same pixel shader is then one module, whichever vertex shader it is drawn with
     const rs = rootsigs.get(p.rootId);
-    const shift = !!ps && !p.spirv && !!rs?.params.some((q) => q.vis !== 0) && ps.info.resources.every((b) => b.binding < STAGE_SHIFT);
+    const shift = !!ps && !p.spirv && !!rs?.params.some((q) => q.vis !== 0) && ps.info.resources.every(ownPlace);
     // (the formats of the storage textures the pixel shader writes, where they are not the ones declared)
     const written = ps && texels.includes('~') ? texels.split(',').filter((x) => x.startsWith('1.~')).map((x) => x.slice(3)).join(',') : '';
     const again = (waits) => Promise.all(waits).then((had) => (had.every(Boolean) ? keyed(p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels, askedVs, asked, ahead) : { promise: Promise.resolve(null), pl: null })), asked = ps, askedVs = vs;
@@ -1846,7 +1848,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
     let sh = await (shaders.get(digest) ?? shader(digest, bytes));
     if (!sh || sh.compiled || sh.shifted?.compiled || sh.aliases || (sh.code == null && !(await reload(sh)))) { fore.passed++; return; }
     const io = pixelIo(sh.code);
-    if (apart && sh.info.resources.every((b) => b.binding < STAGE_SHIFT)) sh = shifted(sh);
+    if (apart && sh.info.resources.every(ownPlace)) sh = shifted(sh);
     const n = given.size + used.size;   // (the common state again when the records have grown much, or had none)
     if (commonAt < 0 || (n !== commonAt && (!common || n >= 2 * commonAt))) { common = commonState(new PipelineRecord().add(given).add(used)); commonAt = n; }
     const desc = guessDescriptor(io, common), vs = vertexFor(io);
@@ -2188,7 +2190,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       const k = texK[n], e = viewOf.get(got[k])?.entry; if (levels <= 0 || !e) return false;
       if (levels >= e.mips) return true;   // (it ends above a target's level already)
       if (levels + 1 < e.mips) once(`above|${x.stg.digest}|${x.b.register}`, `gpu: shader ${x.stg.digest} writes level ${u.mip} of the texture it reads as t${x.b.register} (${r.format} ${r.width}x${r.height}): of its view, levels ${v.mip} to ${v.mip + e.mips - 1}, it can read those above`);
-      got[k] = view(r, { format: e.format, dim: e.dim, mip: v.mip, mips: levels, slice: v.slice, slices: e.slices, aspect: e.aspect });
+      got[k] = view(r, { format: e.format, dim: e.dim, mip: v.mip, mips: levels, slice: v.slice, slices: e.slices, aspect: e.aspect, alpha: e.alpha });
       texV[n] = (v.above ??= [])[levels] ??= { mip: v.mip, mips: levels, slice: v.slice, slices: v.slices, how: 1, words: null, apart: false };
       return true;
     };
@@ -2284,10 +2286,10 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       const all = r.texelBuffers ??= new Map(), key = `${mip}/${slice}/${slices}`; let t = all.get(key);
       if (!t) {
         const w = Math.max(1, r.gpu.width >> mip), h = Math.max(1, r.gpu.height >> mip), d = r.dim === 3 ? Math.max(1, r.gpu.depthOrArrayLayers >> mip) : Math.max(1, Math.min(slices || r.depth, r.depth - slice));
-        const pitch = Math.ceil(w / 64) * 64, last = pitch * h * d * 4; if (last + 4 > device.limits.maxStorageBufferBindingSize) return null;
-        const buffer = device.createBuffer({ size: last + 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+        const e = texelBytes(r.format), pitch = Math.ceil(w * e / 256) * 256 / e, last = pitch * h * d * e; if (last + e > device.limits.maxStorageBufferBindingSize) return null;
+        const buffer = device.createBuffer({ size: last + e, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
         const size = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM, mappedAtCreation: true }); new Uint32Array(size.getMappedRange()).set([w, h, d, pitch]); size.unmap();
-        all.set(key, t = { r, last, gen: -1, words: { buffer }, size: { buffer: size }, texture: { texture: r.gpu, mipLevel: mip, origin: { x: 0, y: 0, z: r.dim === 3 ? 0 : slice } }, rows: { buffer, bytesPerRow: pitch * 4, rowsPerImage: h }, extent: { width: w, height: h, depthOrArrayLayers: d } });
+        all.set(key, t = { r, last, gen: -1, words: { buffer }, size: { buffer: size }, texture: { texture: r.gpu, mipLevel: mip, origin: { x: 0, y: 0, z: r.dim === 3 ? 0 : slice } }, rows: { buffer, bytesPerRow: pitch * e, rowsPerImage: h }, texel: e, extent: { width: w, height: h, depthOrArrayLayers: d } });
         // (as the draw's or dispatch's uses of textures have it, touch: written, or loaded from too)
         const use = (how) => ({ mip, mips: 1, slice, slices: r.dim === 3 ? 1 : d, how, words: t, apart: false }); t.write = use(2); t.both = use(3);
         once(`texels|${r.dxgi}|${w}|${h}|${d}`, `gpu: a texture of ${r.format} (DXGI format ${r.dxgi}), ${w}x${h}${d > 1 ? `x${d}` : ''}: its texels are words of a buffer for a shader, copied there and back`);
@@ -2308,7 +2310,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
     const texelsIn = (all) => {
       for (const t of all) {
         if (t.gen !== (t.r.gen ?? 0)) { enc.copyTextureToBuffer(t.texture, t.rows, t.extent); countCopy('texels', t.last); }
-        enc.clearBuffer(t.words.buffer, t.last, 4);   // (what is outside the texture reads as 0)
+        enc.clearBuffer(t.words.buffer, t.last, t.texel);   // (what is outside the texture reads as 0)
       }
     };
     const texelsBack = (all) => { for (const t of all) { enc.copyBufferToTexture(t.rows, t.texture, t.extent); wroteTexture(t.r); t.gen = t.r.gen; countCopy('texels', t.last); } };
@@ -2454,7 +2456,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
         if (b.texels || kind === 'uavsize') {   // a texture's texels as a buffer, and its size
           const r = rr?.desc && rr.desc[0] ? res.get(rr.desc[1]) : null;
           if (r && r.dim !== 0) {
-            const t = !wordTexel(r.format) ? null : texelsOf(r, rr.desc[4], rr.desc[6], rr.desc[7]);
+            const t = !(b.wide ? !isDepth(r.format) && blockOf(r.format) === 1 && texelBytes(r.format) === 8 : wordTexel(r.format)) ? null : texelsOf(r, rr.desc[4], rr.desc[6], rr.desc[7]);
             if (!t) { lack = `a ${r.format} texture of ${r.width}x${r.height} with atomics`; rec = null; return null; }
             syncTitleTexture(r); clearedFirst(r);
             if (kind === 'uav') { if (!texelUse.includes(t)) texelUse.push(t); touch(r, list[k].loads ? t.both : t.write); }
@@ -2527,7 +2529,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
                 if (l === d[4]) ownRead = true;
                 else if (l > d[4]) { levels = l - d[4]; if (l + 1 < d[4] + mips) once(`own|${stg.digest}|${b.register}`, `gpu: shader ${stg.digest} draws into level ${l} of the texture it reads as t${b.register} (${r.format} ${r.width}x${r.height}): of its view, levels ${d[4]} to ${d[4] + mips - 1}, it can read those above`); }
               }
-              resource = view(c, { format: copied ? c.format : f, dim: dimension, mip: d[4], mips: kind === 'uav' ? 1 : levels, slice: d[6], slices: shape.slices, aspect: !copied && isDepth(r.format) ? 'depth-only' : 'all' });
+              resource = view(c, { format: copied ? c.format : f, dim: dimension, mip: d[4], mips: kind === 'uav' ? 1 : levels, slice: d[6], slices: shape.slices, aspect: !copied && isDepth(r.format) ? 'depth-only' : 'all', alpha: kind === 'srv' && !copied && (r.dxgi === 65 || d[2] === 65) });
             }
           } else if (r) { useBuffer(r); if (writes) wrote(r); resource = { buffer: r.gpu }; }
         } else if (rr?.desc && rr.desc[0] && (rr.desc[3] === 1 || rr.desc[3] === 11)) { // a buffer's view in a table: words first element, count, stride (0: 4 bytes); 11: Direct3D 11's BufferEx (images built before d3d11.c sent it as 1)

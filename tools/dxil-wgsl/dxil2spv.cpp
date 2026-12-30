@@ -126,6 +126,9 @@ int main(int argc, char **argv) {
   // (a typed view that is read may be of any format: the back end declares the one that is bound)
   dxil_spv_option_typed_uav_read_without_format any = {{DXIL_SPV_OPTION_TYPED_UAV_READ_WITHOUT_FORMAT}, DXIL_SPV_TRUE};
   dxil_spv_converter_add_option(conv, &any.base);
+  // (a buffer's view may start anywhere: the back end sees to that, docs/spec/shaders.md#structured-and-raw-buffers-that-start-anywhere)
+  dxil_spv_option_ssbo_alignment places = {{DXIL_SPV_OPTION_SSBO_ALIGNMENT}, 1};
+  dxil_spv_converter_add_option(conv, &places.base);
   if (dxil_spv_converter_run(conv) != DXIL_SPV_SUCCESS) { fprintf(stderr, "dxil2spv: conversion failed\n"); return 1; }
   dxil_spv_compiled_spirv spv;
   if (dxil_spv_converter_get_compiled_spirv(conv, &spv) != DXIL_SPV_SUCCESS) return 1;

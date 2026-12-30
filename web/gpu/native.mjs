@@ -18,7 +18,7 @@ export const FLAGS = {
 export const RAYS = 'wgpu-ray-query';   // (the feature's name there)
 // (wgpu takes an instance's record, its place in the hit groups' table, on a device with ray tracing pipelines only. None is made: rays-join.js)
 export const RECORDS = 'wgpu-ray-tracing-pipelines';
-const NATIVE = ['wgpu-shader-i16', 'subgroups', 'wgpu-shader-int64', 'wgpu-shader-int64-atomic-min-max', 'wgpu-shader-int64-atomic-all-ops', 'wgpu-texture-int64-atomic', 'wgpu-texture-atomic'];   // (and what else no page asks for: 16-bit integers; waves; 64-bit integers and atomics)
+const NATIVE = ['texture-component-swizzle', 'wgpu-shader-i16', 'subgroups', 'wgpu-shader-int64', 'wgpu-shader-int64-atomic-min-max', 'wgpu-shader-int64-atomic-all-ops', 'wgpu-texture-int64-atomic', 'wgpu-texture-atomic'];   // (and what else no page asks for: 16-bit integers; waves; 64-bit integers and atomics)
 const root = path.resolve(import.meta.dirname, '../..'), ALL = 0xFFFFFFFF;
 
 // the add-on: PISCO_NATIVE_GPU, else the build's

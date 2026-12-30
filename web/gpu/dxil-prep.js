@@ -9,6 +9,8 @@
 //                       around it, those functions as they are (typedParts), and an entry point with one vec4 a register.
 import { parse, emit, builder, order, signs, onlyWritten, opOf, ins, literalWords } from './spirv-prep.js';
 import { rayQueries, raysOut } from './spirv-rays.js';
+import { sharedBindings } from './dxil-shared.js';
+import { waves } from './dxil-waves.js';
 import { chunks, signature, typedParts, atomicFunctions, texelWords, texelSize, EARLY, LAYER, PRIMITIVE_ID, CB_ROWS } from './dxbc2wgsl.js';
 
 const OP = { Name: 5, MemberName: 6, Line: 8, EntryPoint: 15, ExecutionMode: 16, Capability: 17, TypeVoid: 19, TypeBool: 20, TypeInt: 21, TypeFloat: 22, TypeVector: 23, TypeImage: 25, TypeArray: 28, TypePointer: 32, TypeFunction: 33,
@@ -18,6 +20,7 @@ const DEC = { Relaxed: 0, BuiltIn: 11, NoPerspective: 13, Flat: 14, Centroid: 16
 const PRIVATE = 6, IN = 1, OUT = 3, BUFFER = 5, CLASS = ['cb', 't', 's', 'u'], isType = (op) => op >= 19 && op <= 39;
 // (SPIR-V's atomics on a texel: the name of the function that stands for each)
 const ATOMICS = { 227: 'get', 228: 'set', 229: 'exchange', 230: 'swap', 232: 'inc', 233: 'dec', 234: 'add', 235: 'sub', 236: 'imin', 237: 'min', 238: 'imax', 239: 'max', 240: 'and', 241: 'or', 242: 'xor' };
+const literalText = (i, at) => new TextDecoder().decode(new Uint8Array(new Uint32Array(i.slice(at)).buffer)).split('\0')[0];
 const typesOf = (m) => new Map(m.insts.filter((i) => isType(opOf(i))).map((i) => [i[1], i]));
 
 // Which words of a function's instruction are ids it reads. (A number that is none, as the 80 that says NMax, may well be some id's)
@@ -33,7 +36,7 @@ function reads(i) {
 
 // The functions' instructions, each replaced by those f(i, out) puts out. (Types and constants made meanwhile go to the end of
 // what is before the functions: the module is only that while f runs)
-function eachInFunctions(m, f, more = () => []) {
+export function eachInFunctions(m, f, more = () => []) {
   const at = m.insts.findIndex((i) => opOf(i) === OP.Function); if (at < 0) return;
   const body = m.insts.splice(at), out = []; for (const i of body) f(i, out);
   m.insts = m.insts.concat(out, more());
@@ -45,7 +48,9 @@ export function rewriteDxil(bytes, json, container) {
   onlyWritten(m);
   // (names are given below; what is to be exact, and what need not be, WGSL cannot say)
   m.insts = m.insts.filter((i) => ![3, 4, OP.Name, OP.MemberName, 7, OP.Line].includes(opOf(i)) && !(opOf(i) === OP.Decorate && (i[2] === DEC.Relaxed || i[2] === DEC.NoContraction)));
-  memoryOperands(m); nans(m, B); discards(m, B); halves(m, B); counts(m, B); signs(m, B); constants(m, B);
+  // (a vertex shader that chooses the layer or the viewport says so as an extension: WGSL has none, entryPoint() below)
+  m.insts = m.insts.filter((i) => !(opOf(i) === OP.Capability && i[1] === 5254) && !(opOf(i) === 10 && ['SPV_EXT_shader_viewport_index_layer', 'SPV_EXT_shader_image_int64'].includes(literalText(i, 1))) && !(opOf(i) === OP.Capability && i[1] === 5016));
+  memoryOperands(m); sharedBindings(m, B); waves(m, B); longs(m, B); nans(m, B); discards(m, B); halves(m, B); counts(m, B); signs(m, B); constants(m, B);
   if (m.insts.some((i) => opOf(i) === OP.Capability && i[1] === 4472)) { made.rays = rayQueries(m, B, []); for (const s of made.rays?.structures ?? []) { s.group = s.set; s.binding = s.register; } }
   const decos = new Map(); for (const i of m.insts) if (opOf(i) === OP.Decorate) { const l = decos.get(i[1]) ?? {}; l[i[2]] = i[3] ?? true; decos.set(i[1], l); }
   const types = typesOf(m), numbers = new Map(m.insts.filter((i) => opOf(i) === OP.Constant).map((i) => [i[2], i[3]]));
@@ -61,7 +66,7 @@ export function rewriteDxil(bytes, json, container) {
     const n = `${CLASS[group]}${binding}`, t = pointee(v); taken.add(`${group}/${binding}`);
     if (!t || opOf(t) !== OP.TypeImage || (t[3] !== BUFFER && !pointed.has(v[2]))) { name(v[2], `${n}x`); continue; }
     const s = types.get(t[2]), res = info.resources.find((r) => r.group === group && r.binding === binding);
-    const x = { name: n, group, binding, cls: opOf(s) === OP.TypeFloat ? 'f' : s[3] ? 'i' : 'u', atomic: pointed.has(v[2]), res, dim: t[3], used: new Set() };
+    const x = { name: n, group, binding, cls: opOf(s) === OP.TypeFloat ? 'f' : s[3] ? 'i' : 'u', atomic: pointed.has(v[2]), wide: s[2] === 64, res, dim: t[3], used: new Set() }; if (x.wide && x.dim === BUFFER) throw new Error(`${n}: a typed buffer of 64-bit integers`);
     (x.dim === BUFFER ? made.typed : made.texels).push(x); asFunctions(m, B, v[2], x, name); gone.add(v[2]);
   }
   if (gone.size) {
@@ -78,8 +83,9 @@ export function rewriteDxil(bytes, json, container) {
       const d = decos.get(v[2]) ?? {}, out = v[3] === OUT, n = `${out ? 'to' : 'from'}_${made.io.length}`;
       let e = pointee(v), width = 1, array = 0; if (opOf(e) === OP.TypeArray) { array = numbers.get(e[3]); e = types.get(e[2]); } if (opOf(e) === OP.TypeVector) { width = e[3]; e = types.get(e[2]); }
       const kind = opOf(e) === OP.TypeBool ? 'b' : opOf(e) === OP.TypeFloat ? 'f' : e[3] ? 'i' : 'u';
-      if (d[DEC.BuiltIn] === undefined && (array || d[DEC.Location] === undefined)) throw new Error(`an ${out ? 'output' : 'input'} ${array ? 'that is an array' : 'at no register'}`);
-      made.io.push({ name: n, out, builtin: d[DEC.BuiltIn], reg: d[DEC.Location], at: d[DEC.Component] ?? 0, n: width, array, kind, half: kind !== 'b' && e[2] === 16, linear: !!d[DEC.NoPerspective], centroid: !!d[DEC.Centroid], sample: !!d[DEC.Sample] });
+      if (d[DEC.BuiltIn] === undefined && d[DEC.Location] === undefined) throw new Error(`an ${out ? 'output' : 'input'} at no register`);
+      // (an array of a stage's own has an element a register)
+      const own1 = d[DEC.BuiltIn] === undefined && array; for (let k = 0; k < (own1 || 1); k++) made.io.push({ name: own1 ? `${n}[${k}]` : n, out, builtin: d[DEC.BuiltIn], reg: d[DEC.Location] === undefined ? undefined : d[DEC.Location] + k, at: d[DEC.Component] ?? 0, n: width, array: own1 ? 0 : array, kind, half: kind !== 'b' && e[2] === 16, linear: !!d[DEC.NoPerspective], centroid: !!d[DEC.Centroid], sample: !!d[DEC.Sample] });
       if (d[DEC.Index]) throw new Error('a second source of a blend');
       name(v[2], `${n}x`); v[3] = PRIVATE; v.length = 4; own.add(v[2]);
     }
@@ -181,6 +187,26 @@ function discards(m, B) {
     () => [ins(OP.Function, nothing, f, 0, type), ins(OP.Label, B.id()), ...(asks ? [ins(OP.Store, gone, yes)] : []), ins(252), ins(OP.FunctionEnd)]);
 }
 
+// The bits of a 64-bit integer as two of 32, and the other way round: naga has no such bit cast in WGSL. And the types of the places in
+// images, which naga looks for and does not make
+function longs(m, B) {
+  const u32 = B.type(OP.TypeInt, 32, 0);
+  if (m.insts.some((i) => opOf(i) === OP.TypeImage)) for (const t of [u32, B.type(OP.TypeInt, 32, 1), B.type(OP.TypeFloat, 32)]) for (const n of [2, 3]) B.type(OP.TypeVector, t, n);
+  const types = typesOf(m), long = (t) => { const v = types.get(t); return !!v && opOf(v) === OP.TypeInt && v[2] === 64; }; if (![...types.keys()].some(long)) return;
+  const typeOf = B.defs(), pair = (t) => { const v = types.get(t); return !!v && opOf(v) === OP.TypeVector && v[3] === 2 && [OP.TypeInt, OP.TypeFloat].includes(opOf(types.get(v[2]))) && types.get(v[2])[2] === 32; }, two = B.type(OP.TypeVector, u32, 2), by = B.constant(u32, 32), fixed = new Map(m.insts.filter((i) => opOf(i) === OP.Constant).map((i) => [i[2], i[3]]));
+  eachInFunctions(m, (i, out) => {
+    // (by how many bits one is moved is a number of 32 in WGSL)
+    if (opOf(i) >= 194 && opOf(i) <= 196 && long(typeOf.get(i[4])?.[1])) { const c = fixed.get(i[4]); if (c !== undefined) i[4] = B.constant(u32, c); else { const n = B.id(); out.push(ins(113, u32, n, i[4])); i[4] = n; } }
+    const from = opOf(i) === OP.Bitcast ? typeOf.get(i[3])?.[1] : 0, a = B.id(), b = B.id(), c = B.id(); if (!from) { out.push(i); return; }
+    if (long(from) && pair(i[1])) {
+      const r = i[1] === two ? i[2] : B.id(); out.push(ins(113, u32, a, i[3]), ins(194, from, c, i[3], by), ins(113, u32, b, c), ins(OP.CompositeConstruct, two, r, a, b)); if (r !== i[2]) out.push(ins(OP.Bitcast, i[1], i[2], r));
+    } else if (long(i[1]) && pair(from)) {
+      let v = i[3]; if (from !== two) { v = B.id(); out.push(ins(OP.Bitcast, two, v, i[3])); } const x = B.id(), y = B.id(), h = B.id();
+      out.push(ins(OP.CompositeExtract, u32, a, v, 0), ins(OP.CompositeExtract, u32, b, v, 1), ins(113, i[1], x, a), ins(113, i[1], y, b), ins(196, i[1], h, y, by), ins(197, i[1], i[2], x, h));
+    } else out.push(i);
+  });
+}
+
 // The bits of a 32-bit integer as two halves or two 16-bit integers, and the other way round: naga says that as WGSL does not
 function halves(m, B) {
   const types = typesOf(m), typeOf = B.defs(), pair = (t) => { const v = types.get(t), e = v && opOf(v) === OP.TypeVector && v[3] === 2 ? types.get(v[2]) : null; return e && e[2] === 16 ? e : null; };
@@ -235,40 +261,42 @@ function constants(m, B) {
 // vec3<u32>. (The body here only gives something back: naga keeps the function, and finishDxil writes another in its place)
 function asFunctions(m, B, v, x, name) {
   const u32 = B.type(OP.TypeInt, 32, 0), v4 = B.type(OP.TypeVector, u32, 4), v3 = B.type(OP.TypeVector, u32, 3), nothing = B.type(OP.TypeVoid), place = x.dim === BUFFER ? u32 : v3;
+  // (one: a texel's number, of 32 or 64 bits)
+  const one = x.wide ? B.type(OP.TypeInt, 64, 0) : u32, four = x.wide ? B.type(OP.TypeVector, one, 4) : v4;
   const defs = B.defs(), types = defs.types, fns = new Map(), bodies = [], loaded = new Set(), pointers = new Map(), typeOf = (id) => defs.get(id)[1], widthOf = (t) => (opOf(types.get(t)) === OP.TypeVector ? types.get(t)[3] : 1);
-  const uints = (n) => (n === 1 ? u32 : n === 4 ? v4 : n === 3 ? v3 : B.type(OP.TypeVector, u32, n));
+  const uints = (n, of = u32) => (n === 1 ? of : of === u32 && n === 4 ? v4 : of === u32 && n === 3 ? v3 : B.type(OP.TypeVector, of, n));
   const fn = (what, ret, ...args) => {
     let f = fns.get(what); if (f) return f; f = B.id(); fns.set(what, f); x.used.add(what); name(f, `${x.name}_${what}x`);
-    const seven = B.constant(u32, 7), r = B.id(), wide = ret === v4 ? 4 : ret === v3 ? 3 : 0;
-    bodies.push(ins(OP.Function, ret, f, 0, B.type(OP.TypeFunction, ret, ...args)), ...args.map((a) => ins(OP.FunctionParameter, a, B.id())), ins(OP.Label, B.id()),
+    const large = x.wide && (ret === one || ret === four), seven = large ? B.id() : B.constant(u32, 7), r = B.id(), wide = ret === four || ret === v4 ? 4 : ret === v3 ? 3 : 0;
+    bodies.push(ins(OP.Function, ret, f, 0, B.type(OP.TypeFunction, ret, ...args)), ...args.map((a) => ins(OP.FunctionParameter, a, B.id())), ins(OP.Label, B.id()), ...(large ? [ins(113, one, seven, B.constant(u32, 7))] : []),
       ...(ret === nothing ? [ins(OP.Return)] : wide ? [ins(OP.CompositeConstruct, ret, r, ...Array(wide).fill(seven)), ins(OP.ReturnValue, r)] : [ins(OP.ReturnValue, seven)]), ins(OP.FunctionEnd));
     return f;
   };
   // (an integer or a float, or a vector of them, as so many u32: what is missing is 0)
-  const bitsOf = (id, n, out) => {
-    const has = widthOf(typeOf(id)); let r = id; if (typeOf(id) !== uints(has)) { r = B.id(); out.push(ins(OP.Bitcast, uints(has), r, id)); }
-    if (has === n) return r; const w = B.id(), zero = B.constant(u32, 0); out.push(ins(OP.CompositeConstruct, uints(n), w, r, ...Array(n - has).fill(zero))); return w;
+  const bitsOf = (id, n, out, of = u32) => {
+    const has = widthOf(typeOf(id)); let r = id; if (typeOf(id) !== uints(has, of)) { r = B.id(); out.push(ins(OP.Bitcast, uints(has, of), r, id)); }
+    if (has === n) return r; const w = B.id(); let zero = B.constant(u32, 0); if (of !== u32) { const z = B.id(); out.push(ins(113, of, z, zero)); zero = z; } out.push(ins(OP.CompositeConstruct, uints(n, of), w, r, ...Array(n - has).fill(zero))); return w;
   };
   // (and back: the first of them, as the type that was asked for)
-  const give = (i, r, n, out) => {
+  const give = (i, r, n, out, of = u32) => {
     const want = widthOf(i[1]); let w = r;
-    if (want < n) { w = B.id(); out.push(want === 1 ? ins(OP.CompositeExtract, u32, w, r, 0) : ins(OP.VectorShuffle, uints(want), w, r, r, ...Array.from({ length: want }, (_, k) => k))); }
-    out.push(i[1] === uints(want) ? ins(OP.CopyObject, i[1], i[2], w) : ins(OP.Bitcast, i[1], i[2], w));
+    if (want < n) { w = B.id(); out.push(want === 1 ? ins(OP.CompositeExtract, of, w, r, 0) : ins(OP.VectorShuffle, uints(want, of), w, r, r, ...Array.from({ length: want }, (_, k) => k))); }
+    out.push(i[1] === uints(want, of) ? ins(OP.CopyObject, i[1], i[2], w) : ins(OP.Bitcast, i[1], i[2], w));
   };
   const at = (id, out) => bitsOf(id, x.dim === BUFFER ? 1 : 3, out);
   eachInFunctions(m, (i, out) => {
     const op = opOf(i), target = op === 228 ? i[1] : i[3];
     if (op === OP.Load && i[3] === v) { loaded.add(i[2]); return; }
     if (op === OP.ImageTexelPointer && i[3] === v) { pointers.set(i[2], at(i[4], out)); return; }
-    if ((op === OP.ImageFetch || op === OP.ImageRead) && loaded.has(i[3])) { const p = at(i[4], out), r = B.id(); out.push(ins(OP.FunctionCall, v4, r, fn('load', v4, place), p)); give(i, r, 4, out); return; }
-    if (op === OP.ImageWrite && loaded.has(i[1])) { const p = at(i[2], out), w = bitsOf(i[3], 4, out); out.push(ins(OP.FunctionCall, nothing, B.id(), fn('store', nothing, place, v4), p, w)); return; }
+    if ((op === OP.ImageFetch || op === OP.ImageRead) && loaded.has(i[3])) { const p = at(i[4], out), r = B.id(); out.push(ins(OP.FunctionCall, four, r, fn('load', four, place), p)); give(i, r, 4, out, one); return; }
+    if (op === OP.ImageWrite && loaded.has(i[1])) { const p = at(i[2], out), w = bitsOf(i[3], 4, out, one); out.push(ins(OP.FunctionCall, nothing, B.id(), fn('store', nothing, place, four), p, w)); return; }
     if ((op === OP.ImageQuerySize || op === OP.ImageQuerySizeLod) && loaded.has(i[3])) {
       const r = B.id(), buffer = x.dim === BUFFER; out.push(ins(OP.FunctionCall, buffer ? u32 : v3, r, buffer ? fn('len', u32) : fn('dims', v3))); give(i, r, buffer ? 1 : 3, out); return;
     }
     if (ATOMICS[op] && pointers.has(target)) {
-      const p = pointers.get(target), args = (op === 228 ? [i[4]] : i.slice(op === 230 ? 7 : 6)).map((a) => bitsOf(a, 1, out)), f = fn(ATOMICS[op], op === 228 ? nothing : u32, place, ...args.map(() => u32));
+      const p = pointers.get(target), args = (op === 228 ? [i[4]] : i.slice(op === 230 ? 7 : 6)).map((a) => bitsOf(a, 1, out, one)), f = fn(ATOMICS[op], op === 228 ? nothing : one, place, ...args.map(() => one));
       if (op === 228) { out.push(ins(OP.FunctionCall, nothing, B.id(), f, p, ...args)); return; }
-      const r = B.id(); out.push(ins(OP.FunctionCall, u32, r, f, p, ...args)); give(i, r, 1, out); return;
+      const r = B.id(); out.push(ins(OP.FunctionCall, one, r, f, p, ...args)); give(i, r, 1, out, one); return;
     }
     out.push(i);
   }, () => bodies);
@@ -306,12 +334,14 @@ export function finishDxil(wgsl, made) {
   }
   for (const x of made.texels) {
     if (x.cls === 'f') throw new Error(`${x.name}: atomics on a texture of floats`);
-    const words = texelWords(x.name, x.binding, true), p = `&${x.name}[${x.name}_at(p)]`; head.push(...words.slice(0, 2)); functions.push(words[2]);
-    if (x.used.has('load')) functions.push(`fn ${x.name}_load(p: vec3<u32>) -> vec4<u32> { return vec4<u32>(atomicLoad(${p}), 0u, 0u, 1u); }`);
-    if (x.used.has('store')) functions.push(`fn ${x.name}_store(p: vec3<u32>, v: vec4<u32>) { atomicStore(${p}, v.x); }`);
+    const words = texelWords(x.name, x.binding, true), p = `&${x.name}[${x.name}_at(p)]`; const own = (s) => (x.wide ? s.replaceAll('atomic<u32>', 'atomic<u64>').replace(/\b(v|c): u32/g, '$1: u64').replaceAll(') -> u32 {', ') -> u64 {').replaceAll('return 0u', 'return 0lu').replaceAll('1u)', '1lu)').replaceAll('bitcast<u32>', 'bitcast<u64>').replaceAll('bitcast<i32>', 'bitcast<i64>') : s);
+    head.push(own(words[0]), words[1]); functions.push(words[2]);
+    const [U, L] = x.wide ? ['u64', 'lu'] : ['u32', 'u'];
+    if (x.used.has('load')) functions.push(`fn ${x.name}_load(p: vec3<u32>) -> vec4<${U}> { return vec4<${U}>(atomicLoad(${p}), 0${L}, 0${L}, 1${L}); }`);
+    if (x.used.has('store')) functions.push(`fn ${x.name}_store(p: vec3<u32>, v: vec4<${U}>) { atomicStore(${p}, v.x); }`);
     if (x.used.has('dims')) functions.push(`fn ${x.name}_dims() -> vec3<u32> { return ${x.name}_size.xyz; }`);
-    functions.push(...atomicFunctions(x.name, x.used, 'p: vec3<u32>', `${x.name}_at(p)`));
-    Object.assign(x.res, { texels: true, ...(x.used.has('load') ? { loads: true } : {}) }); delete x.res.format; info.resources.push(texelSize(x.binding));
+    functions.push(...atomicFunctions(x.name, x.used, 'p: vec3<u32>', `${x.name}_at(p)`).map(own));
+    Object.assign(x.res, { texels: true, ...(x.wide ? { wide: true } : {}), ...(x.used.has('load') ? { loads: true } : {}) }); delete x.res.format; info.resources.push(texelSize(x.binding));
     notes.add(`${x.name}: a texture with atomics, bound as a buffer of its texels (one word each) and its size at binding ${64 + x.binding}`);
   }
   const main = stage === 'compute' ? '' : entryPoint(made, notes, enables);

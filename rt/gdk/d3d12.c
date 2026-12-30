@@ -565,8 +565,9 @@ IMP(d3d12, Device_CreateQueryHeap) { // ({type, count, node}, riid, ppv)
 // buffers has no word in a list
 IMP(d3d12, Device_CreateCommandSignature) {
   Obj *d = d3d12_obj(ARG(0)); u64 desc = ARG(1); u32 stride = M32(desc), n = M32(desc + 4), kind = n ? M32(M64(desc + 8)) : ~0u;
-  static const u32 least[3] = {16, 20, 12};
-  if (n != 1 || kind > 2) { unanswered("CreateCommandSignature with %u arguments, the first of kind %u", n, kind); if (ARG(4)) M64(ARG(4)) = 0; RET(E_NOTIMPL); return; }
+  static const u32 least[4] = {16, 20, 12, 104};
+  if (kind == 9 && rays_for(d)) kind = 3;   // (DispatchRays: made, and none of its commands runs)
+  if (n != 1 || kind > 3) { unanswered("CreateCommandSignature with %u arguments, the first of kind %u", n, kind); if (ARG(4)) M64(ARG(4)) = 0; RET(E_NOTIMPL); return; }
   if (stride < least[kind]) { if (ARG(4)) M64(ARG(4)) = 0; RET(E_INVALIDARG); return; }
   CmdSig *s = obj_new(C_CMDSIG, sizeof(CmdSig), d->console); s->kind = kind; s->stride = stride;
   RET(d3d12_give(&s->o, ARG(3), ARG(4)));
@@ -859,6 +860,7 @@ IMP(d3d12, CommandList_ClearUnorderedAccessViewFloat) { clear_uav(c, 1); }
 // (signature, most commands, arguments, offset, count buffer, its offset): the arguments stay on the GPU
 IMP(d3d12, CommandList_ExecuteIndirect) {
   LIST; Obj *so = d3d12_obj(ARG(1)); CmdSig *s = so && so->cls == C_CMDSIG ? (CmdSig *)so : 0; if (!s) return;
+  { Obj *s = d3d12_obj(ARG(1)); if (s && s->cls == C_CMDSIG && ((CmdSig *)s)->kind == 3) { unanswered("ExecuteIndirect of DispatchRays: none of its commands runs"); return; } }
   if (ARG(5)) { unanswered("ExecuteIndirect with a count buffer: none of its commands runs"); return; }
   static const u32 op[3] = {GPU_L_DRAW_INDIRECT, GPU_L_DRAW_INDEXED_INDIRECT, GPU_L_DISPATCH_INDIRECT};
   u64 at = ARG(4); u32 id = d3d12_id_of(ARG(3));
