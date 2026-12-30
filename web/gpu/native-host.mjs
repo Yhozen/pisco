@@ -5,9 +5,10 @@
 // (default: shots/ beside the module).
 //   SW_GPU_BACKEND=vulkan|dx12|metal, SW_GPU_NAME=<a part of its name>: which GPU (default: the first with ray queries)
 //   SW_GPU_RAYS=0: no ray queries, as on a GPU without them
+//   SW_GPU_APART=<folder>[,<shot>[,<width>[,<targets>]]]: the frame after that shot taken apart, a picture of what each part of it wrote (apart.js)
 //   SW_SHADER_DUMP=<folder>: the shaders the app makes that have no translation, as <digest>.dxbc or .spv (tools/shader-prep.mjs reads them)
 import fs from 'node:fs'; import path from 'node:path';
-import { startBackend } from './backend.js'; import { statsLine } from './pipelines.js';
+import { startBackend } from './backend.js'; import { statsLine } from './pipelines.js'; import { frameApart } from './apart.js';
 import { openDevice } from '../browser/gpu-device.js'; import { install, HiddenCanvas } from './native.mjs'; import { openWindow, windowSize } from './window.mjs';
 
 // an app's file as a fetch's answer (the back end asks for its shaders): `read` gives its bytes, or null
@@ -21,6 +22,10 @@ const answer = (read) => {
   };
 };
 const dump = (dir) => dir && ((digest, bytes) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, `${digest}.${bytes[0] === 0x44 ? 'dxbc' : 'spv'}`), Uint8Array.from(bytes)); });
+const apart = (text, png) => {
+  if (!text) return null; const [dir, shot, width, each] = text.split(',');
+  return (on) => { fs.mkdirSync(dir, { recursive: true }); return frameApart({ ...on, shot, width: +width || 320, each: +each || Infinity, save: (name, w, h, px) => png(path.join(dir, name), px, w, h), text: (name, lines) => fs.writeFileSync(path.join(dir, name), lines.join('\n') + '\n') }); };
+};
 const rgba = (f) => { const p = Uint8Array.from(f.pixels); if (f.format.startsWith('bgra')) for (let i = 0; i < p.length; i += 4) { const b = p[i]; p[i] = p[i + 2]; p[i + 2] = b; } for (let i = 3; i < p.length; i += 4) p[i] = 255; return p; };
 
 // What needs no app yet: the GPU chosen, and the window (`window`: SW_WINDOW's text), so that it is there while the app starts
@@ -33,7 +38,7 @@ export async function startNative({ memory, ring, wide, read, log, capture = nul
   const { adapter, window } = await (ready ?? prepareNative({})), { device, features } = await openDevice(adapter), canvas = window?.canvas ?? new HiddenCanvas();
   log(`gpu: ${adapter.info.description}; ray queries: ${device.rays ? 'yes' : 'no'}`);
   const began = performance.now(); let last = began, at = 0;
-  const s = await startBackend({ memory, ring, wide, device, canvas, displaySize: window && ((w, h) => window.fit(w, h)), onPresent: window && (() => window.present()), dir: (name) => name, log, capture, fetchFile: answer(read), onUntranslated: dump(process.env.SW_SHADER_DUMP),
+  const s = await startBackend({ memory, ring, wide, device, canvas, displaySize: window && ((w, h) => window.fit(w, h)), onPresent: window && (() => window.present()), dir: (name) => name, log, capture, fetchFile: answer(read), apart: apart(process.env.SW_GPU_APART, png), onUntranslated: dump(process.env.SW_SHADER_DUMP),
     onShot: async (f) => {
       const now = performance.now(); fs.mkdirSync(shots, { recursive: true }); png(path.join(shots, `${f.name}.png`), rgba(f), f.width, f.height);
       log(`shot ${f.name}: frame ${f.index + 1} at ${((now - began) / 1000).toFixed(1)} s; ${f.index + 1 - at} frames since the last in ${((now - last) / 1000).toFixed(1)} s (${(1000 * (f.index + 1 - at) / (now - last)).toFixed(1)} a second)`);

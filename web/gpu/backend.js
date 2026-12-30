@@ -199,7 +199,7 @@ for (const what of ['setPipeline', 'setVertexBuffer', 'setIndexBuffer', 'setView
 // `hitches`: each frame of at least so many ms is logged with what it waited for (stops.js); 0: none, and nothing is timed
 // `storage`: 'written': a render target a shader may write gets the usage for it at the first such write (storage.js); 'made': when it is made
 // `pieces`: a segment is sent in pieces of so many passes (pieces.js); 0: in one, null: as the device and the app need it
-export async function startBackend({ memory, ring: ringAddr, wide = false, device, canvas, dir, log = console.log, onFrame = null, keepAll = false, onShot = null, onPresent = null, fetchFile = fetch, onUntranslated = null, passProbe = null, floatScan = null, scale = 1, aniso = 0, displaySize = null, before = false, verify = false, capture = null,
+export async function startBackend({ memory, ring: ringAddr, wide = false, device, canvas, dir, log = console.log, onFrame = null, keepAll = false, onShot = null, onPresent = null, fetchFile = fetch, onUntranslated = null, passProbe = null, floatScan = null, apart: takeApart = null, scale = 1, aniso = 0, displaySize = null, before = false, verify = false, capture = null,
   pipelines = 'wait', records = [], warm = true, foresight = true, savePipelines = null, shaderStore = null, hitches = 0, pieces = null, storage = 'written' }) {
   scale = Math.max(1, Math.min(4, Math.floor(+scale || 1))); aniso = Math.max(0, Math.min(16, Math.floor(+aniso || 0)));
   const ring = new Ring(memory, ringAddr, wide, (device.features.has('texture-compression-bc') ? GPU.FEATURE_BC : 0) | (device.features.has('timestamp-query') ? GPU.FEATURE_TIMESTAMP : 0) | (device.rays ? GPU.FEATURE_RAYS : 0) | (device.features.has('texture-formats-tier1') ? GPU.FEATURE_FORMATS : 0) | (device.features.has('shader-f16') && device.features.has('wgpu-shader-i16') ? GPU.FEATURE_16BIT : 0)), g = ring.g;
@@ -223,7 +223,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // the colour formats this device can draw into: texture-formats-tier1 adds the signed and the 16-bit normalized ones
   const tier1 = device.features.has('texture-formats-tier1');
   const renderable = (f) => renderableAlways(f) || (tier1 && f && !isDepth(f) && /snorm|16unorm/.test(f)) || (f === 'rg11b10ufloat' && device.features.has('rg11b10ufloat-renderable'));
-  const readWritable = (f) => STORAGE_RW.has(f) || (STORAGE_RW_TIER2.has(f) && device.features.has('texture-formats-tier2'));
+  // (readWrite: the native host's device says it of each format)
+  const readWritable = (f) => STORAGE_RW.has(f) || device.readWrite?.has(f) || (STORAGE_RW_TIER2.has(f) && device.features.has('texture-formats-tier2'));
   const vas = new Addresses(); // buffers by address: those that have one (Direct3D 9's and OpenGL's have none: their records name a buffer by its id)
   // What was worked out from resources and kept (bindGroups, constants) is old when they change. A resource destroyed says so
   // itself (r.gone). resEpoch counts the changes that make all of it old: a resource renamed; one made where something was
@@ -233,7 +234,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   let resEpoch = 0, lacked = false, dead = 0, rec = null; const DEAD_KEPT = 1024;
   const errors = { count: 0, kinds: {} };   // (kinds: how many of each, by its first line with its numbers as #; 50 kinds at most)
   const probe = passProbe ? makePassProbe(passProbe, { device, log }) : null, viewOf = new WeakMap(); // (?passprobe: probe.js)
-  let scan = floatScan ? makeFloatScan(floatScan, { device, log }) : null;   // (?floatscan: floatscan.js; or asked for from the console)
+  let scan = floatScan ? makeFloatScan(floatScan, { device, log }) : takeApart?.({ device, log }) ?? null;   // (?floatscan: floatscan.js; or asked for from the console)
   // (the first 20, then each other first line once: a later kind of error is not hidden behind an early one's repeats)
   let errorKinds = 0;
   const refused = (m) => { errors.count++; const k = 'a bind group was refused'; errors.kinds[k] = (errors.kinds[k] ?? 0) + 1; log(m); };
@@ -416,6 +417,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
   stats.groups = { asked: 0, made: 0, again: 0 }; stats.bindings = { again: 0, worked: 0 };
   // (shader: the digests a pipeline without a translation lacks: stats.skippedBy counts its draws and dispatches by them)
   const skip = (why, shader) => {
+    scan?.note(() => `left out: ${why}${shader ? ` (${shader})` : ''}`);
     stats.skipped[why] = (stats.skipped[why] || 0) + 1;
     if (shader) { stats.skippedBy ??= {}; stats.skippedBy[shader] = (stats.skippedBy[shader] || 0) + 1; }
   };
@@ -3015,7 +3017,8 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       if (scan?.active(presents)) {   // (?floatscan: the draw's float targets, counted after it)
         const d3 = !!passDepth; endPass();
         scan.after(enc, presents, `vs ${pl.stages[0].digest.slice(0, 8)} ps ${pl.stages[1]?.digest?.slice(0, 8) ?? '-'}${d3 ? ' depth' : ''}${p.blend.rt[0].enable ? ` blend ${p.blend.rt[0].src}/${p.blend.rt[0].dst}/${p.blend.rt[0].op}` : ''}`,
-          st.rts.map((d) => rtView(d && sliceOf(d, layer))).map((c, k) => c && { name: `rt${k}`, r: c.r, mip: c.mip, slice: c.slice }).filter(Boolean), d3 ? [] : texturesOf(pl.stages[1], bgs, 'srv'));
+          st.rts.map((d) => rtView(d && sliceOf(d, layer))).map((c, k) => c && { name: `rt${k}`, r: c.r, mip: c.mip, slice: c.slice }).filter(Boolean), d3 ? [] : texturesOf(pl.stages[1], bgs, 'srv'),
+          indirect ? `indirect #${indirect[0].id}+${indirect[1]}` : `${indexed ? `${args[0]} indices from ${args[2]}, vertices from ${args[3] | 0}` : `${args[0]} vertices from ${args[2]}`}, ${args[1]} times from ${args[indexed ? 4 : 3]}, topology ${st.topo}`);
       }
       if (probe?.active(presents) && !passDepth) {
         // (?passprobe: the draw's targets, the pixel shader's textures and constant buffers, read after it)
@@ -3772,6 +3775,7 @@ ${body}  let sum = ${taps.join('\n    + ')};
     for (let y = 0; y < H; y++) px.set(src.subarray(y * pitch, y * pitch + W * 4), y * W * 4);
     rb.unmap(); rb.destroy();
     await onShot({ name, index: presents - 1, width: W, height: H, format: r.format, pixels: px });
+    scan?.marked?.(name, presents);   // (apart.js: the frame after it)
   }
 
   // ---- the ring ----

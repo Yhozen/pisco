@@ -190,7 +190,7 @@ class GPUQueue {
 
 class GPUDevice {
   constructor(native, about) {
-    this.native = native; this.features = new Set(about.features); this.limits = about.limits; this.adapterInfo = infoOf(about); this.rays = this.features.has(RAYS);
+    this.native = native; this.features = new Set(about.features); this.readWrite = new Set(about.readWrite); this.limits = about.limits; this.adapterInfo = infoOf(about); this.rays = this.features.has(RAYS);
     this.free = []; this.top = 1; this.gone = []; this.waiting = new Map(); this.nextDone = 0; this.spare = []; this.onuncapturederror = null; this.lost = new Promise((r) => { this.sayLost = r; });
     this.registry = new FinalizationRegistry((id) => { this.gone.push(id); }); this.queue = new GPUQueue(this);
   }

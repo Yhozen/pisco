@@ -101,10 +101,19 @@ fn tier1(a: &wgpu::Adapter) -> bool {
     a.features().contains(TIER1_IS) && [R8Unorm, R8Snorm, R8Uint, R8Sint, Rg8Unorm, Rg8Snorm, Rg8Uint, Rg8Sint, R16Unorm, R16Snorm, R16Uint, R16Sint, R16Float, Rg16Unorm, Rg16Snorm, Rg16Uint, Rg16Sint, Rg16Float,
         Rgba16Unorm, Rgba16Snorm, Rgb10a2Uint, Rgb10a2Unorm, Rg11b10Ufloat].into_iter().all(|f| a.get_texture_format_features(f).allowed_usages.contains(wgpu::TextureUsages::STORAGE_BINDING))
 }
-fn about(info: wgpu::AdapterInfo, f: wgpu::Features, l: wgpu::Limits, tier1: bool) -> String {
+// the formats one shader may read and write of a storage texture (WebGPU has a list of them, texture-formats-tier2; this is the GPU's own)
+fn read_write(a: &wgpu::Adapter, f: wgpu::Features) -> Vec<Value> {
+    use wgpu::TextureFormat::*;
+    if !f.contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES) { return vec![]; }
+    [R8Unorm, R8Snorm, R8Uint, R8Sint, Rg8Unorm, Rg8Snorm, Rg8Uint, Rg8Sint, Rgba8Unorm, Rgba8Snorm, Rgba8Uint, Rgba8Sint, R16Unorm, R16Snorm, R16Uint, R16Sint, R16Float, Rg16Unorm, Rg16Snorm, Rg16Uint, Rg16Sint, Rg16Float,
+        Rgba16Unorm, Rgba16Snorm, Rgba16Uint, Rgba16Sint, Rgba16Float, R32Uint, R32Sint, R32Float, Rg32Uint, Rg32Sint, Rg32Float, Rgba32Uint, Rgba32Sint, Rgba32Float, Rgb10a2Uint, Rgb10a2Unorm, Rg11b10Ufloat].into_iter()
+        .filter(|&t| f.contains(t.required_features()) && a.get_texture_format_features(t).flags.contains(wgpu::TextureFormatFeatureFlags::STORAGE_READ_WRITE)).filter_map(|t| serde_json::to_value(t).ok()).collect()
+}
+fn about(a: &wgpu::Adapter, f: wgpu::Features, l: wgpu::Limits, tier1: bool) -> String {
+    let info = a.get_info();
     let mut has = names(f); if tier1 { has.push(TIER1.into()); }
     json!({ "name": info.name, "driver": info.driver, "driverInfo": info.driver_info, "backend": format!("{:?}", info.backend).to_lowercase(), "type": format!("{:?}", info.device_type),
-        "features": has, "limits": serde_json::to_value(l).unwrap_or(Value::Null) }).to_string()
+        "readWrite": read_write(a, f), "features": has, "limits": serde_json::to_value(l).unwrap_or(Value::Null) }).to_string()
 }
 
 /// An adapter: `{ backend: "vulkan" | "dx12" | "metal" | "gl", name: a part of its name }`, both optional. The first
@@ -126,7 +135,7 @@ pub fn open(options: String, wake: Function<(), ()>) -> Result<String> {
         .filter(|a| o["name"].as_str().is_none_or(|n| a.get_info().name.to_lowercase().contains(&n.to_lowercase()))).collect();
     all.sort_by_key(|a| (!a.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY), match a.get_info().device_type { wgpu::DeviceType::DiscreteGpu => 0, wgpu::DeviceType::IntegratedGpu => 1, wgpu::DeviceType::VirtualGpu => 2, _ => 3 }));
     let Some(adapter) = all.into_iter().next() else { return bad("no GPU found") };
-    let s = about(adapter.get_info(), adapter.features(), adapter.limits(), tier1(&adapter));
+    let s = about(&adapter, adapter.features(), adapter.limits(), tier1(&adapter));
     OPENED.with(|a| *a.borrow_mut() = Some(Opened { adapter, instance }));
     Ok(s)
 }
@@ -153,7 +162,7 @@ pub fn request(options: String) -> Result<String> {
             experimental_features: if experimental { unsafe { wgpu::ExperimentalFeatures::enabled() } } else { wgpu::ExperimentalFeatures::disabled() },
             ..Default::default()
         })).map_err(|e| Error::from_reason(e.to_string()))?;
-        let s = about(a.adapter.get_info(), d.features(), d.limits(), d.features().contains(TIER1_IS)); Ok((d, q, s, a.adapter.get_info().backend == wgpu::Backend::Dx12))
+        let s = about(&a.adapter, d.features(), d.limits(), d.features().contains(TIER1_IS)); Ok((d, q, s, a.adapter.get_info().backend == wgpu::Backend::Dx12))
     })?;
     device.on_uncaptured_error(Arc::new(|e: wgpu::Error| { if let Some(ev) = EVENTS.get() { ev.say(json!({ "what": "error", "message": text(&e) })); } }));
     device.set_device_lost_callback(|why, message| { if let Some(ev) = EVENTS.get() { ev.say(json!({ "what": "lost", "why": format!("{why:?}"), "message": message })); } });
