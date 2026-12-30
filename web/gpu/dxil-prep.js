@@ -20,6 +20,17 @@ const PRIVATE = 6, IN = 1, OUT = 3, BUFFER = 5, CLASS = ['cb', 't', 's', 'u'], i
 const ATOMICS = { 227: 'get', 228: 'set', 229: 'exchange', 230: 'swap', 232: 'inc', 233: 'dec', 234: 'add', 235: 'sub', 236: 'imin', 237: 'min', 238: 'imax', 239: 'max', 240: 'and', 241: 'or', 242: 'xor' };
 const typesOf = (m) => new Map(m.insts.filter((i) => isType(opOf(i))).map((i) => [i[1], i]));
 
+// Which words of a function's instruction are ids it reads. (A number that is none, as the 80 that says NMax, may well be some id's)
+const NO_RESULT = new Set([OP.Store, 63, OP.ImageWrite, 218, 219, 224, 225, 228, 246, 247, 249, 250, 251, 252, 253, OP.ReturnValue, 255, 4473, 4474, 4475, 4476, 5380]);
+function reads(i) {
+  const op = opOf(i), out = []; if (op === OP.Label || op === OP.Line) return out;
+  // (from which word on there are only numbers; and the one word that is one: which function, which group operation, the image operands' mask)
+  const end = { [OP.Function]: 0, [OP.Load]: 4, [OP.Store]: 3, 63: 3, [OP.VectorShuffle]: 5, [OP.CompositeExtract]: 4, 82: 5, 246: 3, 247: 2, 250: 4 }[op] ?? i.length;
+  const not = op === 12 || op === 342 || (op >= 349 && op <= 364) ? 4 : op === OP.Variable ? 3 : op === OP.ImageWrite ? 4 : op >= 87 && op <= 98 ? ([89, 90, 93, 94, 96, 97].includes(op) ? 6 : 5) : 0;
+  for (let k = NO_RESULT.has(op) ? 1 : 3; k < end && k < i.length; k++) if (k !== not && !(op === 251 && k > 2 && k % 2)) out.push(k);
+  return out;
+}
+
 // The functions' instructions, each replaced by those f(i, out) puts out. (Types and constants made meanwhile go to the end of
 // what is before the functions: the module is only that while f runs)
 function eachInFunctions(m, f, more = () => []) {
@@ -34,7 +45,7 @@ export function rewriteDxil(bytes, json, container) {
   onlyWritten(m);
   // (names are given below; what is to be exact, and what need not be, WGSL cannot say)
   m.insts = m.insts.filter((i) => ![3, 4, OP.Name, OP.MemberName, 7, OP.Line].includes(opOf(i)) && !(opOf(i) === OP.Decorate && (i[2] === DEC.Relaxed || i[2] === DEC.NoContraction)));
-  memoryOperands(m); nans(m, B); signs(m, B);
+  memoryOperands(m); nans(m, B); discards(m, B); halves(m, B); counts(m, B); signs(m, B); constants(m, B);
   if (m.insts.some((i) => opOf(i) === OP.Capability && i[1] === 4472)) { made.rays = rayQueries(m, B, []); for (const s of made.rays?.structures ?? []) { s.group = s.set; s.binding = s.register; } }
   const decos = new Map(); for (const i of m.insts) if (opOf(i) === OP.Decorate) { const l = decos.get(i[1]) ?? {}; l[i[2]] = i[3] ?? true; decos.set(i[1], l); }
   const types = typesOf(m), numbers = new Map(m.insts.filter((i) => opOf(i) === OP.Constant).map((i) => [i[2], i[3]]));
@@ -90,7 +101,7 @@ function shorts(m, B) {
   const close = () => { if (own?.size) list.splice(at, 0, ...Array.from(own, ([id, r]) => ins(113, all.get(id)[1], r, wide.get(id)))); };   // (OpUConvert)
   eachInFunctions(m, (i, out) => {
     const op = opOf(i); if (op === OP.Function) { own = new Map(); at = 0; list = out; }
-    if (own && op !== OP.Function) for (let k = op === 12 ? 5 : 3; k < i.length; k++) if (all.has(i[k]) && !(op === OP.CompositeExtract && k > 3)) { if (!own.has(i[k])) own.set(i[k], B.id()); i[k] = own.get(i[k]); }
+    if (own) for (const k of reads(i)) if (all.has(i[k])) { if (!own.has(i[k])) own.set(i[k], B.id()); i[k] = own.get(i[k]); }
     out.push(i); if (op === OP.FunctionEnd) { close(); own = null; } else if (!at && op === OP.Label) at = out.length; else if (op === OP.Variable && at === out.length - 1) at = out.length;
   });
 }
@@ -112,7 +123,20 @@ function unread(m) {
   m.insts = m.insts.filter((i) => !(isType(opOf(i)) && drop.has(i[1])) && !(opOf(i) >= 41 && opOf(i) <= 46 && drop.has(i[1])) && !(opOf(i) === OP.Capability && i[1] === 22 && drop.size));
 }
 
-// Vulkan's memory model has operands on loads and stores: what is visible to whom. naga reads none of them
+// How many of a wave's threads said yes, which naga reads no operation for: the bits of their ballot, or for those before a thread the sum
+// of a 1 for each of them
+function counts(m, B) {
+  if (!m.insts.some((i) => opOf(i) === 342)) return;
+  const u32 = B.type(OP.TypeInt, 32, 0), v4 = B.type(OP.TypeVector, u32, 4), said = new Map(m.insts.filter((i) => opOf(i) === 339).map((i) => [i[2], i[4]]));
+  eachInFunctions(m, (i, out) => {
+    if (opOf(i) !== 342) { out.push(i); return; }
+    if (i[4] !== 0) { const yes = said.get(i[5]), v = B.id(); if (yes === undefined) throw new Error('a count of bits that are no ballot'); out.push(ins(OP.Select, u32, v, yes, B.constant(u32, 1), B.constant(u32, 0)), ins(349, i[1], i[2], i[3], i[4], v)); return; }
+    const n = B.id(), of = [0, 1, 2, 3].map((k) => [B.id(), k]), a = B.id(), b = B.id();
+    out.push(ins(205, v4, n, i[5]), ...of.map(([r, k]) => ins(OP.CompositeExtract, u32, r, n, k)), ins(128, u32, a, of[0][0], of[1][0]), ins(128, u32, b, of[2][0], of[3][0]), ins(128, i[1], i[2], a, b));
+  });
+}
+
+// Vulkan's memory model has operands on loads and stores: what is visible to whom. naga reads none of them.
 function memoryOperands(m) {
   for (const i of m.insts) {
     const op = opOf(i);
@@ -134,9 +158,9 @@ function nans(m, B) {
   for (const i of m.insts) if (opOf(i) === OP.Select && bits.has(i[4]) && asked.get(i[3]) === i[5]) same.set(i[2], i[5]);
   const f32 = B.type(OP.TypeFloat, 32), u32 = B.type(OP.TypeInt, 32, 0), answers = new Set([...asked.keys()]);
   if (same.size) {
-    eachInFunctions(m, (i, out) => { if (opOf(i) === OP.Select && same.has(i[2])) return; for (let k = 1; k < i.length; k++) if (same.has(i[k])) i[k] = same.get(i[k]); out.push(i); });
+    eachInFunctions(m, (i, out) => { if (opOf(i) === OP.Select && same.has(i[2])) return; for (const k of reads(i)) if (same.has(i[k])) i[k] = same.get(i[k]); out.push(i); });
     // (what nothing reads any more)
-    const read = new Set(); for (const i of m.insts) if (opOf(i) >= OP.Function && opOf(i) !== OP.Decorate) for (let k = 3; k < i.length; k++) read.add(i[k]);
+    const read = new Set(); for (const i of m.insts) if (opOf(i) >= OP.Function && opOf(i) !== OP.Decorate) for (const k of reads(i)) read.add(i[k]);
     eachInFunctions(m, (i, out) => { if ((answers.has(i[2]) && opOf(i) === OP.IsNan || bits.has(i[2]) && opOf(i) === OP.Bitcast) && !read.has(i[2])) return; out.push(i); });
   }
   if (!m.insts.some((i) => opOf(i) === OP.IsNan)) return;
@@ -145,6 +169,65 @@ function nans(m, B) {
     let v = i[3]; if (t[2] === 16) { v = B.id(); out.push(ins(OP.FConvert, f32, v, i[3])); }
     const a = B.id(), b = B.id(); out.push(ins(OP.Bitcast, u32, a, v), ins(OP.And, u32, b, a, B.constant(u32, 0x7fffffff)), ins(OP.UGreaterThan, i[1], i[2], b, B.constant(u32, 0x7f800000)));
   });
+}
+
+// A discard with more of its block after it: a call of a function that does it (WGSL's goes on after one too, as a helper). A
+// shader may ask whether it is a helper (IsHelperLane): it is one here once it has discarded. WGSL does not say which are from the start
+function discards(m, B) {
+  const asks = m.insts.some((i) => opOf(i) === 5381); if (!asks && !m.insts.some((i) => opOf(i) === 5380)) return;
+  const nothing = B.type(OP.TypeVoid), type = B.type(OP.TypeFunction, nothing), f = B.id(), bool = B.type(OP.TypeBool), gone = B.id(); let yes = 0;
+  if (asks) { const no = B.id(); yes = B.id(); B.global(ins(42, bool, no)); B.global(ins(41, bool, yes)); B.global(ins(OP.Variable, B.type(OP.TypePointer, PRIVATE, bool), gone, PRIVATE, no)); }
+  eachInFunctions(m, (i, out) => out.push(opOf(i) === 5380 ? ins(OP.FunctionCall, nothing, B.id(), f) : opOf(i) === 5381 ? ins(OP.Load, i[1], i[2], gone) : i),
+    () => [ins(OP.Function, nothing, f, 0, type), ins(OP.Label, B.id()), ...(asks ? [ins(OP.Store, gone, yes)] : []), ins(252), ins(OP.FunctionEnd)]);
+}
+
+// The bits of a 32-bit integer as two halves or two 16-bit integers, and the other way round: naga says that as WGSL does not
+function halves(m, B) {
+  const types = typesOf(m), typeOf = B.defs(), pair = (t) => { const v = types.get(t), e = v && opOf(v) === OP.TypeVector && v[3] === 2 ? types.get(v[2]) : null; return e && e[2] === 16 ? e : null; };
+  const wanted = (i) => opOf(i) === OP.Bitcast && (pair(i[1]) || pair(typeOf.get(i[3])?.[1])) && !(pair(i[1]) && pair(typeOf.get(i[3])?.[1])); if (!m.insts.some(wanted)) return;
+  const std = m.insts.find((i) => opOf(i) === 11)?.[1] ?? (() => { const id = B.id(); m.insts.splice(m.insts.findIndex((i) => opOf(i) === 14), 0, ins(11, id, ...literalWords('GLSL.std.450'))); return id; })();
+  const u32 = B.type(OP.TypeInt, 32, 0), f2 = B.type(OP.TypeVector, B.type(OP.TypeFloat, 32), 2), sixteen = B.constant(u32, 16);
+  const asU = (id, out) => { if (typeOf.get(id)?.[1] === u32) return id; const r = B.id(); out.push(ins(OP.Bitcast, u32, r, id)); return r; };
+  eachInFunctions(m, (i, out) => {
+    if (!wanted(i)) { out.push(i); return; }
+    const to = pair(i[1]), e = to ?? pair(typeOf.get(i[3])[1]), a = B.id(), b = B.id(), c = B.id();
+    if (to && opOf(e) === OP.TypeFloat) out.push(ins(12, f2, a, std, 62, asU(i[3], out)), ins(OP.FConvert, i[1], i[2], a));   // (UnpackHalf2x16)
+    else if (to) { const u = asU(i[3], out); out.push(ins(113, e[1], a, u), ins(194, u32, c, u, sixteen), ins(113, e[1], b, c), ins(OP.CompositeConstruct, i[1], i[2], a, b)); }
+    else {
+      const r = i[1] === u32 ? i[2] : B.id();
+      if (opOf(e) === OP.TypeFloat) out.push(ins(OP.FConvert, f2, a, i[3]), ins(12, u32, r, std, 58, a));   // (PackHalf2x16)
+      else { const x = B.id(), y = B.id(), h = B.id(); out.push(ins(OP.CompositeExtract, e[1], x, i[3], 0), ins(OP.CompositeExtract, e[1], y, i[3], 1), ins(113, u32, a, x), ins(113, u32, b, y), ins(196, u32, h, b, sixteen), ins(197, u32, r, a, h)); }
+      if (r !== i[2]) out.push(ins(OP.Bitcast, i[1], i[2], r));
+    }
+  });
+}
+
+// WGSL works out what is made of constants while the shader is made, and refuses what is no number then: a constant that is a NaN or
+// an infinity, and a function of constants (log2(0)). These are read from private variables, which it does not look into
+function constants(m, B) {
+  const types = typesOf(m), all = new Map(m.insts.filter((i) => opOf(i) === OP.Constant && opOf(types.get(i[1])) === OP.TypeFloat).map((i) => [i[2], i])), kept = new Map();
+  const wild = (i) => (types.get(i[1])[2] === 32 ? (i[3] & 0x7f800000) === 0x7f800000 : types.get(i[1])[2] === 16 ? (i[3] & 0x7c00) === 0x7c00 : false), odd = new Set([...all].filter(([, i]) => wild(i)).map(([id]) => id));
+  const apart = (i) => opOf(i) === 12 && i[4] >= 13 && i[4] <= 32 && i.slice(5).every((a) => all.has(a));   // (GLSL.std.450's Sin to InverseSqrt)
+  if (!odd.size && !m.insts.some(apart)) return;
+  // (a half's bits are a float's here: no WGSL constant is a half that is no number, nor 16 bits of an integer)
+  const u32 = B.type(OP.TypeInt, 32, 0), f32 = B.type(OP.TypeFloat, 32), wide = (h) => ((h & 0x8000) << 16 | 0x7f800000 | (h & 0x3ff) << 13) >>> 0;
+  const place = (id) => {
+    if (kept.has(id)) return kept.get(id); const c = all.get(id), v = B.id(), no = odd.has(id), t = no ? u32 : c[1], start = no ? B.constant(u32, types.get(c[1])[2] === 16 ? wide(c[3]) : c[3]) : id;
+    B.global(ins(OP.Variable, B.type(OP.TypePointer, PRIVATE, t), v, PRIVATE, start)); kept.set(id, { v, t, no }); return kept.get(id);
+  };
+  let own = null, at = 0, list = null;
+  eachInFunctions(m, (i, out) => {
+    const op = opOf(i); if (op === OP.Function) { own = new Map(); at = 0; list = out; }
+    const all2 = apart(i); for (const k of reads(i)) if (odd.has(i[k]) || (all2 && all.has(i[k]))) { if (!own.has(i[k])) own.set(i[k], B.id()); i[k] = own.get(i[k]); }
+    out.push(i); if (!at && op === OP.Label) at = out.length; else if (op === OP.Variable && at === out.length - 1) at = out.length;
+    if (op === OP.FunctionEnd) for (const [id, r] of own) {
+      const { v, t, no } = place(id), type = all.get(id)[1], l = [];
+      if (!no) l.push(ins(OP.Load, type, r, v)); else { const b = B.id(); l.push(ins(OP.Load, t, b, v)); if (type === f32) l.push(ins(OP.Bitcast, f32, r, b)); else { const f = B.id(); l.push(ins(OP.Bitcast, f32, f, b), ins(OP.FConvert, type, r, f)); } }
+      list.splice(at, 0, ...l);
+    }
+  });
+  // (nothing else may name one that is no number: a vector of constants would)
+  m.insts = m.insts.filter((i) => !(opOf(i) === OP.Constant && odd.has(i[2])));
 }
 
 // Each access of the image variable v as a call: <name>_load(place) -> vec4<u32>, _store(place, vec4<u32>), _len() of a
