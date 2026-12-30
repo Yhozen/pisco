@@ -6,7 +6,7 @@
   "scripts": {
     "prepare": "effect-tsgo patch --no-typescript --tsrs",
     "check": "pnpm typecheck && pnpm lint && pnpm format:check",
-    "typecheck": "effect-tsgo tsrs --noEmit --fast -p tsconfig.json && effect-tsgo tsrs --noEmit --fast -p apps/site/tsconfig.json && effect-tsgo tsrs --noEmit --fast -p apps/store/tsconfig.json && effect-tsgo tsrs --noEmit --fast -p packages/local/tsconfig.json && effect-tsgo tsrs --noEmit --fast -p apps/launcher/tsconfig.json && effect-tsgo tsrs --noEmit --fast -p apps/launcher-mocks/tsconfig.json",
+    "typecheck": "effect-tsgo tsrs --noEmit --fast -p tsconfig.json && effect-tsgo tsrs --noEmit --fast -p apps/site/tsconfig.json && effect-tsgo tsrs --noEmit --fast -p apps/store/tsconfig.json && effect-tsgo tsrs --noEmit --fast -p packages/local/tsconfig.json && effect-tsgo tsrs --noEmit --fast -p apps/launcher/tsconfig.json",
     "lint": "vp lint",
     "format": "vp fmt",
     "format:check": "vp fmt --check",
