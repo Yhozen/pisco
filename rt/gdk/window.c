@@ -299,6 +299,9 @@ static int set_pos(Cpu *c, u64 h, u64 after, s32 x, s32 y, s32 cx, s32 cy, u32 f
   free((void *)GP(p));
   return 1;
 }
+// The client area made w x h where the window is (IDXGISwapChain::ResizeTarget: rt/windows/dxgi_swapchain.c), with
+// SetWindowPos's messages. 0: no such window
+int rt_window_resize(Cpu *c, u64 hwnd, u32 w, u32 h) { return set_pos(c, hwnd, 0, 0, 0, (s32)w, (s32)h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE); }
 // (hwnd, after, x, y, w, h, flags). The size is the client area's (there is no frame).
 IMP(user32, SetWindowPos) { RET(set_pos(c, ARG(0), ARG(1), (s32)ARG(2), (s32)ARG(3), (s32)ARG(4), (s32)ARG(5), (u32)ARG(6))); }
 // (hwnd, x, y, w, h, repaint)

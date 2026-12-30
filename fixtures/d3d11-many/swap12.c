@@ -74,6 +74,8 @@ int main(void) {
     hr = IDXGISwapChain3_ResizeBuffers(sc, 0, 1024, 576, DXGI_FORMAT_UNKNOWN, d.Flags); printf("swap12: %s: ResizeBuffers(0, 1024x576, UNKNOWN) %08lx, index %u\n", name, (unsigned long)hr, IDXGISwapChain3_GetCurrentBackBufferIndex(sc)); desc1(name, sc);
     hr = IDXGISwapChain3_Present(sc, 1, 0);
     hr = IDXGISwapChain3_ResizeBuffers(sc, 2, 0, 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0); printf("swap12: %s: ResizeBuffers(2, 0x0, R8G8B8A8) %08lx, index %u\n", name, (unsigned long)hr, IDXGISwapChain3_GetCurrentBackBufferIndex(sc)); desc1(name, sc);
+    // (the window takes the mode's size: Windows 11 prints the same line)
+    { DXGI_MODE_DESC m; memset(&m, 0, sizeof m); m.Width = pass ? 640 : 960; m.Height = pass ? 360 : 540; hr = IDXGISwapChain3_ResizeTarget(sc, &m); RECT t; GetClientRect(hwnd, &t); printf("swap12: %s: ResizeTarget(%ux%u) %08lx, the client area %ldx%ld\n", name, m.Width, m.Height, (unsigned long)hr, t.right, t.bottom); }
     hr = IDXGISwapChain3_SetFullscreenState(sc, TRUE, 0); fs = 77; out = (IDXGIOutput *)1; HRESULT hr2 = IDXGISwapChain3_GetFullscreenState(sc, &fs, &out); printf("swap12: %s: SetFullscreenState(TRUE) %08lx, then %08lx %d %s\n", name, (unsigned long)hr, (unsigned long)hr2, fs, out ? "an output" : "no output");
     hr = IDXGISwapChain3_SetFullscreenState(sc, FALSE, 0); printf("swap12: %s: SetFullscreenState(FALSE) %08lx\n", name, (unsigned long)hr);
     for (int i = 0; i < 3; i++) IDXGISwapChain3_Present(sc, 1, 0);
