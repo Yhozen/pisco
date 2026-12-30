@@ -1279,7 +1279,7 @@ IMP(vulkan_1, vkCreateQueryPool) { // (device, {flags, type, count, statistics},
   u64 i = ARG(1);
   VQueryPool *q = vnew(VO_QUERY_POOL, sizeof *q);
   q->type = M32(i + VKO_VkQueryPoolCreateInfo_queryType); q->count = M32(i + VKO_VkQueryPoolCreateInfo_queryCount);
-  if (q->type != VK_QUERY_TYPE_OCCLUSION && q->type != VK_QUERY_TYPE_TIMESTAMP) rt_log("vulkan: queries of type %u, which the device does not have: never available", q->type);
+  if (q->type != VK_QUERY_TYPE_OCCLUSION && q->type != VK_QUERY_TYPE_TIMESTAMP && q->type != VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR) rt_log("vulkan: queries of type %u, which the device does not have: never available", q->type);
   u64 bytes = 16ull * (q->count ? q->count : 1);
   void *w = aligned_alloc(256, (bytes + 255) & ~255ull); memset(w, 0, bytes); q->words = (uptr)w;
   if (q->type == VK_QUERY_TYPE_OCCLUSION) {

@@ -204,6 +204,12 @@
 #define VKO_VkComputePipelineCreateInfo_layout 72
 #define VKO_VkComputePipelineCreateInfo_basePipelineHandle 80
 #define VKO_VkComputePipelineCreateInfo_basePipelineIndex 88
+#define VKS_VkCopyAccelerationStructureInfoKHR 40
+#define VKO_VkCopyAccelerationStructureInfoKHR_sType 0
+#define VKO_VkCopyAccelerationStructureInfoKHR_pNext 8
+#define VKO_VkCopyAccelerationStructureInfoKHR_src 16
+#define VKO_VkCopyAccelerationStructureInfoKHR_dst 24
+#define VKO_VkCopyAccelerationStructureInfoKHR_mode 32
 #define VKS_VkCopyDescriptorSet 56
 #define VKO_VkCopyDescriptorSet_sType 0
 #define VKO_VkCopyDescriptorSet_pNext 8
@@ -1199,6 +1205,7 @@
 #define VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR 1
 #define VK_COLOR_SPACE_SRGB_NONLINEAR_KHR 0
 #define VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR 0x1
+#define VK_COPY_ACCELERATION_STRUCTURE_MODE_COMPACT_KHR 1
 #define VK_CULL_MODE_FRONT_AND_BACK 0x00000003
 #define VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR 1000150000
 #define VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER 1
@@ -1367,6 +1374,7 @@
 #define VK_QUERY_RESULT_PARTIAL_BIT 0x8
 #define VK_QUERY_RESULT_WAIT_BIT 0x2
 #define VK_QUERY_RESULT_WITH_AVAILABILITY_BIT 0x4
+#define VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR 1000150000
 #define VK_QUERY_TYPE_OCCLUSION 0
 #define VK_QUERY_TYPE_TIMESTAMP 2
 #define VK_QUEUE_COMPUTE_BIT 0x2

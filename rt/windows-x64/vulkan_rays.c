@@ -4,8 +4,9 @@
 // - A structure is the back end's own, known by its address: the place in the app's buffer it was made at. So the sizes
 //   asked for are small and nothing is written there; the scratch memory of a build is not used.
 // - A build is GPU_L_RAYS_BUILD. Its counts are read when it is recorded, its triangles and instances when it runs.
-// - Not here: builds on the CPU, indirect builds, copies (compaction) and serialization; the first two are reported as
-//   features the device lacks.
+// - A copy or a compaction gives the structure a second address (GPU_L_RAYS_COPY), so it saves no memory: the compacted size
+//   a query gives is that small one.
+// - Not here: builds on the CPU, indirect builds and serialization; the first two are reported as features the device lacks.
 #include "vulkan.h"
 
 #define RES(v) RET((u64)(s64)(s32)(v))
@@ -65,5 +66,20 @@ IMP(vulkan_1, vkCmdBuildAccelerationStructuresKHR) { // (cb, count, infos, range
       if (q[4]) { q[6] = 3 * count; q[7] = M32(TRI(maxVertex)) + 1; put_address(q + 8, M64(TRI(indexData)) + off); } else { q[7] = 3 * count; vertices += off; }
       put_address(q + 10, vertices);
     }
+  }
+}
+IMP(vulkan_1, vkCmdCopyAccelerationStructureKHR) { // (cb, info)
+  VCmd *cm = VOBJ(VCmd, VO_CMD, ARG(0)); u64 i = ARG(1);
+  VAccel *from = VOBJ(VAccel, VO_ACCEL, M64(i + VKO_VkCopyAccelerationStructureInfoKHR_src)), *to = VOBJ(VAccel, VO_ACCEL, M64(i + VKO_VkCopyAccelerationStructureInfoKHR_dst));
+  if (!cm || !from || !to || from == to) return;
+  if (M32(i + VKO_VkCopyAccelerationStructureInfoKHR_mode) > VK_COPY_ACCELERATION_STRUCTURE_MODE_COMPACT_KHR) { vk_said_once("vkCmdCopyAccelerationStructureKHR to serialize a structure: left out"); return; }
+  u32 *w = vk_emit(cm, GPU_L_RAYS_COPY, 4); put_address(w, to->addr); put_address(w + 2, from->addr);
+}
+IMP(vulkan_1, vkCmdWriteAccelerationStructuresPropertiesKHR) { // (cb, count, structures, query type, pool, first query)
+  VCmd *cm = VOBJ(VCmd, VO_CMD, ARG(0)); VQueryPool *q = VOBJ(VQueryPool, VO_QUERY_POOL, ARG(4)); u32 first = (u32)ARG(5);
+  if (!cm || !q || q->type != (u32)ARG(3) || q->type != VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR) { vk_said_once("vkCmdWriteAccelerationStructuresPropertiesKHR of something else than the compacted size: left out"); return; }
+  for (u32 k = first; k < q->count && k - first < (u32)ARG(1); k++) { // (the size, then that it is there: vkCreateQueryPool's words)
+    u32 *w = vk_emit(cm, GPU_L_MEM_WRITE, 7); w[6] = 1; put_address(w, q->words + 8ull * k); w[2] = ROOM; w[3] = 0; w[4] = 8; w[5] = 0;
+    w = vk_emit(cm, GPU_L_MEM_WRITE, 7); w[6] = 1; put_address(w, q->words + 8ull * (q->count + k)); w[2] = 1; w[3] = 0; w[4] = 4; w[5] = 0;
   }
 }

@@ -5,8 +5,10 @@
 // whose vertices a compute shader writes (skin.comp, with both buffers by their addresses) with 16-bit indices, built
 // once and then updated. One structure of instances, built each time from what the app wrote: one of them turned and
 // scaled, one that only some rays may hit, one slanted. It is pushed (VK_KHR_push_descriptor), not bound.
-// Three pictures of letters come out, a ray a letter (rays.comp): the scene; after the third structure moved behind the
+// Four pictures of letters come out, a ray a letter (rays.comp): the scene; after the third structure moved behind the
 // others, with rays that miss the masked instance, and the instances given by their addresses; and a scene of nothing.
+// Then the square and the strip compacted, as wgpu does it: their sizes asked for as they are built, read from the query and from
+// a buffer, a copy of that size made, the first ones destroyed, and the third moved back: the first picture again.
 // Then what single rays say. Every edge is far from every ray: the answers are the same on every device.
 // A device without ray queries: one line says so, and the program ends with exit 0.
 #define FIXTURE_RAYS
@@ -37,7 +39,7 @@ int main(int argc, char **argv) {
   if (!vk.rays) { printf("vkrays: the device has no ray queries\n"); return 0; }
   address_of_ = (PFN_vkGetBufferDeviceAddressKHR)vkGetDeviceProcAddr(vk.dev, "vkGetBufferDeviceAddressKHR"); if (!address_of_) stop("no vkGetBufferDeviceAddressKHR");
   PROC(vkGetAccelerationStructureBuildSizesKHR); PROC(vkCreateAccelerationStructureKHR); PROC(vkDestroyAccelerationStructureKHR);
-  PROC(vkGetAccelerationStructureDeviceAddressKHR); PROC(vkCmdBuildAccelerationStructuresKHR); PROC(vkCmdPushDescriptorSetKHR);
+  PROC(vkGetAccelerationStructureDeviceAddressKHR); PROC(vkCmdBuildAccelerationStructuresKHR); PROC(vkCmdCopyAccelerationStructureKHR); PROC(vkCmdWriteAccelerationStructuresPropertiesKHR); PROC(vkCmdPushDescriptorSetKHR);
 
   // the pipelines
   VkDescriptorSetLayoutBinding b0 = {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, 0}, b1 = {0, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_COMPUTE_BIT, 0};
@@ -69,7 +71,7 @@ int main(int argc, char **argv) {
   g[SCENE].geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR; memset(&g[SCENE].geometry, 0, sizeof g[SCENE].geometry); g[SCENE].geometry.instances.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR; g[SCENE].geometry.instances.data.deviceAddress = address_of(instances.buf);
   for (int k = 0; k < N; k++) {
     bi[k].sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR; bi[k].type = k == SCENE ? VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR : VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
-    bi[k].flags = k == MOVED ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR : VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+    bi[k].flags = k == MOVED ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR : VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR | (k == SCENE ? 0 : VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR);
     bi[k].geometryCount = 1; bi[k].pGeometries = &g[k];
     VkAccelerationStructureBuildSizesInfoKHR sz = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR}; vkGetAccelerationStructureBuildSizesKHR(vk.dev, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &bi[k], &most[k], &sz);
     store[k] = make_buffer(sz.accelerationStructureSize, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, 0);
@@ -98,12 +100,27 @@ int main(int argc, char **argv) {
 
   const VkPipelineStageFlags build = VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, compute = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
   const VkAccessFlags made = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR, read = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
-  static const char *const title[3] = {"the scene", "the third moved, rays with mask 1, instances by address", "a scene of nothing"};
-  static Cell seen[3][GW * GH];
-  for (int round = 0; round < 3; round++) {
+  static const char *const title[4] = {"the scene", "the third moved, rays with mask 1, instances by address", "a scene of nothing", "the scene again, of compacted structures"};
+  static Cell seen[4][GW * GH];
+  VkQueryPoolCreateInfo qc = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, 0, 0, VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR, 3, 0};   // (the first of the pool is not asked for)
+  VkQueryPool sizes; check(vkCreateQueryPool(vk.dev, &qc, 0, &sizes), "vkCreateQueryPool"); Buf told = make_buffer(32, VK_BUFFER_USAGE_TRANSFER_DST_BIT, 1);
+  for (int round = 0; round < 4; round++) {
+    if (round == 3) {
+      uint64_t small[2] = {0}; const uint64_t *also = (const uint64_t *)told.map + 1; VkResult there = vkGetQueryPoolResults(vk.dev, sizes, 1, 2, sizeof small, small, 8, VK_QUERY_RESULT_64_BIT), first = vkGetQueryPoolResults(vk.dev, sizes, 0, 1, 8, &(uint64_t){0}, 8, VK_QUERY_RESULT_64_BIT);
+      printf("vkrays: gpu compacted sizes: %s, %s, %s, one not asked for: %s\n", there == VK_SUCCESS ? "there" : "not there", small[0] && small[1] && small[0] <= store[SQUARE].size && small[1] <= store[STRIP].size ? "no larger" : "not right", small[0] == also[0] && small[1] == also[1] ? "the same in a buffer" : "others in a buffer", first == VK_NOT_READY ? "not ready" : "there");
+      VkAccelerationStructureKHR now[2]; Buf in_[2]; VkCommandBuffer cb = cmd_once();
+      for (int k = 0; k < 2; k++) {
+        in_[k] = make_buffer(small[k], VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, 0);
+        VkAccelerationStructureCreateInfoKHR ac = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR, 0, 0, in_[k].buf, 0, small[k], bi[k].type, 0}; check(vkCreateAccelerationStructureKHR(vk.dev, &ac, 0, &now[k]), "vkCreateAccelerationStructureKHR");
+        VkCopyAccelerationStructureInfoKHR ci = {VK_STRUCTURE_TYPE_COPY_ACCELERATION_STRUCTURE_INFO_KHR, 0, as[k], now[k], VK_COPY_ACCELERATION_STRUCTURE_MODE_COMPACT_KHR}; vkCmdCopyAccelerationStructureKHR(cb, &ci);
+      }
+      memory_barrier(cb, made, read, build, build); cmd_run(cb);
+      for (int k = 0; k < 2; k++) { vkDestroyAccelerationStructureKHR(vk.dev, as[k], 0); vkDestroyBuffer(vk.dev, store[k].buf, 0); vkFreeMemory(vk.dev, store[k].mem, 0); as[k] = now[k]; store[k] = in_[k]; }
+      for (int k = 0; k < 5; k++) { VkAccelerationStructureDeviceAddressInfoKHR ai = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR, 0, as[which[k]]}; in5[k].accelerationStructureReference = vkGetAccelerationStructureDeviceAddressKHR(vk.dev, &ai); }
+    }
     VkCommandBuffer cb = cmd_once();
-    if (round < 2) {
-      struct { float raise; uint32_t count; VkDeviceAddress from, to; } push = {round ? 7.0f : 0.0f, 4, address_of(square.buf) + 28, address_of(moved.buf) + 256};
+    if (round != 2) {
+      struct { float raise; uint32_t count; VkDeviceAddress from, to; } push = {round == 1 ? 7.0f : 0.0f, 4, address_of(square.buf) + 28, address_of(moved.buf) + 256};
       vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, skin);
       vkCmdPushConstants(cb, skin_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof push, &push); vkCmdDispatch(cb, 1, 1, 1);
       memory_barrier(cb, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, compute, build);
@@ -112,8 +129,12 @@ int main(int argc, char **argv) {
       if (round) { bi[MOVED].mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR; bi[MOVED].srcAccelerationStructure = as[MOVED]; vkCmdBuildAccelerationStructuresKHR(cb, 1, &bi[MOVED], &at[MOVED]); }
       else vkCmdBuildAccelerationStructuresKHR(cb, 3, bi, at);
       memory_barrier(cb, made, read, build, build);
+      if (!round) {
+        vkCmdResetQueryPool(cb, sizes, 0, 3); vkCmdWriteAccelerationStructuresPropertiesKHR(cb, 2, as, VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR, sizes, 1);
+        vkCmdCopyQueryPoolResults(cb, sizes, 1, 2, told.buf, 8, 8, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
+      }
     }
-    VkAccelerationStructureBuildRangeInfoKHR scene_at = {round < 2 ? 5 : 0, round == 1 ? 0 : 128, 0, 0}; const VkAccelerationStructureBuildRangeInfoKHR *at = &scene_at; g[SCENE].geometry.instances.arrayOfPointers = round == 1;
+    VkAccelerationStructureBuildRangeInfoKHR scene_at = {round != 2 ? 5 : 0, round == 1 ? 0 : 128, 0, 0}; const VkAccelerationStructureBuildRangeInfoKHR *at = &scene_at; g[SCENE].geometry.instances.arrayOfPointers = round == 1;
     vkCmdBuildAccelerationStructuresKHR(cb, 1, &bi[SCENE], &at);
     memory_barrier(cb, made, read, build, compute);
     vkCmdFillBuffer(cb, out.buf, 0, VK_WHOLE_SIZE, 0xFFFFFFFFu); memory_barrier(cb, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, compute);
@@ -142,7 +163,7 @@ int main(int argc, char **argv) {
     printf("vkrays: gpu ray %d (%d,%d): custom %u instance %u %s triangle %u of geometry %u, t %.2f, at x %.2f, barycentrics %.2f %.2f, one step from its origin %.0f\n", at[k][0], at[k][1], at[k][2], c->what & 0xFFFF, c->what >> 16 & 0xFF,
            c->what >> 24 & 1 ? "front" : "back", c->triangle & 0xFFFF, c->triangle >> 16, (int32_t)c->t / 256.0, (int32_t)c->place / 256.0, (int32_t)c->u / 256.0, (int32_t)c->v / 256.0, (int32_t)c->origin / 256.0);
   }
-  check(vkDeviceWaitIdle(vk.dev), "vkDeviceWaitIdle");
+  check(vkDeviceWaitIdle(vk.dev), "vkDeviceWaitIdle"); vkDestroyQueryPool(vk.dev, sizes, 0);
   for (int k = 0; k < N; k++) { vkDestroyAccelerationStructureKHR(vk.dev, as[k], 0); vkDestroyBuffer(vk.dev, store[k].buf, 0); vkFreeMemory(vk.dev, store[k].mem, 0); }
   printf("vkrays: done\n");
   return 0;
