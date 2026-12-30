@@ -208,7 +208,8 @@ static void put_properties(u64 p) {
   L32(maxDescriptorSetStorageBuffers, 24); L32(maxDescriptorSetStorageBuffersDynamic, 4); L32(maxDescriptorSetSampledImages, 96);
   L32(maxDescriptorSetStorageImages, 24); L32(maxDescriptorSetInputAttachments, 4);
   L32(maxVertexInputAttributes, 16); L32(maxVertexInputBindings, 16); L32(maxVertexInputAttributeOffset, 2047); L32(maxVertexInputBindingStride, 2048);
-  L32(maxVertexOutputComponents, 64); L32(maxFragmentInputComponents, 64); L32(maxFragmentOutputAttachments, 8); L32(maxFragmentCombinedOutputResources, 8);
+  L32(maxVertexOutputComponents, 64); L32(maxFragmentInputComponents, 64); L32(maxFragmentOutputAttachments, 8);
+  L32(maxFragmentCombinedOutputResources, 8 + 8 + 4);   // (color targets, storage buffers and storage images, which WebGPU counts apart)
   L32(maxComputeSharedMemorySize, 16384); L3(maxComputeWorkGroupCount, 65535, 65535, 65535); L32(maxComputeWorkGroupInvocations, 256);
   L3(maxComputeWorkGroupSize, 256, 256, 64);
   L32(subPixelPrecisionBits, 4); L32(subTexelPrecisionBits, 4); L32(mipmapPrecisionBits, 4);
@@ -396,6 +397,8 @@ IMP(vulkan_1, vkGetDeviceQueue2) { // (device, info, &queue)
 static u64 done_of(VSync *s) { return __atomic_load_n(&s->completed, __ATOMIC_ACQUIRE); }
 static void epoch_bump(void) { rt_gpu_open(); __atomic_fetch_add(&rt_gpu_ring[GPU_H_EPOCH], 1, __ATOMIC_ACQ_REL); __builtin_wasm_memory_atomic_notify((int *)&rt_gpu_ring[GPU_H_EPOCH], 0x7FFFFFFF); }
 void vk_signal_rec(u32 op, VSync *s, u64 value) { u64 f = (uptr)s; u32 w[4] = {(u32)f, (u32)value, (u32)(value >> 32), (u32)(f >> 32)}; rt_gpu_rec_words(op, w, 4); }
+// a fence signalled at once, by the host: nothing of the queue's is waited for
+void vk_signal_now(VSync *f) { f->want = f->next++; __atomic_store_n(&f->completed, f->want, __ATOMIC_RELEASE); epoch_bump(); }
 // waits until ready(arg) holds or `timeout` nanoseconds have passed (~0: none): 1 if it holds
 static int wait_for(int (*ready)(void *), void *arg, u64 timeout) {
   rt_gpu_open();

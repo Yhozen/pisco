@@ -2,6 +2,8 @@
 // tests/spirv.mjs: web/gpu/spirv-prep.js's rewrite on small SPIR-V modules written here word by word (no glslang,
 // spirv-opt or naga needed), for what it changes in a module's instructions:
 //   - extsign: an unsigned minimum of an int gets a bitcast of it (naga takes the function's own sign only); a signed one stays
+//   - logical: a logical and or or of two bvec2 is a select (naga refuses it), so is the and an OpIsInf of a vec2 becomes; of
+//     two bools it stays
 //   - pointsize: a write of gl_PointSize goes (WebGPU has none); a write of another member of gl_PerVertex stays,
 //     gl_ClipDistance[1] and gl_CullDistance[1] included (an access chain whose last index is the point size's member
 //     number is not always the point size's), in gl_PerVertex and in an array of them (gl_out[])
@@ -314,6 +316,26 @@ cases.push(['extsign', () => {
   if (casts.length !== 1 || casts[0][1] !== 5 || casts[0][3] !== 8) return `${casts.length} bitcasts, not one of the int to uint`;
   if (min[1][5] !== 7 || min[1][6] !== casts[0][2]) return 'the unsigned minimum does not take the cast operand';
   return min[0][5] === 8 && min[0][6] === 8 ? '' : 'the minimum of two ints changed';
+}]);
+
+// OpLogicalAnd and OpLogicalOr of two bvec2 and of two bools, and OpIsInf of a vec2
+cases.push(['logical', () => {
+  const b = module(40, [op(17, 1), op(14, 0, 1), op(15, 5, 2, ...str('main')), op(16, 2, 17, 1, 1, 1),
+    op(19, 3), op(33, 4, 3), op(20, 5), op(23, 6, 5, 2), op(22, 7, 32), op(23, 8, 7, 2), op(41, 5, 9), op(42, 5, 10), op(44, 6, 11, 9, 10), op(44, 6, 12, 9, 9), op(43, 7, 13, 0), op(44, 8, 14, 13, 13),
+    op(54, 3, 2, 0, 4), op(248, 15), op(167, 6, 20, 11, 12), op(166, 6, 21, 11, 12), op(167, 5, 22, 9, 10), op(166, 5, 23, 9, 10), op(157, 6, 24, 14), op(253), op(56)]);
+  const out = parse(rewrite(b, { stage: 'cs' }).bytes), by = (id) => out.find((i) => [166, 167, 169].includes(i[0] & 0xffff) && i[2] === id)?.map((w, k) => (k ? w : w & 0xffff)).join(' ');
+  const want = { 20: '169 6 20 11 12 11', 21: '169 6 21 11 11 12', 22: '167 5 22 9 10', 23: '166 5 23 9 10' };
+  for (const [id, w] of Object.entries(want)) if (by(+id) !== w) return `%${id} is ${by(+id)}, not ${w}`;
+  return by(24)?.startsWith('169 6 24 ') ? '' : `the and of an OpIsInf of a vec2 is ${by(24)}`;
+}]);
+
+// the check of where a derivative is taken: off for a pixel shader that takes one, after its `enable`; not for another
+cases.push(['derivative', () => {
+  const info = (stage) => ({ entries: [{ name: 'main', stage, uses: [] }], inputs: [], resources: new Map(), specs: [], fixes: [] }), off = 'diagnostic(off, derivative_uniformity);\n';
+  const of = (body, stage = 'pixel') => { const r = finish(`enable f16;\n\n@${stage === 'pixel' ? 'fragment' : 'compute @workgroup_size(1)'} \nfn main() {\n${body}\n}\n`, info(stage)); return r.wgsl; };
+  for (const c of ['let a = textureSample(t, s, u);', 'let a = dpdxCoarse(u);', 'let a = fwidth(u);']) if (!of(c).startsWith(`enable f16;\n\n${off}@fragment`)) return `${c}: ${of(c).slice(0, 60)}`;
+  for (const c of ['let a = textureSampleLevel(t, s, u, 0f);', 'let a = textureSampleCompareLevel(t, s, u, 0f);']) if (of(c).includes(off)) return `${c}: off without need`;
+  return of('let a = 1;', 'compute').includes(off) ? 'off in a compute shader' : '';
 }]);
 
 let fail = 0, passed = 0, listed = 0;

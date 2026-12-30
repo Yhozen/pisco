@@ -103,10 +103,31 @@ The village (1 run): 59.5 shown, the slowest 1 % at 33.5, 0.1 % over 33 ms, the 
 Two things that made other games faster have nothing to give here. The page sends 0.3 MiB of buffers a frame, so there is little
 to compare (Metro Exodus sent 88). It makes 14 pipelines in all, for 39 ms, so a record of them would save little.
 
+## Shader packs
+
+(2026-12-30.) Horizon draws OptiFine and Iris shader packs: it makes the pack's shaders into SPIR-V while it runs.
+The page translates only a DXBC shader then. A SPIR-V or DXIL one it has from the image, or not at all, and what is
+drawn with it is missing: with Complementary Unbound r5.10.1 the world was black.
+
+With the pack's 109 modules taken from a run (`SW_SPIRV_CAPTURE=1`) and translated into the image, it is drawn.
+That took four things, none of them Horizon's own:
+
+- **Eight outputs, and buffers and images beside them.** `maxFragmentCombinedOutputResources` was 8, which wgpu
+  shares out, so a pass had 3 color targets. It is 20.
+- **A logical and of vectors.** naga refused 23 of the modules for one ([shaders.md](spec/shaders.md#what-is-changed-in-a-spir-v-module)).
+- **A derivative where the pixels of a quad may part.** Chrome refused three.
+- **The fence of the next image** waited for all the work before it. wgpu gives it a second, and one pipeline took
+  1.1 s, so Horizon ended.
+
+A pack of the player's own needs the translator in the page. So does any Vulkan or Direct3D 12 app that makes a
+shader no run before has shown: from a mod, a graph of its own, or an update's files. An app that only compiles what
+it ships is not one of these.
+
 ## What is not done
 
 - It was not played by hand: a new world was opened and looked at, and the benchmark's scenes.
 - A display of more than 60 Hz shows 60 frames a second: the app is told of one of 60 Hz.
 - Its server thread was looked at in play. The benchmark runs without it (`--in-frame`), as the numbers of the browser
   build do.
-- No sound. No shader packs were tried.
+- No sound.
+- A shader pack of the player's own is not drawn (above).

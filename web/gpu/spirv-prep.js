@@ -9,13 +9,15 @@
 //                         spirv-opt --fold-spec-const-op-composite then folds what reads the frozen ones.
 //   rewrite(bytes)        after spirv-opt --split-combined-image-sampler: the bindings (below), push constants as a
 //                         read-only storage buffer, what naga refuses that is cheap to change (OpIsNan, OpIsInf, a
+//                         logical and or or of vectors, a
 //                         write of gl_PointSize, a std140 array of scalars or 2-vectors in a uniform block, a struct
 //                         whose first member is past offset 0, an input attachment, a uniform texel buffer, an
 //                         array of images or samplers); and what the JSON says.
 //                         A variable that only ever holds one constant array is a table (constTables below).
 //   finish(wgsl, info)    naga's WGSL with the y of the vertex position times the override pisco_ysign, the derived
 //                         overrides, texel buffer reads by format, workgroupUniformLoad for a workgroup atomic
-//                         whose value decides whether a barrier runs, each table a constant of the module; and the JSON.
+//                         whose value decides whether a barrier runs, each table a constant of the module, the check of where a
+//                         derivative is taken off; and the JSON.
 // Bindings (the DXIL scheme, so a back end resolves them against a root signature as it does a DXIL shader's): a
 // descriptor (set s, binding b) is (space s, register b) of the class of its type, at @binding(b + 100 * s) of the
 // class's group: a uniform buffer cbv @group(0), a sampled image, uniform texel buffer or input attachment srv
@@ -35,7 +37,7 @@ const OP = { Name: 5, Extension: 10, Capability: 17, EntryPoint: 15, ExecutionMo
   TypeSampledImage: 27, TypeArray: 28, TypeRuntimeArray: 29, TypeStruct: 30, TypePointer: 32, ConstantTrue: 41, ConstantFalse: 42, Constant: 43,
   ConstantComposite: 44, SpecConstantTrue: 48, SpecConstantFalse: 49, SpecConstant: 50, SpecConstantComposite: 51, SpecConstantOp: 52,
   Function: 54, FunctionEnd: 56, FunctionCall: 57, Variable: 59, Load: 61, Store: 62, CopyMemory: 63, AccessChain: 65, InBoundsAccessChain: 66,
-  Decorate: 71, MemberDecorate: 72, IsNan: 156, IsInf: 157, FUnordNotEqual: 183, ExecutionModeId: 331 };
+  Decorate: 71, MemberDecorate: 72, IsNan: 156, IsInf: 157, LogicalOr: 166, LogicalAnd: 167, Select: 169, FUnordNotEqual: 183, ExecutionModeId: 331 };
 const DEC = { SpecId: 1, Block: 2, BufferBlock: 3, ArrayStride: 6, BuiltIn: 11, NonWritable: 24, NonReadable: 25, Location: 30, Binding: 33, DescriptorSet: 34 };
 const SC = { UniformConstant: 0, Input: 1, Uniform: 2, Output: 3, PushConstant: 9, StorageBuffer: 12 };
 const GROUP = { cbv: 0, srv: 1, sampler: 2, uav: 3 };
@@ -305,6 +307,9 @@ export function rewrite(bytes) {
   }
   if (pushVars > 1) fixes.push(`${pushVars} push constant blocks, all at @binding(${PUSH_BINDING})`);
   // OpIsNan x  ->  OpFUnordNotEqual x x;  OpIsInf x  ->  x == x && x - x != x - x (infinity less itself is NaN)
+  // OpLogicalAnd a b of vectors  ->  OpSelect a b a;  OpLogicalOr  ->  OpSelect a a b (WGSL's && and || take scalars only,
+  // and naga refuses the module)
+  const isVector = (t) => { const d = x.defs.get(t); return !!d && opOf(d) === OP.TypeVector; };
   const typeOf = new Map();
   for (const f of x.functions.values()) for (const i of f.body) if (i.length > 2 && !typeOf.has(i[2])) typeOf.set(i[2], i[1]);   // (a definition comes before its uses but OpPhi's)
   for (const [, d] of x.defs) if (resultAt(opOf(d)) === 2) typeOf.set(d[2], d[1]);
@@ -314,8 +319,11 @@ export function rewrite(bytes) {
     else if (op === OP.IsInf) {
       const t = typeOf.get(i[3]); if (t === undefined) throw new Error('an OpIsInf of a value of no known type');
       const d = m.header[3]++, e = m.header[3]++, u = m.header[3]++;
-      m.insts.splice(k, 1, ins(131, t, d, i[3], i[3]), ins(180, i[1], e, i[3], i[3]), ins(OP.FUnordNotEqual, i[1], u, d, d), ins(167, i[1], i[2], e, u));
-      k += 3; if (!fixes.includes('isinf')) fixes.push('isinf');
+      m.insts.splice(k, 1, ins(131, t, d, i[3], i[3]), ins(180, i[1], e, i[3], i[3]), ins(OP.FUnordNotEqual, i[1], u, d, d), ins(OP.LogicalAnd, i[1], i[2], e, u));
+      k += 2; if (!fixes.includes('isinf')) fixes.push('isinf');
+    } else if ((op === OP.LogicalAnd || op === OP.LogicalOr) && isVector(i[1])) {
+      const [, t, id, a, b] = i; m.insts[k] = op === OP.LogicalAnd ? ins(OP.Select, t, id, a, b, a) : ins(OP.Select, t, id, a, a, b);
+      if (!fixes.includes('logical')) fixes.push('logical');
     } else if (op === 12 && EXT_SIGN.has(i[4])) {   // OpExtInst UMin %int ...: SPIR-V takes either sign, naga the function's only
       const want = EXT_SIGN.get(i[4]), signOf = (t) => { let d = x.defs.get(t); if (d && opOf(d) === 23) d = x.defs.get(d[2]); return d && opOf(d) === 21 ? d[3] : -1; };
       if (signOf(i[1]) !== want) continue;   // (its type is the result's: a result of the other sign is left to naga's word)
@@ -1061,6 +1069,12 @@ export function finish(wgsl, info, frozen = [], derived = []) {
     if (writes && !flips) throw new Error('the vertex position\'s y flip is not where naga writes it');
     const at = wgsl.match(/^(?:(?:enable|requires|diagnostic)[^\n]*\n|\s*\n)*/)[0].length;
     wgsl = `${wgsl.slice(0, at)}override ${YSIGN}: f32 = -1f;\n\n${wgsl.slice(at)}`;
+  }
+  // Vulkan lets a pixel shader take a derivative where the pixels of a quad may part (undefined there, no error); WGSL
+  // refuses the module unless it says so, as dxbc2wgsl.js does. A directive may follow `enable`, and comes before all else.
+  if (entries.some((e) => e.stage === 'pixel') && /\b(?:textureSample(?:Bias|Compare)?|dpd[xy]\w*|fwidth\w*)\(/.test(wgsl)) {
+    const at = wgsl.match(/^(?:(?:enable|requires|diagnostic)[^\n]*\n|\s*\n)*/)[0].length;
+    wgsl = `${wgsl.slice(0, at)}diagnostic(off, derivative_uniformity);\n${wgsl.slice(at)}`;
   }
   // the resources each entry point uses (WebGPU's 'auto' layout has only those): declared in the WGSL, named again
   // past their declaration, and used by an entry point in the module

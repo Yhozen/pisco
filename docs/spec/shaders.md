@@ -90,6 +90,15 @@ makes it a `const` of the module, `pisco_table_<n>`, and drops the copies.
   function, `pisco_table_<n>_at(<row>)`; a row past its end is zeros. (Chrome refused a shader with a local array of more than
   32,768 bytes, so it did not take these before.)
 
+## What is changed in a SPIR-V module
+
+`web/gpu/spirv-prep.js` changes what naga or Chrome refuses and Vulkan allows; its head has the list. Of these:
+
+- **A logical and or or of vectors** is a select: `a && b` is `select(a, b, a)`, `a || b` is `select(b, a, a)`, by
+  component. Both sides are values already, so nothing is worked out that was not.
+- **A derivative where the pixels of a quad may part** (a `textureSample` inside an `if`) is undefined in Vulkan and an
+  error in WGSL. A pixel shader that takes one says `diagnostic(off, derivative_uniformity)`, as a DXBC one does.
+
 ## Inputs and outputs addressed by a register
 
 A range of inputs or outputs that an instruction indexes with a register (`dcl_indexRange`, as in `v[r0.x + 1]`) is
