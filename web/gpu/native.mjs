@@ -16,6 +16,7 @@ export const FLAGS = {
   GPUMapMode: { READ: 1, WRITE: 2 }, GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 }, GPUColorWrite: { RED: 1, GREEN: 2, BLUE: 4, ALPHA: 8, ALL: 15 },
 };
 export const RAYS = 'wgpu-ray-query';   // (the feature's name there)
+const NATIVE = ['wgpu-shader-i16', 'subgroups'];   // (and what else no page asks for: 16-bit integers; waves)
 const root = path.resolve(import.meta.dirname, '../..'), ALL = 0xFFFFFFFF;
 
 // the add-on: PISCO_NATIVE_GPU, else the build's
@@ -260,7 +261,7 @@ export function openGpu({ backend = process.env.SW_GPU_BACKEND, name = process.e
         features: new Set(about.features), limits: about.limits, info: infoOf(about),
         async requestDevice({ requiredFeatures = [], requiredLimits = {} } = {}) {
           const rays = about.features.includes(RAYS) && process.env.SW_GPU_RAYS !== '0' ? [RAYS] : [];
-          device = new GPUDevice(native, JSON.parse(native.request(JSON.stringify({ features: [...new Set([...requiredFeatures, ...rays])], limits: requiredLimits })))); return device;
+          device = new GPUDevice(native, JSON.parse(native.request(JSON.stringify({ features: [...new Set([...requiredFeatures, ...rays, ...NATIVE.filter((f) => about.features.includes(f))])], limits: requiredLimits })))); return device;
         },
       };
     },

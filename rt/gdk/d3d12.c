@@ -294,6 +294,7 @@ IMP(d3d12, Device_CheckFeatureSupport) { // (feature, data, size)
   case 4: if (n >= 16) { M32(p + 12) = 1; } RET(S_OK); return; // multisample quality levels
   case 27: memset((void *)GP(p), 0, n); if (n >= 12 && rays_for(d3d12_obj(ARG(0)))) M32(p + 8) = 11; RET(S_OK); return; // D3D12_OPTIONS5: no render passes tier; raytracing tier 1.1 on a device with ray queries (d3d12_rays.c)
   case 5: if (n >= 8) M8(p + 4) = 1; RET(S_OK); return; // format info: one plane
+  case 23: { Obj *d = d3d12_obj(ARG(0)); memset((void *)GP(p), 0, n); if (n >= 12) M32(p + 8) = d && !d->console && rt_gpu_can(GPU_FEATURE_16BIT); RET(S_OK); return; } // D3D12_OPTIONS4 {64 KiB multisampled, shared resources' tier, 16-bit shader operations}
   case 6: if (n >= 8) { M32(p) = 40; M32(p + 4) = 40; } RET(S_OK); return; // GPU virtual address bits per resource / process
   case 12: if (n >= 4) { if (M32(p) > 2) M32(p) = 2; } RET(S_OK); return; // root signature: up to version 1.1
   case 16: { Obj *d = d3d12_obj(ARG(0)); int uma = d && d->console; memset((void *)GP(p + 4), 0, n > 4 ? n - 4 : 0); if (n >= 16) { M32(p + 8) = uma; M32(p + 12) = uma; } RET(S_OK); return; } // architecture1 {node, tile-based, UMA, cache-coherent UMA, isolated MMU}: UMA on the console

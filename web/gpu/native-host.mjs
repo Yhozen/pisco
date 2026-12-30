@@ -5,12 +5,22 @@
 // (default: shots/ beside the module).
 //   SW_GPU_BACKEND=vulkan|dx12|metal, SW_GPU_NAME=<a part of its name>: which GPU (default: the first with ray queries)
 //   SW_GPU_RAYS=0: no ray queries, as on a GPU without them
+//   SW_SHADER_DUMP=<folder>: the shaders the app makes that have no translation, as <digest>.dxbc or .spv (tools/shader-prep.mjs reads them)
 import fs from 'node:fs'; import path from 'node:path';
 import { startBackend } from './backend.js'; import { statsLine } from './pipelines.js';
 import { openDevice } from '../browser/gpu-device.js'; import { install, HiddenCanvas } from './native.mjs'; import { openWindow, windowSize } from './window.mjs';
 
 // an app's file as a fetch's answer (the back end asks for its shaders): `read` gives its bytes, or null
-const answer = (read) => async (name) => { let b = null; try { b = await read(name); } catch { /* (not there) */ } return b ? new Response(b) : new Response('', { status: 404 }); };
+// (64 at a time: an app may make 32,000 shaders in one go, and a process has only so many files open)
+const answer = (read) => {
+  let busy = 0; const waiting = [];
+  return async (name) => {
+    if (busy >= 64) await new Promise((go) => waiting.push(go)); else busy++;
+    let b = null; try { b = await read(name); } catch { /* (not there) */ } finally { if (waiting.length) waiting.shift()(); else busy--; }
+    return b ? new Response(b) : new Response('', { status: 404 });
+  };
+};
+const dump = (dir) => dir && ((digest, bytes) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, `${digest}.${bytes[0] === 0x44 ? 'dxbc' : 'spv'}`), Uint8Array.from(bytes)); });
 const rgba = (f) => { const p = Uint8Array.from(f.pixels); if (f.format.startsWith('bgra')) for (let i = 0; i < p.length; i += 4) { const b = p[i]; p[i] = p[i + 2]; p[i + 2] = b; } for (let i = 3; i < p.length; i += 4) p[i] = 255; return p; };
 
 // What needs no app yet: the GPU chosen, and the window (`window`: SW_WINDOW's text), so that it is there while the app starts
@@ -23,7 +33,7 @@ export async function startNative({ memory, ring, wide, read, log, capture = nul
   const { adapter, window } = await (ready ?? prepareNative({})), { device, features } = await openDevice(adapter), canvas = window?.canvas ?? new HiddenCanvas();
   log(`gpu: ${adapter.info.description}; ray queries: ${device.rays ? 'yes' : 'no'}`);
   const began = performance.now(); let last = began, at = 0;
-  const s = await startBackend({ memory, ring, wide, device, canvas, displaySize: window && ((w, h) => window.fit(w, h)), onPresent: window && (() => window.present()), dir: (name) => name, log, capture, fetchFile: answer(read),
+  const s = await startBackend({ memory, ring, wide, device, canvas, displaySize: window && ((w, h) => window.fit(w, h)), onPresent: window && (() => window.present()), dir: (name) => name, log, capture, fetchFile: answer(read), onUntranslated: dump(process.env.SW_SHADER_DUMP),
     onShot: async (f) => {
       const now = performance.now(); fs.mkdirSync(shots, { recursive: true }); png(path.join(shots, `${f.name}.png`), rgba(f), f.width, f.height);
       log(`shot ${f.name}: frame ${f.index + 1} at ${((now - began) / 1000).toFixed(1)} s; ${f.index + 1 - at} frames since the last in ${((now - last) / 1000).toFixed(1)} s (${(1000 * (f.index + 1 - at) / (now - last)).toFixed(1)} a second)`);

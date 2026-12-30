@@ -199,10 +199,10 @@ for (const what of ['setPipeline', 'setVertexBuffer', 'setIndexBuffer', 'setView
 // `hitches`: each frame of at least so many ms is logged with what it waited for (stops.js); 0: none, and nothing is timed
 // `storage`: 'written': a render target a shader may write gets the usage for it at the first such write (storage.js); 'made': when it is made
 // `pieces`: a segment is sent in pieces of so many passes (pieces.js); 0: in one, null: as the device and the app need it
-export async function startBackend({ memory, ring: ringAddr, wide = false, device, canvas, dir, log = console.log, onFrame = null, keepAll = false, onShot = null, onPresent = null, fetchFile = fetch, passProbe = null, floatScan = null, scale = 1, aniso = 0, displaySize = null, before = false, verify = false, capture = null,
+export async function startBackend({ memory, ring: ringAddr, wide = false, device, canvas, dir, log = console.log, onFrame = null, keepAll = false, onShot = null, onPresent = null, fetchFile = fetch, onUntranslated = null, passProbe = null, floatScan = null, scale = 1, aniso = 0, displaySize = null, before = false, verify = false, capture = null,
   pipelines = 'wait', records = [], warm = true, foresight = true, savePipelines = null, shaderStore = null, hitches = 0, pieces = null, storage = 'written' }) {
   scale = Math.max(1, Math.min(4, Math.floor(+scale || 1))); aniso = Math.max(0, Math.min(16, Math.floor(+aniso || 0)));
-  const ring = new Ring(memory, ringAddr, wide, (device.features.has('texture-compression-bc') ? GPU.FEATURE_BC : 0) | (device.features.has('timestamp-query') ? GPU.FEATURE_TIMESTAMP : 0) | (device.rays ? GPU.FEATURE_RAYS : 0) | (device.features.has('texture-formats-tier1') ? GPU.FEATURE_FORMATS : 0)), g = ring.g;
+  const ring = new Ring(memory, ringAddr, wide, (device.features.has('texture-compression-bc') ? GPU.FEATURE_BC : 0) | (device.features.has('timestamp-query') ? GPU.FEATURE_TIMESTAMP : 0) | (device.rays ? GPU.FEATURE_RAYS : 0) | (device.features.has('texture-formats-tier1') ? GPU.FEATURE_FORMATS : 0) | (device.features.has('shader-f16') && device.features.has('wgpu-shader-i16') ? GPU.FEATURE_16BIT : 0)), g = ring.g;
   // The log of long frames (stops.js). answered(p): the ring waits for something the GPU gives back. The waits it does not
   // wrap are seen as the page's own time: a timestamp's first submit, the debug aids' (probe, floatscan), a capture's
   const stops = hitches > 0 ? new Stops({ least: hitches, say: (l) => console.log(l) }) : null, answered = stops ? (p) => stops.wait('answers', p) : (p) => p;
@@ -659,7 +659,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       }
       const f = await fromFiles(digest); if (!f.why) return made(digest, f.code, f.info, fromFiles);
       if (failed) once(`untranslated|${geometry ? digest.split('+')[1] + failed.message : digest}`, `gpu: shader ${digest} has no translation, and translating it at run time failed: ${failed.message}`);   // (a geometry shader's reason once, whichever vertex shader it is with)
-      else log(`gpu: shader ${digest} has no translation (tools/shader-prep.mjs): ${f.why}`);
+      else { log(`gpu: shader ${digest} has no translation (tools/shader-prep.mjs): ${f.why}`); onUntranslated?.(digest, bytes); }
       return null;
     })());
     return shaders.get(digest);

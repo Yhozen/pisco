@@ -187,6 +187,8 @@ before it in the ring is done, in nanoseconds, on one line that never goes back,
 written as a query's count is, by `GPU_H_SETTLED`. A timestamp with no work since the last one has the last one's time or a
 later one. Without the bit, and on a virtual clock (`SW_CLOCK`), the runtime sends none, and a Direct3D 11 timestamp is
 the CPU's time.
+`GPU_FEATURE_16BIT` says that shaders can have 16-bit floats and integers, in what they count with and in the buffers
+they read and write. Direct3D 12 then says it has 16-bit shader operations.
 
 The ids in the GPU ring's records (resources, root signatures, pipeline states) are given by the front end that makes
 them, and say which one it is: Direct3D 12's and Direct3D 9's begin at 1, Direct3D 11's at `GPU_ID_D3D11` (0x40000000),

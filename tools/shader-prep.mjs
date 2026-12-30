@@ -15,8 +15,8 @@
 import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import { execFileSync } from 'node:child_process';
 import { translate } from './dxbc-wgsl/dxbc2wgsl.mjs';
 import { findSpirv, spirvDigest } from '../web/gpu/spirv.js';
-import { freeze, rewrite, rewriteDxil, finish, passesFor } from '../web/gpu/spirv-prep.js';
-import { raysOut } from '../web/gpu/spirv-rays.js';
+import { freeze, rewrite, finish, passesFor } from '../web/gpu/spirv-prep.js';
+import { rewriteDxil, finishDxil } from '../web/gpu/dxil-prep.js';
 import { leave } from '../web/leave.mjs';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const argv = process.argv.slice(2); let out = null; const files = [], without = new Map();
@@ -73,16 +73,16 @@ for (const file of files) {
       fs.writeFileSync(json, JSON.stringify(r.info) + '\n'); fs.renameSync(t, wgsl); made++;
       continue;
     }
-    const src = path.join(tmp, `${digest}.dxbc`), spv = path.join(tmp, `${digest}.spv`);
+    const src = path.join(tmp, `${digest}.dxbc`), spv = path.join(tmp, `${digest}.spv`), own = path.join(tmp, `${digest}.json`);
     fs.writeFileSync(src, c);
     try {
-      execFileSync(dxil2spv, [src, spv, json], { stdio: ['ignore', 'ignore', 'pipe'] });
-      const r = rewriteDxil(fs.readFileSync(spv)), traced = r?.rays; if (r) fs.writeFileSync(spv, r.bytes);
-      const out = traced ? path.join(tmp, `${digest}.wgsl`) : wgsl;
-      execFileSync(naga, ['--keep-coordinate-space', spv, out], { stdio: ['ignore', 'ignore', 'pipe'] });
-      if (traced) { fs.writeFileSync(out, raysOut(fs.readFileSync(out, 'utf8'), traced)); execFileSync(naga, [out], { stdio: ['ignore', 'ignore', 'pipe'] }); fs.copyFileSync(out, wgsl); }
-      made++;
-    } catch (e) { fail(file, at, digest, String(e.stderr || e).trim().split('\n').slice(-3).join(' | ')); }
+      execFileSync(dxil2spv, [src, spv, own], { stdio: ['ignore', 'ignore', 'pipe'] });
+      const said = path.join(tmp, `${digest}.wgsl`), r = rewriteDxil(fs.readFileSync(spv), JSON.parse(fs.readFileSync(own, 'utf8')), c); fs.writeFileSync(spv, r.bytes);
+      execFileSync(naga, ['--keep-coordinate-space', spv, said], { stdio: ['ignore', 'ignore', 'pipe'] });
+      const done = finishDxil(fs.readFileSync(said, 'utf8'), r.made); fs.writeFileSync(said, done.wgsl);
+      execFileSync(naga, [said], { stdio: ['ignore', 'ignore', 'pipe'] });
+      fs.writeFileSync(json, JSON.stringify(done.info) + '\n'); fs.copyFileSync(said, wgsl); made++;
+    } catch (e) { if (process.env.KEEP) for (const f of [src, spv, path.join(tmp, `${digest}.wgsl`)]) if (fs.existsSync(f)) fs.copyFileSync(f, path.join(process.env.KEEP, path.basename(f))); fail(file, at, digest, String(e.stderr || e).trim().split('\n').filter((l) => l.trim() && !l.includes('WARN')).slice(0, 4).join(' | ')); }
   }
   for (const s of findSpirv(b)) {
     count.spirv++;
