@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-# The recipe for Metro Exodus (2019, 4A Games; the 4A Engine, Direct3D 11, 12 and Vulkan), GOG's build 1.0.8.39, from the
-# person's installed game. First iteration: being brought up.
+# The recipe for Metro Exodus Enhanced Edition (2021, 4A Games; the 4A Engine, Direct3D 12 with ray queries), GOG's build 3.0.8.39,
+# from the person's installed game. It needs a GPU with ray tracing, so the native host (docs/native-host.md). First iteration:
+# docs/metro-exodus-enhanced.md
 schema = 1
 name = "metro-exodus-enhanced"
 from = "base/windows-x64:1"
@@ -22,11 +23,12 @@ where = "your own copy from GOG, installed: the folder that holds MetroExodus.ex
 [[extract]]
 kind = "folder"
 input = "game"
-app = 'C:\GOG Games\Metro Exodus'
+app = 'C:\GOG Games\Metro Exodus Enhanced Edition'
 
 [run]
-exe = 'C:\GOG Games\Metro Exodus\MetroExodus.exe'
+exe = 'C:\GOG Games\Metro Exodus Enhanced Edition\MetroExodus.exe'
 display = "1920x1080"
+native = []
 
 # The engine's culling, animation and draw lists are jobs for its workers: told of one processor it had a single worker, which
 # took 74 ms of a 92 ms frame in the first level. ordered: its threads hand each other data by plain stores (built with Visual
@@ -43,10 +45,6 @@ ordered = true
 # NVIDIA's Ansel and the crash reporter, which the exe loads when it first calls them (delay imports), and HairWorks, whose
 # functions the renderer calls without asking whether it was loaded
 load = ["AnselSDK64.dll", "BugTrap.dll", "NvHairWorksDx11.win64.dll", "NvHairWorksDx12.win64.dll"]
-
-# The pipelines of the first level's opening and its first tunnel, on Direct3D 11 and 12, made while the game loads: its
-# shaders are in its archives, and come to the page when it makes them at its start. Written by runs (PIPELINES=,
-# tools/pipelines-record.mjs)
 
 [hints.pisco]
 width = "wasm64"

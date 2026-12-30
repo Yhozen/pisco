@@ -26,6 +26,7 @@ Games, the big ones first, as far as they were seen to run. The speeds are frame
 | [Rise of the Tomb Raider](docs/rise-of-the-tomb-raider.md) (2016) | Direct3D 11 | played by hand from the first mountain to London | about 35 on the first mountain, 1280x720 |
 | [BioShock Remastered](docs/bioshock.md) (2016) | Direct3D 11, 32 bits | from a new game into its second level, its beginning by hand | about 79 at the dock, 118 and more in the lighthouse |
 | [Metro Exodus](docs/metro-exodus.md) (2019) | Direct3D 11 and 12 | its menu, the opening of its first level and its first tunnel; not played further yet | about 60 in the opening with Direct3D 12, at its highest quality, 1920x1080 (on a PC, RTX 5080 Laptop) |
+| [Metro Exodus Enhanced Edition](docs/metro-exodus-enhanced.md) (2021) | Direct3D 12 with ray tracing, on the [native host](docs/native-host.md) | its menu and the opening of its first level to the first tunnel, by scripts | 49.5 in the tunnel, 1920x1200 (on a PC, RTX 5080 Laptop) |
 | [Desire](docs/desire.md) (2026) | Direct3D 12 | from its logo to its ending, by hand | about 38 |
 | [Tag: The Power of Paint](docs/tag.md) (2008) | Direct3D 9 | through level 3, by hand | 60, the game's own limit |
 | [Prey](docs/prey.md) (2006) | OpenGL, ARB programs | from its first level into the Sphere, by hand | not measured |
