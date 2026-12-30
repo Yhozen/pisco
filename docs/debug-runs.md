@@ -52,7 +52,8 @@ computer's name, the app's files, its saves and its shaders are not in them.
 ## What it costs
 
 Nothing that could be measured. Horizon's own benchmark (its forest, 2560x1440, no window, an M1 on power, 2026-12-30), four runs with the
-recording and four without, in turns:
+recording and four without, in turns. (The flight began before the land was there, as `--in-frame` was not given: the numbers compare the two, and
+say nothing of Horizon's speed.)
 
 | Mean of four (least to most) | Without | With |
 |---|---|---|
