@@ -7,11 +7,11 @@
 //! like the GPU's (lib.rs, `take`): `{ what: "window", kind, ... }`, and web/gpu/window.mjs writes it into the app's
 //! rings as the page does. The frame is a texture of the size it is shown at (the page's back end made it so): it is
 //! drawn here in the middle of the window, black around it, the system's pointer over it when the app shows one.
-use crate::{bad, Events, Host, EVENTS, HOST, OPENED};
+use crate::{bad, now, Events, Host, EVENTS, OPENED};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 use serde_json::{json, Value};
-use std::sync::{atomic::{AtomicU64, Ordering}, mpsc, Arc, OnceLock};
+use std::sync::{atomic::{AtomicU32, AtomicU64, Ordering}, mpsc, Arc, Mutex, OnceLock};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -134,7 +134,7 @@ impl ApplicationHandler<Ask> for App {
 }
 
 /// The surface, and what draws a frame into it
-pub struct Screen { surface: wgpu::Surface<'static>, _window: Arc<Window>, shown: Option<(u32, u32)>, draw: Option<Draw> }
+pub struct Screen { surface: wgpu::Surface<'static>, adapter: wgpu::Adapter, _window: Arc<Window>, shown: Option<(u32, u32)>, draw: Option<Draw> }
 struct Draw { pipeline: wgpu::RenderPipeline, layout: wgpu::BindGroupLayout, place: wgpu::Buffer, group: Option<(wgpu::Texture, wgpu::BindGroup)> }
 
 /// The window's loop, begun: on a thread of its own
@@ -184,7 +184,7 @@ pub fn window_look() {
 pub fn window_open(options: String) -> Result<String> {
     let o: Value = serde_json::from_str(&options).map_err(|e| Error::from_reason(e.to_string()))?;
     if WINDOW.get().is_some() { return bad("there is a window already"); }
-    let Some(instance) = OPENED.with(|a| a.borrow().as_ref().map(|a| a.instance.clone())) else { return bad("no adapter") };
+    let Some((instance, adapter)) = OPENED.with(|a| a.borrow().as_ref().map(|a| (a.instance.clone(), a.adapter.clone()))) else { return bad("no adapter") };
     let size = Arc::new(AtomicU64::new(0)); let (tell, made) = mpsc::channel();
     let n = |k: &str| o[k].as_u64().filter(|n| *n > 0).map(|n| n as u32);
     let app = App { instance, title: o["title"].as_str().unwrap_or("PISCO").into(), start: n("width").zip(n("height")), tell: Some(tell), size: size.clone(), window: None, focused: false, taken: false, rest: (0.0, 0.0), wheel: 0.0, held: ModifiersState::empty() };
@@ -193,10 +193,11 @@ pub fn window_open(options: String) -> Result<String> {
     let _ = WINDOW.set(Shared { proxy, size });
     let s = window.inner_size(); let m = window.current_monitor().or_else(|| window.primary_monitor());
     let screen = m.as_ref().map(|m| m.size()).unwrap_or(s); let hz = m.and_then(|m| m.refresh_rate_millihertz()).map_or(60, |h| (h + 500) / 1000);
-    SCREEN.with(|c| *c.borrow_mut() = Some(Screen { surface, _window: window, shown: None, draw: None }));
+    *SCREEN.lock().unwrap() = Some(Screen { surface, adapter, _window: window, shown: None, draw: None });
     Ok(json!({ "width": s.width, "height": s.height, "screen": [screen.width, screen.height], "hz": hz }).to_string())
 }
-thread_local! { static SCREEN: std::cell::RefCell<Option<Screen>> = const { std::cell::RefCell::new(None) }; }
+static SCREEN: Mutex<Option<Screen>> = Mutex::new(None);
+static SHOWN: AtomicU32 = AtomicU32::new(0);
 
 /// `full`: full screen or not (null: the other one); `take`: the mouse is the app's or free; `title`
 #[napi]
@@ -237,20 +238,22 @@ fn arrow(p: vec2f) -> f32 {
 
 impl Screen {
     /// `texture` in the middle of the window; `pointer`: where in it (0 to 1 each way), when there is one, and its size
-    fn show(&mut self, h: &Host, adapter: &wgpu::Adapter, texture: &wgpu::Texture, pointer: Option<(f32, f32, f32)>) -> Result<bool> {
+    fn show(&mut self, h: &Host, texture: &wgpu::Texture, pointer: Option<(f32, f32, f32)>) -> Result<bool> {
         let size = WINDOW.get().map_or(0, |w| w.size.load(Ordering::Acquire)); let (w, ht) = ((size >> 32) as u32, size as u32);
         if w == 0 || ht == 0 { return Ok(false); }   // (minimised)
         let mut fresh = false;
         let t = loop {
             if self.shown != Some((w, ht)) {
-                let caps = self.surface.get_capabilities(adapter); let Some(mut c) = self.surface.get_default_config(adapter, w, ht) else { return bad("this GPU shows nothing in this window") };
+                let caps = self.surface.get_capabilities(&self.adapter); let Some(mut c) = self.surface.get_default_config(&self.adapter, w, ht) else { return bad("this GPU shows nothing in this window") };
                 // the frame's bytes are the display's (sRGB encoded already), so no format that encodes them again
                 c.format = [wgpu::TextureFormat::Bgra8Unorm, wgpu::TextureFormat::Rgba8Unorm].into_iter().find(|f| caps.formats.contains(f)).unwrap_or(c.format);
-                // the newest frame at each refresh, none torn, and no wait here: the app keeps its own time (rt/clock.c)
-                // (Metal has no Mailbox, and what it shows at once may tear. A Mac shows each frame in turn: in vkQuake 95 % of them
-                // then came within 17 ms of the last at 60 Hz, 22 ms before. An app faster than its screen waits here)
-                let first = if cfg!(target_os = "macos") { wgpu::PresentMode::Fifo } else { wgpu::PresentMode::Mailbox };
-                c.present_mode = [first, wgpu::PresentMode::Immediate].into_iter().find(|m| caps.present_modes.contains(m)).unwrap_or(wgpu::PresentMode::Fifo);
+                // the newest frame at each refresh, none torn, and no wait here: the app keeps its own time (rt/clock.c). In a
+                // window of a Windows desktop none tears however it is shown, and with Mailbox NVIDIA's Vulkan driver had no image
+                // free for 280 ms after every 12 frames or so (an RTX 5080 beside an Intel GPU; none of that in full screen).
+                // Metal has no Mailbox, and what it shows at once may tear. A Mac shows each frame in turn: in vkQuake 95 % of them
+                // then came within 17 ms of the last at 60 Hz, 22 ms before. An app faster than its screen waits there
+                let [a, b] = if cfg!(target_os = "macos") { [wgpu::PresentMode::Fifo; 2] } else if cfg!(windows) && self._window.fullscreen().is_none() { [wgpu::PresentMode::Immediate, wgpu::PresentMode::Mailbox] } else { [wgpu::PresentMode::Mailbox, wgpu::PresentMode::Immediate] };
+                c.present_mode = [a, b].into_iter().find(|m| caps.present_modes.contains(m)).unwrap_or(wgpu::PresentMode::Fifo);
                 if self.draw.is_none() { say("shows", json!({ "format": format!("{:?}", c.format), "mode": format!("{:?}", c.present_mode) })); self.draw = Some(Draw::new(&h.device, c.format)); }
                 self.surface.configure(&h.device, &c); self.shown = Some((w, ht));
             }
@@ -294,12 +297,14 @@ impl Draw {
 }
 
 /// A frame in the window: its texture, and the pointer (x, y of 0 to 1 in the frame, its size; none when the size is
-/// 0). False: the window shows nothing now (it is minimised)
+/// 0). A window that shows nothing now (it is minimised) takes none
 #[napi]
-pub fn window_show(texture: u32, x: f64, y: f64, scale: f64) -> Result<bool> {
-    SCREEN.with(|s| HOST.with(|h| OPENED.with(|a| {
-        let (mut s, h, a) = (s.borrow_mut(), h.borrow(), a.borrow());
-        let (Some(s), Some(h), Some(a)) = (s.as_mut(), h.as_ref(), a.as_ref()) else { return bad("no window") };
-        s.show(h, &a.adapter, h.texture(texture)?, (scale > 0.0).then_some((x as f32, y as f32, scale as f32)))
-    })))
+pub fn window_show(texture: u32, x: f64, y: f64, scale: f64) -> Result<()> {
+    now(move |h| {
+        let mut s = SCREEN.lock().unwrap(); let Some(s) = s.as_mut() else { return bad("no window") };
+        if s.show(h, h.texture(texture)?, (scale > 0.0).then_some((x as f32, y as f32, scale as f32)))? { SHOWN.fetch_add(1, Ordering::Relaxed); } Ok(())
+    })
 }
+/// The frames shown so far
+#[napi]
+pub fn window_shown() -> u32 { SHOWN.load(Ordering::Relaxed) }

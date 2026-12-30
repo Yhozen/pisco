@@ -23,7 +23,7 @@
     "plugins": [
       {
         "name": "@effect/language-service",
-        "includeSuggestionsInTsc": false,
+        "diagnostics": false,
         "allowedExperimentalApis": ["effect/ui"],
         "allowedUnstableApis": [
           "@effect/platform-node",

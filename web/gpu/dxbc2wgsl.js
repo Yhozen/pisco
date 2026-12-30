@@ -25,14 +25,15 @@ const SWZ = 'xyzw';
 const KIND = { 1: 10, 2: 1, 3: 2, 4: 3, 5: 4, 6: 5, 7: 6, 8: 7, 9: 8, 10: 9, 11: 11, 12: 12 };
 // The most storage buffers a stage may have before some are read through textures: what Chrome's adapters offer (10 on
 // Metal), so that a translation is the same for every device
-const CB_ROWS = 4096;   // (rows of 16 bytes: 64 KiB, the largest constant buffer of Direct3D and the least WebGPU binds)
+const SAT1 = 'fn _sat1(v: f32) -> f32 { return select(saturate(v), 0.0f, (bitcast<u32>(v) & 0x7fffffffu) > 0x7f800000u); }';   // (Direct3D's saturate of a NaN is 0)
+export const CB_ROWS = 4096;   // (rows of 16 bytes: 64 KiB, the largest constant buffer of Direct3D and the least WebGPU binds)
 const MAX_STORAGE = 10;
 export const ROW_TEXELS = 4096;   // (a buffer read through a texture: rgba32uint texels, this many a row)
 const f32 = new Float32Array(1), u32 = new Uint32Array(f32.buffer);
 const hex = (v) => `0x${(v >>> 0).toString(16)}u`;
 
 // ---- the container ----
-function chunks(b) {
+export function chunks(b) {
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   if (b.length < 32 || dv.getUint32(0, true) !== 0x43425844) throw new Error('not a DXBC container');
   const n = dv.getUint32(28, true), out = {};
@@ -42,7 +43,7 @@ function chunks(b) {
   }
   return out;
 }
-function signature(c, tag) {
+export function signature(c, tag) {
   if (!c) return [];
   const dv = new DataView(c.buffer, c.byteOffset, c.byteLength), n = dv.getUint32(0, true), off = dv.getUint32(4, true);
   const wide = tag.endsWith('1'), five = tag === 'OSG5', size = wide ? 32 : five ? 28 : 24, out = [];
@@ -316,6 +317,40 @@ function typedFunctions({ name, cls, atomic, small = false, res }, body, used) {
     out.push(`fn ${name}_store(i: u32, v: vec4<u32>) {`, `  if (i >= ${name}_len()) { return; }`, `  let o = (${place} >> 2u) & 0x3fu;`, `  switch ${name}_view & 0xffu {`, ...lines, '    default: {}', '  }', '}');
   }
   return out;
+}
+
+// The atomics on a buffer's words as functions, for dxil-prep.js, whose calls they are: <name>_<what>(place, value) -> what was
+// there. used: which; args: the place's parameter; at: the word it is; past: the condition that it is none (nothing happens)
+export function atomicFunctions(name, used, args, at, past = '') {
+  const plain = { add: 'atomicAdd', sub: 'atomicSub', min: 'atomicMin', max: 'atomicMax', and: 'atomicAnd', or: 'atomicOr', xor: 'atomicXor', exchange: 'atomicExchange' }, p = `&${name}[${at}]`, none = past ? `if (${past}) { return 0u; } ` : '', out = [];
+  for (const w of used) {
+    const f = `fn ${name}_${w}(${args}`;
+    if (plain[w]) out.push(`${f}, v: u32) -> u32 { ${none}return ${plain[w]}(${p}, v); }`);
+    else if (w === 'inc' || w === 'dec') out.push(`${f}) -> u32 { ${none}return ${w === 'inc' ? 'atomicAdd' : 'atomicSub'}(${p}, 1u); }`);
+    else if (w === 'get') out.push(`${f}) -> u32 { ${none}return atomicLoad(${p}); }`);
+    else if (w === 'set') out.push(`${f}, v: u32) { ${none.replace('return 0u', 'return')}atomicStore(${p}, v); }`);
+    // (a compare and exchange that only fails where the value is another; signed ones as a loop of it: the words are unsigned)
+    else if (w === 'swap') out.push(`${f}, v: u32, c: u32) -> u32 { ${none}let at = ${at}; loop { let r = atomicCompareExchangeWeak(&${name}[at], c, v); if (r.exchanged || r.old_value != c) { return r.old_value; } } return 0u; }`);
+    else if (w === 'imin' || w === 'imax') out.push(`${f}, v: u32) -> u32 { ${none}let at = ${at}; var o = atomicLoad(&${name}[at]); loop { let r = atomicCompareExchangeWeak(&${name}[at], o, bitcast<u32>(${w.slice(1)}(bitcast<i32>(o), bitcast<i32>(v)))); if (r.exchanged) { break; } o = r.old_value; } return o; }`);
+  }
+  return out;
+}
+// The declarations and functions of a DXIL shader's typed buffers (dxil-prep.js), as a DXBC one's: list [{ name, group, binding, cls, atomic,
+// res: its entry in the JSON, used: which of its functions the code calls }]. others: the uniform buffers the shader has or may get
+export function typedParts(stage, list, others) {
+  const head = [], functions = [], notes = [], used = {}, inPlaces = others < MAX_UNIFORM && list.length <= MAX_PLACES;
+  list.forEach((x, k) => {
+    const { name, cls, res } = x, u = name[0] === 'u', view = { f: 2, u: 3, i: 4 }[cls] + (u ? 39 : 0);
+    Object.assign(res, { texel: `${name}_view`, texelClass: cls, texelDefault: view, ...(u ? { written: x.used.has('store'), ...(x.used.has('load') ? { loads: true } : {}) } : {}), ...(inPlaces ? { place: k } : {}) });
+    head.push(`@group(${x.group}) @binding(${x.binding}) var<storage, ${u ? 'read_write' : 'read'}> ${name}: array<${x.atomic ? 'atomic<u32>' : 'u32'}>;`, `override ${name}_view: u32 = ${view}u;`);
+    const atomics = x.atomic ? atomicFunctions(name, x.used, 'i: u32', `i + ((${placeIn(name, res.place)} >> 2u) & 0x3fu)`, `i >= ${name}_len()`) : [];
+    functions.push(...typedFunctions(x, [...x.used].map((w) => `${name}_${w}(`).concat(atomics), used), ...atomics);
+    notes.push(`${name}: a typed buffer, its elements by the view's format (the override ${name}_view)`);
+  });
+  const binding = PLACES[stage], places = inPlaces ? { kind: 'places', space: 0, register: 0, count: 1, resourceKind: 0, group: PLACES.group, binding } : null;
+  if (places) head.push(`@group(${PLACES.group}) @binding(${binding}) var<uniform> _places: array<vec4<u32>, ${Math.ceil(list.length / 4)}>;`);
+  if (used.sat) functions.push(SAT1);
+  return { head, functions, places, notes };
 }
 
 // ---- arrays that hold constants ----
@@ -1155,7 +1190,7 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
   if (used.ftou) out.push('fn _ftou(v: vec4<f32>) -> vec4<u32> { return select(select(vec4<u32>(v), vec4<u32>(0xffffffffu), v >= vec4<f32>(4294967296.0f)), vec4<u32>(0u), _nan(v)); }');
   // (Direct3D's saturate of a NaN is 0, its min and max of a NaN and a number the number)
   if (used.sat) out.push('fn _sat(v: vec4<f32>) -> vec4<f32> { return select(saturate(v), vec4<f32>(0.0f), _nan(v)); }',
-    'fn _sat1(v: f32) -> f32 { return select(saturate(v), 0.0f, (bitcast<u32>(v) & 0x7fffffffu) > 0x7f800000u); }');
+    SAT1);
   if (used.minmax) out.push('fn _min(a: vec4<f32>, b: vec4<f32>) -> vec4<f32> { return select(select(min(a, b), a, _nan(b)), b, _nan(a)); }',
     'fn _max(a: vec4<f32>, b: vec4<f32>) -> vec4<f32> { return select(select(max(a, b), a, _nan(b)), b, _nan(a)); }');
   if (used.f32tof16) out.push('fn _f32tof16(v: vec4<f32>) -> vec4<u32> { return vec4<u32>(pack2x16float(vec2<f32>(v.x, 0.0f)), pack2x16float(vec2<f32>(v.y, 0.0f)), pack2x16float(vec2<f32>(v.z, 0.0f)), pack2x16float(vec2<f32>(v.w, 0.0f))); }');
@@ -1368,7 +1403,8 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
 // pass's own depth, bound read-only (docs/spec/shaders.md#the-tests-before-the-shader). cmp: WebGPU's name of the
 // pipeline's comparison, or `<comparison>:<near>:<far>`: a triangle that is not clipped at the near and far planes is
 // tested with its depth held between the viewport's (0 and 1 when they are not given)
-const EARLY = '// (the depth test comes first)', OP = { less: '<', 'less-equal': '<=', greater: '>', 'greater-equal': '>=', equal: '==', 'not-equal': '!=' };
+export const EARLY = '// (the depth test comes first)';
+const OP = { less: '<', 'less-equal': '<=', greater: '>', 'greater-equal': '>=', equal: '==', 'not-equal': '!=' };
 export const EARLY_DEPTH = { group: 1, binding: 499 };   // (past Direct3D 11's registers, under a stage's own, backend.js)
 export function earlyDepth(wgsl, test) {
   const [cmp, near = 0, far = 1] = test.split(':');
@@ -1381,7 +1417,8 @@ export function earlyDepth(wgsl, test) {
 // triangles go where the pass draws); layered() puts there what moves a vertex of another layer out of the clip volume.
 // The host gives a vertex input at `location`: the pass's layer, and how many the view has (Direct3D draws a layer out of
 // range into the first)
-const LAYER = '// (the layer: ', LAYER_AT = /^  \/\/ \(the layer: (\S+)\)$/m;
+export const LAYER = '// (the layer: ';
+const LAYER_AT = /^  \/\/ \(the layer: (\S+)\)$/m;
 const layerInput = (code, location) => {
   const input = `  @location(${location}) layer: vec2<u32>,`;
   if (/^struct VsIn \{$/m.test(code)) return code.replace(/^struct VsIn \{$/m, `struct VsIn {\n${input}`);
@@ -1436,7 +1473,7 @@ export function inItsRow(wgsl, slot) {
 // shader, where there is one, and else counts, which WebGPU does not: 0. The translation marks the place; primitiveIdFrom()
 // puts there the output of the vertex shader joined to a geometry shader that writes it. from: that one's info.primitiveId,
 // "<location>:<component>". The whole location is of u32 there, and is read so
-const PRIMITIVE_ID = '   // (SV_PrimitiveID)';
+export const PRIMITIVE_ID = '   // (SV_PrimitiveID)';
 export function primitiveIdFrom(wgsl, from) {
   const [at, c] = from.split(':'), input = `  @location(${at}) @interpolate(flat) l${at}: vec4<u32>,\n`, own = new RegExp(`^  @location\\(${at}\\) @interpolate\\([^)]*\\) l${at}: [^\\n]*\\n`, 'm');
   let code = wgsl.replace(new RegExp(`^(  \\S+ = )(?:bitcast<vec4<u32>>\\()?i\\.l${at}\\)?;$`, 'm'), (x, to) => `${to}i.l${at};`)

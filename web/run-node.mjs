@@ -18,7 +18,7 @@
 // from any of them ends the process even while others are blocked.
 import fs from 'node:fs'; import zlib from 'node:zlib';
 import path from 'node:path';
-import { Worker, isMainThread, workerData, parentPort } from 'node:worker_threads';
+import { Worker, isMainThread, workerData, parentPort, threadId } from 'node:worker_threads';
 import module from 'node:module';
 import { captureFolder, fileSink } from './gpu/capture-node.mjs';
 import { zoneRule } from './zone.mjs';
@@ -32,6 +32,17 @@ function writePng(file, rgba, w, h) {
   const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 6;
   fs.writeFileSync(file + '.part', Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw, { level: 1 })), chunk('IEND', Buffer.alloc(0))]));
   fs.renameSync(file + '.part', file);
+}
+// A file put in the place of another. On Windows that is refused while any program has the other open (a virus scanner, a backup, an
+// indexer reads each new file for a moment): asked again for two seconds. After that the app goes on, and what it wrote stays beside it
+function renameOver(part, file) {
+  for (let ms = 1; ; ms *= 2) {
+    try { fs.renameSync(part, file); return; } catch (e) {
+      if (!['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw e;
+      if (ms > 1024) { writeOut(2, `pisco: ${file} could not be replaced (${e.code}: another program has it open?): what was saved is in ${part}\n`); return; }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+    }
+  }
 }
 const GPU_OPEN = new BroadcastChannel('pisco-gpu'); // an app thread opened the GPU ring: the supervisor runs the null back end
 // A write to the terminal's output, all of it. Node makes a pipe it was started with non-blocking, and writeSync on one
@@ -363,8 +374,9 @@ if (isMainThread) {
       u8().set(b.subarray(0, n), A(dst)); return n;
     },
     store_time: (i) => BigInt(Math.floor(store[i]?.time || 0)),   // (SW_SAVES: the file's own time in the folder; SW_STATE: not known)
-    // (written beside the file and renamed over it: a run that is stopped while it saves leaves the file of before, whole)
-    store_save: (name, len, data, n) => { if (!saves) return; const p = savedPath(text(name, len)); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(`${p}.pisco-part`, new Uint8Array(memory.buffer, U(data), A(n))); fs.renameSync(`${p}.pisco-part`, p); },
+    // (written beside the file and renamed over it: a run that is stopped while it saves leaves the file of before, whole.
+    // Beside it with the thread's number: two threads may save the same file)
+    store_save: (name, len, data, n) => { if (!saves) return; const p = savedPath(text(name, len)); fs.mkdirSync(path.dirname(p), { recursive: true }); const part = `${p}.${threadId}.pisco-part`; fs.writeFileSync(part, new Uint8Array(memory.buffer, U(data), A(n))); renameOver(part, p); },
     store_remove: (name, len) => { if (saves) fs.rmSync(savedPath(text(name, len)), { force: true }); },
     frame_dump: (pixels, width, height, frame) => {
       // SW_SHOT=<file.png>: the last frame presented, as a PNG (written at most every half second)

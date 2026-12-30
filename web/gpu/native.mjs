@@ -16,6 +16,7 @@ export const FLAGS = {
   GPUMapMode: { READ: 1, WRITE: 2 }, GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 }, GPUColorWrite: { RED: 1, GREEN: 2, BLUE: 4, ALPHA: 8, ALL: 15 },
 };
 export const RAYS = 'wgpu-ray-query';   // (the feature's name there)
+const NATIVE = ['wgpu-shader-i16', 'subgroups'];   // (and what else no page asks for: 16-bit integers; waves)
 const root = path.resolve(import.meta.dirname, '../..'), ALL = 0xFFFFFFFF;
 
 // the add-on: PISCO_NATIVE_GPU, else the build's
@@ -60,13 +61,16 @@ class GPUBuffer extends Thing {
     return this.device.answer('mapped', this.id, () => this.device.native.map(this.id, this.write, at, size)).then(() => { this.mapState = 'mapped'; }, (e) => { this.mapState = 'unmapped'; throw e; });
   }
   getMappedRange(at = 0, size = this.size - at) {
-    const b = new ArrayBuffer(size);
+    // (a buffer mapped again and again to be written has one array for all of it: the other side has read it by the time the
+    // buffer is mapped again)
+    const whole = this.write && !at && size === this.size && this.usage & FLAGS.GPUBufferUsage.MAP_WRITE, b = whole ? this.kept ??= new ArrayBuffer(size) : new ArrayBuffer(size);
     if (this.write) this.ranges.push([at, b]); else this.device.native.read(this.id, at, new Uint8Array(b));
     return b;
   }
-  unmap() {
+  // n: how many bytes of it were written, from its start, where the caller knows (uploads.js)
+  unmap(n = Infinity) {
     if (this.mapState !== 'mapped') return;
-    for (const [at, b] of this.ranges) this.device.native.fill(this.id, at, new Uint8Array(b));
+    for (const [at, b] of this.ranges) this.device.native.fill(this.id, at, new Uint8Array(b, 0, Math.min(b.byteLength, n)));
     this.ranges = []; this.mapState = 'unmapped'; this.device.native.unmap(this.id);
   }
   destroy() { this.ranges = []; this.mapState = 'unmapped'; this.device.native.destroy(this.id); }
@@ -189,8 +193,8 @@ class GPUQueue {
 
 class GPUDevice {
   constructor(native, about) {
-    this.native = native; this.features = new Set(about.features); this.limits = about.limits; this.adapterInfo = infoOf(about); this.rays = this.features.has(RAYS);
-    this.free = []; this.top = 1; this.gone = []; this.waiting = new Map(); this.nextDone = 0; this.spare = []; this.onuncapturederror = null; this.lost = new Promise((r) => { this.sayLost = r; });
+    this.native = native; this.features = new Set(about.features); this.readWrite = new Set(about.readWrite); this.limits = about.limits; this.adapterInfo = infoOf(about); this.rays = this.features.has(RAYS);
+    this.free = []; this.top = 1; this.gone = []; this.waiting = new Map(); this.nextDone = 0; this.nextScope = 0; this.spare = []; this.onuncapturederror = null; this.lost = new Promise((r) => { this.sayLost = r; });
     this.registry = new FinalizationRegistry((id) => { this.gone.push(id); }); this.queue = new GPUQueue(this);
   }
   newId(o) { const id = this.free.pop() ?? this.top++; this.registry.register(o, id); return id; }
@@ -205,7 +209,7 @@ class GPUDevice {
       if (e.what === 'lost') { this.sayLost({ reason: e.why, message: e.message }); continue; }
       if (e.what === 'made') this.native.place();
       const k = `${e.what} ${e.id}`, w = this.waiting.get(k); this.waiting.delete(k); this.stay(-1);
-      if (e.error) w?.reject(new Error(e.error)); else w?.resolve();
+      if (e.error) w?.reject(new Error(e.error)); else w?.resolve(e.message);
     }
   }
   createBuffer(d) { return new GPUBuffer(this, d); }
@@ -234,7 +238,7 @@ class GPUDevice {
   async createComputePipelineAsync(d) { return this.pipeline('compute', d, true); }
   createCommandEncoder() { return new Encoder(this); }
   pushErrorScope(filter) { this.native.pushScope(filter); }
-  async popErrorScope() { const m = this.native.popScope(); return m === null || m === undefined ? null : { message: m }; }
+  popErrorScope() { const id = this.nextScope = (this.nextScope + 1) % 0x7FFFFFFF; return this.answer('scope', id, () => this.native.popScope(id)).then((m) => (m ? { message: m } : null)); }
   // { geometries: [{ vertexFormat, vertexCount, indexFormat, indexCount, flags (1: opaque) }], flags (wgpu's: 1 may be
   // updated, 4 fast to trace, 8 fast to build), update: built again from what it was, where that is allowed }
   createBlas(d) { return new Made(this, 'blas', d); }
@@ -251,6 +255,7 @@ export function openGpu({ backend = process.env.SW_GPU_BACKEND, name = process.e
   const native = createRequire(import.meta.url)(file); let device = null;
   // (events of the window and the sound go to who opened them: window.mjs)
   const heard = () => { const of = Object.groupBy(JSON.parse(native.take()), (e) => (e.what === 'window' || e.what === 'sound' ? 'window' : 'gpu')); if (of.gpu) device?.heard(of.gpu); for (const e of of.window ?? []) gpu.heard?.(e); };
+  process.on('exit', () => native.finish());   // (what was asked for last is done first)
   const gpu = {
     native, heard: null,
     getPreferredCanvasFormat: () => 'bgra8unorm',
@@ -260,7 +265,7 @@ export function openGpu({ backend = process.env.SW_GPU_BACKEND, name = process.e
         features: new Set(about.features), limits: about.limits, info: infoOf(about),
         async requestDevice({ requiredFeatures = [], requiredLimits = {} } = {}) {
           const rays = about.features.includes(RAYS) && process.env.SW_GPU_RAYS !== '0' ? [RAYS] : [];
-          device = new GPUDevice(native, JSON.parse(native.request(JSON.stringify({ features: [...new Set([...requiredFeatures, ...rays])], limits: requiredLimits })))); return device;
+          device = new GPUDevice(native, JSON.parse(native.request(JSON.stringify({ features: [...new Set([...requiredFeatures, ...rays, ...NATIVE.filter((f) => about.features.includes(f))])], limits: requiredLimits })))); return device;
         },
       };
     },

@@ -29,6 +29,9 @@ tests/gfx/window.sh
   made with `pisco kit <folder> --native target/native-gpu`.
 - Direct3D 12 needs Microsoft's `dxcompiler.dll` and `dxil.dll` beside the add-on (`tools/setup-toolchain.sh dxc`; the
   build copies them). Without them its device has no ray queries.
+- `SW_GPU_PIPELINES=<file>` keeps the pipelines a run drew with, and the next run makes them while the app starts.
+- To look into a frame: `SW_GPU_APART=<folder>` keeps a picture of what each pass wrote, `SW_GPU_HITCHES=<ms>` says what each
+  longer frame waited for ([spec/host.md](spec/host.md)).
 - On Linux, Mesa's llvmpipe has ray queries from 24.3 on, on the processor: enough for the tests.
 
 ## The parts
@@ -68,9 +71,18 @@ means raytracing pipelines, and Direct3D 12 has no way to say "queries only". An
 instances may be in a buffer that is the GPU's only; wgpu wants them on the processor, so they are read back, which waits
 for the GPU at each such build.
 
+**wgpu has a thread of its own.** The back end's calls are gathered there and answered by events, as a browser's are by its GPU
+process, so the page's thread pays for none of the encoding and submitting. What is read back is read where it is mapped. An
+error is an `uncapturederror`, or the answer of its error scope.
+
+**No counter in loops.** wgpu bounds every loop with a counter of its own. NVIDIA's Vulkan compiler gave a shader of Metro Exodus Enhanced
+Edition wrong values with it ([what was seen](metro-exodus-enhanced.md#what-it-asked-for)), so it is left out; the checks of
+indices stay. A shader with an endless loop then hangs the GPU until Windows resets it, as it does on Windows itself.
+
 **The window is the page's canvas.** The back end draws a frame at the size it is shown at, as it does for the page, into
 a texture; the add-on draws that in the middle of the window, black around it, with the pointer over it when the app
-shows one. It shows the newest frame at each refresh and waits for none: an app that asks for vertical sync waits by its
+shows one. In full screen it shows the newest frame at each refresh, in a window on Windows each frame at once (waiting for the
+refresh there stopped every twelfth frame for 280 ms). It waits for none: an app that asks for vertical sync waits by its
 own clock (`rt/clock.c`), at the screen's rate, which it is told with the screen's size (`SW_DISPLAY`). The window's
 events come on a thread of their own, and the sound card asks for its frames on another, so a long frame holds back
 neither a key nor a sound.
@@ -78,7 +90,8 @@ neither a key nor a sound.
 **On a Mac** AppKit tells of a window on the process's first thread only, which is Node's. So the window's loop has no thread of its
 own there: the page's thread looks after it every 4 ms, between its own jobs (`window_look`). Three things follow. A key waits up
 to 4 ms, or for the job under way. While its edge is dragged the picture stands still. And each frame is shown at a refresh
-(Metal has no way to show the newest one untorn), so an app faster than its screen waits for it. Full screen is the system's own,
+(Metal has no way to show the newest one untorn), so an app faster than its screen waits for it. wgpu asks the window from
+the add-on's thread whether it is covered, which AppKit does not promise to allow (gfx-rs/wgpu#10627); nothing was seen of it. Full screen is the system's own,
 in a space of its own, without the Dock and the menu bar. Command+Q closes the window as its button does. The screen stays on while the app runs. The
 process is called "node" in the Dock: a name and an icon need an application around it.
 
@@ -94,7 +107,6 @@ sound's reader passes the page's test (`tests/audio/ring.mjs native`): 16 of 16.
 RTX 5080 Laptop (2026-12-29): `vkwindow` in pisco's window is told each key, button, notch and pixel once; vkQuake at
 2560x1600, full screen, over Vulkan and Direct3D 12, played from its menu, no silence for want of frames in the sound,
 and its settings written when it is closed.
-
 
 `fixtures/vulkan/vkrays.c` traces three scenes and prints a letter a ray: instances turned, scaled and slanted, vertices
 moved by a compute shader and their structure updated, triangles that are not opaque, masks, and one query started four
@@ -133,6 +145,9 @@ what takes the time. vkQuake traces them for its lightmaps' texels, not for the 
 95 % of the frames came within 17.1 and 17.3 ms of the last when each waits for the refresh, 22.0 and 23.0 ms when shown at once.
 It went on while another application was in front. `vkrays` prints there the lines it prints elsewhere; `fixtures/d3d12/rays.c` was not run there. There is no test of the window that runs by itself on a Mac.
 
+**Metro Exodus Enhanced Edition** ([metro-exodus-enhanced.md](metro-exodus-enhanced.md)), a game lit by Direct3D 12's ray queries: its
+first level's opening, at 49.5 frames a second in 1920x1200, and next to the real one.
+
 ## What it found
 
 - wgpu 31 gives Metal a geometry's own transform by rows, and Metal reads it by columns (gfx-rs/wgpu#11430): no ray met `vkrays`' strip of
@@ -154,7 +169,7 @@ It went on while another application was in front. `vkrays` prints there the lin
 - An app image: the back end reads an app's translated shaders from a folder here, not yet from an image's drive. PISCO
   Play needs that ([launcher/PLAN.md](../launcher/PLAN.md)).
 - The pointer in a menu begins in the picture's corner until the mouse moves: on Windows it is where it was before.
-- A game with Direct3D 12's ray queries: so far only our own program has run.
+- Direct3D 12 as the back end for shaders with 16-bit integers: naga 31 stops at a float made one of them when it writes HLSL.
 - Ray tracing pipelines (`DispatchRays`, DXR 1.0; `VK_KHR_ray_tracing_pipeline`): wgpu 31 has none on Direct3D 12.
 - Rays in a browser: the same calls answered by a tree of boxes walked in WGSL.
 - Boxes as geometry, vertices other than three floats, structures serialized or built on the processor, and for Vulkan

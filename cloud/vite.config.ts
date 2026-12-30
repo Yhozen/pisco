@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import cloudflare from "@cloudflare/oxlint-config/vite-plus";
+import { recommended as effect } from "@effect/tsgo/oxlint-presets";
 import { defineConfig } from "vite-plus";
 
 const notOurs = [
@@ -16,16 +17,22 @@ const notOurs = [
 
 export default defineConfig({
   lint: {
-    extends: [cloudflare],
+    extends: [cloudflare, effect],
     env: cloudflare.env,
     ignorePatterns: [...cloudflare.ignorePatterns, ...notOurs],
-    // typeCheck off: `pnpm typecheck` checks the whole programs, Effect's diagnostics with them.
+    // typeCheck off: `pnpm typecheck` checks the whole programs.
     options: { typeAware: true, typeCheck: false, denyWarnings: true },
     jsPlugins: [
       { name: "anti-slop", specifier: "./tools/oxlint/anti-slop/index.ts" },
       { name: "anti-slop-effect", specifier: "./tools/oxlint/anti-slop/effect/index.ts" },
     ],
     rules: {
+      // Effect's suggestions the code does not follow yet: 123 places on 2026-12-30.
+      "effecttsgo/error-payload-shadows-name": "off",
+      "effecttsgo/flat-map-conditional-to-filter-or-fail": "off",
+      "effecttsgo/prefer-typed-schema-decoder": "off",
+      "effecttsgo/schema-class-missing-brand": "off",
+      "effecttsgo/schema-number": "off",
       // Two of anti-slop's rules the preset carries but turns off since 0.4.0: kept.
       "quality/no-known-value-widening": "error",
       "quality/no-object-parameters": "error",

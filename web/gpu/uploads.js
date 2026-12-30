@@ -14,7 +14,7 @@
 // early for it. (`many` of them at most wait for a submit, should none come.)
 //
 // A part is a buffer of 2 MiB. After its submit it is asked for again (mapAsync), and it is free when the GPU is done
-// with it. With none free one more is made, up to `most`. Beyond that, and for a write larger than a part (those are
+// with it (x.n: the bytes written to it, told to unmap(): the native host copies no more). With none free one more is made, up to `most`. Beyond that, and for a write larger than a part (those are
 // cheap by writeBuffer), write() says no and the caller writes as before. The first `after` bytes of a segment are
 // writeBuffer's: one that sends a few constants would pay more for the encoder and the mapping than it saves.
 export const PART = 2 << 20, MOST = 16, AFTER = 64 << 10, MANY = 64;
@@ -31,7 +31,7 @@ export function uploads({ device, after = AFTER, part = PART, most = MOST, many 
     return { gpu, bytes: new Uint8Array(gpu.getMappedRange()) };
   };
   // the copies that wait, as a command buffer to be submitted at once; their parts are the GPU's from here
-  const take = () => { for (const x of used) { x.bytes = null; x.gpu.unmap(); } const c = enc.finish(); enc = null; cur = null; return c; };
+  const take = () => { for (const x of used) { x.bytes = null; x.gpu.unmap(x.n); } const c = enc.finish(); enc = null; cur = null; return c; };
   const again = () => { const l = used; used = []; for (const x of l) back(x); };
   let ending = [];
   const ended = () => { if (!ending.length) return; const l = ending, go = () => { for (const x of l) destroy(x); }; ending = []; stats.asked++; device.queue.onSubmittedWorkDone().then(go, go); };
@@ -45,12 +45,12 @@ export function uploads({ device, after = AFTER, part = PART, most = MOST, many 
     write(gpu, off, buf, from, n) {
       if (!enc) { if ((sent += n) <= stats.after || lost) return false; }
       if (n > part) return no();
-      if (!cur || at + n > part) { const x = free.pop() ?? make(); if (!x) { stats.full++; return no(); } used.push(cur = x); at = 0; }
+      if (!cur || at + n > part) { const x = free.pop() ?? make(); if (!x) { stats.full++; return no(); } used.push(cur = x); at = 0; x.n = 0; }
       enc ??= device.createCommandEncoder({ label: 'uploads' });
       const t0 = spent ? performance.now() : 0;
       cur.bytes.set(new Uint8Array(buf, from, n), at); enc.copyBufferToBuffer(cur.gpu, at, gpu, off, n);
       if (spent) spent(performance.now() - t0);
-      at += n; stats.writes++; stats.bytes += n;
+      cur.n = at += n; stats.writes++; stats.bytes += n;
       return true;
     },
     // the back end's submits, one for each command buffer of the list: what waits goes with the first

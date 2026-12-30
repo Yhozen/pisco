@@ -38,6 +38,7 @@ swap12: 800x450, 2 buffers: GetDesc1 00000000: 1024x576 format 28 stereo 0 sampl
 swap12: 800x450, 2 buffers: GetDesc 00000000: 1024x576 refresh 60/1 format 28 order 0 scaling 0 samples 1/0 usage 20 buffers 2 window set windowed 1 effect 3 flags 2
 swap12: 800x450, 2 buffers: buffer 0: 1024x576 format 28 dim 3 flags 1
 swap12: 800x450, 2 buffers: buffer 1: 1024x576 format 28 dim 3 flags 1
+swap12: 800x450, 2 buffers: ResizeTarget(960x540) 00000000, the client area 960x540
 swap12: 800x450, 2 buffers: SetFullscreenState(TRUE) 00000000, then 00000000 0 no output
 swap12: 800x450, 2 buffers: SetFullscreenState(FALSE) 00000000
 swap12: 800x450, 2 buffers: released: 1 then 0
@@ -70,6 +71,7 @@ swap12: sized 0x0, 3 buffers: GetDesc1 00000000: 1024x576 format 28 stereo 0 sam
 swap12: sized 0x0, 3 buffers: GetDesc 00000000: 1024x576 refresh 60/1 format 28 order 0 scaling 0 samples 1/0 usage 20 buffers 2 window set windowed 1 effect 3 flags 800
 swap12: sized 0x0, 3 buffers: buffer 0: 1024x576 format 28 dim 3 flags 1
 swap12: sized 0x0, 3 buffers: buffer 1: 1024x576 format 28 dim 3 flags 1
+swap12: sized 0x0, 3 buffers: ResizeTarget(640x360) 00000000, the client area 640x360
 swap12: sized 0x0, 3 buffers: SetFullscreenState(TRUE) 00000000, then 00000000 0 no output
 swap12: sized 0x0, 3 buffers: SetFullscreenState(FALSE) 00000000
 swap12: sized 0x0, 3 buffers: released: 1 then 0

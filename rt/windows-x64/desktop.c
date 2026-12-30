@@ -54,8 +54,8 @@ IMP(user32, GetWindowLongA) { imp_user32_GetWindowLongPtrW(c); R[RAX] = (u32)R[R
 // The screen, for rt/gdk/window.c: where a window is maximised, and the largest a framed window becomes
 void rt_window_screen(s32 *w, s32 *h) { *w = SCREEN_W; *h = SCREEN_H; }
 // and for DXGI (rt/windows/dxgi_swapchain.c): the screen user32 tells of is the adapter's one output, with its modes,
-// as on a PC with one monitor (a game that lists its monitors by DXGI's outputs finds the same one). Resizing a window
-// to a mode and full screen are not here, so ResizeTarget and SetFullscreenState still do what they did
+// as on a PC with one monitor (a game that lists its monitors by DXGI's outputs finds the same one). A window
+// takes the size of a mode (ResizeTarget: rt/gdk/window.c); full screen is not here, so SetFullscreenState still does what it did
 void rt_screen_size(u32 *w, u32 *h) { *w = SCREEN_W; *h = SCREEN_H; }
 // (hdc, clip rect, procedure, data): the procedure is called once, for the one monitor (its rectangle in guest memory)
 IMP(user32, EnumDisplayMonitors) {

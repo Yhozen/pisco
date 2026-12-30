@@ -44,6 +44,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | simple-pbr | windows-x64 | starts | Wine | `pbr` |
 | desire | windows-x64 | plays | Wine | `desireplay`, `desire` |
 | metro-exodus | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`; its menu and the opening of its first level in Chrome on a real GPU, with Direct3D 11 and 12; its first 45 seconds compared with Windows by number) | none yet | none yet; `dinput64`, `order` (programs of our own) |
+| metro-exodus-enhanced | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`; its menu and the opening of its first level on the native host with ray tracing; its first tunnel compared with Windows by number) | none yet | none yet; `rays`, `dxil` (programs and modules of our own) |
 | rise-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`; runs in Node with no GPU; played by hand in Chrome on a real GPU from the first mountain to London; nothing compared with Windows) | none yet | `rottr` |
 | shadow-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`; runs in Node with no GPU; played in headless Chrome on a real GPU from its start to the flood after the first temple; nothing compared with Windows) | none yet | `sottr` |
 | gothic-nyras-prologue | windows-x64 | builds (its image by `pisco build`, 11.4 GB, starts a new game and loads a save in headless Chrome; its first conversations, a hunt with its first fight and a save run in headless Chrome on a real GPU, and it was played by hand past the first camp; nothing compared with Windows) | none yet | none yet; `unreal64` (a program of our own) |
@@ -274,7 +275,11 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   acceleration structures. vkQuake's ray traced shadows on an RTX 5080 Laptop are the real vkQuake's in 116 of 120 pictures,
   on Vulkan and on Direct3D 12. Direct3D 12's
   `RayQuery` prints in our own program what NVIDIA's and Intel's drivers do. It has a window, input and sound, and vkQuake
-  is played in it. Next: PISCO Play starts a game on it, and a game with Direct3D 12's rays.
+  is played in it. PISCO Play starts a game on it.
+- **Metro Exodus Enhanced Edition** ([metro-exodus-enhanced.md](metro-exodus-enhanced.md)), GOG's build, lit by ray tracing alone: a
+  first iteration on the native host. The opening of its first level runs, its first tunnel at 49.5 frames a second in 1920x1200 on an
+  RTX 5080 Laptop, and looks as the real one does there. Open: its texts are Ukrainian, as in the 2019 game. Next: ray tracing
+  pipelines (`DispatchRays`), which the 2019 game uses.
 - **Metro Exodus** ([metro-exodus.md](metro-exodus.md)), GOG's build: a first iteration. It starts, and the opening of its
   first level runs at about 60 frames a second with Direct3D 12 (about 45 with 11) at its highest quality, 1920x1080, on an RTX 5080
   Laptop. Next: played past the first tunnel, its image made by `pisco build`.
