@@ -99,6 +99,7 @@ u32 vk_new_id(void);                           // a resource id on the ring, apa
 enum { F_S = 1, F_F = 2, F_R = 4, F_B = 8, F_D = 16, F_U = 32, F_V = 64, F_INT = 128, F_SIGNED = 256 };
 u32 vk_format_caps(u32 vk);
 void vk_signal_rec(u32 op, VSync *s, u64 value);   // GPU_R_SIGNAL or GPU_R_WAIT on a fence or timeline semaphore
+void vk_signal_now(VSync *f);                      // a fence, by the host and at once
 void vk_queue_idle(VQueue *q);                     // returns once the work submitted to q so far has run
 // for the surface and swap chain (vulkan_wsi.c): a new structure of a kind (zeroed, its header set) and its end; an
 // image bound (its GPU_R_RESOURCE texture made, as vkBindImageMemory makes it)
