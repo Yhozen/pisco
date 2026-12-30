@@ -16,6 +16,27 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Direct3D 12's ray queries <span class="d">2026-12-29</span><span class="tag">PR #655</span></h3>
+<p>Shaders that trace rays with HLSL's <code>RayQuery</code> (DXR 1.1) run on the native host, on Vulkan and on Direct3D 12. Our test program
+prints the same there as on NVIDIA's and Intel's own drivers. No game with it was tried yet, and games that use
+raytracing pipelines (<code>DispatchRays</code>) need more.</p>
+<p>Two faults that had nothing to do with rays were found on the way and are gone, for every game with shader model 6:</p>
+<ul>
+<li>A negative number turned into an integer was 0, and signed <code>min</code>, <code>max</code> and <code>clamp</code> took negative numbers for large ones.</li>
+<li>A shader with a buffer it only writes was refused.</li>
+<li><a href="https://github.com/Yhozen/pisco/blob/main/docs/native-host.md">How it works</a></li>
+</ul>
+
+<h3>Hardware ray tracing <span class="d">2026-12-29</span><span class="tag">PR #654</span></h3>
+<p>pisco can use a graphics card's ray tracing now. No browser has it, so there is a third host beside the browser and
+Node: the same drawing code on wgpu, a WebGPU in Rust, on Vulkan or Direct3D 12. The first to use it is vkQuake: the light
+of its rockets and explosions stops at walls, doors and models.</p>
+<ul>
+<li>Compared with the real vkQuake on Windows, on the same RTX 5080 Laptop: 116 of 120 pictures are the same; the other four differ without the shadows too. There it runs its demo at about 380 frames a second with the highest shadows, 1280x720.</li>
+<li>It is for tests so far: no window, no sound. Games with Direct3D 12's ray tracing come next.</li>
+<li><a href="https://github.com/Yhozen/pisco/blob/main/docs/native-host.md">How it works</a></li>
+</ul>
+
 <h3>pisco 0.5.0 <span class="d">2026-12-29</span><span class="tag">PR #652</span></h3>
 <p><a href="https://github.com/Yhozen/pisco/releases/tag/v0.5.0">pisco 0.5.0</a> is released, for Linux and macOS, on x86-64 and arm64.</p>
 <ul>
