@@ -9,8 +9,20 @@ a pnpm workspace of its own; nothing outside cloud/ depends on it. What it serve
 
 Before writing any Effect code, first read `node_modules/effect/AGENTS.md` **completely**, and follow the links in the file when required. If you need to learn more about particular Effect apis and concepts that the guide doesn't cover, search through the source code in `node_modules/effect/src`.
 
-`effect` is pinned at 4.2.0 in `pnpm-workspace.yaml`'s catalog and is a dependency of cloud/'s root, so both paths
-above are there after `pnpm install` in cloud/.
+`effect` is pinned at 4.2.2 in `pnpm-workspace.yaml`'s catalog and is a dependency of cloud/'s root, so both paths
+above are there after `pnpm install` in cloud/. `@effect/platform-node` (the catalog) and `@effect/vitest`
+(`package.json`) move with it.
+
+Types are checked with [tsrs](https://github.com/oxc-project/tsrs), the TypeScript 7 compiler in Rust; `typescript`
+itself is not installed. `@effect/tsgo` has a build of tsrs with Effect's language service in it, and
+`pnpm typecheck` runs that one, so an Effect error or warning fails it; suggestions show in the editor only. The options
+are in `tsconfig.base.json`'s `plugins`, under the name `@effect/language-service` (that package is for TypeScript 5
+and 6, and is not used). `pnpm install` puts the same build in `node_modules/tsrs`, for editors
+(`.vscode/settings.json`: open `cloud/` as the folder). A module of Effect that is not stable yet is named in
+`allowedUnstableApis` or `allowedExperimentalApis` before it is used.
+
+`tsrs`, `oxlint` and `@oxlint/plugins` are the versions Vite+ runs, and `@effect/tsgo`'s README lists the ones it
+supports: update the four together.
 
 ## Layout
 

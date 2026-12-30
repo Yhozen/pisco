@@ -80,8 +80,8 @@ library, and do not take Effect UI code from memory or from the web.
 
 ## Checks
 
-- `cloud/`'s lint (oxlint with `@cloudflare/oxlint-config` and anti-slop, its Effect rules included) and format
-  check pass. Fix what they report; a rule turned off for one line says why.
+- `cloud/`'s types, lint (oxlint with `@cloudflare/oxlint-config`, and anti-slop's rules it does not have, the Effect
+  ones included) and format check pass. Fix what they report; a rule turned off for one line says why.
 
 - A Story for every `update` that has a branch; a Scene for every page, driven by roles and names, not by classes.
   Plant a wrong transition and watch the test fail before trusting it.

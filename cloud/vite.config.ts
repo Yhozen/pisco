@@ -19,13 +19,17 @@ export default defineConfig({
     extends: [cloudflare],
     env: cloudflare.env,
     ignorePatterns: [...cloudflare.ignorePatterns, ...notOurs],
-    options: { typeAware: true, denyWarnings: true },
+    // typeCheck off: `pnpm typecheck` checks the whole programs, Effect's diagnostics with them.
+    options: { typeAware: true, typeCheck: false, denyWarnings: true },
     jsPlugins: [
       { name: "anti-slop", specifier: "./tools/oxlint/anti-slop/index.ts" },
       { name: "anti-slop-effect", specifier: "./tools/oxlint/anti-slop/effect/index.ts" },
     ],
     rules: {
-      "oxc/no-accumulating-spread": "error",
+      // Two of anti-slop's rules the preset carries but turns off since 0.4.0: kept.
+      "quality/no-known-value-widening": "error",
+      "quality/no-object-parameters": "error",
+      // anti-slop's rules the preset does not carry (tools/oxlint/anti-slop/UPSTREAM.md).
       "anti-slop/no-module-mocking": "error",
       "anti-slop/no-runtime-typeof": "error",
       "anti-slop/no-shape-in-symbol-names": "error",
