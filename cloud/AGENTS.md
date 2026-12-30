@@ -2,7 +2,7 @@
 
 cloud/ is PISCO's site on Cloudflare: one Worker at https://pisco.rccpr.tech and one R2 bucket, and the pages of the
 store and the launcher. What it serves, the commands and the deploy are in [README.md](README.md). Before working in
-`apps/store/` or `apps/launcher/`, read that folder's `AGENTS.md`.
+`apps/launcher/`, read its `AGENTS.md`.
 
 ## Effect
 
@@ -12,13 +12,12 @@ Before writing any Effect code, first read `node_modules/effect/AGENTS.md` **com
 above are there after `pnpm install` in cloud/. `@effect/platform-node` (the catalog) and `@effect/vitest`
 (`package.json`) move with it.
 
-Types are checked with [tsrs](https://github.com/oxc-project/tsrs), the TypeScript 7 compiler in Rust; `typescript`
-itself is not installed. `@effect/tsgo` has a build of tsrs with Effect's language service in it, and
-`pnpm typecheck` runs that one, so an Effect error or warning fails it; suggestions show in the editor only. The options
-are in `tsconfig.base.json`'s `plugins`, under the name `@effect/language-service` (that package is for TypeScript 5
-and 6, and is not used). `pnpm install` puts the same build in `node_modules/tsrs`, for editors
-(`.vscode/settings.json`: open `cloud/` as the folder). A module of Effect that is not stable yet is named in
-`allowedUnstableApis` or `allowedExperimentalApis` before it is used.
+`pnpm typecheck` runs [tsrs](https://github.com/oxc-project/tsrs), the TypeScript 7 compiler in Rust (`typescript` itself
+is not installed). `pnpm lint` has Effect's rules, `effecttsgo/…`: `@effect/tsgo`'s `recommended` preset in
+`vite.config.ts`. `pnpm install` patches oxlint and tsrs for them (`prepare`); if lint says "Unknown plugin:
+'effecttsgo'", run `pnpm run prepare`. Their options are in `tsconfig.base.json`'s `plugins`, under the name
+`@effect/language-service`: `diagnostics` is off there so that tsrs does not report them a second time, and a module of
+Effect that is not stable yet is named in `allowedUnstableApis` or `allowedExperimentalApis` before it is used.
 
 `tsrs`, `oxlint` and `@oxlint/plugins` are the versions Vite+ runs, and `@effect/tsgo`'s README lists the ones it
 supports: update the four together.
