@@ -97,17 +97,27 @@ Nothing sends to it yet.
 
 A request has `Authorization: Bearer <key>` and says its `Content-Length`. The answers:
 
-| Status        | Means                                                                              | The sender            |
-| ------------- | ---------------------------------------------------------------------------------- | --------------------- |
-| 201           | kept                                                                               | is done               |
-| 200           | a file of this name was there and stays as it was: the first answer was lost       | is done               |
-| 429, 503      | too many at once, or the bucket did not take it; `Retry-After` says when           | tries again later     |
-| any other 4xx | 401 no known key, 404 no such address, 405 not `PUT`, 411 no length, 413 too large | gives up, and says so |
+| Status        | Means                                                                                   | The sender            |
+| ------------- | --------------------------------------------------------------------------------------- | --------------------- |
+| 201           | kept                                                                                    | is done               |
+| 200           | a file of this name was there and stays as it was: the first answer was lost            | is done               |
+| 429, 503      | too many at once, or the bucket or the database did not answer; `Retry-After` says when | tries again later     |
+| any other 4xx | 401 no known key, 404 no such address, 405 not `PUT`, 411 no length, 413 too large      | gives up, and says so |
 
-**Keys.** `pnpm debug:key <label> <file>` makes one: the key goes into the new file, and its line for `apps/debug/src/keys.ts` is
-printed. That list has a label and a sha256 a key, so it can be public; a label is no person's name. A key works from the next
-deploy on, and ends with the deploy after its line is taken out. A key that got out can add files under its label until then, and
-nothing else. The limits are Cloudflare's own: approximate, and counted in each of its locations apart.
+**Testers.** A tester makes a key and tells the maintainer its fingerprint, the key's sha256. The key stays with the tester. The
+D1 database `pisco-debug-testers` has a label and a fingerprint each (`apps/debug/migrations/`), and the Worker asks it at every
+upload. So a tester is let in, or taken out, without a deploy, from the next upload on. What was sent stays. A key that got out can add
+files under its label until then, and nothing else.
+
+```sh
+pnpm debug:testers key ~/.pisco/debug-key      # a tester: a new key into that file, its fingerprint on the screen
+pnpm debug:testers add <label> <fingerprint>   # the maintainer; a label is no person's name
+pnpm debug:testers revoke <label>
+pnpm debug:testers list                        # labels only
+```
+
+All but `key` take the login below, with D1 edit. The limits are Cloudflare's own: approximate, and counted in each of its locations
+apart.
 
 **Reading** takes a login to the account (`CLOUDFLARE_API_TOKEN` with R2 read, `CLOUDFLARE_ACCOUNT_ID`):
 
@@ -116,7 +126,7 @@ pnpm debug:runs list --days 7     # each run: whether it ended, is going, or was
 pnpm debug:runs pull <run>        # its files, into out/debug-runs/<run>/
 ```
 
-The bucket is protected: a stack without it is refused, not carried out. Its files hold what a run is made of, a game's pictures among it,
+The bucket and the database are protected: a stack without them is refused, not carried out. Its files hold what a run is made of, a game's pictures among it,
 so nothing of it goes into the repository.
 
 ## Deploying
@@ -127,7 +137,7 @@ deploys `prod`, puts the smoke test's file and runs the smoke test, one deploy a
 deploys; set it to `false` to stop. The site moved from its placeholder stack (`PiscoPlaceholder`, now destroyed) on 2026-12-04.
 The secrets are `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
 
-By hand, from `cloud/`, with `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` set (the token needs Workers Scripts, Workers
+By hand, from `cloud/`, with `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` set (the token needs Workers Scripts, D1, Workers
 R2 Storage, Workers Routes / custom domains on `rccpr.tech`, and DNS on `rccpr.tech`):
 
 ```sh

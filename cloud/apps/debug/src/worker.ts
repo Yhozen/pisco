@@ -1,80 +1,135 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Takes the files of debug runs into a private bucket (cloud/README.md, "Debug runs"). It adds, and does nothing else: no
 // address reads, lists, changes or deletes. What a file holds is not looked at.
-import { plain } from "../../site/src/respond.ts";
-import { labelOf } from "./keys.ts";
-import type { Key } from "./keys.ts";
+import { D1, R2, Worker, Workers } from "@alchemy.run/cloudflare";
+import { D1Layer } from "@alchemy.run/cloudflare/D1/SQL";
+import type { HttpEffect } from "alchemy/Http";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { Effect, Layer, Option, Schema } from "effect";
+import { Digest } from "effect/crypto";
+import { HttpServerRequest } from "effect/http";
+import { compatibilityDate } from "../../site/src/compatibility.ts";
 import { keyOf, placeOf } from "./names.ts";
+import {
+  answer,
+  NoLength,
+  NoSuchAddress,
+  NotKept,
+  NotPut,
+  refusals,
+  TooLarge,
+  TooMany,
+  UnknownKey,
+} from "./refusals.ts";
+import { DebugRuns, DebugTesters, deployment } from "./resources.ts";
+import { TesterKey, Testers } from "./testers.ts";
 
-export interface Env {
-  readonly RUNS: R2Bucket;
-  readonly KEYS: ReadonlyArray<Key>;
-  readonly SAMPLES: RateLimit;
-  readonly FILES: RateLimit;
-}
+export const debugDomain = "pisco-debug.rccpr.tech";
 
 /** The most bytes one file may have. */
-export const most = { samples: 256 * 1024, files: 8 * 1024 * 1024 } as const;
+const most = { samples: 256 * 1024, files: 8 * 1024 * 1024 } as const;
 
-const lengthOf = (request: Request) => {
-  const said = request.headers.get("Content-Length");
+const bearer = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(["Bearer ", TesterKey]));
 
-  return said !== null && /^\d{1,15}$/.test(said) ? Number(said) : null;
-};
+const contentLength = Schema.decodeUnknownOption(
+  Schema.NumberFromString.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+);
 
-const here = () => plain(200, "Already here");
+export class Debug extends Worker<Debug, { readonly fetch: HttpEffect<RuntimeContext> }>()("Debug") {}
 
-export default {
-  // The cheapest check first; the body is read only once everything else is right.
-  async fetch(request: Request, env: Env): Promise<Response> {
-    const place = placeOf(new URL(request.url).pathname);
+const props = Effect.map(deployment, ({ prefix, production }) => ({
+  name: `${prefix}-debug`,
+  main: import.meta.url,
+  compatibility: { date: compatibilityDate },
+  observability: { enabled: true },
+  ...(production ? { domain: debugDomain, workersDev: false } : { workersDev: true }),
+}));
 
-    if (place === null) {
-      return plain(404, "Not found");
-    }
+const database = Layer.unwrap(
+  Effect.gen(function* () {
+    const testers = yield* D1.QueryDatabase(yield* DebugTesters);
 
-    if (request.method !== "PUT") {
-      return plain(405, "Method not allowed", { Allow: "PUT" });
-    }
+    return D1Layer(testers);
+  }),
+);
 
-    const label = await labelOf(request.headers.get("Authorization"), env.KEYS);
+export default Debug.make(
+  props,
+  Effect.gen(function* () {
+    const runs = yield* R2.ReadWriteBucket(yield* DebugRuns);
+    const testers = yield* Testers;
 
-    if (label === null) {
-      return plain(401, "This key is not known", { "WWW-Authenticate": "Bearer" });
-    }
+    const limits = {
+      samples: yield* Workers.RateLimit("SAMPLES", { namespaceId: 7201, simple: { limit: 120, period: 60 } }),
+      files: yield* Workers.RateLimit("FILES", { namespaceId: 7202, simple: { limit: 10, period: 60 } }),
+    };
 
-    const limit = place.kind === "samples" ? env.SAMPLES : env.FILES;
-    const { success } = await limit.limit({ key: label });
+    const authorize = Effect.fn("authorize")(function* (authorization: string | undefined) {
+      const [, key] = yield* Effect.fromOption(bearer(authorization)).pipe(Effect.mapError(() => new UnknownKey()));
+      const tester = yield* testers.withKey(key).pipe(Effect.mapError((cause) => new NotKept({ cause })));
 
-    if (!success) {
-      return plain(429, "Too many at once: later", { "Retry-After": "60" });
-    }
+      return yield* Effect.fromOption(tester).pipe(Effect.mapError(() => new UnknownKey()));
+    });
 
-    const length = lengthOf(request);
+    const admit = Effect.fn("admit")(function* (kind: keyof typeof limits, label: string) {
+      const { success } = yield* limits[kind]
+        .limit({ key: label })
+        .pipe(Effect.mapError((cause) => new NotKept({ cause })));
 
-    if (length === null) {
-      return plain(411, "Content-Length is needed");
-    }
+      return success ? undefined : yield* new TooMany();
+    });
 
-    if (length > most[place.kind]) {
-      return plain(413, `At most ${most[place.kind]} bytes`);
-    }
+    /** Whether the file is new. One that is there stays as it is: asked for again, its first answer was lost. */
+    const keep = Effect.fn("keep")(
+      function* (key: string, body: HttpServerRequest.HttpServerRequest["stream"], length: number) {
+        if ((yield* runs.head(key)) !== null) {
+          return false;
+        }
 
-    const key = keyOf(label, place);
+        // (a stream of nothing has no length R2 would take)
+        const kept = yield* runs.put(key, length === 0 ? new Uint8Array() : body, {
+          contentLength: length,
+          onlyIf: { etagDoesNotMatch: "*" },
+        });
 
-    try {
-      // A file that is there stays as it is. Asked for again, its first answer was lost: that is no error.
-      if ((await env.RUNS.head(key)) !== null) {
-        return here();
+        return kept !== null;
+      },
+      Effect.mapError((cause) => new NotKept({ cause })),
+    );
+
+    // The cheapest check first; the body is read only once everything else is right.
+    const upload = Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const place = placeOf(new URL(request.url, "http://debug").pathname);
+
+      if (place === null) {
+        return yield* new NoSuchAddress();
       }
 
-      const kept = await env.RUNS.put(key, request.body, { onlyIf: { etagDoesNotMatch: "*" } });
+      if (request.method !== "PUT") {
+        return yield* new NotPut();
+      }
 
-      return kept === null ? here() : plain(201, "Kept");
-    } catch (error) {
-      console.error("not kept", key, error);
+      const { label } = yield* authorize(request.headers["authorization"]);
+      yield* admit(place.kind, label);
+      const length = Option.getOrNull(contentLength(request.headers["content-length"]));
 
-      return plain(503, "Not kept: later", { "Retry-After": "10" });
-    }
-  },
-} satisfies ExportedHandler<Env>;
+      if (length === null) {
+        return yield* new NoLength();
+      }
+
+      if (length > most[place.kind]) {
+        return yield* new TooLarge({ most: most[place.kind] });
+      }
+
+      return (yield* keep(keyOf(label, place), request.stream, length))
+        ? answer(201, "Kept")
+        : answer(200, "Already here");
+    });
+
+    return { fetch: upload.pipe(Effect.catchTags(refusals)) };
+  }).pipe(
+    Effect.provide(Testers.layer.pipe(Layer.provide([database, Digest.layerWebCrypto]))),
+    Effect.provide([R2.ReadWriteBucketBinding, D1.QueryDatabaseBinding, Workers.RateLimitBinding]),
+  ),
+);

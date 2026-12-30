@@ -1,116 +1,91 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-import { DateTime, Effect, FileSystem, Path } from "effect";
-import { dayOf, isRun, lastFile, placeOfKey } from "../src/names.ts";
-import { Runs, RunsError } from "./bucket.ts";
-import type { Kept } from "./bucket.ts";
+import { Array, DateTime, Duration, Effect, FileSystem, Path, Schema } from "effect";
+import { dayOf, lastFile, placeOfKey } from "../src/names.ts";
+import { RunFiles } from "./run-files.ts";
+import type { RunFile } from "./run-files.ts";
 
-export interface Run {
-  readonly run: string;
-  readonly label: string;
-  readonly samples: number;
-  readonly files: number;
-  readonly bytes: number;
-  readonly seconds: number;
-  readonly state: "ended" | "going" | "cut short";
+export class NoSuchRun extends Schema.TaggedError<NoSuchRun>()("NoSuchRun", { run: Schema.String }) {
+  override get message() {
+    return `${this.run}: no such run in the bucket (pnpm debug:runs list has them)`;
+  }
 }
 
 // A sample comes every 10 seconds: after two minutes without one a run is not going any more.
-const silence = 120_000;
+const silence = Duration.minutes(2);
 
-/** The runs these objects are of, the newest first. A key that is no run's is left out. */
-export const runsOf = (objects: ReadonlyArray<Kept>, now: DateTime.Utc): ReadonlyArray<Run> => {
-  const runs = new Map<string, Run & { readonly first: number; readonly last: number }>();
+const placed = (files: ReadonlyArray<RunFile>) =>
+  files.flatMap((file) => {
+    const place = placeOfKey(file.key);
 
-  for (const { key, size, at } of objects) {
-    const place = placeOfKey(key);
+    return place === null ? [] : [{ ...place, file }];
+  });
 
-    if (place === null) {
-      continue;
-    }
+type Placed = ReturnType<typeof placed>[number];
 
-    const id = `${place.label}/${place.run}`;
-    const when = DateTime.toEpochMillis(at);
-    const had = runs.get(id);
-    const first = Math.min(had?.first ?? when, when);
-    const last = Math.max(had?.last ?? when, when);
-    const ended = had?.state === "ended" || (place.kind === "files" && place.name === lastFile);
-    const going = DateTime.toEpochMillis(now) - last < silence;
+const summaryOf = (files: Array.NonEmptyReadonlyArray<Placed>, now: DateTime.Utc) => {
+  const [{ run, label }] = files;
+  const times = Array.map(files, ({ file }) => file.last_modified);
+  const first = Array.min(times, DateTime.Order);
+  const last = Array.max(times, DateTime.Order);
+  const ended = files.some(({ kind, name }) => kind === "files" && name === lastFile);
+  const going = Duration.isLessThan(DateTime.distance(last, now), silence);
 
-    runs.set(id, {
-      run: place.run,
-      label: place.label,
-      samples: (had?.samples ?? 0) + (place.kind === "samples" ? 1 : 0),
-      files: (had?.files ?? 0) + (place.kind === "files" ? 1 : 0),
-      bytes: (had?.bytes ?? 0) + size,
-      seconds: Math.round((last - first) / 1000),
-      state: ended ? "ended" : going ? "going" : "cut short",
-      first,
-      last,
-    });
-  }
-
-  return Array.from(runs.values(), ({ first: _first, last: _last, ...run }) => run).sort((a, b) =>
-    b.run.localeCompare(a.run),
-  );
+  return {
+    run,
+    label,
+    samples: files.filter(({ kind }) => kind === "samples").length,
+    files: files.filter(({ kind }) => kind === "files").length,
+    bytes: files.reduce((sum, { file }) => sum + file.size, 0),
+    seconds: Math.round(Duration.toSeconds(DateTime.distance(first, last))),
+    state: ended ? "ended" : going ? "going" : "cut short",
+  };
 };
+
+/** The runs these files are of, the newest first. A file that is no run's is left out. */
+export const runsOf = (files: ReadonlyArray<RunFile>, now: DateTime.Utc) =>
+  Object.values(Array.groupBy(placed(files), ({ label, run }) => `${run} ${label}`))
+    .map((of) => summaryOf(of, now))
+    .sort((a, b) => b.run.localeCompare(a.run));
 
 /** The runs that began in the last `days` days (UTC), today's among them. */
 export const recentRuns = Effect.fn("recentRuns")(function* (days: number) {
-  const runs = yield* Runs;
+  const runFiles = yield* RunFiles;
   const now = yield* DateTime.now;
 
-  const prefixes = Array.from({ length: days }, (_, back) => {
-    const day = DateTime.formatIsoDateUtc(DateTime.subtract(now, { days: back })).replaceAll("-", "");
+  const files = yield* Effect.forEach(
+    Array.makeBy(days, (back) => DateTime.formatIsoDateUtc(DateTime.subtract(now, { days: back }))),
+    (day) => runFiles.list(`runs/${day.replaceAll("-", "")}/`),
+    { concurrency: 4 },
+  );
 
-    return `runs/${day}/`;
-  });
-
-  const objects = yield* Effect.forEach(prefixes, (prefix) => runs.list(prefix), { concurrency: 4 });
-
-  return runsOf(objects.flat(), now);
+  return runsOf(files.flat(), now);
 });
 
 /** A run's files, into `<into>/<run>/`. A file that is there already is not fetched again. */
 export const pullRun = Effect.fn("pullRun")(function* (run: string, into: string) {
-  const runs = yield* Runs;
+  const runFiles = yield* RunFiles;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-
-  if (!isRun(run)) {
-    return yield* new RunsError({ message: `${run}: not a run's name (pnpm debug:runs list has them)` });
-  }
-
-  const objects = yield* runs.list(`runs/${dayOf(run)}/`);
-
-  const wanted = objects.flatMap(({ key }) => {
-    const place = placeOfKey(key);
-
-    return place?.run === run ? [{ key, ...place }] : [];
-  });
-
-  if (wanted.length === 0) {
-    return yield* new RunsError({ message: `${run}: no such run in the bucket` });
-  }
-
   const folder = path.join(into, run);
+  const files = placed(yield* runFiles.list(`runs/${dayOf(run)}/`)).filter((file) => file.run === run);
+
+  if (files.length === 0) {
+    return yield* new NoSuchRun({ run });
+  }
+
   yield* fs.makeDirectory(path.join(folder, "samples"), { recursive: true });
   yield* fs.makeDirectory(path.join(folder, "files"), { recursive: true });
 
-  const fetched = yield* Effect.forEach(
-    wanted,
-    Effect.fnUntraced(function* ({ key, kind, name }) {
-      const file = path.join(folder, kind, name);
-
-      if (yield* fs.exists(file)) {
-        return 0;
-      }
-
-      yield* fs.writeFile(file, yield* runs.get(key));
-
-      return 1;
-    }),
-    { concurrency: 8 },
+  const missing = yield* Effect.filter(files, ({ kind, name }) =>
+    Effect.map(fs.exists(path.join(folder, kind, name)), (exists) => !exists),
   );
 
-  return { folder, files: wanted.length, fetched: fetched.reduce<number>((sum, one) => sum + one, 0) };
+  yield* Effect.forEach(
+    missing,
+    ({ file, kind, name }) =>
+      Effect.flatMap(runFiles.get(file.key), (body) => fs.writeFile(path.join(folder, kind, name), body)),
+    { concurrency: 8, discard: true },
+  );
+
+  return { folder, files: files.length, fetched: missing.length };
 });

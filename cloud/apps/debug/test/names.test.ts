@@ -2,22 +2,22 @@
 import { assert, describe, it } from "@effect/vitest";
 import { DateTime } from "effect";
 import { runsOf } from "../scripts/read-runs.ts";
-import { keys } from "../src/keys.ts";
-import { isLabel, keyOf, placeOf, placeOfKey } from "../src/names.ts";
+import { RunFile } from "../scripts/run-files.ts";
+import { keyOf, placeOf, placeOfKey } from "../src/names.ts";
 
 const run = "20261230-141502-a1b2c3";
 
 describe("a debug file's name", () => {
   it.each([
-    [`/runs/${run}/samples/000001.json.gz`, `runs/20261230/owner/${run}/samples/000001.json.gz`],
-    [`/runs/${run}/files/start.json`, `runs/20261230/owner/${run}/files/start.json`],
-    [`/runs/${run}/files/log.txt.gz`, `runs/20261230/owner/${run}/files/log.txt.gz`],
-    [`/runs/${run}/files/shot-1.png`, `runs/20261230/owner/${run}/files/shot-1.png`],
-  ])("%s is kept as %s, and read back", (address, key) => {
-    const place = placeOf(address);
-    assert.isNotNull(place);
-    assert.strictEqual(place === null ? null : keyOf("owner", place), key);
-    assert.deepStrictEqual(placeOfKey(key), place === null ? null : { ...place, label: "owner" });
+    ["samples", "000001.json.gz"],
+    ["files", "start.json"],
+    ["files", "log.txt.gz"],
+    ["files", "shot-1.png"],
+  ] as const)("%s/%s is kept by day, label and run, and read back", (kind, name) => {
+    const key = `runs/20261230/owner/${run}/${kind}/${name}`;
+    assert.deepStrictEqual(placeOf(`/runs/${run}/${kind}/${name}`), { run, kind, name });
+    assert.strictEqual(keyOf("owner", { run, kind, name }), key);
+    assert.deepStrictEqual(placeOfKey(key), { run, kind, name, label: "owner" });
   });
 
   it.each([
@@ -49,13 +49,8 @@ describe("a debug file's name", () => {
   });
 });
 
-const now = DateTime.makeUnsafe("2026-12-30T15:00:00Z");
-
-const kept = (key: string, at: string, size = 1000) => ({
-  key: `runs/20261230/${key}`,
-  size,
-  at: DateTime.makeUnsafe(at),
-});
+const kept = (key: string, at: string, size = 1000) =>
+  new RunFile({ key: `runs/20261230/${key}`, size, last_modified: DateTime.makeUnsafe(at) });
 
 describe("the list of runs", () => {
   it("says how each went: ended, going, or cut short", () => {
@@ -69,7 +64,7 @@ describe("the list of runs", () => {
         kept("owner/20261230-145900-cccc/samples/000001.json.gz", "2026-12-30T14:59:50Z"),
         kept("owner/a stray file", "2026-12-30T14:59:50Z"),
       ],
-      now,
+      DateTime.makeUnsafe("2026-12-30T15:00:00Z"),
     );
 
     assert.deepStrictEqual(runs, [
@@ -85,17 +80,5 @@ describe("the list of runs", () => {
       },
       { run: "20261230-140000-aaaa", label: "owner", samples: 1, files: 2, bytes: 3000, seconds: 60, state: "ended" },
     ]);
-  });
-});
-
-describe("the public list of keys", () => {
-  it("has a label and a sha256 each, no two alike", () => {
-    for (const { label, sha256 } of keys) {
-      assert.isTrue(isLabel(label), label);
-      assert.match(sha256, /^[0-9a-f]{64}$/);
-    }
-
-    assert.strictEqual(new Set(keys.map(({ label }) => label)).size, keys.length);
-    assert.strictEqual(new Set(keys.map(({ sha256 }) => sha256)).size, keys.length);
   });
 });

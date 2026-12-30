@@ -19,7 +19,7 @@
     "infra:deploy": "pnpm --filter @pisco-cloud/infra run deploy",
     "dev": "node apps/site/scripts/dev.ts",
     "debug:runs": "node apps/debug/scripts/runs.ts",
-    "debug:key": "node apps/debug/scripts/new-key.ts"
+    "debug:testers": "node apps/debug/scripts/testers.ts"
   },
   "devDependencies": {
     "@cloudflare/oxlint-config": "0.4.0",
