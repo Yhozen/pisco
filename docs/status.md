@@ -318,7 +318,7 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   conversation runs at about 16. It was played by hand past the first camp into the mine, whose tunnel was measured on a first visit.
   `pisco build` makes its image from the installed game, whose digest the recipe holds, and `pisco open` plays it. A script
   played it on past the first fight. Its pictures on Direct3D 11 were not compared with Windows', and it was not
-  played to its end. On the native host it runs with its default, Direct3D 12 (Nanite, Lumen), into the first camp at 30 frames a
+  played to its end. On the native host it runs with its default, Direct3D 12 (Nanite, Lumen), into the first camp at 25 to 32 frames a
   second, highest settings, 1920x1200, on an RTX 5080 Laptop; there its pictures were compared with the real game's.
 - **Crimsonland** ([crimsonland.md](crimsonland.md)), Steam's version 1.3.5.2: its four images build (796,814
   instructions, 6 not lifted) into a module of 13.7 MB, and `pisco build` makes its image from an installed copy. In

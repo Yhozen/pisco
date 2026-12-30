@@ -81,7 +81,7 @@ prints what NVIDIA's and Intel's drivers do.
 them in itself otherwise, and four shaders of Metro Exodus came out broken ("Expression can't be introduced").
 
 **No check of an indirect dispatch's size** on Vulkan. wgpu makes one of more than 65,535 groups a side nothing. Direct3D 12 has that limit on
-paper, and its drivers run more: Unreal Engine 5 asks for 160,000 at once. (On the Direct3D 12 back end wgpu needs the check for its own
+paper too, but Unreal Engine 5 asks for 160,000 at once, and its picture is right only when they run. (On the Direct3D 12 back end wgpu needs the check for its own
 built-in values, so there it stays.)
 
 **wgpu has a thread of its own.** The back end's calls are gathered there and answered by events, as a browser's are by its GPU

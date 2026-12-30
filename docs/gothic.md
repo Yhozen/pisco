@@ -293,11 +293,15 @@ steps, the largest of red, green and blue:
 |---|---|---|
 | the menu | 0.0 | 0.0 |
 | the choice of answers (two people who move) | 8 to 10 | 2 to 6 |
-| the first camp | 5.4 | 1.4 |
+| the first camp | 5.4 to 6.5 | 1.4 (two moments of one run) |
 
-The real game looks the same with `-noraytracing`, so its Lumen uses no ray tracing hardware at these settings.
+The real game looks the same with `-noraytracing`: ray tracing hardware makes no difference to be seen in these views. The camp here is
+a little lighter than the real one (19.5 of 256 steps on average in green, 17.0 there); why was not looked into.
 
-**The speed** in that conversation and in the camp is about 32 and 30 frames a second. The real game's was not measured.
+**The speed** in that conversation was 25 to 32 frames a second over six runs, and 29 in the camp in one. A test suite ran on the same PC
+during most of them. The real game's was not measured. Of a frame of 32 ms there, the back end's own work is 14 ms, and 15 ms are a wait for
+answers of the GPU, which was busy half of the time. An answer comes 25 to 46 ms after it was asked for. With more answers allowed under
+way (96, not 16) the game itself waited for them, and no frame was faster, so the bound stays.
 
 **What it asked for:**
 
@@ -308,7 +312,7 @@ The real game looks the same with `-noraytracing`, so its Lumen uses no ray trac
   bottom of the canyon: brown walls, where the real ones are blue from the sky. 453 of the shaders had such a shift that
   mattered. (None of 20,000 of Metro Exodus Enhanced Edition's has.)
 - **160,000 groups in one dispatch.** The engine builds its field of distances with them. wgpu makes a dispatch of more than 65,535 a side
-  nothing, and Direct3D's documentation has the same limit, but the drivers run it. The field stayed full of holes.
+  nothing, and Direct3D's documentation has the same limit, but the game asks for it. The field stayed full of holes.
 - **The geometry shader of the colour table**: it passes its triangle on and chooses the slice. Without it every picture was black. Another
   gives its triangle to each of the 6 faces of a cube.
 - **64-bit atomics on a texture**: Nanite's depth and triangle in one number. The texture is a buffer of its texels.
@@ -323,4 +327,4 @@ The real game looks the same with `-noraytracing`, so its Lumen uses no ray trac
 - Its pictures were not compared with Windows'. Five of 1,200 made-up pixel shaders give another picture on the M1's
   graphics card than on the reference (`tools/diffcheck`).
 - Its sound was recorded and measured, not compared with Windows'.
-- On Direct3D 12: anything past the first camp, its speed on Windows, and where the time of a frame goes.
+- On Direct3D 12: anything past the first camp, its speed on Windows, and what makes the GPU's answers late.
