@@ -26,8 +26,9 @@ input = "game"
 app = 'C:\Game'
 
 [cpu]
-# the render thread, the server thread, and workers for terrain
-processors = 8
+# the game makes two workers for terrain fewer than it is told of. With 8, a Mac of four fast cores and four slow ones
+# had the render thread wait for a core (docs/horizon.md#fewer-long-frames)
+processors = 6
 
 [run]
 exe = 'C:\Game\horizon-client.exe'

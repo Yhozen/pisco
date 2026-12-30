@@ -77,10 +77,36 @@ In other runs that day the slowest 1 % and the longest frame were about even (17
 second, 57 to 107 against 64 to 65 ms), and the rest as here. So the average and the usual frame are better, and the
 rare long frame is at best a little better.
 
+## Fewer long frames
+
+(2026-12-30.) After that, 2 to 3 % of the refreshes still came after more than 33 ms. In a profile of the forest's flight
+those frames were not the page's or the GPU's work:
+
+- **The heap.** The game's thread waited 14 % of them for the heap's locks, which the workers for terrain held. A thread
+  now keeps its small blocks ([memory.md](memory.md#small-blocks-of-a-64-bit-app-2026-12-30)).
+- **The workers.** The game makes two fewer than the processors it is told of: six, on a Mac with four fast cores, beside
+  the page and the browser's GPU process. The recipe says 6 processors now, so there are four.
+
+The forest, runs in turns, vsync off:
+
+| | Shown, a second | Slowest 1 % | Over 33 ms | The scene loaded, s |
+|---|---|---|---|---|
+| Before (2 runs) | 56.9, 56.3 | 20.6, 19.7 | 2.5, 3.0 % | 13.0, 10.6 |
+| The heap (3 runs) | 57.7, 58.6, 58.3 | 23.1, 23.6, 22.0 | 1.3, 1.0, 1.3 % | 8.4, 9.1, 8.1 |
+| and 6 processors (2 runs) | 59.3, 58.7 | 28.4, 25.2 | 0.6, 0.3 % | 9.1, 10.1 |
+
+The village (1 run): 59.5 shown, the slowest 1 % at 33.5, 0.1 % over 33 ms, the longest 34 ms. With vsync on (1 run each)
+59.3 there and 58.2 in the forest, where it was 56.3 and 55.2.
+
+5 processors were as good in the flight, and the scene took 13 s to load.
+
+Two things that made other games faster have nothing to give here. The page sends 0.3 MiB of buffers a frame, so there is little
+to compare (Metro Exodus sent 88). It makes 14 pipelines in all, for 39 ms, so a record of them would save little.
+
 ## What is not done
 
 - It was not played by hand: a new world was opened and looked at, and the benchmark's scenes.
-- With vsync on, 2 to 3 % of the frames still take over 33 ms.
+- A display of more than 60 Hz shows 60 frames a second: the app is told of one of 60 Hz.
 - Its server thread was looked at in play. The benchmark runs without it (`--in-frame`), as the numbers of the browser
   build do.
 - No sound. No shader packs were tried.
