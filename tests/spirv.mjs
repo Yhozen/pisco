@@ -23,7 +23,7 @@
 // A case listed in tests/spirv-known.txt (`name reason`) is expected to fail and is said as known; one that passes
 // while listed fails the step, so the list is kept to what still differs (docs/plan.md, rule 9).
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'; import { execFileSync } from 'node:child_process'; import { tmpdir } from 'node:os'; import path from 'node:path';
-import { rewrite, rewriteDxil, finish } from '../web/gpu/spirv-prep.js';
+import { rewrite, finish, parse as parseModule, builder, signs, emit } from '../web/gpu/spirv-prep.js';
 import { keepForContinuing } from '../web/gpu/native-wgsl.js';
 import { leave } from '../web/leave.mjs';
 
@@ -287,10 +287,11 @@ for (const [name, pc, ...reads] of [
 // signed-*: a signed operation on unsigned types, as dxil-spirv writes them all: naga goes by the type (int(-9.5) was 0), so what
 // goes in and what comes out is of the signed type and cast; a float stays as it is. signed-types: with the signed types nothing changes
 const SIGNED = { 'float-to-int': [110, 7, [10]], 'int-to-float': [111, 3, [11]], 'negate': [126, 7, [11]], 'extract': [202, 7, [11, 12, 12]], 'abs': [12, 7, [1, 5, 11]], 'sign': [12, 7, [1, 7, 11]], 'min': [12, 7, [1, 39, 11, 12]], 'max': [12, 7, [1, 42, 11, 12]], 'clamp': [12, 7, [1, 45, 11, 12, 12]], 'msb': [12, 7, [1, 74, 11]] };
+const signedOnly = (bytes) => { const m = parseModule(bytes); return signs(m, builder(m)) ? { bytes: emit(m) } : null; };
 const signedOf = (name, sign) => () => {
   const [code, type, args] = SIGNED[name], ops = [op(17, 1), op(11, 1, ...str('GLSL.std.450')), op(14, 0, 1), op(15, 5, 30, ...str('main')), op(16, 30, 17, 1, 1, 1), op(19, 4), op(33, 5, 4), op(22, 3, 32), op(21, 7, 32, sign), op(43, 3, 10, 0xC1180000), op(43, 7, 11, 0xFFFFFFFF), op(43, 7, 12, 3),
     op(54, 4, 30, 0, 5), op(248, 31), op(code, type, 40, ...args), op(253), op(56)];
-  const r = rewriteDxil(module(41, ops)); if (sign) return r ? 'changed, with the signed types' : null; if (!r) return 'not changed';
+  const r = signedOnly(module(41, ops)); if (sign) return r ? 'changed, with the signed types' : null; if (!r) return 'not changed';
   const l = parse(r.bytes), of = (i) => i[0] & 0xFFFF, ints = new Set(l.filter((i) => of(i) === 21 && i[3] === 1).map((i) => i[1])), cast = new Map(l.filter((i) => of(i) === 124).map((i) => [i[2], i]));
   const done = l.find((i) => of(i) === code && (code !== 12 || i[4] === args[1])), out = [...cast.values()].find((i) => i[3] === done[2]), given = code === 12 ? done.slice(5) : code === 202 ? [done[3]] : done.slice(3), was = code === 12 ? args.slice(2) : args;
   if (type === 7 && !(ints.has(done[1]) && out?.[2] === 40 && out[1] === 7)) return 'its result is not the signed one, cast';
@@ -298,6 +299,13 @@ const signedOf = (name, sign) => () => {
   return type === 3 && (out || done[2] !== 40) ? 'a float result is cast' : null;
 };
 for (const name of Object.keys(SIGNED)) cases.push([`signed-${name}`, signedOf(name, 0)]);
+// signed-chain: the result of one goes into the next: that is cast too (it was taken for signed, as the first one's had just become)
+cases.push(['signed-chain', () => {
+  const r = signedOnly(module(43, [op(17, 1), op(11, 1, ...str('GLSL.std.450')), op(14, 0, 1), op(15, 5, 30, ...str('main')), op(16, 30, 17, 1, 1, 1), op(19, 4), op(33, 5, 4), op(21, 7, 32, 0), op(43, 7, 11, 0xFFFFFFFF), op(43, 7, 12, 3),
+    op(54, 4, 30, 0, 5), op(248, 31), op(12, 7, 40, 1, 42, 11, 12), op(12, 7, 41, 1, 39, 40, 12), op(253), op(56)]));
+  const l = parse(r.bytes), of = (i) => i[0] & 0xFFFF, type = new Map(l.filter((i) => [12, 124, 43].includes(of(i))).map((i) => [i[2], i[1]])), signed = l.find((i) => of(i) === 21 && i[3] === 1)[1];
+  return l.filter((i) => of(i) === 12).some((i) => i.slice(5).some((x) => type.get(x) !== signed)) ? 'an operand is not of the signed type' : null;
+}]);
 cases.push(['signed-types', () => Object.keys(SIGNED).map((n) => signedOf(n, 1)()).find((x) => x) ?? null]);
 
 // continuing-*: what a loop's `continuing` names of its body is kept in a variable for the native host's DirectX 12 (native-wgsl.js):

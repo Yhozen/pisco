@@ -195,6 +195,8 @@ before it in the ring is done, in nanoseconds, on one line that never goes back,
 written as a query's count is, by `GPU_H_SETTLED`. A timestamp with no work since the last one has the last one's time or a
 later one. Without the bit, and on a virtual clock (`SW_CLOCK`), the runtime sends none, and a Direct3D 11 timestamp is
 the CPU's time.
+`GPU_FEATURE_16BIT` says that shaders can have 16-bit floats and integers, in what they count with and in the buffers
+they read and write. Direct3D 12 then says it has 16-bit shader operations.
 
 The ids in the GPU ring's records (resources, root signatures, pipeline states) are given by the front end that makes
 them, and say which one it is: Direct3D 12's and Direct3D 9's begin at 1, Direct3D 11's at `GPU_ID_D3D11` (0x40000000),
@@ -353,6 +355,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_FMOD_TRACE` | debug | every FMOD call, to set against Wine's +snoop |
 | `SW_GL_STATS` | debug | OpenGL's calls between checkpoints, and each frame that took longer than 100 ms with what it did |
 | `SW_GPU` | run | Node: `native` draws on this machine's GPU ([native-host.md](../native-host.md)); without it nothing is drawn |
+| `SW_GPU_APART` | debug | with `SW_GPU=native`: `<folder>[,<shot>[,<width>[,<targets>[,<shader>]]]]`, the frame after that shot of the session taken apart: a picture of what each pass wrote, and all that the first dispatch of the shader (the start of its digest) is bound to |
 | `SW_GPU_BACKEND` | run | with `SW_GPU=native`: `vulkan`, `dx12` or `metal` |
 | `SW_GPU_CAPTURE` | debug | a folder under `out/`: the GPU ring's records of some frames and the guest bytes they read are written there, for `tools/gpu-replay.mjs` (`web/gpu/capture.js`), in Node and in the page (`tools/run-chrome.mjs`). It holds the app's data: never committed |
 | `SW_GPU_CAPTURE_AT` | debug | with `SW_GPU_CAPTURE`: the frames after a session's `shot` of this name are captured, in place of `SW_GPU_CAPTURE_FROM`: a moment of a run whose count of presents is not the same twice (the host's clock) |
@@ -360,7 +363,9 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_GPU_CAPTURE_FROM` | debug | with `SW_GPU_CAPTURE`: the presents before them (default 0); what makes and fills objects before is kept |
 | `SW_GPU_COUNTS` | debug | the null GPU back end answers occlusion queries, with one sample a draw inside them, this many milliseconds after their list ran (every third answer three times as many; a `GPU_EXECUTE_LATE` list is answered in parts, where its targets change after 200 draws, each part that long after the part before), and writes what a `GPU_EXECUTE_LATE` list copies into a `GPU_RESOURCE_READ_LATE` buffer then too (another list's, Direct3D 12's into a read back heap, at once); without it they answer 0 |
 | `SW_GPU_DRAWS` | debug | `before`: Direct3D 9's and OpenGL's draws and the GPU ring's reader as they were before their rework, in the page and in Node ([rendering.md](../rendering.md#the-switch)) |
+| `SW_GPU_HITCHES` | debug | with `SW_GPU=native`: say what each frame longer than this many milliseconds waited for |
 | `SW_GPU_NAME` | run | with `SW_GPU=native`: the GPU whose name has this in it |
+| `SW_GPU_PIPELINES` | run | with `SW_GPU=native`: a file that keeps the pipelines drawn with, for the next run to make while the app starts |
 | `SW_GPU_RAYS` | debug | with `SW_GPU=native`: `0`, as on a GPU without ray queries |
 | `SW_GPU_TRACE` | debug | the null GPU back end: every record |
 | `SW_GPU_TRACE_FRAME` | debug | the null GPU back end: the records of this frame |
@@ -381,6 +386,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_SEED` | run | the seed of the random source after SW_RANDOM's values (default 1) |
 | `SW_SESSION` | run | a session to play ([sessions.md](sessions.md)): the host turns it into SW_SESSION_STEPS |
 | `SW_SESSION_STEPS` | run | the steps of a session as the runtime's player reads them, separated by `;` |
+| `SW_SHADER_DUMP` | debug | with `SW_GPU=native`: the folder the shaders without a translation are written to as the app makes them, for tools/shader-prep.mjs |
 | `SW_SHOT` | test | a React Native app in Node: the last frame presented, as a PNG file |
 | `SW_SHOT_EVERY` | debug | the page saves every nth flip |
 | `SW_SHOTS` | run | with `SW_GPU=native`: the folder a session's shots go to (default: `shots/` beside the module) |

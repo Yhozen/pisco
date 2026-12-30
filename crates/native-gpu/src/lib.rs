@@ -8,6 +8,10 @@
 //! - A command encoder is a list of words JavaScript wrote (commands.rs), run at the submit: a draw crosses nothing.
 //! - What is answered later (a buffer mapped, work done, a pipeline made on a thread, an error no scope took) is put in
 //!   `events`, and JavaScript is called to take them. A thread waits for each submission in turn.
+//! - The device is a thread's own (`Host`, the thread "gpu"): what JavaScript calls is a job in its queue, done in the order it
+//!   was called, so the page's thread goes on while a frame's commands are encoded and sent, or while the window has no
+//!   image free. Jobs are handed over together, at a submit and where an answer is waited for (`later`). What goes wrong
+//!   in one is an `error` event. A buffer that is mapped is read where it is, past the queue (MAPPED).
 mod auto;
 mod commands;
 mod describe;
@@ -17,6 +21,7 @@ use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi_derive::napi;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc, Mutex, OnceLock};
 
 /// An object of WebGPU's by its number
@@ -54,17 +59,43 @@ impl Events {
     }
 }
 
+// (what a job is given it owns: bytes of the app's are copied first, as the app may write over them)
+type Job = Box<dyn FnOnce(&mut Host) -> Result<()> + Send>;
+static JOBS: OnceLock<mpsc::Sender<Vec<Job>>> = OnceLock::new();
+static MAPPED: Mutex<BTreeMap<u32, wgpu::Buffer>> = Mutex::new(BTreeMap::new());
+
 pub struct Host { pub device: wgpu::Device, pub queue: wgpu::Queue, pub objects: Vec<Object>, waits: mpsc::Sender<Wait>, scopes: Vec<wgpu::ErrorScopeGuard>, submitted: bool, dx12: bool }
 struct Opened { adapter: wgpu::Adapter, instance: wgpu::Instance }
 thread_local! {
     static OPENED: std::cell::RefCell<Option<Opened>> = const { std::cell::RefCell::new(None) };
-    static HOST: std::cell::RefCell<Option<Host>> = const { std::cell::RefCell::new(None) };
+    static WAITING: std::cell::RefCell<Vec<Job>> = const { std::cell::RefCell::new(vec![]) };
 }
 static EVENTS: OnceLock<Events> = OnceLock::new();
 
 pub fn bad<T>(what: impl Into<String>) -> Result<T> { Err(Error::from_reason(what.into())) }
-fn with<T>(f: impl FnOnce(&mut Host) -> Result<T>) -> Result<T> {
-    HOST.with(|h| match h.borrow_mut().as_mut() { Some(h) => f(h), None => bad("no device") })
+fn hand() -> Result<()> {
+    let jobs = WAITING.with(|w| std::mem::take(&mut *w.borrow_mut())); if jobs.is_empty() { return Ok(()); }
+    match JOBS.get() { Some(j) => j.send(jobs).map_err(|_| Error::from_reason("the GPU's thread ended")), None => bad("no device") }
+}
+/// A job for the GPU's thread, handed over with the next that is wanted soon (or when they are many)
+fn job(f: impl FnOnce(&mut Host) -> Result<()> + Send + 'static) -> Result<()> {
+    if WAITING.with(|w| { let mut w = w.borrow_mut(); w.push(Box::new(f)); w.len() }) >= 256 { hand() } else { Ok(()) }
+}
+/// A job, and all before it, now
+pub fn now(f: impl FnOnce(&mut Host) -> Result<()> + Send + 'static) -> Result<()> { WAITING.with(|w| w.borrow_mut().push(Box::new(f))); hand() }
+/// What a job answers, waited for
+fn asked<T: Send + 'static>(f: impl FnOnce(&mut Host) -> Result<T> + Send + 'static) -> Result<T> {
+    let (tell, told) = mpsc::channel(); now(move |h| { let _ = tell.send(f(h)); Ok(()) })?;
+    told.recv().map_err(|_| Error::from_reason("the GPU's thread ended"))?
+}
+fn wrong(message: String) { if let Some(ev) = EVENTS.get() { ev.say(json!({ "what": "error", "message": message })); } }
+fn work(mut h: Host, jobs: mpsc::Receiver<Vec<Job>>) {
+    for j in jobs.into_iter().flatten() {
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| j(&mut h))) {
+            Ok(Ok(())) => {} Ok(Err(e)) => wrong(e.reason.to_string()),
+            Err(p) => wrong(format!("wgpu panicked: {}", p.downcast_ref::<String>().map(String::as_str).or(p.downcast_ref::<&str>().copied()).unwrap_or("?"))),
+        }
+    }
 }
 macro_rules! getter { ($name:ident, $kind:ident, $t:ty) => {
     pub fn $name(&self, id: u32) -> Result<&$t> {
@@ -101,10 +132,19 @@ fn tier1(a: &wgpu::Adapter) -> bool {
     a.features().contains(TIER1_IS) && [R8Unorm, R8Snorm, R8Uint, R8Sint, Rg8Unorm, Rg8Snorm, Rg8Uint, Rg8Sint, R16Unorm, R16Snorm, R16Uint, R16Sint, R16Float, Rg16Unorm, Rg16Snorm, Rg16Uint, Rg16Sint, Rg16Float,
         Rgba16Unorm, Rgba16Snorm, Rgb10a2Uint, Rgb10a2Unorm, Rg11b10Ufloat].into_iter().all(|f| a.get_texture_format_features(f).allowed_usages.contains(wgpu::TextureUsages::STORAGE_BINDING))
 }
-fn about(info: wgpu::AdapterInfo, f: wgpu::Features, l: wgpu::Limits, tier1: bool) -> String {
+// the formats one shader may read and write of a storage texture (WebGPU has a list of them, texture-formats-tier2; this is the GPU's own)
+fn read_write(a: &wgpu::Adapter, f: wgpu::Features) -> Vec<Value> {
+    use wgpu::TextureFormat::*;
+    if !f.contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES) { return vec![]; }
+    [R8Unorm, R8Snorm, R8Uint, R8Sint, Rg8Unorm, Rg8Snorm, Rg8Uint, Rg8Sint, Rgba8Unorm, Rgba8Snorm, Rgba8Uint, Rgba8Sint, R16Unorm, R16Snorm, R16Uint, R16Sint, R16Float, Rg16Unorm, Rg16Snorm, Rg16Uint, Rg16Sint, Rg16Float,
+        Rgba16Unorm, Rgba16Snorm, Rgba16Uint, Rgba16Sint, Rgba16Float, R32Uint, R32Sint, R32Float, Rg32Uint, Rg32Sint, Rg32Float, Rgba32Uint, Rgba32Sint, Rgba32Float, Rgb10a2Uint, Rgb10a2Unorm, Rg11b10Ufloat].into_iter()
+        .filter(|&t| f.contains(t.required_features()) && a.get_texture_format_features(t).flags.contains(wgpu::TextureFormatFeatureFlags::STORAGE_READ_WRITE)).filter_map(|t| serde_json::to_value(t).ok()).collect()
+}
+fn about(a: &wgpu::Adapter, f: wgpu::Features, l: wgpu::Limits, tier1: bool) -> String {
+    let info = a.get_info();
     let mut has = names(f); if tier1 { has.push(TIER1.into()); }
     json!({ "name": info.name, "driver": info.driver, "driverInfo": info.driver_info, "backend": format!("{:?}", info.backend).to_lowercase(), "type": format!("{:?}", info.device_type),
-        "features": has, "limits": serde_json::to_value(l).unwrap_or(Value::Null) }).to_string()
+        "readWrite": read_write(a, f), "features": has, "limits": serde_json::to_value(l).unwrap_or(Value::Null) }).to_string()
 }
 
 /// An adapter: `{ backend: "vulkan" | "dx12" | "metal" | "gl", name: a part of its name }`, both optional. The first
@@ -126,7 +166,7 @@ pub fn open(options: String, wake: Function<(), ()>) -> Result<String> {
         .filter(|a| o["name"].as_str().is_none_or(|n| a.get_info().name.to_lowercase().contains(&n.to_lowercase()))).collect();
     all.sort_by_key(|a| (!a.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY), match a.get_info().device_type { wgpu::DeviceType::DiscreteGpu => 0, wgpu::DeviceType::IntegratedGpu => 1, wgpu::DeviceType::VirtualGpu => 2, _ => 3 }));
     let Some(adapter) = all.into_iter().next() else { return bad("no GPU found") };
-    let s = about(adapter.get_info(), adapter.features(), adapter.limits(), tier1(&adapter));
+    let s = about(&adapter, adapter.features(), adapter.limits(), tier1(&adapter));
     OPENED.with(|a| *a.borrow_mut() = Some(Opened { adapter, instance }));
     Ok(s)
 }
@@ -153,7 +193,7 @@ pub fn request(options: String) -> Result<String> {
             experimental_features: if experimental { unsafe { wgpu::ExperimentalFeatures::enabled() } } else { wgpu::ExperimentalFeatures::disabled() },
             ..Default::default()
         })).map_err(|e| Error::from_reason(e.to_string()))?;
-        let s = about(a.adapter.get_info(), d.features(), d.limits(), d.features().contains(TIER1_IS)); Ok((d, q, s, a.adapter.get_info().backend == wgpu::Backend::Dx12))
+        let s = about(&a.adapter, d.features(), d.limits(), d.features().contains(TIER1_IS)); Ok((d, q, s, a.adapter.get_info().backend == wgpu::Backend::Dx12))
     })?;
     device.on_uncaptured_error(Arc::new(|e: wgpu::Error| { if let Some(ev) = EVENTS.get() { ev.say(json!({ "what": "error", "message": text(&e) })); } }));
     device.set_device_lost_callback(|why, message| { if let Some(ev) = EVENTS.get() { ev.say(json!({ "what": "lost", "why": format!("{why:?}"), "message": message })); } });
@@ -163,7 +203,9 @@ pub fn request(options: String) -> Result<String> {
             let _ = match w { Wait::For(i) => d.poll(wgpu::PollType::Wait { submission_index: Some(i), timeout: None }), Wait::Look => d.poll(wgpu::PollType::Poll) };
         }
     }).map_err(|e| Error::from_reason(e.to_string()))?;
-    HOST.with(|h| *h.borrow_mut() = Some(Host { device, queue, objects: vec![], waits, scopes: vec![], submitted: false, dx12 }));
+    // (its error scopes are the thread's that opens them, so the host is made there)
+    let (jobs, todo) = mpsc::channel(); if JOBS.set(jobs).is_err() { return bad("there is a device already"); }
+    std::thread::Builder::new().name("gpu".into()).stack_size(16 << 20).spawn(move || work(Host { device, queue, objects: vec![], waits, scopes: vec![], submitted: false, dx12 }, todo)).map_err(|e| Error::from_reason(e.to_string()))?;
     Ok(s)
 }
 
@@ -180,21 +222,21 @@ pub fn take() -> String {
 /// An object made from its descriptor (describe.rs)
 #[napi]
 pub fn create(kind: String, id: u32, desc: String) -> Result<()> {
-    let d: Value = serde_json::from_str(&desc).map_err(|e| Error::from_reason(e.to_string()))?;
-    with(|h| { let o = describe::make(h, &kind, &d)?; h.put(id, o); Ok(()) })
+    job(move |h| { let d: Value = serde_json::from_str(&desc).map_err(|e| Error::from_reason(e.to_string()))?; let o = describe::make(h, &kind, &d)?; h.put(id, o); Ok(()) })
 }
 /// A pipeline made on a thread of its own: `{ what: "made", id, error }` once it is there
 #[napi]
 pub fn create_later(kind: String, id: u32, desc: String) -> Result<()> {
-    let d: Value = serde_json::from_str(&desc).map_err(|e| Error::from_reason(e.to_string()))?;
-    with(|h| {
-        let job = describe::pipeline(h, &kind, &d)?; let device = h.device.clone();
+    let made = move |e: Option<String>| if let Some(ev) = EVENTS.get() { ev.say(json!({ "what": "made", "id": id, "error": e })); };
+    now(move |h| {
+        let job = match serde_json::from_str(&desc).map_err(|e| Error::from_reason(e.to_string())).and_then(|d: Value| describe::pipeline(h, &kind, &d)) { Ok(j) => j, Err(e) => { made(Some(e.reason.to_string())); return Ok(()); } };
+        let device = h.device.clone();
         std::thread::Builder::new().name("pipeline".into()).stack_size(8 << 20).spawn(move || {
             let scope = device.push_error_scope(wgpu::ErrorFilter::Validation); let inner = device.push_error_scope(wgpu::ErrorFilter::Internal);
             let o = job(&device);
             let e = [pollster::block_on(inner.pop()), pollster::block_on(scope.pop())].into_iter().flatten().next().map(|e| text(&e));
             MADE.lock().unwrap().push((id, o));
-            if let Some(ev) = EVENTS.get() { ev.say(json!({ "what": "made", "id": id, "error": e })); }
+            made(e);
         }).map_err(|e| Error::from_reason(e.to_string()))?;
         Ok(())
     })
@@ -202,27 +244,29 @@ pub fn create_later(kind: String, id: u32, desc: String) -> Result<()> {
 static MADE: Mutex<Vec<(u32, Object)>> = Mutex::new(vec![]);
 /// Puts the pipelines threads made in their places (before JavaScript uses one)
 #[napi]
-pub fn place() -> Result<()> { with(|h| { for (id, o) in std::mem::take(&mut *MADE.lock().unwrap()) { h.put(id, o); } Ok(()) }) }
+pub fn place() -> Result<()> { job(|h| { for (id, o) in std::mem::take(&mut *MADE.lock().unwrap()) { h.put(id, o); } Ok(()) }) }
 
 #[napi]
 pub fn shader(id: u32, code: String, label: String) -> Result<()> {
-    with(|h| {
+    job(move |h| {
         let d = wgpu::ShaderModuleDescriptor { label: Some(&label), source: wgpu::ShaderSource::Wgsl(code.as_str().into()) };
-        // naga 31's HLSL keeps a ray query's state across its next rayQueryInitialize ("finished" stays set), so of the rays a
-        // loop starts only the first is traced. Its check is left out there: what it checks (a query is started before it is
-        // read) is the app's to do on any driver. (naga's main branch has it right: the next wgpu)
-        let m = if h.dx12 && code.contains("rayQueryInitialize") {
-            let checks = wgpu::ShaderRuntimeChecks { ray_query_initialization_tracking: false, ..wgpu::ShaderRuntimeChecks::checked() };
-            // SAFETY: the module's queries are started before use, as the app's own driver wants them (above)
-            unsafe { h.device.create_shader_module_trusted(d, checks) }
-        } else { h.device.create_shader_module(d) };
+        // Two of wgpu's checks are left out; those of an index into a buffer or an array stay.
+        // - The counter it puts into every loop, so that none runs for ever. With it NVIDIA's Vulkan compiler (seen on an RTX
+        //   5080) gets a loop of Metro Exodus Enhanced wrong: its fog's lights after the first were all read as light 0, and
+        //   the shaft of light in the first tunnel was missing. An app's own driver counts no loops either.
+        // - On Direct3D 12, whether a ray query was started. naga 31's HLSL keeps a query's state across its next
+        //   rayQueryInitialize ("finished" stays set), so of the rays a loop starts only the first is traced. (naga's main
+        //   branch has it right: the next wgpu)
+        let checks = wgpu::ShaderRuntimeChecks { force_loop_bounding: false, ray_query_initialization_tracking: !h.dx12, ..wgpu::ShaderRuntimeChecks::checked() };
+        // SAFETY: the shaders are the app's, written for a driver that has neither check: its loops end and its queries are started
+        let m = unsafe { h.device.create_shader_module_trusted(d, checks) };
         h.put(id, Object::Shader(Arc::new(Shader { module: m, code, read: OnceLock::new() }))); Ok(())
     })
 }
 /// A shader module's messages, as JSON
 #[napi]
 pub fn shader_info(id: u32) -> Result<String> {
-    with(|h| {
+    asked(move |h| {
         let i = pollster::block_on(h.shader(id)?.module.get_compilation_info());
         Ok(Value::Array(i.messages.iter().map(|m| json!({ "type": format!("{:?}", m.message_type).to_lowercase(), "message": m.message, "lineNum": m.location.map_or(0, |l| l.line_number), "linePos": m.location.map_or(0, |l| l.line_position) })).collect()).to_string())
     })
@@ -230,7 +274,7 @@ pub fn shader_info(id: u32) -> Result<String> {
 
 #[napi]
 pub fn buffer(id: u32, size: f64, usage: u32, mapped: bool, label: String) -> Result<()> {
-    with(|h| {
+    job(move |h| {
         let b = h.device.create_buffer(&wgpu::BufferDescriptor { label: Some(&label), size: size as u64, usage: describe::uses(usage), mapped_at_creation: mapped });
         h.put(id, Object::Buffer(b)); Ok(())
     })
@@ -238,9 +282,9 @@ pub fn buffer(id: u32, size: f64, usage: u32, mapped: bool, label: String) -> Re
 /// Maps bytes of a buffer: `{ what: "mapped", id, error }` once they are
 #[napi]
 pub fn map(id: u32, write: bool, offset: f64, size: f64) -> Result<()> {
-    with(|h| {
-        let (a, n) = (offset as u64, size as u64);
-        h.buffer(id)?.slice(a..a + n).map_async(if write { wgpu::MapMode::Write } else { wgpu::MapMode::Read }, move |r| {
+    now(move |h| {
+        let (a, n) = (offset as u64, size as u64); let b = h.buffer(id)?; MAPPED.lock().unwrap().insert(id, b.clone());
+        b.slice(a..a + n).map_async(if write { wgpu::MapMode::Write } else { wgpu::MapMode::Read }, move |r| {
             if let Some(ev) = EVENTS.get() { ev.say(json!({ "what": "mapped", "id": id, "error": r.err().map(|e| e.to_string()) })); }
         });
         let _ = h.waits.send(Wait::Look); Ok(())
@@ -249,28 +293,27 @@ pub fn map(id: u32, write: bool, offset: f64, size: f64) -> Result<()> {
 /// The bytes of a mapped buffer from an offset on
 #[napi]
 pub fn read(id: u32, offset: f64, mut into: Uint8Array) -> Result<()> {
-    with(|h| {
-        let a = offset as u64; let v = h.buffer(id)?.slice(a..a + into.len() as u64).get_mapped_range().map_err(|e| Error::from_reason(e.to_string()))?;
-        // SAFETY: the array is the caller's own, new and not shared
-        unsafe { into.as_mut() }.copy_from_slice(&v); Ok(())
-    })
+    let Some(b) = MAPPED.lock().unwrap().get(&id).cloned() else { return bad(format!("buffer {id} is not mapped")) };
+    let a = offset as u64; let v = b.slice(a..a + into.len() as u64).get_mapped_range().map_err(|e| Error::from_reason(e.to_string()))?;
+    // SAFETY: the array is the caller's own, new and not shared
+    unsafe { into.as_mut() }.copy_from_slice(&v); Ok(())
 }
-/// Bytes into a mapped buffer
+/// Bytes into a mapped buffer. They are copied by the GPU's thread: the caller writes no more to them until the buffer is
+/// mapped again (native.mjs: getMappedRange)
 #[napi]
 pub fn fill(id: u32, offset: f64, from: Uint8Array) -> Result<()> {
-    with(|h| {
-        let a = offset as u64; let mut v = h.buffer(id)?.slice(a..a + from.len() as u64).get_mapped_range_mut().map_err(|e| Error::from_reason(e.to_string()))?;
-        v.copy_from_slice(&from); Ok(())
-    })
+    if from.is_empty() { return Ok(()); }
+    job(move |h| { let a = offset as u64; let mut v = h.buffer(id)?.slice(a..a + from.len() as u64).get_mapped_range_mut().map_err(|e| Error::from_reason(e.to_string()))?; v.copy_from_slice(&from); Ok(()) })
 }
 #[napi]
-pub fn unmap(id: u32) -> Result<()> { with(|h| { h.buffer(id)?.unmap(); Ok(()) }) }
+pub fn unmap(id: u32) -> Result<()> { job(move |h| { MAPPED.lock().unwrap().remove(&id); h.buffer(id)?.unmap(); Ok(()) }) }
 
 /// A bind group: the layout's number, then five numbers a binding: its place, what it is (0 a buffer, 1 a view, 2 a
 /// sampler, 3 a top level structure), the object's number, a buffer's offset, its size (0: the rest)
 #[napi]
 pub fn group(id: u32, layout: u32, items: Float64Array, label: String) -> Result<()> {
-    with(|h| {
+    let items = items.to_vec();
+    job(move |h| {
         let tlases: Vec<_> = items.chunks_exact(5).filter(|i| i[1] == 3.0).map(|i| h.tlas(i[2] as u32).map(|t| t.lock().unwrap())).collect::<Result<_>>()?;
         let mut t = tlases.iter(); let mut entries = Vec::with_capacity(items.len() / 5);
         for i in items.chunks_exact(5) {
@@ -289,18 +332,19 @@ pub fn group(id: u32, layout: u32, items: Float64Array, label: String) -> Result
 /// A pipeline's bind group layout, as an object
 #[napi]
 pub fn pipeline_layout(id: u32, pipeline: u32, index: u32) -> Result<()> {
-    with(|h| {
+    job(move |h| {
         let l = match h.objects.get(pipeline as usize) { Some(Object::Render(p)) => p.get_bind_group_layout(index), Some(Object::Compute(p)) => p.get_bind_group_layout(index), _ => return bad("not a pipeline") };
         h.put(id, Object::GroupLayout(l)); Ok(())
     })
 }
 
 #[napi]
-pub fn write_buffer(id: u32, offset: f64, from: Uint8Array) -> Result<()> { with(|h| { h.queue.write_buffer(h.buffer(id)?, offset as u64, &from); Ok(()) }) }
+pub fn write_buffer(id: u32, offset: f64, from: Uint8Array) -> Result<()> { let from = from.to_vec(); job(move |h| { h.queue.write_buffer(h.buffer(id)?, offset as u64, &from); Ok(()) }) }
 /// texture, level, aspect (0 all, 1 stencil, 2 depth), x, y, z, offset into the bytes, bytes a row, rows an image (0: not said), width, height, layers
 #[napi]
 pub fn write_texture(at: Float64Array, from: Uint8Array) -> Result<()> {
-    with(|h| {
+    let (at, from) = (at.to_vec(), from.to_vec());
+    job(move |h| {
         let n = |k: usize| at[k] as u32;
         h.queue.write_texture(wgpu::TexelCopyTextureInfo { texture: h.texture(n(0))?, mip_level: n(1), origin: wgpu::Origin3d { x: n(3), y: n(4), z: n(5) }, aspect: describe::aspect(n(2)) },
             &from, wgpu::TexelCopyBufferLayout { offset: at[6] as u64, bytes_per_row: Some(n(7)).filter(|x| *x != 0), rows_per_image: Some(n(8)).filter(|x| *x != 0) }, wgpu::Extent3d { width: n(9), height: n(10), depth_or_array_layers: n(11) });
@@ -310,7 +354,8 @@ pub fn write_texture(at: Float64Array, from: Uint8Array) -> Result<()> {
 /// The lists of commands of some encoders, each its length in words and then its words (commands.rs), run as one submission
 #[napi]
 pub fn submit(words: Uint32Array) -> Result<()> {
-    with(|h| {
+    let words = words.to_vec();
+    now(move |h| {
         let mut buffers = vec![]; let mut rest: &[u32] = &words;
         while let Some((n, w)) = rest.split_first() { let (list, more) = w.split_at(*n as usize); buffers.push(commands::encode(h, list)?); rest = more; }
         h.submitted = true;
@@ -320,26 +365,31 @@ pub fn submit(words: Uint32Array) -> Result<()> {
 /// `{ what: "done", id }` once the work submitted so far is. (wgpu never says so before the first submission: an empty one)
 #[napi]
 pub fn done(id: u32) -> Result<()> {
-    with(|h| {
+    now(move |h| {
         if !h.submitted { h.submitted = true; if let Some(i) = h.queue.submit([]) { let _ = h.waits.send(Wait::For(i)); } } h.queue.on_submitted_work_done(move || { if let Some(ev) = EVENTS.get() { ev.say(json!({ "what": "done", "id": id })); } }); let _ = h.waits.send(Wait::Look); Ok(()) })
 }
 
 /// Lets objects go (their numbers are free again)
 #[napi]
-pub fn forget(ids: Uint32Array) -> Result<()> { with(|h| { for i in ids.iter() { if let Some(o) = h.objects.get_mut(*i as usize) { *o = Object::None; } } Ok(()) }) }
+pub fn forget(ids: Uint32Array) -> Result<()> { let ids = ids.to_vec(); job(move |h| { let mut mapped = MAPPED.lock().unwrap(); for i in ids.iter() { mapped.remove(i); if let Some(o) = h.objects.get_mut(*i as usize) { *o = Object::None; } } Ok(()) }) }
 /// WebGPU's destroy() of a buffer, a texture or a query set
 #[napi]
 pub fn destroy(id: u32) -> Result<()> {
-    with(|h| { match h.objects.get(id as usize) { Some(Object::Buffer(b)) => b.destroy(), Some(Object::Texture(t)) => t.destroy(), Some(Object::Queries(q)) => q.destroy(), _ => {} } Ok(()) })
+    job(move |h| { MAPPED.lock().unwrap().remove(&id); match h.objects.get(id as usize) { Some(Object::Buffer(b)) => b.destroy(), Some(Object::Texture(t)) => t.destroy(), Some(Object::Queries(q)) => q.destroy(), _ => {} } Ok(()) })
 }
 
 #[napi]
 pub fn push_scope(filter: String) -> Result<()> {
-    with(|h| { let s = h.device.push_error_scope(match filter.as_str() { "out-of-memory" => wgpu::ErrorFilter::OutOfMemory, "internal" => wgpu::ErrorFilter::Internal, _ => wgpu::ErrorFilter::Validation }); h.scopes.push(s); Ok(()) })
+    job(move |h| { let s = h.device.push_error_scope(match filter.as_str() { "out-of-memory" => wgpu::ErrorFilter::OutOfMemory, "internal" => wgpu::ErrorFilter::Internal, _ => wgpu::ErrorFilter::Validation }); h.scopes.push(s); Ok(()) })
 }
-/// The error the scope took, or null
+/// `{ what: "scope", id, message }`: the error the scope took, or null
 #[napi]
-pub fn pop_scope() -> Result<Option<String>> {
-    let s = with(|h| match h.scopes.pop() { Some(s) => Ok(s), None => bad("no error scope") })?;
-    Ok(pollster::block_on(s.pop()).map(|e| text(&e)))
+pub fn pop_scope(id: u32) -> Result<()> {
+    now(move |h| {
+        let e = match h.scopes.pop() { Some(s) => pollster::block_on(s.pop()).map(|e| text(&e)), None => Some("no error scope".into()) };
+        if let Some(ev) = EVENTS.get() { ev.say(json!({ "what": "scope", "id": id, "message": e })); } Ok(())
+    })
 }
+/// Waits until all that was asked for is done here (the process ends: a thread inside the driver would end with it)
+#[napi]
+pub fn finish() -> Result<()> { if JOBS.get().is_none() { return Ok(()); } asked(|_| Ok(())) }

@@ -52,6 +52,9 @@
 #define GPU_FEATURE_RAYS 4
 // storage textures of 23 more formats, R8_UNORM and R10G10B10A2_UNORM among them (WebGPU's texture-formats-tier1)
 #define GPU_FEATURE_FORMATS 8
+// 16-bit numbers in shaders and in the buffers they read, floats and integers (WebGPU's shader-f16 has the floats only: the
+// native host has both)
+#define GPU_FEATURE_16BIT 16
 // how many times the display has shown a frame, at most about 60 a second (web/gpu/refresh.js), 0 where the host does not
 // say: a present that waits for the display waits for this word to grow (rt_gpu_refresh)
 #define GPU_H_REFRESHES 11
