@@ -86,6 +86,7 @@ typedef struct { VHdr h; u32 type, count, id; u64 words; } VQueryPool;
 // an acceleration structure (vulkan_rays.c): `addr`, where the app put it in its buffer, is the address the back end knows it by
 // (GPU_L_RAYS_BUILD). The structure itself is the back end's
 typedef struct { VHdr h; u32 type; u64 size, addr; } VAccel;
+int vk_can(u32 feature);                       // whether the back end's device has it (GPU_FEATURE_...)
 int vk_rays(void);                             // whether the back end's device has ray queries (GPU_FEATURE_RAYS)
 u32 *vk_emit(VCmd *cm, u32 op, u32 n);         // room for a list op's n words in a command buffer, zeroed
 

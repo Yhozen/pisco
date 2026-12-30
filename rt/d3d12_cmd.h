@@ -50,6 +50,8 @@
 // ray queries in shaders, GPU_L_RAYS_BUILD, and storage buffers a shader has by their addresses (no browser has the first:
 // the native host does, docs/native-host.md)
 #define GPU_FEATURE_RAYS 4
+// storage textures of 23 more formats, R8_UNORM and R10G10B10A2_UNORM among them (WebGPU's texture-formats-tier1)
+#define GPU_FEATURE_FORMATS 8
 #define GPU_H_WORDS 16
 
 // The ids in the records (resources, root signatures, pipeline states) are the front end's that makes them, each front

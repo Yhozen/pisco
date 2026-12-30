@@ -103,7 +103,21 @@ u32 vk_dxgi(u32 vk, u32 *block, u32 *bytes) {
   if (block) *block = b; if (bytes) *bytes = n;
   return f ? f->dxgi : 0;
 }
-u32 vk_format_caps(u32 vk) { const Fmt *f = fmt_of(vk); return f ? f->caps : 0; }
+// the formats of shaderStorageImageExtendedFormats: written by shaders too with a back end that has them (GPU_FEATURE_FORMATS),
+// and the 16-bit normalized ones, otherwise of vertices only, are textures then
+static int extended(u32 vk) {
+  switch (vk) {
+  case VK_FORMAT_R16_UNORM: case VK_FORMAT_R16_SNORM: case VK_FORMAT_R16G16_UNORM: case VK_FORMAT_R16G16_SNORM: case VK_FORMAT_R16G16B16A16_UNORM: case VK_FORMAT_R16G16B16A16_SNORM: return 2;
+  case VK_FORMAT_R8_UNORM: case VK_FORMAT_R8_SNORM: case VK_FORMAT_R8_UINT: case VK_FORMAT_R8_SINT: case VK_FORMAT_R8G8_UNORM: case VK_FORMAT_R8G8_SNORM: case VK_FORMAT_R8G8_UINT:
+  case VK_FORMAT_R8G8_SINT: case VK_FORMAT_R16_UINT: case VK_FORMAT_R16_SINT: case VK_FORMAT_R16_SFLOAT: case VK_FORMAT_R16G16_UINT: case VK_FORMAT_R16G16_SINT: case VK_FORMAT_R16G16_SFLOAT:
+  case VK_FORMAT_A2B10G10R10_UNORM_PACK32: case VK_FORMAT_A2B10G10R10_UINT_PACK32: case VK_FORMAT_B10G11R11_UFLOAT_PACK32: return 1;
+  }
+  return 0;
+}
+u32 vk_format_caps(u32 vk) {
+  const Fmt *f = fmt_of(vk); if (!f) return 0;
+  int e = extended(vk); return f->caps | (e && vk_can(GPU_FEATURE_FORMATS) ? F_U | (e == 2 ? SFRB : 0) : 0);
+}
 static u32 optimal_features(u32 caps) {
   u32 r = 0;
   if (caps & F_S) r |= VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
@@ -134,11 +148,13 @@ static const char *const device_extensions[][2] = {{"VK_KHR_bind_memory2", "1"},
 #define N_INSTANCE_EXT (sizeof instance_extensions / sizeof instance_extensions[0])
 #define N_DEVICE_EXT (sizeof device_extensions / sizeof device_extensions[0] - (vk_rays() ? 0 : N_RAYS_EXT))
 // (what the device can do is said once any record was read: rt/d3d12_cmd.h; the end of no structure is one that does nothing)
-int vk_rays(void) {
-  static int has = -1; if (has >= 0) return has;
+int vk_can(u32 feature) {
+  static u32 has, asked; if (__atomic_load_n(&asked, __ATOMIC_ACQUIRE)) return (has & feature) != 0;
   rt_gpu_open(); u32 none[2] = {0, 0}; rt_gpu_rec_words(GPU_R_RAYS_END, none, 2); rt_gpu_drain();
-  return has = (__atomic_load_n(&rt_gpu_ring[GPU_H_FEATURES], __ATOMIC_ACQUIRE) & GPU_FEATURE_RAYS) != 0;
+  has = __atomic_load_n(&rt_gpu_ring[GPU_H_FEATURES], __ATOMIC_ACQUIRE); __atomic_store_n(&asked, 1, __ATOMIC_RELEASE);
+  return (has & feature) != 0;
 }
+int vk_rays(void) { return vk_can(GPU_FEATURE_RAYS); }
 static void put_instance_ext(u64 at, u32 i) { put_name(at, VKS_VkExtensionProperties - 4, instance_extensions[i][0]); M32(at + VKO_VkExtensionProperties_specVersion) = (u32)atoi(instance_extensions[i][1]); }
 static void put_device_ext(u64 at, u32 i) { put_name(at, VKS_VkExtensionProperties - 4, device_extensions[i][0]); M32(at + VKO_VkExtensionProperties_specVersion) = (u32)atoi(device_extensions[i][1]); }
 // every name of the list (count, char **) is one of ours
@@ -234,7 +250,7 @@ static void put_features(u64 p) {
   memset((void *)GP(p), 0, VKS_VkPhysicalDeviceFeatures);
 #define F(n) M32(p + VKO_VkPhysicalDeviceFeatures_##n) = 1
   F(robustBufferAccess); F(fullDrawIndexUint32); F(imageCubeArray); F(independentBlend); F(depthBiasClamp); F(samplerAnisotropy);
-  F(textureCompressionBC); F(fragmentStoresAndAtomics);
+  F(textureCompressionBC); F(fragmentStoresAndAtomics); if (vk_can(GPU_FEATURE_FORMATS)) F(shaderStorageImageExtendedFormats);
 #undef F
 }
 static void put_memory(u64 p) {

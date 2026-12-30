@@ -90,9 +90,19 @@ impl Host {
 }
 
 fn names(f: wgpu::Features) -> Vec<String> { f.iter_names().filter_map(|(_, b)| b.as_str().map(String::from)).collect() }
-fn about(info: wgpu::AdapterInfo, f: wgpu::Features, l: wgpu::Limits) -> String {
+// WebGPU's texture-formats-tier1, which wgpu 31 has not by that name: what it adds is there with these two, on a GPU whose
+// shaders can write each of its formats
+const TIER1: &str = "texture-formats-tier1";
+const TIER1_IS: wgpu::Features = wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES.union(wgpu::Features::TEXTURE_FORMAT_16BIT_NORM);
+fn tier1(a: &wgpu::Adapter) -> bool {
+    use wgpu::TextureFormat::*;
+    a.features().contains(TIER1_IS) && [R8Unorm, R8Snorm, R8Uint, R8Sint, Rg8Unorm, Rg8Snorm, Rg8Uint, Rg8Sint, R16Unorm, R16Snorm, R16Uint, R16Sint, R16Float, Rg16Unorm, Rg16Snorm, Rg16Uint, Rg16Sint, Rg16Float,
+        Rgba16Unorm, Rgba16Snorm, Rgb10a2Uint, Rgb10a2Unorm, Rg11b10Ufloat].into_iter().all(|f| a.get_texture_format_features(f).allowed_usages.contains(wgpu::TextureUsages::STORAGE_BINDING))
+}
+fn about(info: wgpu::AdapterInfo, f: wgpu::Features, l: wgpu::Limits, tier1: bool) -> String {
+    let mut has = names(f); if tier1 { has.push(TIER1.into()); }
     json!({ "name": info.name, "driver": info.driver, "driverInfo": info.driver_info, "backend": format!("{:?}", info.backend).to_lowercase(), "type": format!("{:?}", info.device_type),
-        "features": names(f), "limits": serde_json::to_value(l).unwrap_or(Value::Null) }).to_string()
+        "features": has, "limits": serde_json::to_value(l).unwrap_or(Value::Null) }).to_string()
 }
 
 /// An adapter: `{ backend: "vulkan" | "dx12" | "metal" | "gl", name: a part of its name }`, both optional. The first
@@ -114,7 +124,7 @@ pub fn open(options: String, wake: Function<(), ()>) -> Result<String> {
         .filter(|a| o["name"].as_str().is_none_or(|n| a.get_info().name.to_lowercase().contains(&n.to_lowercase()))).collect();
     all.sort_by_key(|a| (!a.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY), match a.get_info().device_type { wgpu::DeviceType::DiscreteGpu => 0, wgpu::DeviceType::IntegratedGpu => 1, wgpu::DeviceType::VirtualGpu => 2, _ => 3 }));
     let Some(adapter) = all.into_iter().next() else { return bad("no GPU found") };
-    let s = about(adapter.get_info(), adapter.features(), adapter.limits());
+    let s = about(adapter.get_info(), adapter.features(), adapter.limits(), tier1(&adapter));
     OPENED.with(|a| *a.borrow_mut() = Some(Opened { adapter }));
     Ok(s)
 }
@@ -125,7 +135,7 @@ pub fn request(options: String) -> Result<String> {
     let o: Value = serde_json::from_str(&options).map_err(|e| Error::from_reason(e.to_string()))?;
     let mut features = wgpu::Features::empty();
     for f in o["features"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-        features |= f.parse::<wgpu::Features>().map_err(|_| Error::from_reason(format!("no feature {f}")))?;
+        features |= if f == TIER1 { TIER1_IS } else { f.parse::<wgpu::Features>().map_err(|_| Error::from_reason(format!("no feature {f}")))? };
     }
     let (device, queue, s, dx12) = OPENED.with(|a| {
         let a = a.borrow(); let Some(a) = a.as_ref() else { return bad("no adapter") };
@@ -141,7 +151,7 @@ pub fn request(options: String) -> Result<String> {
             experimental_features: if experimental { unsafe { wgpu::ExperimentalFeatures::enabled() } } else { wgpu::ExperimentalFeatures::disabled() },
             ..Default::default()
         })).map_err(|e| Error::from_reason(e.to_string()))?;
-        let s = about(a.adapter.get_info(), d.features(), d.limits()); Ok((d, q, s, a.adapter.get_info().backend == wgpu::Backend::Dx12))
+        let s = about(a.adapter.get_info(), d.features(), d.limits(), d.features().contains(TIER1_IS)); Ok((d, q, s, a.adapter.get_info().backend == wgpu::Backend::Dx12))
     })?;
     device.on_uncaptured_error(Arc::new(|e: wgpu::Error| { if let Some(ev) = EVENTS.get() { ev.say(json!({ "what": "error", "message": text(&e) })); } }));
     device.set_device_lost_callback(|why, message| { if let Some(ev) = EVENTS.get() { ev.say(json!({ "what": "lost", "why": format!("{why:?}"), "message": message })); } });
