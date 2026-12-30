@@ -169,6 +169,8 @@ What tests/gates.json says (`node tools/gate.mjs --table`; `tests/run.sh gates` 
 | `tests/gdi/**` | fast | `gdi` |
 | `tests/d3dreflect.c` | fast | `d3dreflect` |
 | `tests/spirv.mjs`, `tests/spirv-known.txt` | fast | `spirv` |
+| `tests/spirv-inline.mjs` | fast | `spirvinline` |
+| `tests/copied.mjs` | fast | `copied` |
 | `tests/shadow.mjs` | fast | `shadow` |
 | `tests/sent.mjs` | fast | `sent` |
 | `tests/explicit.mjs` | fast | `explicit` |

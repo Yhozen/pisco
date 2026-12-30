@@ -147,11 +147,42 @@ made them quicker to find.
 
 ## On the native host
 
-(2026-12-30.) The same image runs on the [native host](native-host.md) without a change, on an M1 over Metal: no error of wgpu's, and its benchmark
-ends with its report. It is given `--in-frame`: without it the flight begins before the land is there. `SW_DEBUG_RUN` records such a run ([debug-runs.md](debug-runs.md)).
+(2026-12-30.) The image runs on the [native host](native-host.md) without a change, on an M1 over Metal, and its benchmark ends with its report.
+Give it `--in-frame`: without it the flight begins before the land is there. `SW_DEBUG_RUN` records such a run ([debug-runs.md](debug-runs.md)).
+The report's `gpu_ms` is not the GPU's time here: a timestamp of Vulkan's is answered with the processor's.
 
-Its report's `gpu_ms` is not the GPU's time here: a timestamp of Vulkan's is answered with the processor's. Horizon's
-ray traced shadows were not tried: they ask for structures to be compacted, which Vulkan's side has not.
+### Ray traced shadows
+
+Horizon's own, off by default (its `docs/ray-tracing.md`). They need a build of its `main` from 2026-12-30 on, and the shaders with rays in them,
+which a run hands out:
+
+```sh
+SW_GPU=native SW_ENVIRON=HORIZON_RAY_TRACING=1 SW_SHADER_DUMP=<dump> node web/run-node.mjs <image> --resources 'C:\Game\data' --world W --creative
+node tools/shader-prep.mjs <dump>/*.spv --out <folder>/shaders     # then the image is built again
+```
+
+**The picture is native Horizon's.** The same place with a low sun, 2560x1440, against its macOS build: of the pixels looked at (right of the
+chat, below the sky) none differs with rays off, and 0.2 % with them on, where the two suns are a few ticks apart. "Differs" is by more than 8 of 256.
+
+What it asked for:
+
+| What was seen | Why | Now |
+|---|---|---|
+| It would have ended at its first structure | its structures are compacted; Vulkan's two calls for that were not there | there (`rt/windows-x64/vulkan_rays.c`) |
+| No shader with rays was translated | wgpu gives a ray query to functions | they are put in place of their calls |
+| 17 of 20 ms a frame waited for the GPU | the instances were read back from it at each build, twice a frame | known from the copy that put them there |
+| and still 15.6 of 18.5 | the first timer query of a frame waited until the last frame's times had come home | a query waits for bytes at its own place only |
+| Now and then something cast no shadow | wgpu on Metal does not order the builds | a patch ([native-host.md](native-host.md#the-parts)) |
+
+The forest's flight, 2560x1440, 8 chunks, no window, an M1 on power, frames a second (one run each):
+
+| | Rays on | Rays off |
+|---|---|---|
+| Before the two waits went | 42 | 254 |
+| Now | 50 | 446 |
+| Native Horizon | 63 | 762 |
+
+An M1 has no hardware for rays. One that has it was not tried yet, nor Windows. A mob's shadow was not looked at.
 
 ## What is not done
 
