@@ -5,6 +5,8 @@
 import { eventRing } from '../browser/input.js';
 import { HiddenCanvas } from './native.mjs';
 
+const LOOK = 4;   // (ms between two looks for the window's events, on a Mac)
+
 // SW_WINDOW=full, or <width>x<height> in the screen's pixels
 export function windowSize(text) {
   if (text === 'full' || text === '1') return {};
@@ -44,6 +46,8 @@ export function openWindow({ gpu, size, title, log, ended }) {
     // five seconds, or is told a second time, is ended
     close: () => { if (closing || !ring?.close()) return ended(); closing = setTimeout(ended, 5000); },
   };
+  // (a Mac tells of a window on the process's first thread only, which is this one: it looks between its own jobs)
+  if (process.platform === 'darwin') setInterval(() => native.windowLook(), LOOK).unref();
   gpu.heard = (e) => { if (e.what === 'sound') log(`sound: ${e.text}`); else on[e.kind]?.(e); };
   return w;
 }

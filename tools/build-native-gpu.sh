@@ -15,6 +15,8 @@ command -v cargo > /dev/null || { [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/e
 arch() { case $(uname -m) in x86_64) echo x64;; aarch64|arm64) echo arm64;; *) uname -m;; esac; }
 case ${1:-this} in
   this)
+    # (on a Mac nothing is stripped: what Rust's strip leaves there macOS 27 does not load, "mis-aligned LINKEDIT string pool")
+    if [ "$(uname)" = Darwin ]; then export CARGO_PROFILE_RELEASE_STRIP=none; fi
     (cd "$root/crates/native-gpu" && cargo build --release --locked)
     if [ "$(uname)" = Darwin ]; then lib=libpisco_native_gpu.dylib os=darwin; else lib=libpisco_native_gpu.so os=linux; fi
     to=$out/pisco-native-gpu-$os-$(arch).node; cp "$CARGO_TARGET_DIR/release/$lib" "$to.new"; mv "$to.new" "$to" ;;
