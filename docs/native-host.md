@@ -21,7 +21,7 @@ tests/gfx/window.sh
 - `SW_GPU_BACKEND=vulkan|dx12|metal` and `SW_GPU_NAME=<a part of its name>` choose the GPU; without them it is the first
   one with ray queries, a discrete one before the others. `SW_GPU_RAYS=0`: as on a GPU without them.
 - `SW_WINDOW=full` is full screen, `SW_WINDOW=1280x720` a window of that many of the screen's pixels. F11 changes between the
-  two. In full screen the mouse is the game's at once, in a window with the first click into it; another window in front
+  two (on a Mac Control+Command+F: F11 is the system's there). In full screen the mouse is the game's at once, in a window with the first click into it; another window in front
   frees it.
 - **From PISCO Play** a game whose recipe has `[run] native` opens in this window with a click, where the add-on is there
   ([spec/local.md](spec/local.md#a-window-of-its-own)); its page waits until the window is closed. `pisco run <app>
@@ -75,6 +75,13 @@ own clock (`rt/clock.c`), at the screen's rate, which it is told with the screen
 events come on a thread of their own, and the sound card asks for its frames on another, so a long frame holds back
 neither a key nor a sound.
 
+**On a Mac** AppKit tells of a window on the process's first thread only, which is Node's. So the window's loop has no thread of its
+own there: the page's thread looks after it every 4 ms, between its own jobs (`window_look`). Three things follow. A key waits up
+to 4 ms, or for the job under way. While its edge is dragged the picture stands still. And each frame is shown at a refresh
+(Metal has no way to show the newest one untorn), so an app faster than its screen waits for it. Full screen is the system's own,
+in a space of its own, without the Dock and the menu bar. Command+Q closes the window as its button does. The screen stays on while the app runs. The
+process is called "node" in the Dock: a name and an icon need an application around it.
+
 **Closing it** puts an event in the app's ring, and the app's window gets a `WM_CLOSE`: a game keeps its settings and ends.
 One that has not ended five seconds later is ended. An app that reads no such ring (a console's) is ended at once.
 
@@ -121,6 +128,11 @@ and at 780 and 789 without. With shadows the card is 60 to 99 % busy (`nvidia-sm
 what takes the time. vkQuake traces them for its lightmaps' texels, not for the screen's, so 1920x1080 costs little more
 (a median of 244 in the recorded demos, 249 at 1280x720). The real one's speed was not measured.
 
+**On a Mac** (M1, macOS 27, 60 Hz, 2026-12-30), looked at: `vkwindow` in a window and in full screen, its colours and edges right,
+2880x1800 of the screen's pixels. vkQuake in full screen with `r_rtshadows 3`, standing in `lq_e0m4`: 60 frames a second; two runs of 9 s each way,
+95 % of the frames came within 17.1 and 17.3 ms of the last when each waits for the refresh, 22.0 and 23.0 ms when shown at once.
+It went on while another application was in front. Ray queries are not right there yet (below). There is no test of the window that runs by itself on a Mac.
+
 ## What it found
 
 - naga 31's HLSL keeps a ray query's "finished" across its next start, so on Direct3D 12 only the first ray of a loop was
@@ -135,8 +147,9 @@ what takes the time. vkQuake traces them for its lightmaps' texels, not for the 
 
 ## Not there yet
 
-- Sound on Linux: cpal needs ALSA's headers there, which the build does not ask for. A window on macOS: its events come on
-  the process's first thread, which is Node's. A window on Wayland itself (it is XWayland's).
+- Ray queries on Metal: in `vkrays` four of the scene's five instances are right, and the fifth, a strip of triangles, is met by no ray
+  (`RAYS_PARTS=native tests/gfx/rays.sh` on an M1). Why was not found.
+- Sound on Linux: cpal needs ALSA's headers there, which the build does not ask for. A window on Wayland itself (it is XWayland's).
 - A gamepad, and input for what is no Windows program (a console's, React Native's): the window fills the Windows ring only.
 - An app image: the back end reads an app's translated shaders from a folder here, not yet from an image's drive. PISCO
   Play needs that ([launcher/PLAN.md](../launcher/PLAN.md)).

@@ -1474,6 +1474,7 @@ dependencies = [
  "cpal",
  "napi",
  "napi-derive",
+ "objc2-foundation 0.3.2",
  "pollster",
  "serde",
  "serde_json",

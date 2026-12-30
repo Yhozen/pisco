@@ -160,6 +160,10 @@ fn begin(app: App) -> Result<EventLoopProxy<Ask>> {
     // (no menu: its Quit ends the process before the app has heard of it. Command+Q is in `own`)
     let l = EventLoop::<Ask>::with_user_event().with_default_menu(false).build().map_err(|e| Error::from_reason(e.to_string()))?;
     let proxy = l.create_proxy(); LOOP.with(|x| *x.borrow_mut() = Some((l, app)));
+    // (while the game runs its screen does not go dark, and the system does not slow it down to save power)
+    use objc2_foundation::{NSActivityOptions as Is, NSProcessInfo, NSString};
+    let told = NSProcessInfo::processInfo().beginActivityWithOptions_reason(Is::UserInitiated | Is::LatencyCritical | Is::IdleDisplaySleepDisabled, &NSString::from_str("a game is played"));
+    std::mem::forget(told);   // (until the process ends)
     window_look(); Ok(proxy)   // (the first look starts the loop, which makes the window)
 }
 #[cfg(target_os = "macos")]
@@ -243,7 +247,10 @@ impl Screen {
                 // the frame's bytes are the display's (sRGB encoded already), so no format that encodes them again
                 c.format = [wgpu::TextureFormat::Bgra8Unorm, wgpu::TextureFormat::Rgba8Unorm].into_iter().find(|f| caps.formats.contains(f)).unwrap_or(c.format);
                 // the newest frame at each refresh, none torn, and no wait here: the app keeps its own time (rt/clock.c)
-                c.present_mode = [wgpu::PresentMode::Mailbox, wgpu::PresentMode::Immediate].into_iter().find(|m| caps.present_modes.contains(m)).unwrap_or(wgpu::PresentMode::Fifo);
+                // (Metal has no Mailbox, and what it shows at once may tear. A Mac shows each frame in turn: in vkQuake 95 % of them
+                // then came within 17 ms of the last at 60 Hz, 22 ms before. An app faster than its screen waits here)
+                let first = if cfg!(target_os = "macos") { wgpu::PresentMode::Fifo } else { wgpu::PresentMode::Mailbox };
+                c.present_mode = [first, wgpu::PresentMode::Immediate].into_iter().find(|m| caps.present_modes.contains(m)).unwrap_or(wgpu::PresentMode::Fifo);
                 if self.draw.is_none() { say("shows", json!({ "format": format!("{:?}", c.format), "mode": format!("{:?}", c.present_mode) })); self.draw = Some(Draw::new(&h.device, c.format)); }
                 self.surface.configure(&h.device, &c); self.shown = Some((w, ht));
             }
