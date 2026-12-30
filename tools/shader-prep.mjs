@@ -13,7 +13,8 @@
 import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import { execFileSync } from 'node:child_process';
 import { translate } from './dxbc-wgsl/dxbc2wgsl.mjs';
 import { findSpirv, spirvDigest } from '../web/gpu/spirv.js';
-import { freeze, rewrite, finish, passesFor } from '../web/gpu/spirv-prep.js';
+import { freeze, rewrite, rewriteDxil, finish, passesFor } from '../web/gpu/spirv-prep.js';
+import { raysOut } from '../web/gpu/spirv-rays.js';
 import { leave } from '../web/leave.mjs';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const argv = process.argv.slice(2); let out = null; const files = [];
@@ -72,7 +73,10 @@ for (const file of files) {
     fs.writeFileSync(src, c);
     try {
       execFileSync(dxil2spv, [src, spv, json], { stdio: ['ignore', 'ignore', 'pipe'] });
-      execFileSync(naga, ['--keep-coordinate-space', spv, wgsl], { stdio: ['ignore', 'ignore', 'pipe'] });
+      const r = rewriteDxil(fs.readFileSync(spv)), traced = r?.rays; if (r) fs.writeFileSync(spv, r.bytes);
+      const out = traced ? path.join(tmp, `${digest}.wgsl`) : wgsl;
+      execFileSync(naga, ['--keep-coordinate-space', spv, out], { stdio: ['ignore', 'ignore', 'pipe'] });
+      if (traced) { fs.writeFileSync(out, raysOut(fs.readFileSync(out, 'utf8'), traced)); execFileSync(naga, [out], { stdio: ['ignore', 'ignore', 'pipe'] }); fs.copyFileSync(out, wgsl); }
       made++;
     } catch (e) { fail(file, at, digest, String(e.stderr || e).trim().split('\n').slice(-3).join(' | ')); }
   }

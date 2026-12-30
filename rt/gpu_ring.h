@@ -21,6 +21,7 @@ void rt_gpu_rec_words(u32 op, const u32 *w, u32 n);
 void rt_gpu_present(u32 resource, u64 token, u32 interval);
 // returns once the back end has consumed every record and written what they ask of guest memory (nothing if the ring was never opened)
 void rt_gpu_drain(void);
+int rt_gpu_can(u32 feature);                // whether the back end's device has it (GPU_FEATURE_...); asks once, and may wait for the back end to begin
 // the same for what is in the ring now, when the process ends: it gives up after 10 s where no back end has begun (a page
 // without WebGPU), and after 60 s in which one that has got no further (it may have stopped)
 void rt_gpu_finish(void);

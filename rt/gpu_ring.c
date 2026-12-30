@@ -146,6 +146,13 @@ void rt_gpu_drain(void) {
     __builtin_wasm_memory_atomic_wait32((int *)word, (int)at, 50000000);
   }
 }
+// (what the device can do is said once any record was read: d3d12_cmd.h; the end of no structure is one that does nothing)
+int rt_gpu_can(u32 feature) {
+  static u32 has, asked; if (__atomic_load_n(&asked, __ATOMIC_ACQUIRE)) return (has & feature) != 0;
+  rt_gpu_open(); u32 none[2] = {0, 0}; rt_gpu_rec_words(GPU_R_RAYS_END, none, 2); rt_gpu_drain();
+  has = __atomic_load_n(&rt_gpu_ring[GPU_H_FEATURES], __ATOMIC_ACQUIRE); __atomic_store_n(&asked, 1, __ATOMIC_RELEASE);
+  return (has & feature) != 0;
+}
 void rt_gpu_finish(void) {
   static int gave_up; if (!ring || gave_up) return;   // (an app of two Direct3Ds asks twice)
   const u32 end = __atomic_load_n(&ring[GPU_H_HEAD], __ATOMIC_ACQUIRE); u32 last = ~end; double since = 0;

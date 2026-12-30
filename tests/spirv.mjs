@@ -20,7 +20,8 @@
 // A case listed in tests/spirv-known.txt (`name reason`) is expected to fail and is said as known; one that passes
 // while listed fails the step, so the list is kept to what still differs (docs/plan.md, rule 9).
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'; import { execFileSync } from 'node:child_process'; import { tmpdir } from 'node:os'; import path from 'node:path';
-import { rewrite, finish } from '../web/gpu/spirv-prep.js';
+import { rewrite, rewriteDxil, finish } from '../web/gpu/spirv-prep.js';
+import { keepForContinuing } from '../web/gpu/native-wgsl.js';
 import { leave } from '../web/leave.mjs';
 
 const known = new Map(readFileSync(new URL('./spirv-known.txt', import.meta.url), 'utf8').split('\n')
@@ -279,6 +280,29 @@ for (const [name, pc, ...reads] of [
   ['offset-stride-scalar', { rows: [0, [F, 3, 16]], last: [48, F] }, chain(32, 'rows', 2), chain(48, 'last')],
   ['offset-stride', { rows: [0, [{ a: [0, F] }, 3, 16]], last: [48, F] }, chain(32, 'rows', 2, 'a'), chain(48, 'last')],
 ]) cases.push([name, offsetsOf(pc, reads, { past0: false })]);
+
+// signed-*: a signed operation on unsigned types, as dxil-spirv writes them all: naga goes by the type (int(-9.5) was 0), so what
+// goes in and what comes out is of the signed type and cast; a float stays as it is. signed-types: with the signed types nothing changes
+const SIGNED = { 'float-to-int': [110, 7, [10]], 'int-to-float': [111, 3, [11]], 'negate': [126, 7, [11]], 'extract': [202, 7, [11, 12, 12]], 'abs': [12, 7, [1, 5, 11]], 'sign': [12, 7, [1, 7, 11]], 'min': [12, 7, [1, 39, 11, 12]], 'max': [12, 7, [1, 42, 11, 12]], 'clamp': [12, 7, [1, 45, 11, 12, 12]], 'msb': [12, 7, [1, 74, 11]] };
+const signedOf = (name, sign) => () => {
+  const [code, type, args] = SIGNED[name], ops = [op(17, 1), op(11, 1, ...str('GLSL.std.450')), op(14, 0, 1), op(15, 5, 30, ...str('main')), op(16, 30, 17, 1, 1, 1), op(19, 4), op(33, 5, 4), op(22, 3, 32), op(21, 7, 32, sign), op(43, 3, 10, 0xC1180000), op(43, 7, 11, 0xFFFFFFFF), op(43, 7, 12, 3),
+    op(54, 4, 30, 0, 5), op(248, 31), op(code, type, 40, ...args), op(253), op(56)];
+  const r = rewriteDxil(module(41, ops)); if (sign) return r ? 'changed, with the signed types' : null; if (!r) return 'not changed';
+  const l = parse(r.bytes), of = (i) => i[0] & 0xFFFF, ints = new Set(l.filter((i) => of(i) === 21 && i[3] === 1).map((i) => i[1])), cast = new Map(l.filter((i) => of(i) === 124).map((i) => [i[2], i]));
+  const done = l.find((i) => of(i) === code && (code !== 12 || i[4] === args[1])), out = [...cast.values()].find((i) => i[3] === done[2]), given = code === 12 ? done.slice(5) : code === 202 ? [done[3]] : done.slice(3), was = code === 12 ? args.slice(2) : args;
+  if (type === 7 && !(ints.has(done[1]) && out?.[2] === 40 && out[1] === 7)) return 'its result is not the signed one, cast';
+  for (let k = 0; k < given.length; k++) if (was[k] !== 10 && !(ints.has(cast.get(given[k])?.[1]) && cast.get(given[k])[3] === was[k])) return `operand ${k} is not cast`;
+  return type === 3 && (out || done[2] !== 40) ? 'a float result is cast' : null;
+};
+for (const name of Object.keys(SIGNED)) cases.push([`signed-${name}`, signedOf(name, 0)]);
+cases.push(['signed-types', () => Object.keys(SIGNED).map((n) => signedOf(n, 1)()).find((x) => x) ?? null]);
+
+// continuing-*: what a loop's `continuing` names of its body is kept in a variable for the native host's DirectX 12 (native-wgsl.js):
+// of the loop it is in only, and nothing else changes
+const LOOPS = { 'counter': ['loop { let _e1 = i; let _e2 = _e1 + 1u; continue; continuing { i = _e2; break if (_e2 == 4u); } }', 'loop { let _e1 = i; let _e2 = _e1 + 1u; var pisco_kept_0 = _e2; continue; continuing { i = pisco_kept_0; break if (pisco_kept_0 == 4u); } }'],
+  'nested': ['let _e0 = n; loop { let _e1 = i; loop { let _e2 = j + _e0; continuing { j = _e2 + _e1; } } if (_e1 > 3u) { let _e3 = 1u; break; } continuing { i = _e1 + v._e3; } }', 'let _e0 = n; loop { let _e1 = i; var pisco_kept_1 = _e1; loop { let _e2 = j + _e0; var pisco_kept_0 = _e2; continuing { j = pisco_kept_0 + _e1; } } if (_e1 > 3u) { let _e3 = 1u; break; } continuing { i = pisco_kept_1 + v._e3; } }'],
+  'none': ['loop { if (i > 3u) { break; } continuing { i = i + 1u; } }', null] };
+for (const [name, [code, want]] of Object.entries(LOOPS)) cases.push([`continuing-${name}`, () => { const got = keepForContinuing(code); return got === (want ?? code) ? null : got; }]);
 
 let fail = 0, passed = 0, listed = 0;
 for (const [name, run] of cases) {

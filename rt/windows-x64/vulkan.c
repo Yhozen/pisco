@@ -116,7 +116,7 @@ static int extended(u32 vk) {
 }
 u32 vk_format_caps(u32 vk) {
   const Fmt *f = fmt_of(vk); if (!f) return 0;
-  int e = extended(vk); return f->caps | (e && vk_can(GPU_FEATURE_FORMATS) ? F_U | (e == 2 ? SFRB : 0) : 0);
+  int e = extended(vk); return f->caps | (e && rt_gpu_can(GPU_FEATURE_FORMATS) ? F_U | (e == 2 ? SFRB : 0) : 0);
 }
 static u32 optimal_features(u32 caps) {
   u32 r = 0;
@@ -132,7 +132,7 @@ static void put_format(u64 p, u32 vk) {
   u32 caps = vk_format_caps(vk);
   M32(p + VKO_VkFormatProperties_linearTilingFeatures) = 0;   // no linear images: an app copies through buffers
   M32(p + VKO_VkFormatProperties_optimalTilingFeatures) = optimal_features(caps);
-  M32(p + VKO_VkFormatProperties_bufferFeatures) = (caps & F_V ? VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT : 0) | (vk == VK_FORMAT_R32G32B32_SFLOAT && vk_rays() ? VK_FORMAT_FEATURE_ACCELERATION_STRUCTURE_VERTEX_BUFFER_BIT_KHR : 0);
+  M32(p + VKO_VkFormatProperties_bufferFeatures) = (caps & F_V ? VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT : 0) | (vk == VK_FORMAT_R32G32B32_SFLOAT && rt_gpu_can(GPU_FEATURE_RAYS) ? VK_FORMAT_FEATURE_ACCELERATION_STRUCTURE_VERTEX_BUFFER_BIT_KHR : 0);
 }
 
 // ---- the instance ----
@@ -146,15 +146,7 @@ static const char *const device_extensions[][2] = {{"VK_KHR_bind_memory2", "1"},
   {"VK_KHR_spirv_1_4", "1"}, {"VK_KHR_shader_float_controls", "4"}, {"VK_KHR_push_descriptor", "2"}};
 #define N_RAYS_EXT 8
 #define N_INSTANCE_EXT (sizeof instance_extensions / sizeof instance_extensions[0])
-#define N_DEVICE_EXT (sizeof device_extensions / sizeof device_extensions[0] - (vk_rays() ? 0 : N_RAYS_EXT))
-// (what the device can do is said once any record was read: rt/d3d12_cmd.h; the end of no structure is one that does nothing)
-int vk_can(u32 feature) {
-  static u32 has, asked; if (__atomic_load_n(&asked, __ATOMIC_ACQUIRE)) return (has & feature) != 0;
-  rt_gpu_open(); u32 none[2] = {0, 0}; rt_gpu_rec_words(GPU_R_RAYS_END, none, 2); rt_gpu_drain();
-  has = __atomic_load_n(&rt_gpu_ring[GPU_H_FEATURES], __ATOMIC_ACQUIRE); __atomic_store_n(&asked, 1, __ATOMIC_RELEASE);
-  return (has & feature) != 0;
-}
-int vk_rays(void) { return vk_can(GPU_FEATURE_RAYS); }
+#define N_DEVICE_EXT (sizeof device_extensions / sizeof device_extensions[0] - (rt_gpu_can(GPU_FEATURE_RAYS) ? 0 : N_RAYS_EXT))
 static void put_instance_ext(u64 at, u32 i) { put_name(at, VKS_VkExtensionProperties - 4, instance_extensions[i][0]); M32(at + VKO_VkExtensionProperties_specVersion) = (u32)atoi(instance_extensions[i][1]); }
 static void put_device_ext(u64 at, u32 i) { put_name(at, VKS_VkExtensionProperties - 4, device_extensions[i][0]); M32(at + VKO_VkExtensionProperties_specVersion) = (u32)atoi(device_extensions[i][1]); }
 // every name of the list (count, char **) is one of ours
@@ -250,7 +242,7 @@ static void put_features(u64 p) {
   memset((void *)GP(p), 0, VKS_VkPhysicalDeviceFeatures);
 #define F(n) M32(p + VKO_VkPhysicalDeviceFeatures_##n) = 1
   F(robustBufferAccess); F(fullDrawIndexUint32); F(imageCubeArray); F(independentBlend); F(depthBiasClamp); F(samplerAnisotropy);
-  F(textureCompressionBC); F(fragmentStoresAndAtomics); if (vk_can(GPU_FEATURE_FORMATS)) F(shaderStorageImageExtendedFormats);
+  F(textureCompressionBC); F(fragmentStoresAndAtomics); if (rt_gpu_can(GPU_FEATURE_FORMATS)) F(shaderStorageImageExtendedFormats);
 #undef F
 }
 static void put_memory(u64 p) {
@@ -296,7 +288,7 @@ IMP(vulkan_1, vkGetPhysicalDeviceProperties2) { // the structures of the chain t
   if ((s = chain(p, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_PROPERTIES))) { M32(s + VKO_VkPhysicalDeviceMultiviewProperties_maxMultiviewViewCount) = 0; M32(s + VKO_VkPhysicalDeviceMultiviewProperties_maxMultiviewInstanceIndex) = 0; }
   if ((s = chain(p, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROTECTED_MEMORY_PROPERTIES))) M32(s + VKO_VkPhysicalDeviceProtectedMemoryProperties_protectedNoFault) = 0;
   if ((s = chain(p, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_PROPERTIES))) M64(s + VKO_VkPhysicalDeviceTimelineSemaphoreProperties_maxTimelineSemaphoreValueDifference) = 0x7FFFFFFFull;
-  if (!vk_rays()) return;
+  if (!rt_gpu_can(GPU_FEATURE_RAYS)) return;
   if ((s = chain(p, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR))) {   // Vulkan's least
 #define A(n) (s + VKO_VkPhysicalDeviceAccelerationStructurePropertiesKHR_##n)
     M64(A(maxGeometryCount)) = (1u << 24) - 1; M64(A(maxInstanceCount)) = (1u << 24) - 1; M64(A(maxPrimitiveCount)) = (1u << 29) - 1;
@@ -313,11 +305,11 @@ IMP(vulkan_1, vkGetPhysicalDeviceFeatures2) {
   put_features(p + VKO_VkPhysicalDeviceFeatures2_features);
   if ((s = chain(p, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES))) M32(s + VKO_VkPhysicalDeviceTimelineSemaphoreFeatures_timelineSemaphore) = 1;
   if ((s = chain(p, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR))) {   // (not from the host, not indirect)
-    memset((void *)GP(s + 16), 0, VKS_VkPhysicalDeviceAccelerationStructureFeaturesKHR - 16); M32(s + VKO_VkPhysicalDeviceAccelerationStructureFeaturesKHR_accelerationStructure) = (u32)vk_rays();
+    memset((void *)GP(s + 16), 0, VKS_VkPhysicalDeviceAccelerationStructureFeaturesKHR - 16); M32(s + VKO_VkPhysicalDeviceAccelerationStructureFeaturesKHR_accelerationStructure) = (u32)rt_gpu_can(GPU_FEATURE_RAYS);
   }
-  if ((s = chain(p, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR))) M32(s + VKO_VkPhysicalDeviceRayQueryFeaturesKHR_rayQuery) = (u32)vk_rays();
+  if ((s = chain(p, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR))) M32(s + VKO_VkPhysicalDeviceRayQueryFeaturesKHR_rayQuery) = (u32)rt_gpu_can(GPU_FEATURE_RAYS);
   if ((s = chain(p, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES))) {   // (an address in push constants: web/gpu/spirv-rays.js)
-    memset((void *)GP(s + 16), 0, VKS_VkPhysicalDeviceBufferDeviceAddressFeatures - 16); M32(s + VKO_VkPhysicalDeviceBufferDeviceAddressFeatures_bufferDeviceAddress) = (u32)vk_rays();
+    memset((void *)GP(s + 16), 0, VKS_VkPhysicalDeviceBufferDeviceAddressFeatures - 16); M32(s + VKO_VkPhysicalDeviceBufferDeviceAddressFeatures_bufferDeviceAddress) = (u32)rt_gpu_can(GPU_FEATURE_RAYS);
   }
   // the features of the extensions above, and Vulkan 1.1's, that this device does not have
   static const u32 none[][2] = {{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES, VKS_VkPhysicalDevice16BitStorageFeatures},

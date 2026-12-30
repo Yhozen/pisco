@@ -279,6 +279,7 @@ IMP(d3d12, Device_CreateCommandList1) { // (node mask, type, flags, riid, ppv): 
   Obj *d = d3d12_obj(ARG(0)); List *l = obj_new(C_LIST, sizeof(List), d->console); l->type = (u32)ARG(2);
   RET(d3d12_give(&l->o, ARG(4), ARG(5)));
 }
+static int rays_for(Obj *d) { return d && !d->console && rt_gpu_can(GPU_FEATURE_RAYS); }
 IMP(d3d12, Device_CheckFeatureSupport) { // (feature, data, size)
   u32 f = (u32)ARG(1); u64 p = ARG(2), n = ARG(3);
   switch (f) {
@@ -288,10 +289,10 @@ IMP(d3d12, Device_CheckFeatureSupport) { // (feature, data, size)
   case 0: if (n >= 60) { Obj *d = d3d12_obj(ARG(0)); memset((void *)GP(p), 0, n); M32(p + 8) = 3; M32(p + 12) = d && d->console ? 1 : 0; M32(p + 16) = 3; M32(p + 36) = 40; M32(p + 56) = 1; } RET(S_OK); return;
   case 2: if (n >= 16) { u32 cnt = M32(p), best = 0; for (u32 i = 0; i < cnt; i++) { u32 lv = M32(M64(p + 8) + 4 * i); if (lv <= 0xc100 && lv > best) best = lv; } M32(p + 12) = best; } RET(S_OK); return; // feature levels
   case 3: if (n >= 12) { M32(p + 4) = 0xFFFFFFFF; M32(p + 8) = 0xFFFFFFFF; } RET(S_OK); return; // format support: everything
-  case 7: if (n >= 4) M32(p) = 0x60; RET(S_OK); return; // shader model 6.0
+  case 7: if (n >= 4) { u32 most = rays_for(d3d12_obj(ARG(0))) ? 0x65 : 0x60; if (!M32(p) || M32(p) > most) M32(p) = most; } RET(S_OK); return; // shader model 6.0; 6.5, the first with ray queries, on a device that has them
   case 1: if (n >= 16) { Obj *d = d3d12_obj(ARG(0)); int uma = d && d->console; M32(p + 4) = 0; M32(p + 8) = uma; M32(p + 12) = uma; } RET(S_OK); return; // architecture {node, tile-based, UMA, cache-coherent UMA}: UMA on the console
   case 4: if (n >= 16) { M32(p + 12) = 1; } RET(S_OK); return; // multisample quality levels
-  case 27: memset((void *)GP(p), 0, n); RET(S_OK); return; // D3D12_OPTIONS5: no render passes tier, no raytracing (WebGPU has none)
+  case 27: memset((void *)GP(p), 0, n); if (n >= 12 && rays_for(d3d12_obj(ARG(0)))) M32(p + 8) = 11; RET(S_OK); return; // D3D12_OPTIONS5: no render passes tier; raytracing tier 1.1 on a device with ray queries (d3d12_rays.c)
   case 5: if (n >= 8) M8(p + 4) = 1; RET(S_OK); return; // format info: one plane
   case 6: if (n >= 8) { M32(p) = 40; M32(p + 4) = 40; } RET(S_OK); return; // GPU virtual address bits per resource / process
   case 12: if (n >= 4) { if (M32(p) > 2) M32(p) = 2; } RET(S_OK); return; // root signature: up to version 1.1
@@ -352,8 +353,9 @@ IMP(d3d12, Device_CreateDepthStencilView) { // desc: format, dim, flags, then th
 }
 IMP(d3d12, Device_CreateShaderResourceView) { // desc: format, dim, 4-component mapping, then the union at 16
   u64 d = ARG(2);
-  if (d && M32(d + 4) == 11) { // a raytracing acceleration structure: the console's BVH descriptor (no raytracing on WebGPU)
-    u64 va = M64(d + 16); u32 *w = (u32 *)GP(ARG(3)); memset(w, 0, GPU_DESC_BYTES);
+  if (d && M32(d + 4) == 11) { // a raytracing acceleration structure, by its address; the console's BVH descriptor
+    u64 va = M64(d + 16); u32 *w = (u32 *)GP(ARG(3)); memset(w, 0, GPU_DESC_BYTES); Obj *dev = d3d12_obj(ARG(0));
+    if (!dev || !dev->console) { w[0] = GPU_D_RAYS; w[2] = (u32)va; w[3] = (u32)(va >> 32); return; }
     w[0] = (u32)(va >> 8); w[1] = ((u32)(va >> 40) & 0xFF) | 1u << 31; w[2] = 0xFFFFFFFFu; return;
   }
   if (!d) { put_whole(ARG(3), GPU_D_SRV, ARG(1)); return; }
