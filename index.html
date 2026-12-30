@@ -16,6 +16,17 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Ray tracing pipelines, and Metro Exodus lit by them <span class="d">2026-12-30</span><span class="tag">PR #662</span></h3>
+<p>A Direct3D 12 game may trace its rays with a pipeline of its own shaders (<code>DispatchRays</code>, DXR 1.0). On the native host that works now, and
+the 2019 Metro Exodus lights its first tunnel with it: about 60 frames a second at 1920x1200, ray tracing on Ultra, on an RTX 5080 Laptop.</p>
+<ul>
+<li><b>The light is the real game's.</b> Pictures of the tunnel differ from the real one's by 2 to 4 steps of 256 on average; the real one's differ from each other by 2 to 4 too.</li>
+<li><b>A program of our own prints what NVIDIA's and Intel's drivers do:</b> hit groups, any-hit shaders that refuse a hit or end a ray, two kinds of rays, and a hit shader that traces again.</li>
+<li><b>Copies between buffers may begin at any byte</b> and have any length, as Direct3D has them.</li>
+<li><b>Four of the game's shaders</b> that wgpu refused are drawn with.</li>
+</ul>
+<p>The mist on the mask has darker dots than in the real game; why is not known. Callable shaders and boxes are not there.</p>
+
 <h3>Metro Exodus Enhanced Edition, lit by ray tracing <span class="d">2026-12-30</span><span class="tag">PR #661</span></h3>
 <p>A game that does not start without ray tracing hardware now runs: its menu, a new game, the flight over Moscow and the first tunnel, on
 the native host with an RTX 5080 Laptop. In the tunnel it makes 49.5 frames a second at 1920x1200.</p>
