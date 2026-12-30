@@ -113,7 +113,7 @@ describe("a build in this tab", () => {
       s.expectMount(FollowDrag())
         .expect(HtmlLocator.role("group", { name: "Give it your file" }))
         .toHaveText(/Drop Paint\.exe \(58 MB\) here/)
-        .expect(Locator.text("Free from The School."))
+        .expect(Locator.text("Free from The School.", { exact: false }))
         .toExist()
         .expect(link("See school.example"))
         .toHaveAttribute("href", "https://school.example/paint")
@@ -391,11 +391,14 @@ describe("a build in this tab", () => {
     Effect.gen(function* () {
       const tab = yield* fake({ supported: true, inputs: [right] });
       const s = yield* open(tab);
-      s.expect(Locator.text("Waiting…")).toBeAbsent().click(button("Build it here")).expectMount(started());
+      s.expect(Locator.text("Waiting…", { exact: false }))
+        .toBeAbsent()
+        .click(button("Build it here"))
+        .expectMount(started());
       heard(s, build.slice(0, 6))
-        .expect(Locator.text("Checking it is the right file"))
+        .expect(Locator.text("Checking it is the right file", { exact: false }))
         .toExist()
-        .expect(Locator.text("program"))
+        .expect(Locator.text("program", { exact: false }))
         .toBeAbsent();
     }),
   );
