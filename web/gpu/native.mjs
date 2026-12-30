@@ -7,8 +7,7 @@
 // An object is a number on the other side (id). A command encoder writes words (commands.rs reads them) and the submit
 // hands them over at once, so a draw costs no call. What a list of commands names is kept until it was submitted (refs);
 // an object nobody holds any more is let go there when the garbage collector says so.
-import fs from 'node:fs'; import path from 'node:path'; import { createRequire } from 'node:module';
-import { keepForContinuing } from './native-wgsl.js';
+import fs from 'node:fs'; import path from 'node:path'; import { addon, addonPath } from './addon.mjs'; import { keepForContinuing } from './native-wgsl.js';
 
 export const FLAGS = {
   GPUBufferUsage: { MAP_READ: 1, MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256, QUERY_RESOLVE: 512, BLAS_INPUT: 1024 },
@@ -18,16 +17,10 @@ export const FLAGS = {
 export const RAYS = 'wgpu-ray-query';   // (the feature's name there)
 // (wgpu takes an instance's record, its place in the hit groups' table, on a device with ray tracing pipelines only. None is made: rays-join.js)
 export const RECORDS = 'wgpu-ray-tracing-pipelines';
-const NATIVE = ['texture-component-swizzle', 'wgpu-shader-i16', 'subgroups', 'wgpu-shader-int64', 'wgpu-shader-int64-atomic-min-max', 'wgpu-shader-int64-atomic-all-ops', 'wgpu-texture-int64-atomic', 'wgpu-texture-atomic'];   // (and what else no page asks for: 16-bit integers; waves; 64-bit integers and atomics)
+const NATIVE = ['texture-component-swizzle', 'wgpu-multiview', 'wgpu-shader-i16', 'subgroups', 'wgpu-shader-int64', 'wgpu-shader-int64-atomic-min-max', 'wgpu-shader-int64-atomic-all-ops', 'wgpu-texture-int64-atomic', 'wgpu-texture-atomic'];   // (and what else no page asks for: 16-bit integers; waves; 64-bit integers and atomics; a pass into several layers at once)
 // SW_GPU_LOAD: how busy the GPU and the add-on's thread are (crates/native-gpu/src/load.rs); 2: by pipeline too
 const LOAD = Math.max(0, +process.env.SW_GPU_LOAD || 0); if (LOAD) NATIVE.push('timestamp-query', 'wgpu-timestamp-query-inside-encoders', 'wgpu-timestamp-query-inside-passes');
-const root = path.resolve(import.meta.dirname, '../..'), ALL = 0xFFFFFFFF;
-
-// the add-on: PISCO_NATIVE_GPU, else the build's
-export function addonPath() {   // (a kit's native/, or a checkout's target/native-gpu/: crates/pisco/src/kit.rs's native says the same)
-  const name = `pisco-native-gpu-${process.platform}-${process.arch}.node`, kits = path.join(root, 'native', name);
-  return process.env.PISCO_NATIVE_GPU || (fs.existsSync(kits) ? kits : path.join(root, 'target/native-gpu', name));
-}
+const ALL = 0xFFFFFFFF;
 
 // What makes SPIR-V of DXIL, a library beside the add-on (tools/build-native-gpu.sh; crates/native-gpu/src/translate.rs)
 export const dxilPath = () => path.join(path.dirname(addonPath()), `pisco-dxil.${{ win32: 'dll', darwin: 'dylib' }[process.platform] ?? 'so'}`);
@@ -116,6 +109,8 @@ class Pass {
   pushDebugGroup() {} popDebugGroup() {} insertDebugMarker() {}
 }
 class RenderPass extends Pass {
+  constructor(enc, from) { super(enc); this.from = from; }
+  cancel() { this.w.n = this.from; this.enc.open = false; }   // (as if it had not begun: its clears are not made)
   buffer(op, a, b, at, size) { this.refs.push(b); this.w.put(op, a, b.id); this.w.long(at); this.w.long(size); }
   setVertexBuffer(slot, b, at = 0, size = 0) { if (b) this.buffer(OP.VB, slot, b, at, size); else this.w.put(OP.VB, slot, 0, 0, 0, 0, 0); }
   setIndexBuffer(b, format, at = 0, size = 0) { this.refs.push(b); this.w.put(OP.IB, b.id, format === 'uint32' ? 1 : 0); this.w.long(at); this.w.long(size); }
@@ -138,13 +133,13 @@ class Encoder {
   constructor(device) { this.device = device; this.words = device.spare.pop() ?? new Words(); this.words.n = 0; this.refs = []; this.open = false; }
   times(t) { if (t) this.refs.push(t.querySet); this.words.put(t ? t.querySet.id : 0, t?.beginningOfPassWriteIndex ?? ALL, t?.endOfPassWriteIndex ?? ALL); }
   beginRenderPass(d) {
-    const w = this.words, colors = d.colorAttachments ?? [], z = d.depthStencilAttachment, view = (v) => { if (!v) return 0; const x = v instanceof GPUTexture ? v.createView() : v; this.refs.push(x); return x.id; };
+    const from = this.words.n, w = this.words, colors = d.colorAttachments ?? [], z = d.depthStencilAttachment, view = (v) => { if (!v) return 0; const x = v instanceof GPUTexture ? v.createView() : v; this.refs.push(x); return x.id; };
     w.put(OP.RENDER, colors.length);
     for (const c of colors) { w.put(view(c?.view), c?.depthSlice ?? ALL, view(c?.resolveTarget), c?.loadOp === 'load' ? 1 : 2, c?.storeOp === 'discard' ? 0 : 1); for (const x of rgba(c?.clearValue)) w.double(x); }
     w.put(view(z?.view), !z?.depthLoadOp ? 0 : z.depthLoadOp === 'load' ? 1 : 2, z?.depthStoreOp === 'discard' ? 0 : 1); w.float(z?.depthClearValue ?? 0);
     w.put(!z?.stencilLoadOp ? 0 : z.stencilLoadOp === 'load' ? 1 : 2, z?.stencilStoreOp === 'discard' ? 0 : 1, z?.stencilClearValue ?? 0);
     if (d.occlusionQuerySet) this.refs.push(d.occlusionQuerySet);
-    w.put(d.occlusionQuerySet?.id ?? 0); this.times(d.timestampWrites); this.open = true; return new RenderPass(this);
+    w.put(d.occlusionQuerySet?.id ?? 0); this.times(d.timestampWrites); w.put(d.views ?? 0); this.open = true; return new RenderPass(this, from);
   }
   beginComputePass(d) { this.words.put(OP.COMPUTE); this.times(d?.timestampWrites); this.open = true; return new ComputePass(this); }
   copyBufferToBuffer(s, sa, d, da, n) {
@@ -182,15 +177,18 @@ class Encoder {
 
 class GPUQueue {
   constructor(device) { this.device = device; this.all = new Uint32Array(65536); }
+  // (many at once, uploads.js: four numbers each, the buffer's, where in it, where in the bytes, how many)
+  writeBuffers(to, bytes) { this.device.native.writeBuffers(to, bytes); }
   writeBuffer(b, at, data, from, size) { const d = bytesOf(data, from, size); if (d.byteLength) this.device.native.writeBuffer(b.id, at, d); }
   writeTexture(dst, data, layout, size) {
     this.device.native.writeTexture(Float64Array.of(dst.texture.id, dst.mipLevel ?? 0, ASPECT[dst.aspect ?? 'all'], ...origin(dst.origin), layout.offset ?? 0, layout.bytesPerRow ?? 0, layout.rowsPerImage ?? 0, ...extent(size)), bytesOf(data));
   }
-  submit(list) {
+  // soon: line.rs
+  submit(list, soon = false) {
     const d = this.device; let n = 0; for (const e of list) n += e.words.n + 1;
     if (this.all.length < n) this.all = new Uint32Array(2 * n);
     let at = 0; for (const e of list) { this.all[at++] = e.words.n; this.all.set(e.words.u.subarray(0, e.words.n), at); at += e.words.n; }
-    d.native.submit(this.all.subarray(0, n));
+    d.native.submit(this.all.subarray(0, n), soon);
     for (const e of list) { e.refs.length = 0; if (d.spare.length < 16) d.spare.push(e.words); e.words = null; }
     d.letGo();
   }
@@ -199,7 +197,7 @@ class GPUQueue {
 
 class GPUDevice {
   constructor(native, about) {
-    this.native = native; this.features = new Set(about.features); this.readWrite = new Set(about.readWrite); this.limits = about.limits; this.adapterInfo = infoOf(about); this.rays = this.features.has(RAYS); this.waves = about.waves;   // (waves: the threads of one, at least and at most)
+    this.native = native; this.features = new Set(about.features); this.readWrite = new Set(about.readWrite); this.filters16 = about.filters16; this.views = this.features.has('wgpu-multiview') ? Math.min(31, about.limits.maxMultiviewViewCount ?? 0) : 0; this.limits = about.limits; this.adapterInfo = infoOf(about); this.rays = this.features.has(RAYS); this.waves = about.waves;   // (waves: the threads of one, at least and at most)
     this.free = []; this.top = 1; this.gone = []; this.waiting = new Map(); this.nextDone = 0; this.nextScope = 0; this.spare = []; this.onuncapturederror = null; this.lost = new Promise((r) => { this.sayLost = r; });
     this.named = LOAD > 1 ? new Map() : null; this.registry = new FinalizationRegistry((id) => { this.gone.push(id); }); this.queue = new GPUQueue(this);
   }
@@ -234,7 +232,7 @@ class GPUDevice {
     this.native.group(g.id, d.layout.id, a, g.label); return g;
   }
   pipeline(kind, d, later) {
-    const p = new Pipeline(this, d), text = pipelineOf(d); this.named?.set(p.id, `${kind} ${d.label ?? ''}`);
+    const p = new Pipeline(this, d), text = pipelineOf(d); this.named?.set(p.id, `${kind} ${[d.vertex, d.fragment, d.compute].filter(Boolean).map((s) => s.module.label.slice(0, 32)).join(' ') || d.label || ''}`);
     if (!later) { this.native.create(kind, p.id, text); return p; }
     return this.answer('made', p.id, () => this.native.createLater(kind, p.id, text)).then(() => p);
   }
@@ -258,7 +256,7 @@ const infoOf = (a) => ({ vendor: a.driver, architecture: '', device: a.name, des
 export function openGpu({ backend = process.env.SW_GPU_BACKEND, name = process.env.SW_GPU_NAME } = {}) {
   const file = addonPath();
   if (!fs.existsSync(file)) throw new Error(`no native GPU add-on at ${file}: tools/build-native-gpu.sh builds it`);
-  const native = createRequire(import.meta.url)(file); let device = null;
+  const native = addon(); let device = null;
   // (events of the window and the sound go to who opened them: window.mjs)
   const heard = () => { const of = Object.groupBy(JSON.parse(native.take()), (e) => (e.what === 'window' || e.what === 'sound' ? 'window' : 'gpu')); if (of.gpu) device?.heard(of.gpu); for (const e of of.window ?? []) gpu.heard?.(e); };
   process.on('exit', () => native.finish());   // (what was asked for last is done first)
@@ -274,7 +272,7 @@ export function openGpu({ backend = process.env.SW_GPU_BACKEND, name = process.e
         features: new Set(about.features), limits: about.limits, info: infoOf(about),
         async requestDevice({ requiredFeatures = [], requiredLimits = {} } = {}) {
           const rays = about.features.includes(RAYS) && process.env.SW_GPU_RAYS !== '0' ? [RAYS, RECORDS].filter((f) => about.features.includes(f)) : [];
-          device = new GPUDevice(native, JSON.parse(native.request(JSON.stringify({ features: [...new Set([...requiredFeatures, ...rays, ...NATIVE.filter((f) => about.features.includes(f))])], limits: requiredLimits, load: LOAD })))); return device;
+          device = new GPUDevice(native, JSON.parse(native.request(JSON.stringify({ features: [...new Set([...requiredFeatures, ...rays, ...NATIVE.filter((f) => about.features.includes(f))])], limits: { ...requiredLimits, ...(about.features.includes('wgpu-multiview') ? { maxMultiviewViewCount: about.limits.maxMultiviewViewCount } : {}) }, load: LOAD })))); return device;
         },
       };
     },

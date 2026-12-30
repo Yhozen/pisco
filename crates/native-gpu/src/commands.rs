@@ -25,7 +25,7 @@ fn extent(w: &mut Words) -> Result<wgpu::Extent3d> { Ok(wgpu::Extent3d { width: 
 fn store(n: u32) -> wgpu::StoreOp { if n == 1 { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard } }
 fn slice(b: &wgpu::Buffer, at: u64, n: u64) -> wgpu::BufferSlice<'_> { if n == 0 { b.slice(at..) } else { b.slice(at..at + n) } }
 
-pub fn encode(h: &Host, list: &[u32]) -> Result<wgpu::CommandBuffer> {
+pub fn encode(h: &Host, list: &[u32]) -> Result<wgpu::CommandEncoder> {
     let w = &mut Words { w: list, at: 0 };
     let mut e = h.device.create_command_encoder(&Default::default());
     while let Some(op) = w.next() {
@@ -42,7 +42,7 @@ pub fn encode(h: &Host, list: &[u32]) -> Result<wgpu::CommandBuffer> {
             _ => return bad(format!("no command {op}")),
         }
     }
-    Ok(e.finish())
+    Ok(e)
 }
 
 fn render(h: &Host, w: &mut Words, e: &mut wgpu::CommandEncoder) -> Result<()> {
@@ -57,14 +57,14 @@ fn render(h: &Host, w: &mut Words, e: &mut wgpu::CommandEncoder) -> Result<()> {
     let depth = if z == 0 { None } else { Some(wgpu::RenderPassDepthStencilAttachment { view: h.view(z)?,
         depth_ops: if dl == 0 { None } else { Some(wgpu::Operations { load: if dl == 1 { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(dc) }, store: store(ds) }) },
         stencil_ops: if sl == 0 { None } else { Some(wgpu::Operations { load: if sl == 1 { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(sc) }, store: store(ss) }) } }) };
-    let (occlusion, times, first, last) = (w.u()?, w.u()?, w.u()?, w.u()?);
+    let (occlusion, times, first, last) = (w.u()?, w.u()?, w.u()?, w.u()?); let views = w.u()?;
     let mut p = e.begin_render_pass(&wgpu::RenderPassDescriptor { label: None, color_attachments: &colors, depth_stencil_attachment: depth,
-        occlusion_query_set: if occlusion != 0 { Some(h.queries(occlusion)?) } else { None }, multiview_mask: None,
+        occlusion_query_set: if occlusion != 0 { Some(h.queries(occlusion)?) } else { None }, multiview_mask: crate::describe::views(views),
         timestamp_writes: if times != 0 { Some(wgpu::RenderPassTimestampWrites { query_set: h.queries(times)?, beginning_of_pass_write_index: Some(first).filter(|x| *x != !0), end_of_pass_write_index: Some(last).filter(|x| *x != !0) }) } else { None } });
     loop {
         match w.u()? {
-            20 => { if let Some((s, i)) = h.meter.borrow_mut().mark(crate::load::BETWEEN, 2) { p.write_timestamp(s, i); } return Ok(()) }
-            21 => { let id = w.u()?; if let Some((s, i)) = h.meter.borrow_mut().mark(id, 2) { p.write_timestamp(s, i); } p.set_pipeline(h.render(id)?) }
+            20 => { if views == 0 { if let Some((s, i)) = h.meter.borrow_mut().mark(crate::load::BETWEEN, 2) { p.write_timestamp(s, i); } } return Ok(()) }
+            21 => { let id = w.u()?; if views == 0 { if let Some((s, i)) = h.meter.borrow_mut().mark(id, 2) { p.write_timestamp(s, i); } } p.set_pipeline(h.render(id)?) }
             22 => { let (i, g, n) = (w.u()?, w.u()?, w.u()?); let o = w.some(n as usize)?; if g == 0 { p.set_bind_group(i, None, o) } else { p.set_bind_group(i, h.group(g)?, o) } }
             23 => { let (s, b, a, n) = (w.u()?, w.u()?, w.l()?, w.l()?); if b == 0 { p.set_vertex_buffer(s, None) } else { p.set_vertex_buffer(s, slice(h.buffer(b)?, a, n)) } }
             24 => { let (b, wide, a, n) = (w.u()?, w.u()?, w.l()?, w.l()?); p.set_index_buffer(slice(h.buffer(b)?, a, n), if wide != 0 { wgpu::IndexFormat::Uint32 } else { wgpu::IndexFormat::Uint16 }); }

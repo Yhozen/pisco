@@ -86,6 +86,9 @@ fn entry(e: &Value) -> Result<wgpu::BindGroupLayoutEntry> {
     Ok(wgpu::BindGroupLayoutEntry { binding: num(&e["binding"], 0), visibility: stages(num(&e["visibility"], 0)), ty, count: None })
 }
 
+/// The mask of a pass into n layers at once (0: into one, the usual)
+pub fn views(n: u32) -> Option<std::num::NonZeroU32> { if n == 0 { None } else { std::num::NonZeroU32::new((1 << n.min(31)) - 1) } }
+
 /// What makes a pipeline, with all it needs taken from the host: it may run on another thread
 pub fn pipeline(h: &Host, kind: &str, d: &Value) -> Result<Box<dyn FnOnce(&wgpu::Device) -> Object + Send>> {
     let label = d["label"].as_str().map(String::from); let layout = if d["layout"].is_number() { Some(h.layout(num(&d["layout"], 0))?.clone()) } else { None };
@@ -117,6 +120,7 @@ pub fn pipeline(h: &Host, kind: &str, d: &Value) -> Result<Box<dyn FnOnce(&wgpu:
             stencil: wgpu::StencilState { front: face(&z["stencilFront"])?, back: face(&z["stencilBack"])?, read_mask: num(&z["stencilReadMask"], !0), write_mask: num(&z["stencilWriteMask"], !0) },
             bias: wgpu::DepthBiasState { constant: z["depthBias"].as_f64().unwrap_or(0.0) as i32, slope_scale: float(&z["depthBiasSlopeScale"], 0.0), clamp: float(&z["depthBiasClamp"], 0.0) } })
     } else { None };
+    let views = views(num(&d["views"], 0));
     let m = &d["multisample"]; let multisample = wgpu::MultisampleState { count: num(&m["count"], 1), mask: m["mask"].as_f64().map_or(!0, |x| x as u64), alpha_to_coverage_enabled: m["alphaToCoverageEnabled"] == true };
     Ok(Box::new(move |device| {
         let (vm, fm) = (v.module.with(device, &v.constants), f.as_ref().and_then(|f| f.module.with(device, &f.constants)));
@@ -125,7 +129,7 @@ pub fn pipeline(h: &Host, kind: &str, d: &Value) -> Result<Box<dyn FnOnce(&wgpu:
         let layout = layout.or_else(|| { let f = f.as_ref()?; crate::auto::layout(device, v.module.read()?, v.entry.as_deref(), f.module.read()?, f.entry.as_deref()) });
         Object::Render(device.create_render_pipeline(&wgpu::RenderPipelineDescriptor { label: label.as_deref(), layout: layout.as_ref(),
             vertex: wgpu::VertexState { module: vm.as_ref().unwrap_or(&v.module.module), entry_point: v.entry.as_deref(), compilation_options: options(&vc), buffers: &slots }, primitive, depth_stencil, multisample,
-            fragment: f.as_ref().map(|f| wgpu::FragmentState { module: fm.as_ref().unwrap_or(&f.module.module), entry_point: f.entry.as_deref(), compilation_options: options(&fc), targets: &targets }), multiview_mask: None, cache: None }))
+            fragment: f.as_ref().map(|f| wgpu::FragmentState { module: fm.as_ref().unwrap_or(&f.module.module), entry_point: f.entry.as_deref(), compilation_options: options(&fc), targets: &targets }), multiview_mask: views, cache: None }))
     }))
 }
 

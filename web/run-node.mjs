@@ -230,6 +230,7 @@ if (isMainThread) {
   const strings = (list, ptrs, buf) => { let p = buf; list.forEach((s, i) => { setP(ptrs + W * i, p); const b = Buffer.from(s + '\0'); u8().set(b, p); p += b.length; }); return 0; };
   const sizes = (list, a, b) => { setP(a, list.length); setP(b, list.reduce((n, s) => n + Buffer.byteLength(s) + 1, 0)); return 0; };
   const sleeper = new Int32Array(new SharedArrayBuffer(4));
+  const REST = +(process.env.SW_REST ?? 15), rest = process.env.SW_GPU === 'native' && REST ? (await import('./gpu/addon.mjs')).addon().rest : null;   // (microseconds)
   const wasi = {
     args_get: (p, b) => strings(argv, p, b), args_sizes_get: (a, b) => sizes(argv, a, b),
     environ_get: (p, b) => strings(envv, p, b), environ_sizes_get: (a, b) => sizes(envv, a, b),
@@ -256,7 +257,9 @@ if (isMainThread) {
     clock_res_get: (id, out) => { dv().setBigUint64(out, 1000n, true); return 0; },
     // (filled outside the shared memory and copied in: Node 24.23 refuses a view of a SharedArrayBuffer; 64 KiB a call at most)
     random_get: (p, n) => { for (let k = 0; k < n; k += 65536) { const t = new Uint8Array(Math.min(65536, n - k)); crypto.getRandomValues(t); u8().set(t, p + k); } return 0; },
-    sched_yield: () => 0,
+    // (threads of an app wait for each other in loops of yields. In the native host a yield is a short rest of the core
+    // (crates/native-gpu/src/rest.rs): a laptop's processor and GPU share their power, and those loops took it from the GPU)
+    sched_yield: rest ? () => { rest(REST); return 0; } : () => 0,
     poll_oneoff: (subs, events, n, nevents) => {
       // only clock subscriptions (nanosleep): block this worker
       let ns = 0n;

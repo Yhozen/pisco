@@ -19,10 +19,15 @@
 // writeBuffer's: one that sends a few constants would pay more for the encoder and the mapping than it saves.
 export const PART = 2 << 20, MOST = 16, AFTER = 64 << 10, MANY = 64;
 
+//
+// The native host's queue takes many writes at once and puts them at their place among the submits itself (native.mjs
+// writeBuffers): there the bytes are gathered in memory of the page's, with nothing mapped, and given at the next submit.
+//
 // spent: told the ms of each write taken (the log of long frames counts them with writeBuffer's); destroy: given each thing
 // that went to end(), once the GPU is done with it
 export function uploads({ device, after = AFTER, part = PART, most = MOST, many = MANY, spent = null, destroy = null }) {
   const stats = { after, parts: 0, writes: 0, bytes: 0, full: 0, settled: 0, ended: 0, asked: 0 };   // (after: may be changed as it runs)
+  if (device.queue.writeBuffers) return gathered({ device, part, many, spent, destroy });
   const free = []; let used = [], cur = null, at = 0, enc = null, sent = 0, lost = false;
   const back = (x) => x.gpu.mapAsync(GPUMapMode.WRITE).then(() => { x.bytes = new Uint8Array(x.gpu.getMappedRange()); free.push(x); }, () => { lost = true; });   // (rejected: the device is lost)
   const make = () => {
@@ -54,10 +59,32 @@ export function uploads({ device, after = AFTER, part = PART, most = MOST, many 
       return true;
     },
     // the back end's submits, one for each command buffer of the list: what waits goes with the first
+    // soon: something waits for what this gives back (the native host's queue holds the others while the GPU has work)
     submit(list) {
       sent = 0; const q = device.queue; if (enc) { q.submit([take(), list[0]]); again(); } else q.submit([list[0]]);
       for (let i = 1; i < list.length; i++) q.submit([list[i]]);
       ended();
     },
+  };
+}
+
+function gathered({ device, part, many, spent, destroy }) {
+  const stats = { after: 0, parts: 1, writes: 0, bytes: 0, full: 0, settled: 0, ended: 0, asked: 0 };
+  const bytes = new Uint8Array(part); let to = new Float64Array(4096), n = 0, at = 0, ending = [];
+  const settle = () => { if (!n) return; device.queue.writeBuffers(to.subarray(0, 4 * n), bytes.subarray(0, at)); n = at = 0; };
+  const ended = () => { if (!ending.length) return; const l = ending, go = () => { for (const x of l) destroy(x); }; ending = []; stats.asked++; device.queue.onSubmittedWorkDone().then(go, go); };
+  return {
+    stats, settle: () => { if (n) stats.settled++; settle(); },
+    end(x) { stats.ended++; ending.push(x); if (ending.length >= many) { settle(); ended(); } },
+    write(gpu, off, buf, from, size) {
+      if (size > part) { stats.full++; settle(); return false; }
+      if (at + size > part) settle();
+      const t0 = spent ? performance.now() : 0;
+      if (4 * n === to.length) { const l = new Float64Array(2 * to.length); l.set(to); to = l; }
+      bytes.set(new Uint8Array(buf, from, size), at); const k = 4 * n++; to[k] = gpu.id; to[k + 1] = off; to[k + 2] = at; to[k + 3] = size; at += size;
+      if (spent) spent(performance.now() - t0);
+      stats.writes++; stats.bytes += size; return true;
+    },
+    submit(list, soon) { settle(); list.forEach((c, i) => device.queue.submit([c], soon && i === list.length - 1)); ended(); },
   };
 }

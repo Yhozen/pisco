@@ -17,6 +17,8 @@ napi = { version = "3", default-features = false, features = ["napi8", "dyn-symb
 napi-derive = "3"
 ash = { version = "0.38", default-features = false }
 libloading = "0.8"
+# (wgpu makes and drops lists as long as all the buffers and textures there are for each pass: a fifth of the encoding was Windows' heap)
+mimalloc = { version = "0.1", default-features = false }
 # (wgpu's own, with what makes WGSL of SPIR-V: translate.rs)
 naga = { version = "31", features = ["spv-in", "wgsl-in", "wgsl-out"] }
 pollster = "0.4"

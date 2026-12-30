@@ -5,7 +5,7 @@
 //! like the GPU's (lib.rs, `take`): `{ what: "window", kind, ... }`, and web/gpu/window.mjs writes it into the app's
 //! rings as the page does. The frame is a texture of the size it is shown at (the page's back end made it so): it is
 //! drawn here in the middle of the window, black around it, the system's pointer over it when the app shows one.
-use crate::{bad, now, Events, Host, EVENTS, OPENED};
+use crate::{bad, line::Line, now, Events, EVENTS, OPENED};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 use serde_json::{json, Value};
@@ -192,7 +192,7 @@ fn arrow(p: vec2f) -> f32 {
 
 impl Screen {
     /// `texture` in the middle of the window; `pointer`: where in it (0 to 1 each way), when there is one, and its size
-    fn show(&mut self, h: &Host, texture: &wgpu::Texture, pointer: Option<(f32, f32, f32)>) -> Result<bool> {
+    fn show(&mut self, h: &mut Line, texture: &wgpu::Texture, pointer: Option<(f32, f32, f32)>) -> Result<bool> {
         let size = WINDOW.get().map_or(0, |w| w.size.load(Ordering::Acquire)); let (w, ht) = ((size >> 32) as u32, size as u32);
         if w == 0 || ht == 0 { return Ok(false); }   // (minimised)
         let mut fresh = false;
@@ -232,7 +232,7 @@ impl Screen {
                 ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })], ..Default::default() });
             p.set_pipeline(&d.pipeline); p.set_bind_group(0, &d.group.as_ref().unwrap().1, &[]); p.draw(0..3, 0..1);
         }
-        h.queue.submit([e.finish()]); h.queue.present(t);
+        h.send(Some(e.finish())); h.queue.present(t);
         Ok(true)
     }
 }
@@ -253,8 +253,11 @@ impl Draw {
 #[napi]
 pub fn window_show(texture: u32, x: f64, y: f64, scale: f64) -> Result<()> {
     now(move |h| {
+        let t = h.texture(texture)?.clone();
+        h.ahead.then(move |l| {
         let mut s = SCREEN.lock().unwrap(); let Some(s) = s.as_mut() else { return bad("no window") };
-        if s.show(h, h.texture(texture)?, (scale > 0.0).then_some((x as f32, y as f32, scale as f32)))? { SHOWN.fetch_add(1, Ordering::Relaxed); } Ok(())
+        if s.show(l, &t, (scale > 0.0).then_some((x as f32, y as f32, scale as f32)))? { SHOWN.fetch_add(1, Ordering::Relaxed); } Ok(())
+        })
     })
 }
 /// The frames shown so far

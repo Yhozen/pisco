@@ -39,8 +39,8 @@ const store = (folder) => (folder ? shaderStoreIn(folder, translatorIs([dxilPath
 const loads = (device, frames) => {
   let was = JSON.parse(device.native.load()), loop = performance.eventLoopUtilization(), at = frames(), then = performance.now();
   return () => {
-    const is = JSON.parse(device.native.load()), n = Math.max(1, frames() - at), ms = (x) => (x / n).toFixed(2), t = performance.eventLoopUtilization(loop), now = performance.now(), { all, ...parts } = is.thread;
-    const lines = [`load: ${n} frames of ${ms(now - then)} ms; this thread ${ms(t.active)}; the add-on's ${ms(all - was.thread.all)} (${Object.entries(parts).map(([k, v]) => `${k} ${ms(v - was.thread[k])}`).join(', ')})${is.gpu ? `; the GPU ${ms(is.gpu.busy - was.gpu.busy)} in ${ms(is.gpu.submissions - was.gpu.submissions)} submissions` : ''}`];
+    const is = JSON.parse(device.native.load()), n = Math.max(1, frames() - at), ms = (x) => (x / n).toFixed(2), t = performance.eventLoopUtilization(loop), now = performance.now(), t0 = was.thread, spans = Object.entries(is.thread).map(([k, v]) => `${k} ${ms(v - t0[k])}`);
+    const lines = [`load: ${n} frames of ${ms(now - then)} ms; this thread ${ms(t.active)}; the add-on's: ${spans.join(', ')}${is.gpu ? `; the GPU ${ms(is.gpu.busy - was.gpu.busy)} in ${ms(is.gpu.submissions - was.gpu.submissions)} submissions` : ''}`];
     if (device.named && is.gpu) { const before = new Map(was.gpu.by.map(([k, c, v]) => [k, [c, v]])); for (const [k, c, v] of is.gpu.by.map(([k, c, v]) => [k, c - (before.get(k)?.[0] ?? 0), v - (before.get(k)?.[1] ?? 0)]).sort((x, y) => y[2] - x[2]).slice(0, 40)) lines.push(`load:   ${ms(v)} ms, ${ms(c)} times: ${k ? device.named.get(k) : 'between passes'}`); }
     was = is; loop = performance.eventLoopUtilization(); at = frames(); then = now; return lines;
   };
