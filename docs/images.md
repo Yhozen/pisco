@@ -184,6 +184,7 @@ its program. What the machine needs besides:
 | To | Needs |
 |---|---|
 | run an app (`pisco run`) | Node 24 (`--chrome`: Google Chrome too) |
+| play one in a window of its own (`pisco run --window`) | Node 24 and the native host's add-on ([native-host.md](native-host.md)), on Windows or Linux |
 | see and play one (`pisco open`) | a browser with WebGPU (`pisco` serves the page itself) |
 | build one (`pisco build`, `pisco install` of an app that is built here) | curl and tar. The compiler is fetched ([below](#the-toolchain)); the installers are read by `pisco`, and the import table and the recipe's CPU are made by it (`pisco gen`: no bash or Python 3 since BP1) |
 | take a recipe from a git source | git |
@@ -212,7 +213,8 @@ pisco launcher                       # PISCO Play's pages, games only, in Chrome
 **Run or open.** `pisco run <app>` is the Node host. It has no screen and no keyboard: a program that prints
 (the hellos, fastfetch, cowsay) is all there, and an app that draws (Doom, Narbacular Drop, Tag) runs unseen, its
 frames going to a null GPU. That is what the tests and scripted sessions use, and `pisco run` says so when such an
-app is started from a terminal. `pisco open <app> [--port <n>] [--browser <name> | --no-browser] [-- arguments]` is for a person: it
+app is started from a terminal. With `--window` it is on the native host: full screen, with the keyboard, the mouse and the
+sound ([native-host.md](native-host.md)). `pisco open <app> [--port <n>] [--browser <name> | --no-browser] [-- arguments]` is for a person: it
 serves the player (`web/browser`, [player.md](player.md)) and the app on this machine at
 `http://127.0.0.1:7472/play/<version>/?app=<app>`, as the tree of [an image over HTTP](spec/image.md#an-image-over-http).
 `pisco` serves it itself: Node is not needed to see and play an app. When a `pisco serve` of the same version is
@@ -338,6 +340,11 @@ key holds). A release's archive is one kit. `pisco` uses, in order: `SW_ROOT`; t
 the kit's, its cache is `$PISCO_HOME/cache`, and `pisco build` writes `out/images/<name>` in the current folder. A
 build from a kit makes the image a checkout of the same commit makes, to the byte (`tests/store.sh`).
 
+A kit for Windows is made on Linux: `pisco kit <folder> --bin <the folder of pisco.exe and pisco-steam.exe>`, the two
+built with `cargo build --release -p pisco --target x86_64-pc-windows-gnullvm` and llvm-mingw. It has no lifter, so it plays
+apps and builds none. An image built elsewhere is installed from its folder: `pisco install <image folder>`. `--native
+<folder>` puts the native host's add-on in a kit, `--launcher <folder>` PISCO Play's pages.
+
 ### The experimental Bun host
 
 **Highly experimental, and not tested.** Bun moves fast, so nothing in `tests/run.sh` or in CI runs an app on this
@@ -445,6 +452,7 @@ repository's `sources.toml` lists, which the kit carries ([spec/distribution.md]
 blobs/sha256/<digest>   every app's blobs, once: apps FROM one base share its layer, apps that name a library its layer
 apps/<name>/            an image layout whose blobs/ is a link to ../../blobs: a host reads it as any image folder
 saves/<name>/           what the app keeps between runs (SW_SAVES; `--saves` says another place), kept across installs
+logs/<name>.log         what the app printed the last time PISCO Play ran it in a window of its own
 tmp/                    an install builds here, then moves the app into apps/ by one rename
 inputs/sha256/<sha256>  each pinned file input an install was given or fetched (a hard link when it can be), so
                         installing again needs no --input; removing an app leaves them (they are the user's files)

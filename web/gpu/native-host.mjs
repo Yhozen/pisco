@@ -9,8 +9,8 @@ import fs from 'node:fs'; import path from 'node:path';
 import { startBackend } from './backend.js'; import { statsLine } from './pipelines.js';
 import { openDevice } from '../browser/gpu-device.js'; import { install, HiddenCanvas } from './native.mjs'; import { openWindow, windowSize } from './window.mjs';
 
-// an app's file as a fetch's answer (the back end asks for its shaders)
-const file = async (name) => { try { return new Response(await fs.promises.readFile(name)); } catch { return new Response('', { status: 404 }); } };
+// an app's file as a fetch's answer (the back end asks for its shaders): `read` gives its bytes, or null
+const answer = (read) => async (name) => { let b = null; try { b = await read(name); } catch { /* (not there) */ } return b ? new Response(b) : new Response('', { status: 404 }); };
 const rgba = (f) => { const p = Uint8Array.from(f.pixels); if (f.format.startsWith('bgra')) for (let i = 0; i < p.length; i += 4) { const b = p[i]; p[i] = p[i + 2]; p[i + 2] = b; } for (let i = 3; i < p.length; i += 4) p[i] = 255; return p; };
 
 // What needs no app yet: the GPU chosen, and the window (`window`: SW_WINDOW's text), so that it is there while the app starts
@@ -18,11 +18,12 @@ export async function prepareNative({ window = null, title, log, ended }) {
   const gpu = install(), adapter = await gpu.requestAdapter();
   return { adapter, window: window ? openWindow({ gpu, size: windowSize(window), title, log, ended }) : null };
 }
-export async function startNative({ memory, ring, wide, dir, log, capture = null, shots, png, ready = null }) {
+// `read(name)`: the bytes of a file of the app's folder (on this machine, or on its image's drive), or null
+export async function startNative({ memory, ring, wide, read, log, capture = null, shots, png, ready = null }) {
   const { adapter, window } = await (ready ?? prepareNative({})), { device, features } = await openDevice(adapter), canvas = window?.canvas ?? new HiddenCanvas();
   log(`gpu: ${adapter.info.description}; ray queries: ${device.rays ? 'yes' : 'no'}`);
   const began = performance.now(); let last = began, at = 0;
-  const s = await startBackend({ memory, ring, wide, device, canvas, displaySize: window && ((w, h) => window.fit(w, h)), onPresent: window && (() => window.present()), dir: (name) => (dir ? path.join(dir, name) : null), log, capture, fetchFile: file,
+  const s = await startBackend({ memory, ring, wide, device, canvas, displaySize: window && ((w, h) => window.fit(w, h)), onPresent: window && (() => window.present()), dir: (name) => name, log, capture, fetchFile: answer(read),
     onShot: async (f) => {
       const now = performance.now(); fs.mkdirSync(shots, { recursive: true }); png(path.join(shots, `${f.name}.png`), rgba(f), f.width, f.height);
       log(`shot ${f.name}: frame ${f.index + 1} at ${((now - began) / 1000).toFixed(1)} s; ${f.index + 1 - at} frames since the last in ${((now - last) / 1000).toFixed(1)} s (${(1000 * (f.index + 1 - at) / (now - last)).toFixed(1)} a second)`);

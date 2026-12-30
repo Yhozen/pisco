@@ -19,7 +19,10 @@ export const RAYS = 'wgpu-ray-query';   // (the feature's name there)
 const root = path.resolve(import.meta.dirname, '../..'), ALL = 0xFFFFFFFF;
 
 // the add-on: PISCO_NATIVE_GPU, else the build's
-export function addonPath() { return process.env.PISCO_NATIVE_GPU || path.join(root, 'target/native-gpu', `pisco-native-gpu-${process.platform}-${process.arch}.node`); }
+export function addonPath() {   // (a kit's native/, or a checkout's target/native-gpu/: crates/pisco/src/kit.rs's native says the same)
+  const name = `pisco-native-gpu-${process.platform}-${process.arch}.node`, kits = path.join(root, 'native', name);
+  return process.env.PISCO_NATIVE_GPU || (fs.existsSync(kits) ? kits : path.join(root, 'target/native-gpu', name));
+}
 
 // Microsoft's shader compiler, beside the add-on (tools/build-native-gpu.sh windows)
 const dxcPath = () => { const p = path.join(path.dirname(addonPath()), 'dxcompiler.dll'); return process.platform === 'win32' && fs.existsSync(p) ? p : undefined; };

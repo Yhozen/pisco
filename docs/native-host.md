@@ -13,6 +13,7 @@ tools/build-native-gpu.sh                  # the add-on for this machine, into t
 tools/build-native-gpu.sh windows          # for Windows, with llvm-mingw (rustup target add x86_64-pc-windows-gnullvm)
 SW_GPU=native SW_CLOCK=16667 SW_SESSION=<session.json> node web/run-node.mjs out/<app>/app.wasm <exe>
 SW_GPU=native SW_WINDOW=full SW_SAVES=<folder> node web/run-node.mjs out/<app>/app.wasm <exe>   # to play it
+pisco run <app> --window                                                                       # the same, an installed app
 RAYS_PARTS=oracle,native,none tests/gfx/rays.sh
 tests/gfx/window.sh
 ```
@@ -22,6 +23,10 @@ tests/gfx/window.sh
 - `SW_WINDOW=full` is full screen, `SW_WINDOW=1280x720` a window of that many of the screen's pixels. F11 changes between the
   two. In full screen the mouse is the game's at once, in a window with the first click into it; another window in front
   frees it.
+- **From PISCO Play** a game whose recipe has `[run] native` opens in this window with a click, where the add-on is there
+  ([spec/local.md](spec/local.md#a-window-of-its-own)); its page waits until the window is closed. `pisco run <app>
+  --window` gives it the same arguments. An image's translated shaders are read from its drive. A kit has the add-on when
+  made with `pisco kit <folder> --native target/native-gpu`.
 - Direct3D 12 needs Microsoft's `dxcompiler.dll` and `dxil.dll` beside the add-on (`tools/setup-toolchain.sh dxc`; the
   build copies them). Without them its device has no ray queries.
 - On Linux, Mesa's llvmpipe has ray queries from 24.3 on, on the processor: enough for the tests.

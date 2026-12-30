@@ -191,7 +191,8 @@ has about 60 structures; about 10 are updated a frame. 72 of its 77 shaders tran
 them. The device there also has 10-bit lightmaps (`Using A2B10G10R10 color buffer format`): with 8 bits a light near a wall
 stopped at half its brightness. The page has them where the browser has `texture-formats-tier1`.
 
-To play it there, full screen at the screen's own size, its settings and saves kept (`game`: the exe's folder, `id1` in it, and
+Its image is for that host too (`[run] native`): PISCO Play opens it in a window of its own, and so does `pisco run
+vkquake --window`, full screen with `r_rtshadows 3`. The image has the 72 shaders. Without an image, full screen at the screen's own size, its settings and saves kept (`game`: the exe's folder, `id1` in it, and
 `shaders` from `tools/shader-prep.mjs game/vkQuake.exe game/SDL3.dll --out game/shaders`):
 
 ```sh

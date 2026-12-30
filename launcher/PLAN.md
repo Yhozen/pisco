@@ -24,10 +24,10 @@ controller is the owner's.
 - A controller for games that take only keys and a mouse (a listing key, mapped by the shell); a keyboard on screen.
 - Saves as files for every host: a save made in Chrome (`pisco open`) is not in PISCO Play's window, which keeps its
   own storage.
-- Games added to Steam (Steam Deck's gaming mode), signing and notarising, updates, Windows.
-- The native host ([docs/native-host.md](../docs/native-host.md)), for the games a browser cannot show as they are: ray
-  tracing. It has a window of its own since 2026-12-29, and `web/run-node.mjs` starts it. What PISCO Play needs to start one:
-  an image's translated shaders read by that host, and `pisco run --window`; a route of `pisco serve` that starts it and
-  says when it ended ([docs/spec/local.md](../docs/spec/local.md)); a key of the recipe that says a game wants it, so
-  that Play goes there and the page says the game has its own window; the add-on in the kit. On a Mac it has no window yet.
+- Games added to Steam (Steam Deck's gaming mode), signing and notarising, updates.
+- An application for Windows. There, `pisco launcher` of a Windows kit opens the same pages in Edge's or Chrome's app mode, and
+  plays what is installed; it builds nothing, as the lifter is not built for Windows ([docs/images.md](../docs/images.md#the-kit)).
+- The native host ([docs/native-host.md](../docs/native-host.md)) on a Mac, where it has no window yet, and its add-on in the
+  applications' kits. Where the add-on is there, Play opens a game whose recipe has `[run] native` in a window of its own
+  (since 2026-12-29), and the page waits for it.
 - Artwork made for each game, in place of the cards' motifs.

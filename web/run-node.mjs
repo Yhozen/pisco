@@ -122,7 +122,7 @@ if (isMainThread) {
   if (process.env.SW_WINDOW) {
     if (!native) { say('SW_WINDOW needs SW_GPU=native'); process.exit(2); }
     try {
-      ready = await (await import('./gpu/native-host.mjs')).prepareNative({ window: process.env.SW_WINDOW, log: say, title: image?.config.display_name ?? image?.config.name ?? path.basename(rest[0] || first, path.extname(rest[0] || first)),
+      ready = await (await import('./gpu/native-host.mjs')).prepareNative({ window: process.env.SW_WINDOW, log: say, title: image?.config.about?.display_name ?? image?.config.name ?? path.basename(rest[0] || first, path.extname(rest[0] || first)),
         ended: () => { exitFlag[1] = 0; Atomics.store(exitFlag, 0, 1); Atomics.notify(exitFlag, 0); } });
     } catch (x) { say(`no window: ${x.message}`); process.exit(1); }
     env.SW_DISPLAY ??= `${ready.window.screen.join('x')}@${ready.window.hz}`;
@@ -138,7 +138,8 @@ if (isMainThread) {
     if (!native) { gpu = startNull(memory, e.data, { dir, log: say, wide, capture: cap }); return; }
     try {
       const { startNative } = await import('./gpu/native-host.mjs');
-      gpu = await startNative({ ready, memory, ring: e.data, wide, dir, log: say, capture: cap, png: writePng, shots: path.resolve(process.env.SW_SHOTS || path.join(image ? first : path.dirname(first), 'shots')) });
+      const read = image ? (name) => image.drive.read(driveName(name, folder)) : (name) => fs.promises.readFile(path.join(dir, name));
+      gpu = await startNative({ ready, memory, ring: e.data, wide, read, log: say, capture: cap, png: writePng, shots: path.resolve(process.env.SW_SHOTS || path.join(image ? first : path.dirname(first), 'shots')) });
     } catch (x) { say(`the native GPU host did not start: ${x.stack}`); process.exit(1); }
   };
   const compiled = new Map();

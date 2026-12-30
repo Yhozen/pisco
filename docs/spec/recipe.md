@@ -100,6 +100,7 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `run.cwd` | string | no | Windows: the current folder at the start, a folder of `C:` (default: `C:\title`, the folder of `run.exe`), for a game its shop starts in another folder than its program's. What it writes there is kept ([platforms/windows.md](platforms/windows.md#what-is-kept)) |
 | `run.display` | string | no | windows: the screen, `<width>x<height>` or `<width>x<height>@<hz>`: its size, and its refresh rate in Hz (1 to 1000; 60 when not said), which a Direct3D 9 present that waits for the display waits for ([Windows](platforms/windows.md#a-present-and-the-display)). Its size is the largest mode a DXGI output offers ([Windows](platforms/windows.md)) |
 | `run.args` | list of strings | no | its arguments (a host's own arguments replace them, as a container's command does) |
+| `run.native` | list of strings | no | windows, with `run.display`: the app gains from a native host (ray tracing, which no browser has: [native-host.md](../native-host.md)), and these are its arguments there, in place of `run.args`. Where there is such a host the launcher plays it on that; elsewhere the key changes nothing |
 | `cpu.features` | list of strings | no | the virtual CPU's features: [the list](#cpu-features). Default: the base's |
 | `cpu.processors` | integer | no | windows: the processors the system reports to the app, 1 to 32 (default 1): [Windows](platforms/windows.md#the-processors) |
 | `cpu.ordered` | `true` | no | windows: each load and store of the app's code is done, in the order the code has them ([Windows](platforms/windows.md#order-between-threads)). For an app with several threads whose image does not list its ordered instructions |
@@ -113,6 +114,7 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `warmup.frames` | integer | `warmup` | the app is run until it has shown this many frames; what it compiles (shaders) may be kept |
 | `warmup.session` | string | no | the session it is run with (a file of the recipe) |
 | `shaders.translate` | list of strings | no | places on the drive (`'C:\...'`) of the app's own shader bytecode: a file, or every file below a folder; [translated](#shaders) when the image is built |
+| `shaders.without` | list of strings | no | shaders among `shaders.translate`'s, by digest, that have no translation and that the app never uses ([below](#shaders)) |
 | `shaders.pipelines` | string | no | a file of the recipe: a [record of the pipelines](shaders.md#the-pipelines-record) a run of the app drew with, shipped in the image as `shaders/pipelines.txt`; the page makes them when the app starts ([below](#shaders)) |
 | `shaders.pipeline_wait` | integer | no | milliseconds, 0 to 1000: how long a frame may take, from the last one shown, while the page waits for pipelines its draws need; past it, a draw whose pipeline is not made is not drawn until it is (0: never waited for). The image's config has it as `run.pipeline_wait`; the page's `&pipelines=` overrides it ([below](#shaders)) |
 | `hints` | table | no | `[hints.<builder>]`: one builder's own options; others ignore them |
@@ -492,6 +494,8 @@ the SHA-256 of its bytes, in hex), in `shaders/` in the folder of the app's exe.
 `shaders`, with what the [warm-up](#warm-up) compiled, never part of the tree digest. A place that holds none of the
 app's files is an error; a container of a stage WebGPU does not have (a geometry, hull or domain shader) is left out, and a geometry shader that
 can be drawn is translated by the host ([shaders.md](shaders.md#a-geometry-shader-of-points), [and](shaders.md#a-geometry-shader-that-passes-a-triangle-on), [and](shaders.md#a-geometry-shader-that-makes-triangles)).
+Any other shader that has no translation stops the build, unless `[shaders] without` names its digest: the recipe then says
+that the app does not use it. A digest that none of the files has is an error too.
 `pisco` translates with `tools/shader-prep.mjs` (docs/ezengine.md#the-shaders-sh), and keeps the result by the
 files' sha256 and the tools'. What a DXBC shader's translation is: [shaders.md](shaders.md).
 
