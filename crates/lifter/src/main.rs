@@ -3987,6 +3987,9 @@ fn declarations(code: &str, table: &BTreeSet<u64>) -> String {
     named.iter().map(|e| format!("void f_{e:x}(Cpu*c);\n")).collect()
 }
 
+/// The API set Windows' own DLLs take the C runtime from: C++'s exceptions and type information (vcruntime140.dll's, where
+/// the app has it lifted), and ucrtbase's functions under names that begin with _o_ (rt/process.c, find_import)
+fn crt_private(dll: &str) -> bool { dll.to_ascii_lowercase().starts_with("api-ms-win-crt-private-") }
 #[cfg(not(target_family = "wasm"))]
 fn main() {
     // (the backwards walk to a jump table's bound is recursive: give it room whatever the function's length)
@@ -4077,6 +4080,7 @@ fn lift() {
             // their calls fail, nothing leaves the machine
             const RUNTIME: [&str; 3] = ["libhttpclient.dll", "xcurl.dll", "winpixeventruntime.dll"];
             if RUNTIME.contains(&dll.to_ascii_lowercase().as_str()) { continue; }
+            let dll = if crt_private(dll) { "vcruntime140.dll" } else { dll };
             if let Some(file) = listing.iter().find(|f| f.eq_ignore_ascii_case(dll)) {
                 queue.push((file.clone(), dir.join(file))); // a DLL the app ships: lifted with it
             } else if let Some((host, guest, file)) = dll_dirs.iter().find_map(|(h, g, l)| l.iter().find(|f| f.eq_ignore_ascii_case(dll)).map(|f| (h, g, f))) {
@@ -4137,6 +4141,13 @@ fn lift() {
     for (_, img) in &mods {
         for (slot, imp) in &img.imports {
             let (dll, name) = imp.split_once('!').unwrap();
+            if crt_private(dll) {
+                // (its memory and string functions stay the runtime's, as those of ucrtbase it has with them)
+                let name = name.strip_prefix("_o_").unwrap_or(name);
+                let own = lower.iter().position(|n| n == "vcruntime140.dll").and_then(|k| mods[k].1.exports.iter().find(|(n, _, _)| n == name)).filter(|_| !name.starts_with("mem") && !name.starts_with("str"));
+                if let Some(e) = own { resolved.insert(*slot, e.2); }
+                continue;
+            }
             if let Some(k) = lower.iter().position(|n| n == dll) {
                 let target = mods[k].1.exports.iter().find(|(n, o, _)| if let Some(ord) = name.strip_prefix('#') { ord.parse::<u32>().ok() == Some(*o) } else { n == name }).map(|e| e.2);
                 match target {

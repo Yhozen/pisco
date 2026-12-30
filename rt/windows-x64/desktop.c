@@ -1100,6 +1100,30 @@ IMP(shlwapi, SHRegGetUSValueA) {
   RET(err);
 }
 
+// ---- ole32's CoGetMalloc(1, &IMalloc): CoTaskMemAlloc's memory as an object, the same for every caller ----
+IMP(ole32, CoGetMalloc) {
+  static const char *const names[] = {"QueryInterface", "AddRef", "Release", "Alloc", "Realloc", "Free", "GetSize", "DidAlloc", "HeapMinimize"};
+  static u64 it[1]; if (!it[0]) it[0] = rt_com_vtable("ole32", "Malloc_", names, sizeof names / sizeof *names);
+  if (!ARG(1)) { RET(E_INVALIDARG); return; }
+  MP(ARG(1)) = (uptr)it; RET(0);
+}
+IMP(ole32, Malloc_QueryInterface) { // IUnknown, IMalloc (their GUIDs' bytes)
+  static const u8 com[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46}; u64 id = ARG(1), out = ARG(2);
+  int ok = (M8(id) == 0 || M8(id) == 2) && !memcmp((void *)GP(id + 1), com + 1, 15);
+  MP(out) = ok ? ARG(0) : 0; RET(ok ? 0 : 0x80004002u);
+}
+IMP(ole32, Malloc_AddRef) { RET(2); }
+IMP(ole32, Malloc_Release) { RET(1); }
+IMP(ole32, Malloc_Alloc) { RET((uptr)malloc(ARG(1) ? ARG(1) : 1)); }
+IMP(ole32, Malloc_Realloc) { // (block, size): size 0 frees it
+  if (ARG(1) && !ARG(2)) { free((void *)GP(ARG(1))); RET(0); return; }
+  RET((uptr)realloc((void *)GP(ARG(1)), ARG(2) ? ARG(2) : 1));
+}
+IMP(ole32, Malloc_Free) { free((void *)GP(ARG(1))); }
+IMP(ole32, Malloc_GetSize) { RET(ARG(1) ? malloc_usable_size((void *)GP(ARG(1))) : (u64)-1); }
+IMP(ole32, Malloc_DidAlloc) { RET((u32)-1); }   // (it cannot say)
+IMP(ole32, Malloc_HeapMinimize) {}
+
 // ---- shlwapi #12, SHCreateMemStream(bytes, size): an IStream on a copy of the bytes, growing as it is written ----
 typedef struct { u64 vtbl; u32 magic, refs; u8 *data; u64 size, cap, pos; } MemStream;
 #define MEMSTREAM 0x4D53544Du

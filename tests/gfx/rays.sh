@@ -8,6 +8,8 @@
 #         fixtures/d3d12/expected-rays.txt, which NVIDIA's and Intel's drivers print on Windows 11. image: vkrays from
 #         its image (pisco build with [shaders] translate), its shaders read from the image's drive. Then vkcopy, vktriangle,
 #         vkcompute, vktextures, vkdepth and vkpush there: fixtures/vulkan/expected.txt (but the frame counts), and no error
+#         pipeline: fixtures/d3d12/pipeline.c, a raytracing pipeline and DispatchRays: expected-pipeline.txt, from the same two
+#         drivers. Its shader is made of the pipeline a first run hands out (SW_SHADER_DUMP), as an app's is
 # none    vkrays and rays lifted on the null back end, and on the native host with SW_GPU_RAYS=0: they find no ray queries and say so
 # oracle and native need a Vulkan driver with ray queries (Mesa's llvmpipe has them from 24.3 on), native the add-on
 # (tools/build-native-gpu.sh), rays there target/dxil2spv (tools/setup-toolchain.sh dxil). What could not run is named in the last line; a run where neither ran is a FAIL.
@@ -33,9 +35,9 @@ if want oracle; then
   fi
 fi
 fixtures/d3d12/build.sh $dx > $dx.fixture.log 2>&1 || { tail -5 $dx.fixture.log; echo "the fixtures did not build ($dx.fixture.log)"; echo FAIL; exit 1; }
-build_dx() { local w=$dx/rays/app.wasm
-  if [ -f $w ] && [ $w -nt $dx/rays.exe ] && [ -z "$(find rt bases/windows-x64 tools/build-app.sh target/release/lifter -newer $w -print 2>/dev/null | head -1)" ]; then return; fi
-  env JOBS=${JOBS:-2} BASE=windows-x64 tools/build-app.sh $dx/rays.exe $dx/rays > $dx/build-rays.log 2>&1 || rm -f $w; }
+build_dx() { local p w; for p in rays pipeline; do w=$dx/$p/app.wasm
+  if [ -f $w ] && [ $w -nt $dx/$p.exe ] && [ -z "$(find rt bases/windows-x64 tools/build-app.sh target/release/lifter -newer $w -print 2>/dev/null | head -1)" ]; then continue; fi
+  env JOBS=${JOBS:-2} BASE=windows-x64 tools/build-app.sh $dx/$p.exe $dx/$p > $dx/build-$p.log 2>&1 || rm -f $w; done; }
 build() { local p w; for p in "$@"; do w=$d/wasm-$p/app.wasm
   if [ -f $w ] && [ $w -nt $d/game/$p.exe ] && [ -z "$(find rt bases/windows-x64 tools/build-app.sh target/release/lifter -newer $w -print 2>/dev/null | head -1)" ]; then continue; fi
   env JOBS=${JOBS:-2} BASE=windows-x64 tools/build-app.sh $d/game/$p.exe $d/wasm-$p > $d/build-$p.log 2>&1 || rm -f $w; done; }
@@ -43,8 +45,8 @@ others="vkcopy vktriangle vkcompute vktextures vkdepth vkpush"
 native=1; [ -f "$addon" ] || native=0
 build vkrays & build_dx & wait; if want native && [ $native = 1 ]; then build vkcopy vktriangle vkcompute & build vktextures vkdepth vkpush & wait; fi
 [ -f $d/wasm-vkrays/app.wasm ] || { echo "vkrays did not lift or compile: $d/build-vkrays.log"; echo FAIL; exit 1; }
-[ -f $dx/rays/app.wasm ] || { echo "rays did not lift or compile: $dx/build-rays.log"; echo FAIL; exit 1; }
-play_dx() { local o=$1; shift; env SW_CLOCK=16667 SW_STRICT=1 "$@" timeout 120 node web/run-node.mjs $dx/rays/app.wasm $dx/rays.exe > $o 2>&1; }
+for p in rays pipeline; do [ -f $dx/$p/app.wasm ] || { echo "$p did not lift or compile: $dx/build-$p.log"; echo FAIL; exit 1; }; done
+play_dx() { local o=$1 p=$2; shift 2; env SW_CLOCK=16667 SW_STRICT=1 "$@" timeout 120 node web/run-node.mjs $dx/$p/app.wasm $dx/$p.exe > $o 2>&1; }
 # play <file> <prog> [VAR=value...]
 play() { local o=$1 p=$2; shift 2; env SW_CLOCK=16667 "$@" timeout 120 node web/run-node.mjs $d/wasm-$p/app.wasm $d/game/$p.exe $([ $p = vkrays ] || echo --frames 60) > $o 2>&1; }
 if want native; then
@@ -68,10 +70,18 @@ if want native; then
     if [ ! -x "${DXIL2SPV:-target/dxil2spv}" ]; then skipped "native rays" "no target/dxil2spv: tools/setup-toolchain.sh dxil"
     else
       rm -rf $dx/shaders; node tools/shader-prep.mjs $dx/rays.exe --out $dx/shaders > $dx/shader-prep.log 2>&1 || result native shaders FAIL "$(tail -1 $dx/shader-prep.log)"
-      play_dx $dx/rays-native.txt SW_GPU=native; rc=$?
+      play_dx $dx/rays-native.txt rays SW_GPU=native; rc=$?
       if grep -q '; ray queries: no$' $dx/rays-native.txt; then skipped "native rays" "no ray queries"
       elif [ $rc = 0 ] && cmp -s <(lines rays < $dx/rays-native.txt) $dxwant && grep -q '^pisco: gpu: .* 0 errors$' $dx/rays-native.txt; then result native rays PASS "Direct3D 12"
       else result native rays FAIL "exit $rc: $dx/rays-native.txt"; diff <(lines rays < $dx/rays-native.txt) $dxwant | head -6; fi
+      rm -rf $dx/shaders-pipeline $dx/shaders-dump; mkdir -p $dx/shaders-pipeline; play_dx $dx/pipeline-dump.txt pipeline SW_GPU=native SW_SHADERS=$dx/shaders-pipeline SW_SHADER_DUMP=$dx/shaders-dump
+      if grep -q '; ray queries: no$' $dx/pipeline-dump.txt; then skipped "native pipeline" "no ray queries"
+      else
+        node tools/shader-prep.mjs $dx/shaders-dump/*.rays --out $dx/shaders-pipeline > $dx/shader-prep-pipeline.log 2>&1 || result native shaders FAIL "$(grep failed $dx/shader-prep-pipeline.log | tail -1)"
+        play_dx $dx/pipeline-native.txt pipeline SW_GPU=native SW_SHADERS=$dx/shaders-pipeline; rc=$?
+        if [ $rc = 0 ] && cmp -s <(lines pipeline < $dx/pipeline-native.txt) fixtures/d3d12/expected-pipeline.txt && grep -q '^pisco: gpu: .* 0 errors$' $dx/pipeline-native.txt; then result native pipeline PASS "DispatchRays"
+        else result native pipeline FAIL "exit $rc: $dx/pipeline-native.txt"; diff <(lines pipeline < $dx/pipeline-native.txt) fixtures/d3d12/expected-pipeline.txt | head -6; fi
+      fi
     fi
     for p in $others; do   # (at the same time: each is a few seconds of one thread)
       (play $d/native-host-$p.txt $p SW_GPU=native SW_SESSION=$([ -f fixtures/vulkan/sessions/$p.json ] && echo fixtures/vulkan/sessions/$p.json); echo $? > $d/native-host-$p.rc) &
@@ -85,7 +95,8 @@ fi
 if want none; then
   play $d/rays-null.txt vkrays; rc=$?; [ $rc = 0 ] && [ "$(lines vkrays < $d/rays-null.txt)" = 'vkrays: the device has no ray queries' ] && result none null PASS || result none null FAIL "exit $rc: $d/rays-null.txt"
   if [ $native = 1 ]; then play $d/rays-off.txt vkrays SW_GPU=native SW_GPU_RAYS=0; rc=$?; [ $rc = 0 ] && [ "$(lines vkrays < $d/rays-off.txt)" = 'vkrays: the device has no ray queries' ] && result none native PASS || result none native FAIL "exit $rc: $d/rays-off.txt"; fi
-  play_dx $dx/rays-null.txt; rc=$?; [ $rc = 0 ] && [ "$(lines rays < $dx/rays-null.txt)" = 'rays: the device has no ray queries' ] && result none null-dx PASS || result none null-dx FAIL "exit $rc: $dx/rays-null.txt"
+  play_dx $dx/rays-null.txt rays; rc=$?; [ $rc = 0 ] && [ "$(lines rays < $dx/rays-null.txt)" = 'rays: the device has no ray queries' ] && result none null-dx PASS || result none null-dx FAIL "exit $rc: $dx/rays-null.txt"
+  play_dx $dx/pipeline-null.txt pipeline; rc=$?; [ $rc = 0 ] && [ "$(lines pipeline < $dx/pipeline-null.txt)" = 'pipeline: the device has no ray tracing' ] && result none pipeline PASS || result none pipeline FAIL "exit $rc: $dx/pipeline-null.txt"
   ran="$ran none"
 fi
 echo "rays: ran${ran:- nothing}${notrun:+; not run: $notrun}"

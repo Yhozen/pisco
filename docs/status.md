@@ -278,11 +278,11 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   is played in it. PISCO Play starts a game on it.
 - **Metro Exodus Enhanced Edition** ([metro-exodus-enhanced.md](metro-exodus-enhanced.md)), GOG's build, lit by ray tracing alone: a
   first iteration on the native host. The opening of its first level runs, its first tunnel at 49.5 frames a second in 1920x1200 on an
-  RTX 5080 Laptop, and looks as the real one does there. Open: its texts are Ukrainian, as in the 2019 game. Next: ray tracing
-  pipelines (`DispatchRays`), which the 2019 game uses.
+  RTX 5080 Laptop, and looks as the real one does there. Open: its texts are Ukrainian, as in the 2019 game.
 - **Metro Exodus** ([metro-exodus.md](metro-exodus.md)), GOG's build: a first iteration. It starts, and the opening of its
   first level runs at about 60 frames a second with Direct3D 12 (about 45 with 11) at its highest quality, 1920x1080, on an RTX 5080
-  Laptop. Next: played past the first tunnel, its image made by `pisco build`.
+  Laptop. On the native host its ray tracing works too (`DispatchRays`): the tunnel at about 60, in 1920x1200, the light as in the
+  real game. Next: played past the first tunnel, its image made by `pisco build`.
   Open debt: its texts are Ukrainian ([what is known, and four guesses](metro-exodus.md#open-debt-its-texts-are-ukrainian)).
 - **Rise of the Tomb Raider** ([rise-of-the-tomb-raider.md](rise-of-the-tomb-raider.md)), GOG's build: census
   done (RT0), and its code builds from an installed folder (RT1): `tests/run.sh rottr` lifts its six images (3.87

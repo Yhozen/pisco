@@ -11,7 +11,7 @@ the opening of its first level, to its first tunnel, in Chrome on a real GPU. Th
 - **Both renderers:** `r_api` in the game's `user.cfg` chooses: 2 is Direct3D 11, 3 is [Direct3D 12](#on-direct3d-12), as GOG
   installs it.
 - **Not drawn:** tessellation (WebGPU has no hull or domain stage). The game's "Tessellation: off" is what is seen, on both
-  renderers. No ray tracing and no DLSS.
+  renderers. No DLSS. Ray tracing is there on the native host only ([below](#lit-by-rays)).
 - **Played** (2026-12-29, by scripts, on Direct3D 12): the first tunnel, some minutes of it. Walking, looking about, the torch, the gun,
   the mask, dying for want of air, the pause menu, its settings, back to the main menu, where "continue" is offered then, and a quit.
   By hand too, for 4 minutes: 63 frames a second on average, menus included.
@@ -201,6 +201,37 @@ From 35 s on snow and dust drift before the camera, other ones each run. The fil
 takes the screen's shape, 16:10 on this laptop, and the page's is 16:9. That was taken out first. Ours is about 2 brighter, most where
 there is fog. The first place one plays, the tunnel, was compared by eye: the light, the gun, the watch, the counter and the drops on the
 mask are the same. Left alone there the player runs out of air, as on Windows.
+
+## Lit by rays
+
+2026-12-30, on the [native host](native-host.md) over Vulkan, RTX 5080 Laptop. With `raytrace 2` (Ultra) and `r_api 3` in `user.cfg`, which is how GOG
+installed it here, the game asks the device for ray tracing and lights the level with it. A page says it has none, and the game goes without.
+
+**What the game does.** At its start it compiles a library of three shaders (ray generation, miss, closest hit) from HLSL with its own
+`dxcompiler.dll`, which is lifted with it, and makes a state object of them. Each frame it dispatches half the picture's columns, 960 by 1200 rays,
+which look first in the depth buffer and the height map and then in the structures of its geometry.
+
+| The tunnel, full screen, 1920x1200, Extreme, ray tracing Ultra, no tessellation | |
+|---|---|
+| ours, 14 seconds, two runs | 60.8 and 58.8 frames a second |
+| the real game, which had DLSS on | at least 32: as often as that way of counting looks |
+
+**Next to the real game**, from the same place, blocks of 48 by 30, in steps of 256: ours and the real one differ by 2.0 to 4.2 on average (16 pairs),
+two pictures of the real one by 1.6 to 3.5, two of ours by 1.8 to 3.1.
+
+**One difference is known.** When the player breathes out, the mist on the mask has dark dots and streaks. In ours they are plain to see, in the
+real one faint, with ray tracing and DLSS and without either. Why was not found. It comes and goes with each breath.
+
+**What it asked for:**
+
+- `CreateStateObject`, shader identifiers, `SetPipelineState1` and `DispatchRays` ([how](native-host.md)).
+- Copies between buffers from any byte: it puts the 16-bit indices of its meshes one behind another. WebGPU copies whole words, and refused the
+  whole list of commands. Such copies go through a compute shader now (`web/gpu/copy-bytes.js`), and a copy whose length is no multiple
+  of 4 no longer writes over the bytes after it.
+- `msvcp140.dll` and `vcruntime140.dll`, which a PC has in its system folder: `SW_DLLS=<folder>`.
+
+Run it as [the Enhanced Edition](metro-exodus-enhanced.md#run-it), with `dxcompiler.dll` and those two in `LOAD`, `SW_DLLS`, and `SW_SHADERS=<folder>` for the one shader
+translated ahead: a first start with `SW_SHADER_DUMP=<folder>` writes the pipeline as `<digest>.rays`, and `tools/shader-prep.mjs` makes it.
 
 ## Building it
 

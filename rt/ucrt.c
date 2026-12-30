@@ -66,6 +66,17 @@ IMP(ucrtbase, rand) {
   do n = s * 214013u + 2531011u; while (!__atomic_compare_exchange_n(&rand_state, &s, n, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED));
   RET((n >> 16) & 0x7FFF);
 }
+// (the heap below malloc: the same one here)
+IMP(ucrtbase, _malloc_base) { RET((uptr)calloc(1, ARG(0) ? ARG(0) : 1)); }
+IMP(ucrtbase, _calloc_base) { RET((uptr)calloc(ARG(0) ? ARG(0) : 1, ARG(1) ? ARG(1) : 1)); }
+IMP(ucrtbase, _free_base) { free((void *)GP(ARG(0))); }
+IMP(ucrtbase, _recalloc) { // (block, count, size): realloc, what is new zeroed
+  u64 n = ARG(1) * ARG(2), had = ARG(0) ? malloc_usable_size((void *)GP(ARG(0))) : 0; u8 *p = realloc((void *)GP(ARG(0)), n ? n : 1);
+  if (p && n > had) memset(p + had, 0, n - had);
+  RET((uptr)p);
+}
+IMP(ucrtbase, _resetstkoflw) { RET(1); }
+IMP(ucrtbase, _ismbblead) { RET(0); }   // (the "C" locale's code page has no lead bytes)
 IMP(ucrtbase, _register_onexit_function) {
   // an _onexit_table_t: first / last / end pointers into a malloc'd array (the guest's pointers: 4 bytes in a 32-bit app)
   u64 t = ARG(0), fn = ARG(1);

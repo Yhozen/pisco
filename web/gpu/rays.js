@@ -17,6 +17,7 @@ export function raysOf({ device, said }) {
   // (a geometry's own transform is 3x4 by rows. wgpu 31 hands it to Metal, which then reads it by columns: gfx-rs/wgpu#11430. There it is
   // copied turned, a word at a time. Once wgpu says which it is, this goes)
   const columns = device.adapterInfo?.backend === 'metal';
+  const records = device.features.has('wgpu-ray-tracing-pipelines'), recordOf = (n) => { if (n && !records) said('gpu: rays: this device takes no hit group of an instance: each has the first'); return records ? n : 0; };
   // n bytes at va in a buffer of ours (which: its name in `own`, the structure's buffers kept for its updates; null: the
   // build's alone, which then goes with the segment). Copies are of whole words: `rest` bytes come before the first
   // (least: the bytes the buffer has at least: wgpu wants the last vertex's whole stride. What lies past the end of the app's
@@ -65,7 +66,7 @@ export function raysOf({ device, said }) {
       const m = new Float32Array(u.buffer, u.byteOffset, 12), of = u64(u[14], u[15]), s = of ? at.get(of) : null;
       if (of && !s) said('gpu: rays: an instance of a structure that was not built: left out');
       // (flags: 1 its triangles face both ways, 2 their front counts the other way round, 4 opaque, 8 not. wgpu has the last three)
-      const flags = u[13] >>> 24; instances.push(s?.blas ? { blas: s.blas, transform: m, customData: u[12] & 0xFFFFFF, mask: u[12] >>> 24, record: u[13] & 0xFFFFFF, flags: flags >> 1 & 7 } : null);
+      const flags = u[13] >>> 24; instances.push(s?.blas ? { blas: s.blas, transform: m, customData: u[12] & 0xFFFFFF, mask: u[12] >>> 24, record: recordOf(u[13] & 0xFFFFFF), flags: flags >> 1 & 7 } : null);
     }
     let s = at.get(to); if (!s?.tlas || s.shared || s.room < instances.length || s.flags !== (a[5] & 28)) at.set(to, s = { flags: a[5] & 28, room: Math.max(8, Math.ceil(instances.length * 1.5)), tlas: null }), s.tlas = device.createTlas({ maxInstances: s.room, flags: s.flags });
     by.encoder().buildAccelerationStructures([], [{ tlas: s.tlas, instances }]); stats.tops++; stats.instances = Math.max(stats.instances, instances.length);

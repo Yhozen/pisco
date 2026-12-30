@@ -742,6 +742,24 @@ It is left as WebGPU does it (tested after the shader), and the log says so once
 A stencil test that is not `always` stays after the shader too: no shader can read the pass's stencil while the pass
 writes it. The depth test before it still holds.
 
+## A raytracing pipeline
+
+A raytracing pipeline of Direct3D 12 (DXR 1.0) and its shader tables are one compute shader, `main`, of 8 by 8 threads a group
+(`web/gpu/rays-join.js`, on the native host: it has ray queries).
+
+- **Its name** is a digest of the pipeline's parts, of the shader each record of the miss and hit tables names, and of the libraries
+  (`packedDigest`, `web/gpu/rays-state.js`). The names of values in a library's functions are left out of it: dxcompiler numbers them anew each time it
+  runs, and an app may compile its library at each start.
+- **How many rays there are** is `c0` of space 8, `@group(0) @binding(800)`: width, height, depth. A thread past them does nothing.
+- **`TraceRay` is a function** with a ray query. The hit group's record is what Direct3D says: the instance's number, plus the ray's, plus
+  the geometry's times the ray's factor. A record of no shader calls none.
+- **A payload is copied** before a hit or miss shader is called and back after it. A shader in the tables whose payload has another
+  type is none that ray can call, and is left out of its function.
+- **A shader that traces** calls copies made for the next level, as many as the pipeline's greatest depth. A ray past it is not traced.
+- **The arguments of the records** (a local root signature's) are the same for all shaders of a dispatch, or the dispatch is skipped and the log
+  says so. They are bound as more parameters of the compute root signature.
+- **Refused by the translation:** callable shaders, intersection shaders, a structure taken from an array.
+
 ## The check
 
 `tools/dxbc-wgsl/diffcheck.mjs` runs each translation in headless Chrome and compares what it computes with a

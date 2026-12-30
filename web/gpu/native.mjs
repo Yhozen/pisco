@@ -16,6 +16,8 @@ export const FLAGS = {
   GPUMapMode: { READ: 1, WRITE: 2 }, GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 }, GPUColorWrite: { RED: 1, GREEN: 2, BLUE: 4, ALPHA: 8, ALL: 15 },
 };
 export const RAYS = 'wgpu-ray-query';   // (the feature's name there)
+// (wgpu takes an instance's record, its place in the hit groups' table, on a device with ray tracing pipelines only. None is made: rays-join.js)
+export const RECORDS = 'wgpu-ray-tracing-pipelines';
 const NATIVE = ['wgpu-shader-i16', 'subgroups'];   // (and what else no page asks for: 16-bit integers; waves)
 const root = path.resolve(import.meta.dirname, '../..'), ALL = 0xFFFFFFFF;
 
@@ -264,7 +266,7 @@ export function openGpu({ backend = process.env.SW_GPU_BACKEND, name = process.e
       return {
         features: new Set(about.features), limits: about.limits, info: infoOf(about),
         async requestDevice({ requiredFeatures = [], requiredLimits = {} } = {}) {
-          const rays = about.features.includes(RAYS) && process.env.SW_GPU_RAYS !== '0' ? [RAYS] : [];
+          const rays = about.features.includes(RAYS) && process.env.SW_GPU_RAYS !== '0' ? [RAYS, RECORDS].filter((f) => about.features.includes(f)) : [];
           device = new GPUDevice(native, JSON.parse(native.request(JSON.stringify({ features: [...new Set([...requiredFeatures, ...rays, ...NATIVE.filter((f) => about.features.includes(f))])], limits: requiredLimits })))); return device;
         },
       };
