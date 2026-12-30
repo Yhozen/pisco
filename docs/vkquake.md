@@ -183,6 +183,14 @@ the style without its frame (`WM_STYLECHANGING`, `WM_STYLECHANGED`), then `SetWi
 what `EnumDisplaySettings` lists; `ChangeDisplaySettingsEx` answers success for any mode and changes nothing, as
 before (Windows would answer `DISP_CHANGE_BADMODE`).
 
+### Ray traced shadows
+
+On the native host ([native-host.md](native-host.md)) the device has ray queries, vkQuake says `Using ray queries`, and
+`r_rtshadows` (default 2) works: the light of rockets, explosions and flashes stops at walls, doors and models. A level
+has about 60 structures; about 10 are updated a frame. 72 of its 77 shaders translate now, the two with ray queries among
+them. The device there also has 10-bit lightmaps (`Using A2B10G10R10 color buffer format`): with 8 bits a light near a wall
+stopped at half its brightness. The page has them where the browser has `texture-formats-tier1`.
+
 ### The shaders
 
 `tools/shader-prep.mjs` on the exe and SDL3.dll: 90 SPIR-V modules (53 fragment, 15 vertex, 22 compute). vkQuake's

@@ -47,7 +47,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | rise-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`; runs in Node with no GPU; played by hand in Chrome on a real GPU from the first mountain to London; nothing compared with Windows) | none yet | `rottr` |
 | shadow-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`; runs in Node with no GPU; played in headless Chrome on a real GPU from its start to the flood after the first temple; nothing compared with Windows) | none yet | `sottr` |
 | gothic-nyras-prologue | windows-x64 | builds (its image by `pisco build`, 11.4 GB, starts a new game and loads a save in headless Chrome; its first conversations, a hunt with its first fight and a save run in headless Chrome on a real GPU, and it was played by hand past the first camp; nothing compared with Windows) | none yet | none yet; `unreal64` (a program of our own) |
-| vkquake | windows-x64 | builds (locked; its three demos run in Node, strict, and in Chrome on a real GPU; its pictures not compared with a native run's) | none yet | none yet; `vulkan`, `vulkanw64` (programs of our own) |
+| vkquake | windows-x64 | builds (locked; its three demos run in Node, strict, and in Chrome on a real GPU; its pictures compared with the real one's on Windows, on the native host) | none yet | none yet; `vulkan`, `vulkanw64` (programs of our own) |
 | crimsonland | windows-x64 | starts (its title beside Wine's; its menu and first quest, played by scripted keys in headless Chrome, by eye only) | Wine | `crimsonland` |
 | ez-mesh-render | windows-x64 | builds | Wine | none yet |
 | ez-asteroids | windows-x64 | builds | Wine | none yet |
@@ -270,6 +270,9 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   demos in Node, strict, windowed or full screen. In Chrome it draws them too (67 of its 77 SPIR-V
   modules translate; the other 10 need features the device does not report): about 110 frames a second on the
   M1's GPU at first, 805 to 838 since the work on what a draw costs ([its page](vkquake.md#next)).
+- **Hardware ray tracing** ([native-host.md](native-host.md)): a native host, wgpu under Node, has Vulkan's ray queries and
+  acceleration structures. vkQuake's ray traced shadows on an RTX 5080 Laptop are the real vkQuake's in 116 of 120 pictures,
+  on Vulkan and on Direct3D 12. No window yet. Next: Direct3D 12's `RayQuery`.
 - **Metro Exodus** ([metro-exodus.md](metro-exodus.md)), GOG's build: a first iteration. It starts, and the opening of its
   first level runs at about 60 frames a second with Direct3D 12 (about 45 with 11) at its highest quality, 1920x1080, on an RTX 5080
   Laptop. Next: played past the first tunnel, its image made by `pisco build`.
