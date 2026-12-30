@@ -131,10 +131,12 @@ what takes the time. vkQuake traces them for its lightmaps' texels, not for the 
 **On a Mac** (M1, macOS 27, 60 Hz, 2026-12-30), looked at: `vkwindow` in a window and in full screen, its colours and edges right,
 2880x1800 of the screen's pixels. vkQuake in full screen with `r_rtshadows 3`, standing in `lq_e0m4`: 60 frames a second; two runs of 9 s each way,
 95 % of the frames came within 17.1 and 17.3 ms of the last when each waits for the refresh, 22.0 and 23.0 ms when shown at once.
-It went on while another application was in front. Ray queries are not right there yet (below). There is no test of the window that runs by itself on a Mac.
+It went on while another application was in front. `vkrays` prints there the lines it prints elsewhere; `fixtures/d3d12/rays.c` was not run there. There is no test of the window that runs by itself on a Mac.
 
 ## What it found
 
+- wgpu 31 gives Metal a geometry's own transform by rows, and Metal reads it by columns (gfx-rs/wgpu#11430): no ray met `vkrays`' strip of
+  triangles on a Mac. There `web/gpu/rays.js` copies it turned.
 - naga 31's HLSL keeps a ray query's "finished" across its next start, so on Direct3D 12 only the first ray of a loop was
   traced. Shaders with ray queries are made without that check there (`crates/native-gpu/src/lib.rs`). naga's main branch
   has it right; the next wgpu needs no exception.
@@ -147,8 +149,6 @@ It went on while another application was in front. Ray queries are not right the
 
 ## Not there yet
 
-- Ray queries on Metal: in `vkrays` four of the scene's five instances are right, and the fifth, a strip of triangles, is met by no ray
-  (`RAYS_PARTS=native tests/gfx/rays.sh` on an M1). Why was not found.
 - Sound on Linux: cpal needs ALSA's headers there, which the build does not ask for. A window on Wayland itself (it is XWayland's).
 - A gamepad, and input for what is no Windows program (a console's, React Native's): the window fills the Windows ring only.
 - An app image: the back end reads an app's translated shaders from a folder here, not yet from an image's drive. PISCO

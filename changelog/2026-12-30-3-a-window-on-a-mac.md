@@ -10,4 +10,7 @@ A game drawn by the native host is now played in a window of its own on macOS to
 - **Why there was none:** macOS tells of a window on a process's first thread only, and that one is Node's. It now looks after the
   window between its own jobs.
 
-Ray queries are not all right on Metal yet: one object of our test's five is missed. PISCO's application for macOS does not have the native host in it yet.
+- **Rays hit the right things on Metal:** a bug of wgpu's turned some objects edge-on to every ray. PISCO works around it, and its
+  test of ray queries through Vulkan prints on an M1 what it prints elsewhere.
+
+PISCO's application for macOS does not have the native host in it yet.
