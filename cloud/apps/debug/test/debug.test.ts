@@ -119,8 +119,8 @@ layer(Layer.merge(debug({ samples: 1000, files: 1000 }), NodeServices.layer))("t
       yield* send(`${url}/runs/${run}/samples/000001.json.gz`, { key: mine, body: text("one") });
       yield* send(`${url}/runs/20261230-141502-near/files/start.json`, { key: mine, body: text("another run") });
       assert.deepStrictEqual(yield* pullRun(run, into), { folder: path.join(into, run), files: 2, fetched: 2 });
-      assert.strictEqual(yield* fs.readFileString(path.join(into, run, "files", "start.json")), "start");
-      assert.strictEqual(yield* fs.readFileString(path.join(into, run, "samples", "000001.json.gz")), "one");
+      assert.strictEqual(yield* fs.readFileString(path.join(into, run, "mine", "files", "start.json")), "start");
+      assert.strictEqual(yield* fs.readFileString(path.join(into, run, "mine", "samples", "000001.json.gz")), "one");
       assert.strictEqual((yield* pullRun(run, into)).fetched, 0);
       assert.strictEqual((yield* Effect.flip(pullRun("20261230-141502-none", into)))._tag, "NoSuchRun");
     }).pipe(Effect.scoped),

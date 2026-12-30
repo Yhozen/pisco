@@ -2,9 +2,9 @@
 import { providers, R2, state, Worker } from "@alchemy.run/cloudflare";
 import { Stack } from "alchemy";
 import { Effect } from "effect";
-import { deployment } from "../debug/src/resources.ts";
 import DebugLive, { Debug } from "../debug/src/worker.ts";
 import { compatibilityDate } from "../site/src/compatibility.ts";
+import { deployment } from "./deployment.ts";
 
 export const productionDomain = "pisco.rccpr.tech";
 

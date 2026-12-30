@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-import { Array, DateTime, Duration, Effect, FileSystem, Path, Schema } from "effect";
-import { dayOf, lastFile, placeOfKey } from "../src/names.ts";
+import { Array, DateTime, Duration, Effect, FileSystem, Option, Path, Schema } from "effect";
+import { BucketKey, dayOf, lastFile } from "../src/names.ts";
 import { RunFiles } from "./run-files.ts";
 import type { RunFile } from "./run-files.ts";
 
@@ -13,12 +13,10 @@ export class NoSuchRun extends Schema.TaggedError<NoSuchRun>()("NoSuchRun", { ru
 // A sample comes every 10 seconds: after two minutes without one a run is not going any more.
 const silence = Duration.minutes(2);
 
-const placed = (files: ReadonlyArray<RunFile>) =>
-  files.flatMap((file) => {
-    const place = placeOfKey(file.key);
+const placeOf = Schema.decodeUnknownOption(BucketKey);
 
-    return place === null ? [] : [{ ...place, file }];
-  });
+const placed = (files: ReadonlyArray<RunFile>) =>
+  Array.getSomes(files.map((file) => Option.map(placeOf(file.key), (place) => ({ ...place, file }))));
 
 type Placed = ReturnType<typeof placed>[number];
 
@@ -61,29 +59,34 @@ export const recentRuns = Effect.fn("recentRuns")(function* (days: number) {
   return runsOf(files.flat(), now);
 });
 
-/** A run's files, into `<into>/<run>/`. A file that is there already is not fetched again. */
+/**
+ * A run's files, into `<into>/<run>/<label>/`: two testers may have a run of one name. A file that is there already is not
+ * fetched again, and is there only once it is whole.
+ */
 export const pullRun = Effect.fn("pullRun")(function* (run: string, into: string) {
   const runFiles = yield* RunFiles;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const folder = path.join(into, run);
-  const files = placed(yield* runFiles.list(`runs/${dayOf(run)}/`)).filter((file) => file.run === run);
+
+  const files = placed(yield* runFiles.list(`runs/${dayOf(run)}/`))
+    .filter((placedFile) => placedFile.run === run)
+    .map(({ file, kind, label, name }) => ({ key: file.key, to: path.join(folder, label, kind, name) }));
 
   if (files.length === 0) {
     return yield* new NoSuchRun({ run });
   }
 
-  yield* fs.makeDirectory(path.join(folder, "samples"), { recursive: true });
-  yield* fs.makeDirectory(path.join(folder, "files"), { recursive: true });
-
-  const missing = yield* Effect.filter(files, ({ kind, name }) =>
-    Effect.map(fs.exists(path.join(folder, kind, name)), (exists) => !exists),
-  );
+  const missing = yield* Effect.filter(files, ({ to }) => Effect.map(fs.exists(to), (exists) => !exists));
 
   yield* Effect.forEach(
     missing,
-    ({ file, kind, name }) =>
-      Effect.flatMap(runFiles.get(file.key), (body) => fs.writeFile(path.join(folder, kind, name), body)),
+    Effect.fnUntraced(function* ({ key, to }) {
+      const body = yield* runFiles.get(key);
+      yield* fs.makeDirectory(path.dirname(to), { recursive: true });
+      yield* fs.writeFile(`${to}.part`, body);
+      yield* fs.rename(`${to}.part`, to);
+    }),
     { concurrency: 8, discard: true },
   );
 

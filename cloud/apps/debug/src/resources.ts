@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { D1, R2 } from "@alchemy.run/cloudflare";
-import { RemovalPolicy, Stack } from "alchemy";
+import { RemovalPolicy } from "alchemy";
 import { Effect } from "effect";
-
-/** How a stage names what it owns: `pisco-…` in production, `pisco-<stage>-…` elsewhere. */
-export const deployment = Effect.map(Stack, ({ stage }) => ({
-  production: stage === "prod",
-  prefix: stage === "prod" ? "pisco" : `pisco-${stage}`,
-}));
+import { deployment } from "../../infra/deployment.ts";
 
 const ninetyDays = 90 * 24 * 60 * 60;
 

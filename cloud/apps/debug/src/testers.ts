@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-import { Context, Effect, Layer, Schema } from "effect";
+import { Context, Effect, Layer, Redacted, Schema } from "effect";
 import type { Option } from "effect";
 import { Digest } from "effect/crypto";
 import { SqlClient, SqlSchema } from "effect/sql";
@@ -16,17 +16,17 @@ export const Fingerprint = Schema.String.pipe(
 
 export class Tester extends Schema.Class<Tester>("pisco-cloud/debug/Tester")({ label: Label }) {}
 
-export const fingerprintOf = Effect.fnUntraced(function* (key: string) {
+export const fingerprintOf = Effect.fnUntraced(function* (key: Redacted.Redacted) {
   const digest = yield* Digest.Digest;
 
-  return yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(key));
+  return yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(Redacted.value(key)));
 });
 
 export class Testers extends Context.Service<
   Testers,
   {
     /** Whose key this is. Asked of the database each time, so that a tester taken out is out at once. */
-    readonly withKey: (key: string) => Effect.Effect<Option.Option<Tester>, SqlError.SqlError>;
+    readonly withKey: (key: Redacted.Redacted) => Effect.Effect<Option.Option<Tester>, SqlError.SqlError>;
   }
 >()("pisco-cloud/debug/Testers") {
   static readonly layer = Layer.effect(
@@ -42,7 +42,7 @@ export class Testers extends Context.Service<
       });
 
       const withKey = Effect.fn("Testers.withKey")(
-        function* (key: string) {
+        function* (key: Redacted.Redacted) {
           const fingerprint = yield* fingerprintOf(key);
 
           return yield* withFingerprint(fingerprint);

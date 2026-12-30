@@ -10,6 +10,12 @@ export class DatabaseError extends Schema.TaggedError<DatabaseError>()("Database
   cause: Schema.Defect(),
 }) {}
 
+export class NoSuchDatabase extends Schema.TaggedError<NoSuchDatabase>()("NoSuchDatabase", { name: Schema.String }) {
+  override get message() {
+    return `${this.name}: no such database in the account`;
+  }
+}
+
 export class AlreadyThere extends Schema.TaggedError<AlreadyThere>()("AlreadyThere", { label: Schema.String }) {
   override get message() {
     return `the label or the fingerprint is there already, as ${this.label}`;
@@ -37,9 +43,9 @@ export class TestersDatabase extends Context.Service<
           .get("/d1/database", { urlParams: { name } })
           .pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Databases)));
 
-        const database = yield* Array.findFirst(databases, (one) => one.name === name).pipe(
-          Effect.fromOption,
-          Effect.mapError((cause) => new DatabaseError({ message: `${name}: no such database in the account`, cause })),
+        const database = yield* Effect.fromOption(
+          Array.findFirst(databases, (one) => one.name === name),
+          () => new NoSuchDatabase({ name }),
         );
 
         const run = Effect.fn("TestersDatabase.run")(

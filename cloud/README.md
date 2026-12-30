@@ -123,7 +123,7 @@ apart.
 
 ```sh
 pnpm debug:runs list --days 7     # each run: whether it ended, is going, or was cut short (no end.json)
-pnpm debug:runs pull <run>        # its files, into out/debug-runs/<run>/
+pnpm debug:runs pull <run>        # its files, into out/debug-runs/<run>/<label>/
 ```
 
 The bucket and the database are protected: a stack without them is refused, not carried out. Its files hold what a run is made of, a game's pictures among it,

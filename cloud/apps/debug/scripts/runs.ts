@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
-import { Console, Effect } from "effect";
+import { Console, Effect, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { RunName } from "../src/names.ts";
 import { pullRun, recentRuns } from "./read-runs.ts";
@@ -11,7 +11,11 @@ const bucket = Flag.String("bucket").pipe(Flag.withDescription("the R2 bucket"),
 const list = Command.make(
   "list",
   {
-    days: Flag.Int("days").pipe(Flag.withDescription("how many days back, today included"), Flag.withDefault(7)),
+    days: Flag.Int("days").pipe(
+      Flag.withDescription("how many days back, today included"),
+      Flag.withSchema(Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1)))),
+      Flag.withDefault(7),
+    ),
     bucket,
   },
   Effect.fn(function* ({ days }) {
