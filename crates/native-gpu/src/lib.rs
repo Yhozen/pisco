@@ -52,7 +52,7 @@ impl Events {
     }
 }
 
-pub struct Host { pub device: wgpu::Device, pub queue: wgpu::Queue, pub objects: Vec<Object>, waits: mpsc::Sender<Wait>, scopes: Vec<wgpu::ErrorScopeGuard>, submitted: bool }
+pub struct Host { pub device: wgpu::Device, pub queue: wgpu::Queue, pub objects: Vec<Object>, waits: mpsc::Sender<Wait>, scopes: Vec<wgpu::ErrorScopeGuard>, submitted: bool, dx12: bool }
 struct Opened { adapter: wgpu::Adapter }
 thread_local! {
     static OPENED: std::cell::RefCell<Option<Opened>> = const { std::cell::RefCell::new(None) };
@@ -127,7 +127,7 @@ pub fn request(options: String) -> Result<String> {
     for f in o["features"].as_array().into_iter().flatten().filter_map(Value::as_str) {
         features |= f.parse::<wgpu::Features>().map_err(|_| Error::from_reason(format!("no feature {f}")))?;
     }
-    let (device, queue, s) = OPENED.with(|a| {
+    let (device, queue, s, dx12) = OPENED.with(|a| {
         let a = a.borrow(); let Some(a) = a.as_ref() else { return bad("no adapter") };
         // (what the page did not ask for is WebGPU's default, but for what only this host has: the ray queries' limits)
         let mut limits = serde_json::to_value(wgpu::Limits::default()).unwrap(); let had = serde_json::to_value(a.adapter.limits()).unwrap();
@@ -141,7 +141,7 @@ pub fn request(options: String) -> Result<String> {
             experimental_features: if experimental { unsafe { wgpu::ExperimentalFeatures::enabled() } } else { wgpu::ExperimentalFeatures::disabled() },
             ..Default::default()
         })).map_err(|e| Error::from_reason(e.to_string()))?;
-        let s = about(a.adapter.get_info(), d.features(), d.limits()); Ok((d, q, s))
+        let s = about(a.adapter.get_info(), d.features(), d.limits()); Ok((d, q, s, a.adapter.get_info().backend == wgpu::Backend::Dx12))
     })?;
     device.on_uncaptured_error(Arc::new(|e: wgpu::Error| { if let Some(ev) = EVENTS.get() { ev.say(json!({ "what": "error", "message": text(&e) })); } }));
     device.set_device_lost_callback(|why, message| { if let Some(ev) = EVENTS.get() { ev.say(json!({ "what": "lost", "why": format!("{why:?}"), "message": message })); } });
@@ -151,7 +151,7 @@ pub fn request(options: String) -> Result<String> {
             let _ = match w { Wait::For(i) => d.poll(wgpu::PollType::Wait { submission_index: Some(i), timeout: None }), Wait::Look => d.poll(wgpu::PollType::Poll) };
         }
     }).map_err(|e| Error::from_reason(e.to_string()))?;
-    HOST.with(|h| *h.borrow_mut() = Some(Host { device, queue, objects: vec![], waits, scopes: vec![], submitted: false }));
+    HOST.with(|h| *h.borrow_mut() = Some(Host { device, queue, objects: vec![], waits, scopes: vec![], submitted: false, dx12 }));
     Ok(s)
 }
 
@@ -195,7 +195,15 @@ pub fn place() -> Result<()> { with(|h| { for (id, o) in std::mem::take(&mut *MA
 #[napi]
 pub fn shader(id: u32, code: String, label: String) -> Result<()> {
     with(|h| {
-        let m = h.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(&label), source: wgpu::ShaderSource::Wgsl(code.as_str().into()) });
+        let d = wgpu::ShaderModuleDescriptor { label: Some(&label), source: wgpu::ShaderSource::Wgsl(code.as_str().into()) };
+        // naga 31's HLSL keeps a ray query's state across its next rayQueryInitialize ("finished" stays set), so of the rays a
+        // loop starts only the first is traced. Its check is left out there: what it checks (a query is started before it is
+        // read) is the app's to do on any driver. (naga's main branch has it right: the next wgpu)
+        let m = if h.dx12 && code.contains("rayQueryInitialize") {
+            let checks = wgpu::ShaderRuntimeChecks { ray_query_initialization_tracking: false, ..wgpu::ShaderRuntimeChecks::checked() };
+            // SAFETY: the module's queries are started before use, as the app's own driver wants them (above)
+            unsafe { h.device.create_shader_module_trusted(d, checks) }
+        } else { h.device.create_shader_module(d) };
         h.put(id, Object::Shader(Arc::new(Shader { module: m, code, read: OnceLock::new() }))); Ok(())
     })
 }

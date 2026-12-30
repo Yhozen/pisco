@@ -130,9 +130,11 @@ int main(int argc, char **argv) {
     // a letter a ray: the instance's (of the strip, by its triangle), small where the ray that takes any triangle within 12.5 met none
     printf("vkrays: gpu rays: %s\n", title[round]);
     for (int y = 0; y < GH; y++) {
-      char row[GW + 1]; for (int x = 0; x < GW; x++) { const Cell *c = &seen[round][y * GW + x]; uint32_t k = c->what & 0xFFFF; row[x] = !k ? (c->any ? '+' : '.') : k > 5 ? '?' : k == 4 ? (char)((c->any ? 'P' : 'p') + (c->triangle & 7)) : (char)((c->any ? 'A' : 'a') + k - 1); }
+      char row[GW + 1]; for (int x = 0; x < GW; x++) { const Cell *c = &seen[round][y * GW + x]; uint32_t k = c->what & 0xFFFF; row[x] = !k ? (c->any & 1 ? '+' : '.') : k > 5 ? '?' : k == 4 ? (char)((c->any & 1 ? 'P' : 'p') + (c->triangle & 7)) : (char)((c->any & 1 ? 'A' : 'a') + k - 1); }
       row[GW] = 0; printf("vkrays: gpu %s\n", row);
     }
+    uint32_t met[4] = {0}; for (int k = 0; k < 4 * GW * GH; k++) met[k & 3] += seen[round][k >> 2].any >> (k & 3) & 1;
+    printf("vkrays: gpu rays started one after another in one query: %u, %u, %u and %u met a triangle\n", met[0], met[1], met[2], met[3]);
   }
   const int at[7][3] = {{0, 4, 4}, {0, 16, 6}, {0, 10, 9}, {0, 2, 16}, {0, 40, 8}, {1, 10, 9}, {1, 14, 12}};
   for (int k = 0; k < 7; k++) {
