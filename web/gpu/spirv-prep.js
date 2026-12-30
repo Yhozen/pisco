@@ -28,6 +28,7 @@
 // N of them at registers b to b + N - 1: the first at the array's @binding, the others at 901 and up of the group. A
 // storage buffer the shader never writes says so ("readonly" in the JSON): the back end does not read it back.
 import { MODELS } from './spirv.js';
+import { bufferPointers, rayQueries, raysOut, RK_STRUCTURE } from './spirv-rays.js';
 
 export const SET_STRIDE = 100, PUSH_SPACE = 9, PUSH_BINDING = 900;
 const OP = { Name: 5, Extension: 10, Capability: 17, EntryPoint: 15, ExecutionMode: 16, TypeBool: 20, TypeInt: 21, TypeFloat: 22, TypeVector: 23, TypeImage: 25, TypeSampler: 26,
@@ -214,7 +215,7 @@ export function rewrite(bytes) {
   const m = parse(bytes); order(m);
   const fixes = [];
   // images naga has none of: input attachments, texel buffers, arrays of images (below)
-  const B = builder(m), split = new Map();
+  const B = builder(m), split = new Map(), pointers = bufferPointers(m, B, fixes), rays = rayQueries(m, B, fixes);   // (spirv-rays.js)
   structHoles(m, B, fixes);
   inputAttachments(m, B, fixes);
   const texels = texelBuffers(m, B, fixes);
@@ -256,6 +257,12 @@ export function rewrite(bytes) {
       resources.set(`0/${PUSH_BINDING}`, { kind: 'cbv', space: PUSH_SPACE, register: 0, count: 1, resourceKind: RK.cbuffer, group: GROUP.cbv, binding: PUSH_BINDING, push: true, id });
       continue;
     }
+    if (pointers.has(id)) {   // (a buffer by its address in the push constants)
+      const { pointer, binding } = pointers.get(id), mems = x.members.get(t) || [], readonly = mems.some((d) => d[3] === DEC.NonWritable);
+      decorate.push(ins(OP.Decorate, id, DEC.DescriptorSet, GROUP.uav), ins(OP.Decorate, id, DEC.Binding, binding), ...(readonly ? [ins(OP.Decorate, id, DEC.NonWritable)] : []));
+      resources.set(`${GROUP.uav}/${binding}`, { kind: 'uav', space: PUSH_SPACE, register: binding, count: 1, resourceKind: RK.structured, group: GROUP.uav, binding, id, pointer, ...(readonly ? { readonly } : {}) });
+      continue;
+    }
     if (texels.has(id)) { kind = 'srv'; rk = RK.typed; }
     else if (sc === SC.Uniform) { kind = deco(x, t, DEC.BufferBlock) ? 'uav' : 'cbv'; rk = kind === 'cbv' ? RK.cbuffer : RK.structured; }
     else if (sc === SC.StorageBuffer) { kind = 'uav'; rk = RK.structured; }
@@ -278,8 +285,13 @@ export function rewrite(bytes) {
     const readonly = kind === 'uav' && rk === RK.structured && (!!deco(x, id, DEC.NonWritable) || (nmem > 0 && new Set(mems.filter((m) => m[3] === DEC.NonWritable).map((m) => m[2])).size === nmem));
     resources.set(`${group}/${binding}`, { kind, space: s, register: b + (el?.element ?? 0), count: el ? 1 : count, resourceKind: rk, group, binding, id, ...(readonly ? { readonly } : {}), ...(texels.has(id) ? { texel: texels.get(id) } : {}) });
   }
+  for (const s of rays?.structures ?? []) {
+    if (s.set >= PUSH_SPACE || s.register >= SET_STRIDE) throw new Error(`descriptor set ${s.set} binding ${s.register} of an acceleration structure: outside the scheme`);
+    s.group = GROUP.srv; s.binding = s.register + SET_STRIDE * s.set;
+    resources.set(`${s.group}/${s.binding}`, { kind: 'srv', space: s.set, register: s.register, count: 1, resourceKind: RK_STRUCTURE, group: s.group, binding: s.binding, always: true });
+  }
   // (StorageBuffer is SPIR-V 1.3's; before, an extension's)
-  if ((pushVars || texels.size) && m.header[1] < 0x10300 && !m.insts.some((i) => opOf(i) === OP.Extension && literal(i, 1)[0] === 'SPV_KHR_storage_buffer_storage_class')) {
+  if ((pushVars || texels.size || pointers.size) && m.header[1] < 0x10300 && !m.insts.some((i) => opOf(i) === OP.Extension && literal(i, 1)[0] === 'SPV_KHR_storage_buffer_storage_class')) {
     const k = m.insts.findIndex((i) => opOf(i) !== OP.Capability);
     m.insts.splice(k, 0, ins(OP.Extension, ...words('SPV_KHR_storage_buffer_storage_class')));
   }
@@ -360,7 +372,7 @@ export function rewrite(bytes) {
     if (SPEC.has(op) && spec !== undefined) specs.push({ id: spec, type: typeName(x, d[1]), bits: op === OP.SpecConstant ? d[3] >>> 0 : op === OP.SpecConstantTrue ? 1 : 0 });
   }
   specs.sort((a, b) => a.id - b.id);
-  return { bytes: emit(m), info: { entries, inputs, resources, specs, fixes, tables } };
+  return { bytes: emit(m), info: { entries, inputs, resources, specs, fixes, tables, rays } };
 }
 // ---- images naga has none of ----
 // Ids, types and constants found or made: a new one goes before the first function, and order() then puts it after
@@ -981,6 +993,7 @@ function uniformLoads(wgsl) {
 }
 
 export function finish(wgsl, info, frozen = [], derived = []) {
+  wgsl = raysOut(wgsl, info.rays);
   const fns = [...wgsl.matchAll(/@(vertex|fragment|compute)\b[^\n]*\s*fn\s+(\w+)\s*\(/g)].map((m) => ({ stage: m[1] === 'fragment' ? 'pixel' : m[1], wgsl: m[2] }));
   const entries = [];
   for (const e of info.entries) {
@@ -1010,9 +1023,9 @@ export function finish(wgsl, info, frozen = [], derived = []) {
   const used = new Set(entries.flatMap((e) => [...e.uses]));
   const resources = [];
   for (const [key, r] of [...info.resources].sort(([, a], [, b]) => a.group - b.group || a.binding - b.binding)) {
-    const name = decl.get(key); if (!name || !used.has(r.id)) continue;
+    const name = decl.get(key); if (!name || !(used.has(r.id) || r.always)) continue;
     if ((wgsl.match(new RegExp(`\\b${name}\\b`, 'g')) || []).length < 2) continue;
-    const { id, ...rest } = r; resources.push(rest);
+    const { id, always, ...rest } = r; resources.push(rest);
   }
   const json = { spirv: 1, stage: entries[0].stage, entry: entries[0].wgsl, entries: entries.map(({ uses, ...e }) => e), inputs: info.inputs, resources };
   const wg = /@compute @workgroup_size\((\d+)(?:, (\d+))?(?:, (\d+))?\)/.exec(wgsl);
