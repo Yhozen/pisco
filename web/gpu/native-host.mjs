@@ -8,6 +8,7 @@
 //   SW_GPU_PIPELINES=<file>: the record of the pipelines a run made (pipelines.js), kept there for the next run, which makes them as it starts
 //   SW_GPU_HITCHES=<ms>: each frame that took at least so long, in a line of the log, with what it waited for
 //   SW_GPU_APART=<folder>[,<shot>[,<width>[,<targets>[,<shader>]]]]: the frame after that shot taken apart, a picture of what each part of it wrote, and all that shader's first dispatch is bound to (apart.js)
+//   SW_DEBUG_RUN=<folder>, SW_DEBUG_TAGS: how the run went, as files (debug-run.mjs, docs/debug-runs.md)
 //   SW_SHADER_DUMP=<folder>: the shaders the app makes that have no translation, as <digest>.dxbc, .spv or .rays (a raytracing pipeline) (tools/shader-prep.mjs reads them)
 import { isPacked } from './rays-state.js';
 import fs from 'node:fs'; import path from 'node:path';
@@ -39,20 +40,21 @@ export async function prepareNative({ window = null, title, log, ended }) {
   return { adapter, window: window ? openWindow({ gpu, size: windowSize(window), title, log, ended }) : null };
 }
 // `read(name)`: the bytes of a file of the app's folder (on this machine, or on its image's drive), or null
-export async function startNative({ memory, ring, wide, read, log, capture = null, shots, png, ready = null }) {
+export async function startNative({ memory, ring, wide, read, log, capture = null, shots, png, ready = null, run = null }) {
   const { adapter, window } = await (ready ?? prepareNative({})), { device, features } = await openDevice(adapter), canvas = window?.canvas ?? new HiddenCanvas();
   log(`gpu: ${adapter.info.description}; ray queries: ${device.rays ? 'yes' : 'no'}`);
   const began = performance.now(); let last = began, at = 0;
-  const s = await startBackend({ memory, ring, wide, device, canvas, displaySize: window && ((w, h) => window.fit(w, h)), onPresent: window && (() => window.present()), dir: (name) => name, log, capture, fetchFile: answer(read), ...pipelines(process.env.SW_GPU_PIPELINES), hitches: Math.max(0, +process.env.SW_GPU_HITCHES || 0), apart: apart(process.env.SW_GPU_APART, png), onUntranslated: dump(process.env.SW_SHADER_DUMP),
+  const s = await startBackend({ memory, ring, wide, device, canvas, displaySize: window && ((w, h) => window.fit(w, h)), onPresent: (window || run) && (() => { window?.present(); run?.frame(); }), dir: (name) => name, log, capture, fetchFile: answer(read), ...pipelines(process.env.SW_GPU_PIPELINES), hitches: Math.max(0, +(process.env.SW_GPU_HITCHES ?? run?.long) || 0), apart: apart(process.env.SW_GPU_APART, png), onUntranslated: dump(process.env.SW_SHADER_DUMP),
     onShot: async (f) => {
       const now = performance.now(); fs.mkdirSync(shots, { recursive: true }); png(path.join(shots, `${f.name}.png`), rgba(f), f.width, f.height);
       log(`shot ${f.name}: frame ${f.index + 1} at ${((now - began) / 1000).toFixed(1)} s; ${f.index + 1 - at} frames since the last in ${((now - last) / 1000).toFixed(1)} s (${(1000 * (f.index + 1 - at) / (now - last)).toFixed(1)} a second)`);
       at = f.index + 1; last = performance.now();
     } });
+  run?.drawn({ backend: s, memory, window, gpu: { name: adapter.info.device, driver: adapter.info.driver, backend: adapter.info.backend, rays: !!device.rays, ...(window ? { screen: window.screen, hz: window.hz } : {}) } });
   return {
     backend: s, device, features, get errors() { return s.errors.count; },
     // (what an app that ends has still to give: the frames read back, the GPU's last work)
-    settled: async () => { await s.settled(); await device.queue.onSubmittedWorkDone(); },
+    settled: async () => { await s.settled(); await device.queue.onSubmittedWorkDone(); await run?.end(); },
     summary: () => `gpu: ${s.presents} frames, ${s.draws} draws, ${s.pipelines} pipelines (${statsLine(s.pipes)}), ${s.errors.count} errors${Object.keys(s.skipped).length ? `; skipped ${JSON.stringify(s.skipped)}` : ''}${s.errors.count ? `; ${JSON.stringify(s.errors.kinds)}` : ''}`,
     sent: () => [s.sent?.frames ? s.sentLine() : '', window?.summary()].filter(Boolean).join('; '), queriesLine: () => s.queriesLine?.(), pipelinesLine: () => s.computeLine?.(), raysLine: () => s.raysLine?.(),
   };

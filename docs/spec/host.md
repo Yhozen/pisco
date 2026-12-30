@@ -344,6 +344,8 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_D3D9_SHADERS` | debug | each Direct3D 9 shader bytecode's length and hash |
 | `SW_D3D9_STATS` | debug | Direct3D 9's calls between checkpoints |
 | `SW_DEBUG_READ` | debug | Node: every file read that finds nothing or less than asked |
+| `SW_DEBUG_RUN` | debug | with `SW_GPU=native`: a new folder that how the run went is written to, each frame's time and the host's counters ([debug-runs.md](../debug-runs.md)) |
+| `SW_DEBUG_TAGS` | debug | with `SW_DEBUG_RUN`: `<name>=<value>` separated by commas, kept with the run to tell it from another |
 | `SW_DISPLAY` | run | the screen a 64-bit Windows app is told of, `<w>x<h>@<Hz>` (1920x1080@60 when it is not there); `SW_WINDOW` sets it to the real one |
 | `SW_DLLS` | run | Node: the folder of the DLLs lifted with an app that a PC has in its system folder (Visual C++'s libraries), where the app's own folder has none |
 | `SW_DOS_DRIVER_LOG` | debug | a DOS app: each call into the HMI music driver (not volume changes), its arguments and what it returned (rt/dos/blob.c) |

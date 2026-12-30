@@ -198,6 +198,8 @@ pub fn window_open(options: String) -> Result<String> {
 }
 static SCREEN: Mutex<Option<Screen>> = Mutex::new(None);
 static SHOWN: AtomicU32 = AtomicU32::new(0);
+/// When frames were shown, in ms from the first call of `window_times`, for a debug run (web/gpu/debug-run.mjs). None: nobody asked
+static TIMES: Mutex<Option<(std::time::Instant, Vec<f64>)>> = Mutex::new(None);
 
 /// `full`: full screen or not (null: the other one); `take`: the mouse is the app's or free; `title`
 #[napi]
@@ -304,8 +306,13 @@ impl Draw {
 pub fn window_show(texture: u32, x: f64, y: f64, scale: f64) -> Result<()> {
     now(move |h| {
         let mut s = SCREEN.lock().unwrap(); let Some(s) = s.as_mut() else { return bad("no window") };
-        if s.show(h, h.texture(texture)?, (scale > 0.0).then_some((x as f32, y as f32, scale as f32)))? { SHOWN.fetch_add(1, Ordering::Relaxed); } Ok(())
+        if s.show(h, h.texture(texture)?, (scale > 0.0).then_some((x as f32, y as f32, scale as f32)))? { SHOWN.fetch_add(1, Ordering::Relaxed); if let Some((from, l)) = TIMES.lock().unwrap().as_mut() { l.push(from.elapsed().as_secs_f64() * 1e3); } } Ok(())
     })
+}
+/// When each frame since the last call was shown, in ms from the first call, which begins it
+#[napi]
+pub fn window_times() -> Float64Array {
+    let mut t = TIMES.lock().unwrap(); let l = match t.as_mut() { Some((_, l)) => std::mem::take(l), None => { *t = Some((std::time::Instant::now(), vec![])); vec![] } }; l.into()
 }
 /// The frames shown so far
 #[napi]

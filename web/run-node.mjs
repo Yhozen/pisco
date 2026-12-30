@@ -129,6 +129,13 @@ if (isMainThread) {
   if (env.SW_TZ === undefined && !env.SW_CLOCK) { const zone = zoneRule(); if (zone) env.SW_TZ = zone; }
   const native = process.env.SW_GPU === 'native';   // (drawn for real, on this machine's GPU: web/gpu/native-host.mjs)
   if (process.env.SW_GPU && !native && process.env.SW_GPU !== 'null') { say(`SW_GPU=${process.env.SW_GPU}: native or null`); process.exit(2); }
+  // SW_DEBUG_RUN=<folder>: how the run went, as files (web/gpu/debug-run.mjs), loaded only when asked for
+  let run = null;
+  if (process.env.SW_DEBUG_RUN) {
+    if (!native) { say('SW_DEBUG_RUN needs SW_GPU=native'); process.exit(2); }
+    const c = image?.config, exe = rest[0] || first, about = c ? { app: { name: c.name, version: c.about?.version ?? null, revision: c.about?.revision ?? null, image: image.digest } } : { app: { name: path.basename(exe, path.extname(exe)), module: fs.statSync(first).size } };
+    try { run = (await import('./gpu/debug-run.mjs')).openRun({ folder: process.env.SW_DEBUG_RUN, env, say, about: { ...about, args } }); } catch (e) { say(e.message); process.exit(2); }
+  }
   let ready = null;
   if (process.env.SW_WINDOW) {
     if (!native) { say('SW_WINDOW needs SW_GPU=native'); process.exit(2); }
@@ -150,7 +157,7 @@ if (isMainThread) {
     try {
       const { startNative } = await import('./gpu/native-host.mjs');
       const read = image ? (name) => image.drive.read(driveName(name, folder)) : (name) => fs.promises.readFile(process.env.SW_SHADERS && name.startsWith('shaders/') ? path.join(process.env.SW_SHADERS, name.slice(8)) : path.join(dir, name));
-      gpu = await startNative({ ready, memory, ring: e.data, wide, read, log: say, capture: cap, png: writePng, shots: path.resolve(process.env.SW_SHOTS || path.join(image ? first : path.dirname(first), 'shots')) });
+      gpu = await startNative({ ready, run, memory, ring: e.data, wide, read, log: say, capture: cap, png: writePng, shots: path.resolve(process.env.SW_SHOTS || path.join(image ? first : path.dirname(first), 'shots')) });
     } catch (x) { say(`the native GPU host did not start: ${x.stack}`); process.exit(1); }
   };
   const compiled = new Map();
