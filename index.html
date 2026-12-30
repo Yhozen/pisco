@@ -16,6 +16,18 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>PISCO Play opens a ray traced game in a window of its own <span class="d">2026-12-29</span><span class="tag">PR #657</span></h3>
+<p>Play on vkQuake's page now starts it on the native host, where the shadows are traced in hardware. The game has the whole
+screen; the page says so, waits, and is as before when the game is closed.</p>
+<ul>
+<li><b>A recipe says which games want it:</b> <code>[run] native = [&lt;its arguments there&gt;]</code>. Where PISCO has no native host, the game is played in the page as before. vkQuake is the first.</li>
+<li><b>From a terminal:</b> <code>pisco run vkquake --window</code>.</li>
+<li><b>vkQuake's image has its shaders.</b> <code>[shaders] translate</code> names its exe, and 72 of the 77 in it are translated when the image is built. The other five are named in the recipe as never used (<code>[shaders] without</code>); any other that fails stops the build. Until now the image had none, so its picture was missing in the page too.</li>
+<li><b>On Windows</b> <code>pisco launcher</code> works: it opens PISCO Play in Edge or Chrome, from a kit made on Linux. Checked on Windows 11 with an RTX 5080: Play clicked in the page, 900 frames drawn with ray tracing in a window, the page back afterwards. Windows builds no games yet: an image built on Linux is installed from its folder (<code>pisco install &lt;image folder&gt;</code>).</li>
+</ul>
+<p>What such a game saves is in PISCO's folder, not in the page's storage. The applications for Linux and macOS do not have the
+native host in them yet.</p>
+
 <h3>a window for the native host, so vkQuake is played with ray traced shadows <span class="d">2026-12-29</span><span class="tag">PR #656</span></h3>
 <p>The native host draws with hardware ray tracing, and until now it drew where nobody sees it. With <code>SW_WINDOW=full</code> it has
 a window: the picture, the keyboard, the mouse and the sound of a game, with no browser.</p>
