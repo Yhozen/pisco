@@ -17,7 +17,7 @@ import { Ring, words } from './ring.js';
 import { memWrite, memFill, memCopy, memWait } from './memops.js';
 import { Counts, EXECUTE_LATE, PART_DRAWS } from './counts.js';
 import { Times } from './times.js';
-import { Stops } from './stops.js';
+import { Stops } from './stops.js'; import { cameFrom, askedFor } from './copied.js';
 import { sentBook, mergeSpans, rangesWith, rangesWithout, rangesPart, word4, fillsInOrder, WRITE_ONLY, READ_LATE } from './sent.js';
 import { overComputeLimits } from './compute-limits.js';
 import { Addresses } from './addresses.js';
@@ -2385,6 +2385,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
     const wordsAt = async (va, n) => {
       const f = findVA(va), guest = (p) => { g.refresh(); return new Uint32Array(g.copy(p, n).buffer); };
       if (!f) return isGuest(va) && va ? guest(va) : null;
+      const known = askedFor(f.r, f.offset, n); if (known) return known;   // (copied there from the app's bytes: copied.js)
       if (f.r.backing) { if (written.has(f.r)) await flushHome(); if (holding.has(f.r) || f.r.held?.length) await home(f.r, f.offset, n, true); return guest(f.r.backing + f.offset); }
       if (f.offset % 4 || f.offset + n > f.r.gpu.size) return null;
       const b = device.createBuffer({ size: n, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }); useBuffer(f.r, f.offset, n); outside().copyBufferToBuffer(f.r.gpu, f.offset, b, 0, n);
@@ -3372,6 +3373,10 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
     };
     // ... and everything owed has landed: before the CPU's side of the back end reads or writes guest memory itself
     const flushHome = async () => { await flush(); if (counts.homes) await answered(counts.last); };
+    // The same before a query's words are written, filled or copied (rt/d3d12_cmd.h): only what is owed to those places is waited
+    // for. (wgpu's renderers time each frame, and copy the times home: the next frame's first query waited until the GPU had
+    // done the last one, so that the two never worked at once)
+    const homeOf = (query, ...places) => (query && !late ? flush().then(() => (counts.homes && counts.owes(places) ? answered(counts.last) : undefined)) : flushHome());
     // Between two sets of targets, in a list whose app waits for its counts by GPU_H_SETTLED: the draws so far are sent
     // once they are PART_DRAWS, so that the GPU begins while the page encodes the rest (of 300 draws, more frames came
     // late to the screen; of 500, fewer frames a second); and while counts are owed the thread is let go each PART_MS,
@@ -3524,6 +3529,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
           endPass(); flushClears();
           const d = res.get(a[0]), s = res.get(a[3]), n = u64(a[6], a[7]), so = u64(a[4], a[5]), dof = u64(a[1], a[2]); if (!d || !s) break;
           useBuffer(s, so, n); wrote(d, dof, n); if (late && d.flags & READ_LATE) copiedHome = true;
+          cameFrom(d, dof, n, () => { if (s === d || !s.backing || written.has(s) || holding.has(s) || s.held?.length || so + n > s.size) return null; g.refresh(); return g.copy(s.backing + so, n); });
           // (a place that is no word's: copy-bytes.js. And the last bytes of a length that is none, unless nothing comes after them)
           if (so % 4 || dof % 4) { copyBytes(enc, s.gpu, so, d.gpu, dof, n, temps); break; }
           const last = n % 4 && dof + n < d.size ? n % 4 : 0, size = last ? n - last : Math.ceil(n / 4) * 4; if (last) copyBytes(enc, s.gpu, so + size, d.gpu, dof + size, last, temps); if (!size) break;
@@ -3563,9 +3569,9 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
         // the pass ends: a time is the end of the passes before it. (The first one: from here on the passes are timed, and
         // what the GPU still has to do of those before it is waited for, once)
         case GPU.L_TIMESTAMP: if (times.first()) { await times.start(); await flush(); await device.queue.onSubmittedWorkDone().catch(() => {}); } endPass(); counts.time(times.mark(), a[0], u64(a[1], a[2])); break;
-        case GPU.L_MEM_WRITE: await flushHome(); memWrite(g, a); await homeAt(u64(a[0], a[1]), a[4]); break;
-        case GPU.L_MEM_FILL: { const f = findVA(u64(a[0], a[1])); if (f && fillsInOrder(f.r, f.offset, u64(a[2], a[3]))) { fillInOrder(f.r, f.offset, a); break; } } await flushHome(); memFill(g, a); await homeAt(u64(a[0], a[1]), u64(a[2], a[3])); break;
-        case GPU.L_MEM_COPY: await flushHome(); memCopy(g, a); await homeAt(u64(a[0], a[1]), u64(a[4], a[5])); break;
+        case GPU.L_MEM_WRITE: await homeOf(a[6], [u64(a[0], a[1]), a[4]]); memWrite(g, a); await homeAt(u64(a[0], a[1]), a[4]); break;
+        case GPU.L_MEM_FILL: { const f = findVA(u64(a[0], a[1])); if (f && fillsInOrder(f.r, f.offset, u64(a[2], a[3]))) { fillInOrder(f.r, f.offset, a); break; } } await homeOf(a[5], [u64(a[0], a[1]), u64(a[2], a[3])]); memFill(g, a); await homeAt(u64(a[0], a[1]), u64(a[2], a[3])); break;
+        case GPU.L_MEM_COPY: await homeOf(a[6], [u64(a[0], a[1]), u64(a[4], a[5])], [u64(a[2], a[3]), u64(a[4], a[5])]); memCopy(g, a); await homeAt(u64(a[0], a[1]), u64(a[4], a[5])); break;
         case GPU.L_BUFFER_HOME: await home(res.get(a[0]), u64(a[1], a[2]), u64(a[3], a[4]), a[5]); break;   // (the others: above)
         case GPU.L_MEM_WAIT: await flushHome(); await answered(memWait(g, a, log)); break;
         default: break;

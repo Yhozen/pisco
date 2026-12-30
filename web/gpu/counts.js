@@ -17,7 +17,7 @@ export class Counts {
     Object.assign(this, { ring, g: ring.g, find, wrote }); this.sums = new Map();   // query -> samples since its begin
     this.last = Promise.resolve();   // the answers are written one after another, as they were asked; never rejected
     this.due = 0; this.late = 0; this.most = 0;   // (owed now; how many came after the page had read on; the most owed at once)
-    this.homes = 0; this.landed = 0;   // (lists that owe a buffer's bytes, now and in all)
+    this.owing = new Set(); this.homes = 0; this.landed = 0;   // (lists that owe a buffer's bytes, now and in all)
     this.ops = [];
   }
   line() { return this.late ? `gpu queries: the answers of ${this.late} lists written after the ring was read on, ${this.most} owed at once at most${this.landed ? `, ${this.landed} of them with bytes of buffers` : ''}` : ''; }
@@ -28,6 +28,8 @@ export class Counts {
   resolve(heap, type, first, count, dst, offset) { this.ops.push([2, heap, type, first, count, dst, this.find(dst), offset]); }
   // mark: the GPU's time there (times.js), written like a count
   time(mark, dst, offset) { this.ops.push([3, mark, dst, this.find(dst), offset]); }
+  // whether bytes are owed to a buffer that has one of these places, [address, bytes]
+  owes(places) { for (const r of this.owing) for (const at of [r.backing, r.va]) if (at && places.some(([a, n]) => a < at + r.size && at < a + n)) return true; return false; }
   // the segment's, which is about to be sent
   take() { const ops = this.ops; this.ops = []; return ops; }
   // seen: the segment's counts (BigUint64Array); null: there are none to be had (the device was lost), each draw counts as seen
@@ -60,9 +62,9 @@ export class Counts {
   // it may copy there, or send the buffer's bytes around what it copies
   later(ops, read, land) {
     const owers = land ? [...land[0]] : []; for (const o of ops) if (o[0] === 2 && o[6]?.flags & READ_LATE) owers.push(o[6]);
-    if (land) this.landed++; if (owers.length) this.homes++; for (const r of owers) r.owed = (r.owed ?? 0) + 1;
+    if (land) this.landed++; if (owers.length) this.homes++; for (const r of owers) { r.owed = (r.owed ?? 0) + 1; this.owing.add(r); }
     const put = (seen, there) => {
-      if (owers.length) this.homes--; for (const r of owers) r.owed--;
+      if (owers.length) this.homes--; for (const r of owers) if (!--r.owed) this.owing.delete(r);
       if (land && there) land[1]();
       this.write(ops, seen);
     };
