@@ -875,7 +875,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     if (v === undefined) {
       const [layers, slot, targets] = how.split(':').map(Number);
       if (targets) { const code = severalLayers(sh.code, { layers, slot, targets }); v = code && formOf(sh, `l=${how}`, () => code, { code }); }
-      else { let at = 0; while (sh.takes.has(at)) at++; v = null; if (at < device.limits.maxVertexAttributes) { const code = layered(sh.code, at, { layers, slot }); v = formOf(sh, `l=${how}`, () => code, { code, layerAt: at }); } }
+      else { let at = 0; while (sh.takes.has(at)) at++; v = null; if (at < device.limits.maxVertexAttributes) { const code = layered(sh.code, at, { layers, slot }); v = code && formOf(sh, `l=${how}`, () => code, { code, layerAt: at }); } }
       m.set(how, v);
     }
     return v;

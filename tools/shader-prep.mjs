@@ -61,6 +61,7 @@ for (const file of files) {
     if ((!dxil && sm === null) || library) continue;   // (a library's shaders are a pipeline's, below)
     count[dxil ? 'dxil' : 'dxbc']++;
     const digest = c.subarray(4, 20).toString('hex');
+    if (dxil && at && /^[0-9a-f]{32}\+[0-9a-f]{32}\./.test(path.basename(file))) continue;   // (a pair's geometry shader: translated with its vertex shader, below)
     if (!dxil) { const s = STAGES[sm] || 'other'; stages[s] = (stages[s] || 0) + 1; }
     if (digests.has(digest)) continue;
     digests.add(digest);

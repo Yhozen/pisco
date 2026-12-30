@@ -398,16 +398,17 @@ export function rewrite(bytes) {
 }
 // SPIR-V's integers have a sign in the operation, not in the type: OpConvertFToS to a uint is int(x)'s bits, and dxil-spirv
 // writes every integer as a uint. naga goes by the type, and int(-9.5) was 0, max(-1, 3) was -1. So what goes into such an
-// operation, and what comes out, is of the signed type, with a bit cast on each side. (Division, comparisons, shifts to the
-// right: naga casts those itself. Signed atomics on unsigned memory stay wrong: a cast cannot reach them.) How many
-const SIGNED = new Map([[110, []], [111, [3]], [114, [3]], [126, [3]], [202, [3]]]), SIGNED_EXT = new Set([5, 7, 39, 42, 45, 74]);   // opcode -> its integer operands; GLSL.std.450's SAbs, SSign, SMin, SMax, SClamp, FindSMsb
+// operation, and what comes out, is of the signed type, with a bit cast on each side. A shift to the right is one for each
+// sign: (x >> 31) & 16384 was 0 for every x. (Division and comparisons: naga casts those itself. Signed atomics on unsigned memory stay wrong: a cast cannot reach them.) How many
+const SIGNED = new Map([[110, []], [111, [3]], [114, [3]], [126, [3]], [194, [3]], [195, [3]], [202, [3]]]), SIGNED_EXT = new Set([5, 7, 39, 42, 45, 74]);   // opcode -> its integer operands; GLSL.std.450's SAbs, SSign, SMin, SMax, SClamp, FindSMsb
 function signs(m, B) {
   // (typeOf: before any changes: an operation's result that is cast back keeps its id and its type)
   const x = B.defs(), typeOf = new Map(Array.from(x, ([id, i]) => [id, i[1]])), std = new Set(m.insts.filter((i) => opOf(i) === 11).map((i) => i[1])), out = []; let n = 0;
-  const signed = (t) => { const d = x.types.get(t); if (!d) return 0; if (opOf(d) === OP.TypeInt) return d[3] ? 0 : B.type(OP.TypeInt, d[2], 1); const e = opOf(d) === OP.TypeVector ? signed(d[2]) : 0; return e ? B.type(OP.TypeVector, e, d[3]) : 0; };
+  let sign = 1;   // (0: OpShiftRightLogical, of unsigned numbers)
+  const signed = (t) => { const d = x.types.get(t); if (!d) return 0; if (opOf(d) === OP.TypeInt) return d[3] === sign ? 0 : B.type(OP.TypeInt, d[2], sign); const e = opOf(d) === OP.TypeVector ? signed(d[2]) : 0; return e ? B.type(OP.TypeVector, e, d[3]) : 0; };
   for (const i of [...m.insts]) {
     const op = opOf(i), ext = op === 12 && std.has(i[3]) && SIGNED_EXT.has(i[4]), args = ext ? i.slice(5).map((_, k) => k + 5) : SIGNED.get(op); if (!args) continue;
-    const before = [], after = [];
+    const before = [], after = []; sign = op === 194 ? 0 : 1;
     for (const k of args) { const t = signed(typeOf.get(i[k])); if (t) { const c = B.id(); before.push(ins(OPI.Bitcast, t, c, i[k])); i[k] = c; } }
     const t = op === 111 ? 0 : signed(i[1]); if (t) { const r = B.id(); after.push(ins(OPI.Bitcast, i[1], i[2], r)); i[1] = t; i[2] = r; }
     if (before.length || after.length) { out.push([i, before, after]); n++; }

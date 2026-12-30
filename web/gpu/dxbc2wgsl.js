@@ -1420,6 +1420,9 @@ export function earlyDepth(wgsl, test) {
 // The host gives a vertex input at `location`: the pass's layer, and how many the view has (Direct3D draws a layer out of
 // range into the first)
 export const LAYER = '// (the layer: ';
+// (and of a triangle that goes to each of the first n: the pass's own. Only drawn a layer a pass)
+export const LAYER_EACH = '// (the layer: each of the first ';
+const EACH_AT = /^  \/\/ \(the layer: each of the first (\d+)\)$/m;
 const LAYER_AT = /^  \/\/ \(the layer: (\S+)\)$/m;
 const layerInput = (code, location) => {
   const input = `  @location(${location}) layer: vec2<u32>,`;
@@ -1429,7 +1432,8 @@ const layerInput = (code, location) => {
 // several: { layers, slot }, a pass that has so many layers, from the one the input says, each with attachments of its own:
 // the output at location `slot` tells severalLayers' pixel shader which of them the triangle goes to
 export function layered(wgsl, location, several = null) {
-  const out = '{ o.pos = vec4<f32>(2.0f, 2.0f, 2.0f, 1.0f); }';
+  const out = '{ o.pos = vec4<f32>(2.0f, 2.0f, 2.0f, 1.0f); }', each = EACH_AT.exec(wgsl);
+  if (each) return several ? null : layerInput(wgsl.replace(EACH_AT, `  layer = i.layer.x;\n  if (layer >= ${each[1]}u) ${out}`), location);
   const code = layerInput(wgsl.replace(LAYER_AT, (x, l) => (several ? `  o.slot = select(0u, ${l}, ${l} < i.layer.y) - i.layer.x;\n  if (o.slot >= ${several.layers}u) ${out}` : `  if (${l} != i.layer.x && (${l} < i.layer.y || i.layer.x != 0u)) ${out}`)), location);
   return several ? code.replace(/^struct VsOut \{$/m, `struct VsOut {\n  @location(${several.slot}) @interpolate(flat) slot: u32,`) : code;
 }

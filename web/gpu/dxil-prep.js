@@ -11,7 +11,7 @@ import { parse, emit, builder, order, signs, onlyWritten, opOf, ins, literalWord
 import { rayQueries, raysOut } from './spirv-rays.js';
 import { sharedBindings } from './dxil-shared.js';
 import { waves } from './dxil-waves.js';
-import { chunks, signature, typedParts, atomicFunctions, texelWords, texelSize, EARLY, LAYER, PRIMITIVE_ID, CB_ROWS } from './dxbc2wgsl.js';
+import { chunks, signature, typedParts, atomicFunctions, texelWords, texelSize, EARLY, LAYER, LAYER_EACH, PRIMITIVE_ID, CB_ROWS } from './dxbc2wgsl.js';
 
 const OP = { Name: 5, MemberName: 6, Line: 8, EntryPoint: 15, ExecutionMode: 16, Capability: 17, TypeVoid: 19, TypeBool: 20, TypeInt: 21, TypeFloat: 22, TypeVector: 23, TypeImage: 25, TypeArray: 28, TypePointer: 32, TypeFunction: 33,
   Constant: 43, Function: 54, FunctionParameter: 55, FunctionEnd: 56, FunctionCall: 57, Variable: 59, ImageTexelPointer: 60, Load: 61, Store: 62, Decorate: 71, MemberDecorate: 72, VectorShuffle: 79, CompositeConstruct: 80,
@@ -407,6 +407,11 @@ function entryPoint({ info, passed, io, isg, osg, early }, notes, enables) {
       if (shares) { after.push(`o.l${to.register}.${XYZW[at]} = ${ty === 'u' ? bits : `bitcast<${T[ty]}>(${bits})`};`); layer = ty === 'u' ? `o.l${to.register}.${XYZW[at]}` : `bitcast<u32>(o.l${to.register}.${XYZW[at]})`; }
       else outs.push(`@location(${to.register}) @interpolate(flat) l${to.register}: vec4<u32>`);
       if (!shares) after.push(`o.l${to.register} = vec4<u32>(${[0, 1, 2, 3].map((k) => (k !== at ? '0u' : bits)).join(', ')});`); layer ??= `o.l${to.register}.${XYZW[at]}`;
+    }
+    if (passed?.each) {   // (each of the first n layers: the pass's own, which layered() puts in the place of the 0)
+      info.layer = true; after.push('var layer = 0u;', `${LAYER_EACH}${passed.each.n})`);
+      const at = new Map(); for (const { reg, c } of passed.each.at) at.set(reg, [...(at.get(reg) ?? []), c]);
+      for (const [r, cs] of at) { outs.push(`@location(${r}) @interpolate(flat) l${r}: vec4<u32>`); after.push(`o.l${r} = vec4<u32>(${[0, 1, 2, 3].map((k) => (cs.includes(k) ? 'layer' : '0u')).join(', ')});`); }
     }
     if (layer) { info.layer = true; after.push(`${LAYER}${layer})`); }
     info.outputs = osg.filter((e) => regs.some(([r]) => r === e.register)).map((e) => ({ semantic: e.name, index: e.index, location: e.register }));

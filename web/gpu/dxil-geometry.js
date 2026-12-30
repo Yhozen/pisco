@@ -10,11 +10,12 @@ const OP = { Mode: 16, Constant: 43, Variable: 59, Load: 61, Store: 62, AccessCh
 const POSITION = 0, LAYER = 9;
 
 // (container: its bytes.) Returned: { layer: { reg, c, to } or null: the vertex shader's output that has the layer, and
-// where in its own outputs it is, regs: the registers it gives }.
+// where in its own outputs it is, each: { n, at } or null: the triangle goes to each of the first n layers, and the flat
+// outputs that give its number, regs: the registers it gives }.
 // Throws, and says what it does more
 export function passedOnDxil(bytes, container) {
   const no = (what) => { throw new Error(`a geometry shader of triangles that does more than pass them on: ${what}`); };
-  const m = parse(bytes), place = new Map(), constants = new Map(), outs = new Set(), at = new Map(), values = new Map(), now = new Map(), emits = []; let inside = false;
+  const m = parse(bytes), place = new Map(), constants = new Map(), outs = new Set(), at = new Map(), values = new Map(), now = new Map(), emits = []; let inside = false, ends = 0;
   for (const i of m.insts) if (opOf(i) === OP.Decorate && [11, 30, 31].includes(i[2])) place.set(i[1], { ...place.get(i[1]), [i[2]]: i[3] });
   const of = (v) => { const p = place.get(v); return p?.[11] !== undefined ? `b${p[11]}` : `r${p?.[30] ?? 0}`; };
   for (const i of m.insts) {
@@ -32,17 +33,22 @@ export function passedOnDxil(bytes, container) {
     else if (op === OP.Extract && values.get(i[3])?.whole && i.length === 5) { const x = values.get(i[3]); values.set(i[2], { ...x, c: x.c + i[4], whole: false }); }
     else if (op === OP.Bitcast && values.has(i[3])) values.set(i[2], values.get(i[3]));
     else if (op === OP.Emit) emits.push(new Map(now));
-    else if (op === OP.End) { if (emits.length !== 3) no('it cuts its strip'); }
+    else if (op === OP.End) { if (emits.length % 3) no('it cuts its strip'); ends = emits.length; }
     else if (![OP.Label, OP.Branch, OP.Return, OP.FunctionEnd].includes(op)) no(`it has an instruction that is no copy (${op})`);
   }
-  if (emits.length !== 3) no(`it makes ${emits.length} vertices`);
-  let layer = null; const regs = new Set();
+  // (several triangles: the same one to each of the first n layers, whose number the layer and flat outputs give)
+  const n = emits.length / 3; if (!n || n % 1 || (n > 1 && ends !== emits.length)) no(`it makes ${emits.length} vertices`);
+  let layer = null, each = null; const regs = new Set(), named = () => outputsOf(container).find((e) => e.name.toUpperCase() === 'SV_RENDERTARGETARRAYINDEX');
   for (const k of emits[0].keys()) {
-    const [a, b, c] = emits.map((e) => e.get(k)), isLayer = a.to === `b${LAYER}`;
+    const all = emits.map((e) => e.get(k)), [a, b, c] = all, isLayer = a.to === `b${LAYER}`;
+    if (n > 1 && all.every((x, j) => x?.imm === Math.floor(j / 3))) { each ??= { n, layer: false, at: [] }; if (isLayer) each.layer = true; else if (a.to[0] === 'r') each.at.push({ reg: +a.to.slice(1), c: a.at }); else no('a built-in output is a layer\'s number'); continue; }
+    if (all.some((x, j) => j > 2 && (x?.of !== all[j % 3]?.of || x?.c !== all[j % 3]?.c || x?.vertex !== all[j % 3]?.vertex || x?.imm !== undefined))) no('its triangles are not the same one');
     if (!b || !c || a.imm !== undefined || [a, b, c].some((x, n) => x.of !== a.of || x.c !== a.c || (!isLayer && x.vertex !== n))) no('an output of a vertex is not that vertex\'s own');
     if (isLayer) { if (a.of[0] !== 'r') no('its layer is no output of the vertex shader'); layer = { reg: +a.of.slice(1), c: a.c }; } else if (a.of !== a.to || a.c !== a.at) no('it gives an output in another place');
     else if (a.to[0] === 'r') regs.add(+a.to.slice(1)); else if (a.to !== `b${POSITION}`) no(`it writes SPIR-V's built-in ${a.to.slice(1)}`);
   }
-  if (layer) layer.to = outputsOf(container).find((e) => e.name.toUpperCase() === 'SV_RENDERTARGETARRAYINDEX');
-  return { layer, regs };
+  if (n > 1 && (!each?.layer || layer)) no('its triangles do not go to a layer each');
+  if (each) { const to = named(); each.at.push({ reg: to.register, c: Math.log2(to.mask & -to.mask) | 0 }); if (each.at.some((x) => regs.has(x.reg))) no('a layer\'s number shares its register'); }
+  if (layer) layer.to = named();
+  return { layer, each, regs };
 }
