@@ -1,22 +1,22 @@
 # cloud/: PISCO's site on Cloudflare
 
 One Worker, `pisco-site`, at https://pisco.rccpr.tech, and one R2 bucket, `pisco-files`, declared by the Alchemy stack
-`Pisco` (`apps/infra/alchemy.run.ts`). The Worker serves the static pages (`apps/site/public/`) and the bucket's
-objects. Until the catalogue's page replaces it (C2), the page at `/` is the "Soon" page, with its logo, a copy of
+`Pisco` (`apps/infra/alchemy.run.ts`). The Worker serves the bucket's objects, the
+store's pages among them, and one file of its own: the logo (`apps/site/public/pisco.png`), a copy of
 `docs/img/pisco.png`. Rules for agents: [AGENTS.md](AGENTS.md).
 
 ## What it serves
 
 | Path                                                    | From                                                                                                                                              | `Cache-Control`                       |
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
-| `/`                                                     | the store's first page (`store/index.html`), or else the catalogue's page (below), or else the Soon page                                          | `no-cache`                            |
+| `/`                                                     | the store's first page (`store/index.html`), or else the catalogue's page (below), or else a 404                                                  | `no-cache`                            |
 | `/catalogue/`                                           | the catalogue's page, as `tools/catalogue.mjs` writes it, with a link to run each published app (below); `/catalogue` is sent there (301)         | `no-cache`                            |
 | `/files/sha256/<hex>`                                   | the bucket, key as the path                                                                                                                       | `public, max-age=31536000, immutable` |
 | `/images/<app>/<version>/blobs/sha256/<hex>`            | the bucket                                                                                                                                        | `public, max-age=31536000, immutable` |
 | `/images/…` (anything else: `index.json`, `drive.json`) | the bucket                                                                                                                                        | `no-cache`                            |
 | `/play/<version>/`, `/play/<version>/builder/`          | the bucket, the folder's `index.html` (any folder below `/play/<version>/`); `/play/<version>` and `/play/<version>/builder` are sent there (301) | `no-cache`                            |
 | `/play/…`, `/media/…`, `/catalogue/…`, `/measured/…`    | the bucket                                                                                                                                        | `no-cache`                            |
-| anything else                                           | the store (below), or else the static pages (`apps/site/public/`: the Soon page, its logo), or else the store's `404.html` (status 404)           | the store's below; the assets' own    |
+| anything else                                           | the store (below), or else the Worker's own files (`apps/site/public/`: the logo), or else the store's `404.html` (status 404)                    | the store's below; the assets' own    |
 
 This is the server [docs/spec/image.md](../docs/spec/image.md#an-image-over-http) asks for: content-addressed
 objects never change; the documents and the page are revalidated (`no-cache`, a 304 when they have not changed).
@@ -33,7 +33,7 @@ ever deleted from `store/`: an old page still finds its files.
 its relative links (`index.json`) still work. The Worker adds "Run it here" below an app's name for each app the
 catalogue's `index.json` says is published (`needs` `pull`) whose image of the catalogue's `pisco` version is on the
 site (`images/<app>/<pisco>/index.json`): a link to `/play/<pisco>/?app=<app>`, with `&needs=webgpu` when the
-catalogue says it draws (`needs_gpu`). While the bucket has no catalogue, `/` is the Soon page.
+catalogue says it draws (`needs_gpu`). While the bucket has no catalogue either, `/` is a 404.
 
 Every response, errors included, carries `Cross-Origin-Opener-Policy: same-origin`,
 `Cross-Origin-Embedder-Policy: require-corp`, `Cross-Origin-Resource-Policy: same-origin` and
