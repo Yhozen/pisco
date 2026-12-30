@@ -16,10 +16,11 @@ export function raysOf({ device, g, said }) {
   let none = null;
   // n bytes at va in a buffer of ours (which: its name in `own`, the structure's buffers kept for its updates; null: the
   // build's alone, which then goes with the segment). Copies are of whole words: `rest` bytes come before the first
-  // (least: the bytes the buffer has at least: wgpu wants the last vertex's whole stride)
+  // (least: the bytes the buffer has at least: wgpu wants the last vertex's whole stride. What lies past the end of the app's
+  // buffer is zeros: vkQuake gives the number of its vertices for the highest index, one more than there are)
   const input = (by, own, which, va, n, least = 0) => {
     const f = by.place(va, n), temps = by.temps(); if (!f) return null;
-    const rest = f.offset % 4, size = Math.ceil((rest + n) / 4) * 4, room = f.r.gpu.size - (f.offset - rest), has = Math.max(size, Math.ceil(least / 4) * 4); if (size > room) return null;
+    const rest = f.offset % 4, whole = Math.ceil((rest + n) / 4) * 4, has = Math.max(whole, Math.ceil(least / 4) * 4), size = Math.min(whole, Math.floor((f.r.gpu.size - (f.offset - rest)) / 4) * 4); if (size <= 0) return null;
     let b = own?.get(which); if (!b || b.size < has) { if (b) temps.push(b); b = device.createBuffer({ size: has, usage: BLAS_INPUT | GPUBufferUsage.COPY_DST }); if (own) own.set(which, b); else temps.push(b); }
     by.encoder().copyBufferToBuffer(f.r.gpu, f.offset - rest, b, 0, size); stats.copied += size; return { buffer: b, rest };
   };

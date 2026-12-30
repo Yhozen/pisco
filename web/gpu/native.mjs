@@ -20,6 +20,9 @@ const root = path.resolve(import.meta.dirname, '../..'), ALL = 0xFFFFFFFF;
 // the add-on: PISCO_NATIVE_GPU, else the build's
 export function addonPath() { return process.env.PISCO_NATIVE_GPU || path.join(root, 'target/native-gpu', `pisco-native-gpu-${process.platform}-${process.arch}.node`); }
 
+// Microsoft's shader compiler, beside the add-on (tools/build-native-gpu.sh windows)
+const dxcPath = () => { const p = path.join(path.dirname(addonPath()), 'dxcompiler.dll'); return process.platform === 'win32' && fs.existsSync(p) ? p : undefined; };
+
 // ---- the words of a command encoder ----
 class Words {
   constructor() { this.n = 0; this.room(4096); }
@@ -245,7 +248,7 @@ export function openGpu({ backend = process.env.SW_GPU_BACKEND, name = process.e
   return {
     getPreferredCanvasFormat: () => 'bgra8unorm',
     async requestAdapter() {
-      const about = JSON.parse(native.open(JSON.stringify({ backend, name }), () => device?.heard()));
+      const about = JSON.parse(native.open(JSON.stringify({ backend, name, dxc: dxcPath() }), () => device?.heard()));
       return {
         features: new Set(about.features), limits: about.limits, info: infoOf(about),
         async requestDevice({ requiredFeatures = [], requiredLimits = {} } = {}) {

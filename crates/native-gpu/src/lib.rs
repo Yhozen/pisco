@@ -52,7 +52,7 @@ impl Events {
     }
 }
 
-pub struct Host { pub device: wgpu::Device, pub queue: wgpu::Queue, pub objects: Vec<Object>, waits: mpsc::Sender<Wait>, scopes: Vec<wgpu::ErrorScopeGuard> }
+pub struct Host { pub device: wgpu::Device, pub queue: wgpu::Queue, pub objects: Vec<Object>, waits: mpsc::Sender<Wait>, scopes: Vec<wgpu::ErrorScopeGuard>, submitted: bool }
 struct Opened { adapter: wgpu::Adapter }
 thread_local! {
     static OPENED: std::cell::RefCell<Option<Opened>> = const { std::cell::RefCell::new(None) };
@@ -107,6 +107,8 @@ pub fn open(options: String, wake: Function<(), ()>) -> Result<String> {
         Some("vulkan") => wgpu::Backends::VULKAN, Some("dx12") => wgpu::Backends::DX12, Some("metal") => wgpu::Backends::METAL, Some("gl") => wgpu::Backends::GL,
         Some(b) => return bad(format!("no back end {b} (vulkan, dx12, metal, gl)")), None => wgpu::Backends::PRIMARY,
     };
+    // (Direct3D 12's ray queries need Microsoft's newer compiler: `dxc`, the path of its DLL)
+    if let Some(p) = o["dxc"].as_str() { d.backend_options.dx12.shader_compiler = wgpu::Dx12Compiler::DynamicDxc { dxc_path: p.to_string() }; }
     let instance = wgpu::Instance::new(d);
     let mut all: Vec<_> = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all())).into_iter()
         .filter(|a| o["name"].as_str().is_none_or(|n| a.get_info().name.to_lowercase().contains(&n.to_lowercase()))).collect();
@@ -149,7 +151,7 @@ pub fn request(options: String) -> Result<String> {
             let _ = match w { Wait::For(i) => d.poll(wgpu::PollType::Wait { submission_index: Some(i), timeout: None }), Wait::Look => d.poll(wgpu::PollType::Poll) };
         }
     }).map_err(|e| Error::from_reason(e.to_string()))?;
-    HOST.with(|h| *h.borrow_mut() = Some(Host { device, queue, objects: vec![], waits, scopes: vec![] }));
+    HOST.with(|h| *h.borrow_mut() = Some(Host { device, queue, objects: vec![], waits, scopes: vec![], submitted: false }));
     Ok(s)
 }
 
@@ -291,13 +293,15 @@ pub fn submit(words: Uint32Array) -> Result<()> {
     with(|h| {
         let mut buffers = vec![]; let mut rest: &[u32] = &words;
         while let Some((n, w)) = rest.split_first() { let (list, more) = w.split_at(*n as usize); buffers.push(commands::encode(h, list)?); rest = more; }
+        h.submitted = true;
         let _ = h.waits.send(h.queue.submit(buffers).map_or(Wait::Look, Wait::For)); Ok(())
     })
 }
-/// `{ what: "done", id }` once the work submitted so far is
+/// `{ what: "done", id }` once the work submitted so far is. (wgpu never says so before the first submission: an empty one)
 #[napi]
 pub fn done(id: u32) -> Result<()> {
-    with(|h| { h.queue.on_submitted_work_done(move || { if let Some(ev) = EVENTS.get() { ev.say(json!({ "what": "done", "id": id })); } }); let _ = h.waits.send(Wait::Look); Ok(()) })
+    with(|h| {
+        if !h.submitted { h.submitted = true; if let Some(i) = h.queue.submit([]) { let _ = h.waits.send(Wait::For(i)); } } h.queue.on_submitted_work_done(move || { if let Some(ev) = EVENTS.get() { ev.say(json!({ "what": "done", "id": id })); } }); let _ = h.waits.send(Wait::Look); Ok(()) })
 }
 
 /// Lets objects go (their numbers are free again)
