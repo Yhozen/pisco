@@ -30,9 +30,11 @@ pub fn root() -> PathBuf {
     if let Some(r) = std::env::current_dir().ok().and_then(|d| d.ancestors().find(|a| is_checkout(a)).map(Path::to_path_buf)) { return r; }
     store::home().join("kit").join(VERSION)
 }
+/// A whole path as other programs take it: Windows' own form of one begins with `\\?\`, which Node and cmd do not read
+pub fn named(p: PathBuf) -> PathBuf { if cfg!(windows) { p.to_str().and_then(|s| s.strip_prefix(r"\\?\")).filter(|s| !s.starts_with("UNC")).map(PathBuf::from).unwrap_or(p) } else { p } }
 /// The files this program came with, by its own place alone: the checkout around it, or the kit it is in
 fn own_root() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let exe = named(std::env::current_exe().ok()?.canonicalize().ok()?);
     if let Some(r) = exe.ancestors().find(|a| is_checkout(a)) { return Some(r.to_path_buf()); }
     exe.parent()?.parent().filter(|k| is_kit(k) && info(k).is_ok_and(|i| i.version == VERSION)).map(Path::to_path_buf)
 }
@@ -138,7 +140,8 @@ pub fn list(root: &Path) -> R<List> {
     Ok(List { files, made: strs("made")? })
 }
 
-fn copy_tree(src: &Path, dst: &Path) -> R<usize> {
+/// A folder copied with what is in it (a link as what it leads to): how many files
+pub fn copy_tree(src: &Path, dst: &Path) -> R<usize> {
     let m = io(std::fs::symlink_metadata(src), src)?;
     if m.is_dir() {
         io(std::fs::create_dir_all(dst), dst)?;
@@ -159,12 +162,13 @@ fn copy_tree(src: &Path, dst: &Path) -> R<usize> {
     Ok(1)
 }
 
-/// `pisco kit <folder> [--bin <folder>] [--host <file>] [--launcher <folder>] [--store <folder>]`: a kit made from this checkout: packaging/kit.toml's files,
+/// `pisco kit <folder> [--bin <folder>] [--host <file>] [--native <folder>] [--launcher <folder>] [--store <folder>]`: a kit made from this checkout: packaging/kit.toml's files,
 /// the three programs (from --bin, default target/release), the 32-bit import libraries' stdcall sizes (apis/i686,
 /// from llvm-mingw: MINGW) and kit.json; with --host, the experimental run host as bin/pisco-host, and Bun's licence
-/// notice beside it (<file>.LICENSE.md, which tools/build-host.sh writes); with --launcher, the launcher's built pages
+/// notice beside it (<file>.LICENSE.md, which tools/build-host.sh writes); with --native, the native host's add-on
+/// (target/native-gpu) as native/; with --launcher, the launcher's built pages
 /// as launcher/; with --store, the store's built pages as store/. The folder must not exist, or be empty
-pub fn make(root: &Path, out: &Path, bin: Option<&Path>, host: Option<&Path>, launcher: Option<&Path>, store_pages: Option<&Path>) -> R<()> {
+pub fn make(root: &Path, out: &Path, bin: Option<&Path>, host: Option<&Path>, native: Option<&Path>, launcher: Option<&Path>, store_pages: Option<&Path>) -> R<()> {
     if !is_checkout(root) { return Err(format!("{}: not a checkout of the repository: a kit is made from one", root.display())); }
     if out.exists() && io(std::fs::read_dir(out), out)?.next().is_some() { return Err(format!("{}: not empty", out.display())); }
     // the store's pages are checked before anything is copied
@@ -175,9 +179,21 @@ pub fn make(root: &Path, out: &Path, bin: Option<&Path>, host: Option<&Path>, la
     let mut n = 0;
     for p in &l.files { n += copy_tree(&root.join(p), &out.join(p))?; }
     let bin = bin.map(Path::to_path_buf).unwrap_or(root.join("target/release"));
+    let mut plays = false;
     for (want, name) in [("bin/pisco", "pisco"), ("bin/lifter", "lifter"), ("bin/pisco-steam", "pisco-steam")] {
         if !l.made.iter().any(|m| m == want) { return Err(format!("packaging/kit.toml: made has no {want}")); }
-        n += copy_tree(&bin.join(name), &out.join(want))?;
+        // (a kit for Windows is made with --bin <the folder of its programs>: they end in .exe)
+        let exe = if bin.join(name).is_file() { "" } else { ".exe" };
+        // (the lifter is not built for Windows: such a kit plays what is installed or pulled, and builds nothing)
+        if name == "lifter" && bin.join("pisco.exe").is_file() && !bin.join("lifter.exe").is_file() { plays = true; continue; }
+        n += copy_tree(&bin.join(format!("{name}{exe}")), &out.join(format!("{want}{exe}")))?;
+    }
+    if let Some(d) = native {
+        if !l.made.iter().any(|m| m == NATIVE) { return Err(format!("packaging/kit.toml: made has no {NATIVE}")); }
+        // the add-on of each system built there, and what is beside it (Direct3D 12's compiler), not the build's folders
+        let mut some = false;
+        for e in io(std::fs::read_dir(d), d)?.filter_map(|e| e.ok()).filter(|e| e.path().is_file()) { some |= e.file_name().to_string_lossy().ends_with(".node"); n += copy_tree(&e.path(), &out.join(NATIVE).join(e.file_name()))?; }
+        if !some { return Err(format!("{}: no add-on there (tools/build-native-gpu.sh)", d.display())); }
     }
     if let Some(h) = host {
         if !l.made.iter().any(|m| m == HOST) { return Err(format!("packaging/kit.toml: made has no {HOST}")); }
@@ -198,8 +214,8 @@ pub fn make(root: &Path, out: &Path, bin: Option<&Path>, host: Option<&Path>, la
     let commit = Command::new("git").args(["rev-parse", "HEAD"]).current_dir(root).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
     let j = json!({ "schema": 1, "pisco": VERSION, "lifter": lifter_hash(root)?, "commit": commit, "abi": oci::ABI });
     io(std::fs::write(out.join("kit.json"), serde_json::to_string_pretty(&j).unwrap() + "\n"), out)?;
-    for m in &l.made { if !out.join(m).exists() && !(m.starts_with(HOST) && host.is_none()) && !(m == LAUNCHER && launcher.is_none()) && !(m == STORE && store_pages.is_none()) { return Err(format!("packaging/kit.toml: {m} is in made, and was not made")); } }
-    println!("{}: a kit for pisco {VERSION}{}, {n} files", out.display(), if host.is_some() { " with the Bun host" } else { "" });
+    for m in &l.made { if !out.join(m).exists() && !out.join(format!("{m}.exe")).exists() && !(m.starts_with(HOST) && host.is_none()) && !(m == "bin/lifter" && plays) && !(m == NATIVE && native.is_none()) && !(m == LAUNCHER && launcher.is_none()) && !(m == STORE && store_pages.is_none()) { return Err(format!("packaging/kit.toml: {m} is in made, and was not made")); } }
+    println!("{}: a kit for pisco {VERSION}{}, {n} files{}", out.display(), if host.is_some() { " with the Bun host" } else { "" }, if plays { "; it has no lifter: it plays apps, and builds none" } else { "" });
     Ok(())
 }
 
@@ -241,6 +257,20 @@ pub fn host(root: &Path, script: &str) -> R<(Command, String)> {
         c.env_remove("BUN_BE_BUN");
     } else { c.env("BUN_BE_BUN", "1").arg(root.join(script)); }
     Ok((c, bun.display().to_string()))
+}
+
+/// One of the kit's Node scripts in node itself: the native host is an add-on of Node's, so its window is not the Bun host's
+pub fn node(root: &Path, script: &str) -> (Command, String) { let mut c = Command::new("node"); c.arg(root.join(script)); (c, "node".into()) }
+
+/// The native host's add-on in a kit (made with pisco kit --native)
+pub const NATIVE: &str = "native";
+pub const NO_NATIVE: &str = "the native host is not here for this system: tools/build-native-gpu.sh builds it (docs/native-host.md), and a kit carries it when made with --native; it has no window on a Mac yet";
+/// The native host's add-on for this system (docs/native-host.md), where web/gpu/native.mjs looks: PISCO_NATIVE_GPU, a
+/// kit's native/, a checkout's target/native-gpu/. None on a Mac, where it has no window yet
+pub fn native(root: &Path) -> Option<PathBuf> {
+    let (os, cpu) = (match std::env::consts::OS { "windows" => "win32", "linux" => "linux", _ => return None }, match std::env::consts::ARCH { "x86_64" => "x64", "aarch64" => "arm64", a => a });
+    let given = std::env::var_os("PISCO_NATIVE_GPU").filter(|v| !v.is_empty()).map(PathBuf::from);
+    given.into_iter().chain([NATIVE, "target/native-gpu"].iter().map(|d| root.join(d).join(format!("pisco-native-gpu-{os}-{cpu}.node")))).find(|p| p.is_file())
 }
 
 /// packaging/registry.toml (the kit carries it): where the official images are (PISCO_REGISTRY says another place)

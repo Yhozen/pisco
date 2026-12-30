@@ -5,7 +5,8 @@
 # oracle  vkrays built for this machine, on its Vulkan loader's driver: it must print fixtures/vulkan/rays-expected.txt
 #         (recorded on Mesa's llvmpipe; NVIDIA's driver on Windows prints the same)
 # native  vkrays lifted, on the native host (SW_GPU=native): the same lines, and no GPU error. rays likewise:
-#         fixtures/d3d12/expected-rays.txt, which NVIDIA's and Intel's drivers print on Windows 11. Then vkcopy, vktriangle,
+#         fixtures/d3d12/expected-rays.txt, which NVIDIA's and Intel's drivers print on Windows 11. image: vkrays from
+#         its image (pisco build with [shaders] translate), its shaders read from the image's drive. Then vkcopy, vktriangle,
 #         vkcompute, vktextures, vkdepth and vkpush there: fixtures/vulkan/expected.txt (but the frame counts), and no error
 # none    vkrays and rays lifted on the null back end, and on the native host with SW_GPU_RAYS=0: they find no ray queries and say so
 # oracle and native need a Vulkan driver with ray queries (Mesa's llvmpipe has them from 24.3 on), native the add-on
@@ -55,6 +56,15 @@ if want native; then
     if grep -q '; ray queries: no$' $d/rays-native.txt; then skipped "native vkrays" "$dev has no ray queries"
     elif [ $rc = 0 ] && cmp -s <(lines vkrays < $d/rays-native.txt) $expected && grep -q '^pisco: gpu: .* 0 errors$' $d/rays-native.txt; then result native vkrays PASS "$dev"; ran="$ran native"
     else result native vkrays FAIL "exit $rc: $d/rays-native.txt"; diff <(lines vkrays < $d/rays-native.txt) $expected | head -6; fi
+    ir=$d/rays-recipe; rm -rf $ir $d/rays-app $d/rays-image; mkdir -p $ir $d/rays-app; cp $d/game/vkrays.exe $d/rays-app/
+    printf '# written by tests/gfx/rays.sh\nschema = 1\nname = "vkrays"\nfrom = "base/windows-x64:1"\n[[input]]\nid = "app"\nkind = "folder"\nfile = "../rays-app"\nbuilt_by = "fixtures/vulkan"\n[[extract]]\nkind = "folder"\ninput = "app"\napp = '"'"'C:\\vkrays'"'"'\n[run]\nexe = '"'"'C:\\vkrays\\vkrays.exe'"'"'\ndisplay = "320x240"\n[shaders]\ntranslate = ['"'"'C:\\vkrays\\vkrays.exe'"'"']\n' > $ir/recipe.toml
+    if ! { cargo build -q --release -p pisco -p pisco-lifter && target/release/pisco build $ir --out $d/rays-image; } > $d/rays-image.log 2>&1; then result native image FAIL "pisco build: $(tail -1 $d/rays-image.log)"
+    else
+      env SW_CLOCK=16667 SW_GPU=native timeout 120 node web/run-node.mjs $d/rays-image > $d/rays-image.txt 2>&1; rc=$?
+      if grep -q '; ray queries: no$' $d/rays-image.txt; then skipped "native image" "$dev has no ray queries"
+      elif [ $rc = 0 ] && cmp -s <(lines vkrays < $d/rays-image.txt) $expected && grep -q '^pisco: gpu: .* 0 errors$' $d/rays-image.txt; then result native image PASS
+      else result native image FAIL "exit $rc: $d/rays-image.txt"; diff <(lines vkrays < $d/rays-image.txt) $expected | head -6; fi
+    fi
     if [ ! -x "${DXIL2SPV:-target/dxil2spv}" ]; then skipped "native rays" "no target/dxil2spv: tools/setup-toolchain.sh dxil"
     else
       rm -rf $dx/shaders; node tools/shader-prep.mjs $dx/rays.exe --out $dx/shaders > $dx/shader-prep.log 2>&1 || result native shaders FAIL "$(tail -1 $dx/shader-prep.log)"

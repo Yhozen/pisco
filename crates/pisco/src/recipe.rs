@@ -72,6 +72,8 @@ pub struct Recipe {
     pub display_name: Option<String>, pub version: Option<String>, pub revision: Option<i64>,
     pub inputs: Vec<Input>, pub primary: Input,
     pub exe: String, pub display: Option<String>, pub args: Vec<String>,
+    /// [run] native: the app gains from the native host (a window of its own, ray queries), and its arguments there
+    pub native: Option<Vec<String>>,
     /// [run] cwd: a Windows app's current folder at its start, a folder of C: (none: C:\title, the exe's folder)
     pub cwd: Option<String>,
     pub cpu: Option<Vec<String>>, pub dll: BTreeMap<String, String>, pub registry: Vec<RegValue>,
@@ -104,6 +106,8 @@ pub struct Recipe {
     /// [shaders] translate: the app's own shader bytecode (an engine's shader cache), by its place on the drive: each
     /// file, or every file below each folder, translated to WGSL when the image is built (docs/spec/recipe.md#shaders)
     pub translate: Vec<String>,
+    /// [shaders] without: shaders among them, by digest, that the app never uses and that have no translation
+    pub without: Vec<String>,
     /// [shaders] pipelines: a file of the recipe, a record of the pipelines a run of the app drew with (shader digests
     /// and pipeline state, web/gpu/pipelines.js), shipped as `shaders/pipelines.txt`: the page makes them at the start
     /// (docs/spec/recipe.md#shaders)
@@ -214,9 +218,9 @@ pub const KEYS: &[&str] = &["schema", "name", "from", "libraries",
     "about.display_name", "about.version", "about.revision", "about.notes",
     "input.id", "input.kind", "input.file", "input.files", "input.sha256", "input.built_by", "input.unpinned", "input.url", "input.size", "input.where", "input.steam", "input.beside",
     "extract.kind", "extract.input", "extract.app", "extract.map", "extract.language", "extract.root", "extract.groups", "extract.from", "extract.files", "extract.to",
-    "run.exe", "run.cwd", "run.display", "run.args",
+    "run.exe", "run.cwd", "run.display", "run.args", "run.native",
     "cpu.features", "cpu.processors", "cpu.ordered", "dll", "registry", "files", "quirks",
-    "code.entries", "code.base", "code.load", "warmup.frames", "warmup.session", "shaders.translate", "shaders.pipelines", "shaders.pipeline_wait", "permissions.network", "hints"];
+    "code.entries", "code.base", "code.load", "warmup.frames", "warmup.session", "shaders.translate", "shaders.without", "shaders.pipelines", "shaders.pipeline_wait", "permissions.network", "hints"];
 /// [hints.pisco] opt as clang's arguments: its level (-O0 to -O3, -Os, -Oz), then any of LLVM's own options, each as
 /// `-mllvm -<name>` or `-mllvm -<name>=<value>` (ezEngine's recipes turn off GVN's memory dependence, which is most
 /// of their build's time: docs/ezengine.md). Nothing else: a recipe does not choose clang's other arguments.
@@ -460,7 +464,7 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
 
     // [run], by platform
     let run = table(&t, "run")?.ok_or(format!("{at}: no [run]"))?;
-    let run_keys: &[&str] = match platform.as_str() { "linux-x64" | "linux-a64" | "linux-rv64" | "ps5" | "dos" | "dotnet" => &["exe", "args"], "atari-2600" | "atari-800xl" | "react-native" => &["exe"], "windows-x86" | "windows-x64" => &["exe", "cwd", "display", "args"], _ => &["exe", "display", "args"] };
+    let run_keys: &[&str] = match platform.as_str() { "linux-x64" | "linux-a64" | "linux-rv64" | "ps5" | "dos" | "dotnet" => &["exe", "args"], "atari-2600" | "atari-800xl" | "react-native" => &["exe"], "windows-x86" | "windows-x64" => &["exe", "cwd", "display", "args", "native"], _ => &["exe", "display", "args"] };
     if let Some(k) = run.keys().find(|k| !run_keys.contains(&k.as_str())) { return Err(format!("{at}: [run] {k}: not a key of {platform}'s [run] ({}; docs/spec/platforms/)", run_keys.join(", "))); }
     let exe = s(run, "exe").ok_or(format!("{at}: [run] exe"))?;
 
@@ -505,6 +509,10 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
             Some(d) => { display_mode(&d).map_err(|e| format!("{at}: run.display: {e}"))?; Some(d) }
         },
         args: strs(run, "args")?.unwrap_or_default(),
+        native: match strs(run, "native")? {
+            Some(_) if s(run, "display").is_none() => return Err(format!("{at}: run.native: for an app that draws (run.display)")),
+            n => n,
+        },
         cwd: match run.get("cwd") {
             None => None,
             Some(Value::String(d)) if d.starts_with("C:\\") && !d.contains('/') && !d[3..].split('\\').any(|p| p.is_empty() || p == "." || p == "..") => Some(d.clone()),
@@ -569,6 +577,15 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
             Some(sh) if sh.contains_key("translate") => {
                 let v = strs(sh, "translate")?.filter(|v| !v.is_empty()).ok_or(format!("{at}: [shaders] translate = [<a folder or file of the app's>, ...]"))?;
                 for p in &v { drive_path(p).map_err(|e| format!("{at}: shaders.translate: {e}"))?; }
+                v
+            }
+            _ => vec![],
+        },
+        without: match table(&t, "shaders")? {
+            Some(sh) if sh.contains_key("without") => {
+                let v = strs(sh, "without")?.unwrap_or_default();
+                if !sh.contains_key("translate") { return Err(format!("{at}: shaders.without: which of shaders.translate's shaders are left out, and there is no translate")); }
+                if let Some(d) = v.iter().find(|d| d.len() != 32 || !d.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))) { return Err(format!("{at}: shaders.without: {d}: a shader's digest (32 hex digits, as tools/shader-prep.mjs names it)")); }
                 v
             }
             _ => vec![],

@@ -71,9 +71,10 @@ the status. A path or field may be added in version 1; none is removed or change
 |---|---|---|
 | `GET /v1/version` | no | `{ pisco, abi, api, port }`: the version of `pisco`, the host interface its images are for (`pisco.host/0`), the API's version (1) |
 | `GET /v1/token` | no | `{ token }` (see above) |
-| `GET /v1/apps` | no | `{ apps: [...] }`: the installed apps, each with its `name`, `display_name`, `version`, `platform`, `base`, `display`, `abi`, `manifest` (its digest), `source` (where it came from), `bytes` (what its blobs take) and `own_bytes` (what no other app shares), `saves` (whether it has saved anything on this computer), and `catalogue`: the catalogue's entry of that name, as it is (or null) |
+| `GET /v1/apps` | no | `{ apps: [...] }`: the installed apps, each with its `name`, `display_name`, `version`, `platform`, `base`, `display`, `abi`, `manifest` (its digest), `source` (where it came from), `bytes` (what its blobs take) and `own_bytes` (what no other app shares), `saves` (whether it has saved anything on this computer), `window` (whether this computer plays it [in a window of its own](#a-window-of-its-own)), and `catalogue`: the catalogue's entry of that name, as it is (or null) |
 | `GET /v1/apps/<name>` | no | one of those |
-| `DELETE /v1/apps/<name>` | yes | the app removed, and the blobs no other app names; its saves are kept. `409` while it is being installed |
+| `DELETE /v1/apps/<name>` | yes | the app removed, and the blobs no other app names; its saves are kept. `409` while it is being installed, or runs in its window |
+| `POST /v1/apps/<name>/run` | yes | the app started [in a window of its own](#a-window-of-its-own); no body. The answer is a stream that lasts as long as it runs. `404` when it is not here or is not for the native host, `409` when it runs already, or this computer has no native host |
 | `GET /v1/space` | no | what PISCO keeps on this computer, in bytes: `apps`, `compiler` (the toolchain `pisco` fetched), `cache` (the build's), `inputs` (the files installs were given or fetched), `saves`, and `home`, the one folder all of it is in |
 | `GET /v1/catalogue` | no | the catalogue's `index.json`, as `pisco search` reads it (read again at most once a minute); `502` when it cannot be read |
 | `GET /v1/steam` | no | `{ libraries, apps }`: Steam's libraries on this computer (their folders), and each app whose input Steam ships ([`[input.steam]`](recipe.md#steam): this checkout's recipes, else the catalogue's), `{ app, input, steam, depot, found, install, depot_line, other }`: `found` is where Steam has it (`path`, `library`, `how`: `installed` or `depot`, `build`, `manifest`, `complete`, `same_manifest`: whether that manifest is the recipe's, null when either is not known) or null; `install` is the `steam://` link that installs the app, `depot_line` the console's line that downloads its depot (or null), `other` an install of the app without the recipe's depot, which is never `found` (its `path` and the `depots` it has; or null). `POST /v1/install` with the app's name then finds the input there. `502` when the catalogue cannot be read |
@@ -95,6 +96,22 @@ recipe names that file's sha256. A page, which cannot know a dropped file's path
 `PUT /v1/inputs` and then installs by the app's name: the build finds the file in the store's inputs.
 
 Installs run one at a time, in the order they were asked for. Two installs of one app are refused (`400`).
+
+### A window of its own
+
+An app whose recipe has [`run.native`](recipe.md#the-keys) is played on the native host ([native-host.md](../native-host.md))
+where there is one: `window` is then true, and `POST /v1/apps/<name>/run` starts it, as `pisco run <name> --window`. What
+is run is the image's, with the image's arguments: a request with a body is refused (`400`). The answer is a stream of
+lines, as an install's:
+
+- `{ event: "run", app, state: "running" }` at once;
+- `{ event: "wait" }` every 15 s;
+- `{ event: "run", app, state: "ended", code, seconds, line, log }` when its window is closed: its exit code (null when
+  a signal ended it), and, when the code is not 0, the last line it printed. `log` is the file with all it printed,
+  `$PISCO_HOME/logs/<name>.log`, written anew by each run.
+
+The app is a program of its own: it goes on when the page or the server is gone. One app has one window at a time.
+What it saves is in `$PISCO_HOME/saves/<name>`, as with `pisco run`, and not in the page's storage.
 
 ### Steam's answer
 

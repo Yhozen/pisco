@@ -28,6 +28,8 @@ made = [
   "bin/pisco-host",            # the experimental Bun host (tools/build-host.sh): only in a kit made with --host; pisco
                                # run uses it instead of node (docs/images.md#the-experimental-bun-host)
   "bin/pisco-host.LICENSE.md", # with it, Bun's licence notice (JavaScriptCore's LGPL-2, the libraries Bun links)
+  "native",                    # the native host's add-on (tools/build-native-gpu.sh): only in a kit made with --native; pisco run
+                               # --window and the launcher's games of the native host need it (docs/native-host.md)
   "launcher",                  # the launcher's built pages (cloud/apps/launcher/dist): only in a kit made with --launcher;
                                # pisco serve serves them at /launcher/ (launcher/README.md)
   "store",                     # the store's built pages (cloud/apps/store/dist): only in a kit made with --store; pisco

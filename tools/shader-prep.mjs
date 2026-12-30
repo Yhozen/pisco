@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// node tools/shader-prep.mjs <file>... [--out <dir>]: every shader container in the files (an app's exe and DLLs, .cso
+// node tools/shader-prep.mjs <file>... [--out <dir>] [--without <digest>]...: every shader container in the files (an app's exe and DLLs, .cso
 // files, an engine's shader cache) becomes <dir>/<digest>.wgsl + <digest>.json, the names the GPU back end looks up
 // (the container's own 16-byte digest, in hex). <dir> defaults to `shaders/` beside the first file.
 //   DXIL (shader model 6): target/dxil2spv (tools/dxil-wgsl/build.sh), then naga (cargo install naga-cli).
@@ -9,6 +9,8 @@
 //   bytes of its SHA-256: web/gpu/spirv-prep.js's steps around spirv-opt (SPIRV-Tools: tools/setup-toolchain.sh
 //   spirv) and naga, then the WGSL validated by naga again. Its JSON also says the entry points, the spec constants kept
 //   as overrides and those frozen, and `ysign` (vertex: the override that says the viewport's y direction).
+//   --without: a shader the app never uses and this cannot translate ([shaders] without in a recipe): left out, and said.
+//   Any other that fails is a failure, and so is a digest that none of the files has.
 //   Environment: NAGA, SPIRV_OPT, DXIL2SPV (the tools, when they are not the defaults).
 import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import { execFileSync } from 'node:child_process';
 import { translate } from './dxbc-wgsl/dxbc2wgsl.mjs';
@@ -17,8 +19,8 @@ import { freeze, rewrite, rewriteDxil, finish, passesFor } from '../web/gpu/spir
 import { raysOut } from '../web/gpu/spirv-rays.js';
 import { leave } from '../web/leave.mjs';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
-const argv = process.argv.slice(2); let out = null; const files = [];
-for (let i = 0; i < argv.length; i++) if (argv[i] === '--out') out = argv[++i]; else files.push(argv[i]);
+const argv = process.argv.slice(2); let out = null; const files = [], without = new Map();
+for (let i = 0; i < argv.length; i++) if (argv[i] === '--out') out = argv[++i]; else if (argv[i] === '--without') without.set(argv[++i], false); else files.push(argv[i]);
 if (!files.length) { console.error('usage: shader-prep.mjs <file>... [--out dir]'); process.exit(2); }
 out ??= path.join(path.dirname(path.resolve(files[0])), 'shaders');
 fs.mkdirSync(out, { recursive: true });
@@ -34,7 +36,9 @@ const spirvOpt = process.env.SPIRV_OPT || (() => {
 const STAGES = ['pixel', 'vertex', 'geometry', 'hull', 'domain', 'compute'];
 const count = { dxil: 0, dxbc: 0, spirv: 0 }, stages = {}, spirvStages = {}, digests = new Set();
 let made = 0, failed = 0, skipped = 0;
-const fail = (file, at, digest, msg) => { failed++; console.error(`shader-prep: ${path.basename(file)}+0x${at.toString(16)} (${digest}): ${msg}`); };
+const fail = (file, at, digest, msg) => {
+  if (without.has(digest)) { without.set(digest, true); console.error(`shader-prep: ${path.basename(file)}+0x${at.toString(16)} (${digest}): left out, as asked: ${msg}`); return; }
+  failed++; console.error(`shader-prep: ${path.basename(file)}+0x${at.toString(16)} (${digest}): ${msg}`); };
 for (const file of files) {
   const b = fs.readFileSync(file);
   for (let at = b.indexOf('DXBC'); at >= 0; at = b.indexOf('DXBC', at + 4)) {
@@ -96,9 +100,11 @@ for (const file of files) {
   }
 }
 fs.rmSync(tmp, { recursive: true, force: true });
+for (const d of without.keys()) if (!digests.has(d)) { failed++; console.error(`shader-prep: --without ${d}: none of the files has it`); }
+const left = [...without.values()].filter(Boolean).length;
 if (count.spirv) console.log(`shader-prep: ${count.spirv} SPIR-V modules (${Object.entries(spirvStages).map(([s, n]) => `${n} ${s}`).join(', ')})`);
 const byStage = Object.entries(stages).map(([s, n]) => `${n} ${s}`).join(', ');
-console.log(`shader-prep: ${count.dxil} DXIL and ${count.dxbc} DXBC shaders${byStage ? ` (${byStage})` : ''}, ${digests.size} different: ${made} translated now${count.dxbc && !hasNaga ? ' (no naga: not validated)' : ''}, ${skipped} not translatable, ${failed} failed -> ${out}`);
+console.log(`shader-prep: ${count.dxil} DXIL and ${count.dxbc} DXBC shaders${byStage ? ` (${byStage})` : ''}, ${digests.size} different: ${made} translated now${count.dxbc && !hasNaga ? ' (no naga: not validated)' : ''}, ${skipped} not translatable, ${left ? `${left} left out, ` : ''}${failed} failed -> ${out}`);
 leave(failed ? 1 : 0);
 
 // one SPIR-V module to WGSL and its JSON: spec constants frozen where naga needs it (all of them, when naga refused the

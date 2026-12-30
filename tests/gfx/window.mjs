@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// tests/gfx/window.mjs <display> <vkwindow's app.wasm> <vkwindow.exe>: the native host's window (SW_WINDOW, web/gpu/window.mjs)
+// tests/gfx/window.mjs <display> <vkwindow's app.wasm> <vkwindow.exe> <pisco> <a PISCO_HOME with vkwindow installed>: the native host's window (SW_WINDOW, web/gpu/window.mjs)
 // on the X server of that number, driven as a person would (x11.mjs). tests/gfx/window.sh starts it.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs'; import path from 'node:path';
 import { openX } from './x11.mjs';
-const [display, wasm, exe] = process.argv.slice(2), root = path.resolve(import.meta.dirname, '../..');
+const [display, wasm, exe, pisco, home] = process.argv.slice(2), root = path.resolve(import.meta.dirname, '../..');
 let bad = 0; const check = (ok, what, more = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'}  ${what}${ok || !more ? '' : `: ${more}`}`); if (!ok) bad++; };
 const soon = async (f, ms = 5000) => { for (const end = Date.now() + ms; ;) { const v = await f(); if (v || Date.now() > end) return v; await new Promise((r) => setTimeout(r, 30)); } };
 const start = (env, args = []) => {
@@ -51,4 +51,22 @@ check(/pisco: gpu: .* 0 errors$/m.test(p.err) && /window: \d+ frames shown/.test
   check(c === 0 && s > 4.5 && s < 8, 'an app that does not go is ended after five seconds', `exit ${c} after ${s} s`); }
 // and a size that is none is said
 { const q = start({ SW_WINDOW: 'large' }), c = await q.ended; check(c !== 0 && /SW_WINDOW=large: full, or <width>x<height>/.test(q.err), 'SW_WINDOW=large: refused, with what it can be', q.err); }
+
+// PISCO Play's way: pisco serve starts the installed app, with the arguments its recipe has for this host
+{ const port = 20000 + Math.floor(Math.random() * 20000), O = `http://127.0.0.1:${port}`, none = path.join(home, 'catalogue.json'); fs.writeFileSync(none, '{"apps":[]}');
+  const s = spawn(pisco, ['serve'], { cwd: root, stdio: 'ignore', env: { ...process.env, DISPLAY: `:${display}`, PISCO_HOME: path.resolve(home), PISCO_PORT: `${port}`, PISCO_CATALOGUE: path.resolve(none), SW_WINDOW: '320x240' } });
+  const get = async (p) => (await fetch(`${O}${p}`)).json(); await soon(async () => get('/v1/version').catch(() => null));
+  const token = (await get('/v1/token')).token, ask = (method, p, more = {}) => fetch(`${O}${p}`, { method, headers: { Authorization: `Bearer ${token}` }, ...more }), run = '/v1/apps/vkwindow/run';
+  const app = (await get('/v1/apps/vkwindow')); check(app.window === true, 'pisco serve: the app is one for a window of its own', JSON.stringify(app));
+  const no = [(await fetch(`${O}${run}`, { method: 'POST' })).status, (await ask('POST', run, { body: '{"args":["x"]}' })).status, (await ask('POST', '/v1/apps/nobody/run')).status];
+  check(`${no}` === '401,400,404', 'refused: without the token, with a body, an app that is not here', `${no}`);
+  const answer = await ask('POST', run), told = answer.text(), log = () => { try { return fs.readFileSync(path.join(home, 'logs/vkwindow.log'), 'utf8'); } catch { return ''; } };
+  const v = await x.find('A window').catch((e) => { console.log(log().split('\n').slice(-12).join('\n')); console.log(`FAIL  ${e.message}`); s.kill(); process.exit(1); }); await x.focus(v);
+  const picture = await soon(async () => { const q = await x.picture(v); return near(q.at(80, 60), RED) && near(q.at(240, 180), GREY); }, 15000); check(picture, 'started by it: its window, by its name, with its picture');
+  const busy = [(await ask('POST', run)).status, (await ask('DELETE', '/v1/apps/vkwindow')).status]; check(`${busy}` === '409,409', 'while it runs: no second one, and it is not removed', `${busy}`);
+  await soon(async () => { await x.key(17, true); await x.key(17, false); return log().includes('key 17 up'); }, 15000);
+  const t = Date.now(); await x.close(v); const events = (await told).trim().split('\n').map((l) => JSON.parse(l)).filter((e) => e.event === 'run'), s5 = (Date.now() - t) / 1000, end = events.at(-1);
+  check(events.length === 2 && events[0].state === 'running' && end.state === 'ended' && end.code === 0 && end.line === null, 'the stream: it runs, it ended with 0', JSON.stringify(events));
+  check(s5 > 4.5 && s5 < 8, 'its arguments there are its recipe\'s (--deaf: ended after five seconds)', `${s5} s`);
+  check((await ask('DELETE', '/v1/apps/vkwindow')).status === 200, 'and then it may be removed'); s.kill(); }
 x.end(); process.exit(bad ? 1 : 0);
