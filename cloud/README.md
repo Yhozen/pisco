@@ -104,6 +104,6 @@ State lives in the Worker `alchemy-state-store-pisco`, never the account's share
 
 ## Developing
 
-`pnpm check` (types and Effect's diagnostics with `effect-tsgo tsrs`, then `vp lint` and `vp fmt --check`: Vite+ 1.12.0, its config in `vite.config.ts`), `pnpm test` (`vp test`) (the Worker in miniflare, the uploader, the rules), `pnpm test:rules`
+`pnpm check` (types with `tsrs`, then `vp lint`, Effect's rules in it, and `vp fmt --check`: Vite+ 1.12.0, its config in `vite.config.ts`), `pnpm test` (`vp test`) (the Worker in miniflare, the uploader, the rules), `pnpm test:rules`
 (anti-slop's own rule tests). The git hooks (`lefthook.yml` at the repository's root) run `pnpm check` before a commit
 and `pnpm test` before a push, only when a file under `cloud/` changed; `.github/workflows/cloud.yml` runs the same.
