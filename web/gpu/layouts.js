@@ -69,7 +69,7 @@ export function entryOf(b, type, sampled, stored = false) {
     const t = /^texture_storage_(1d|2d_array|2d|3d)<(\w+), (read|write|read_write|atomic)>$/.exec(type);
     return t && { binding, storageTexture: { access: { read: 'read-only', write: 'write-only', read_write: 'read-write', atomic: 'atomic' }[t[3]], format: t[2], viewDimension: DIM[t[1]] } };
   }
-  if (b.kind !== 'srv') return null;
+  if (b.kind !== 'srv' && b.kind !== 'depth') return null;   // (depth: the pass's own, backend.js earlyDepth)
   if (type === 'acceleration_structure') return { binding, accelerationStructure: {} };   // (the native host's)
   const u = /^array<vec4<u32>, (\d+)>$/.exec(type); if (u) return { binding, buffer: { type: 'uniform', minBindingSize: 16 * u[1] } };   // (dxbc2wgsl.js MAX_STORAGE)
   if (type.startsWith('array<')) return { binding, buffer: { type: 'read-only-storage' } };
@@ -100,12 +100,12 @@ export function storedOf(stages, apart, max, maxStored, perStage) {
 
 // The groups of a pipeline of these stages (vertex, then pixel; or a compute shader alone), each a list of entries;
 // null: 'auto' is taken, as the shaders read no constant buffer, more than the device allows at dynamic offsets (max
-// uniform and maxStored storage ones), or something else than constant buffers, textures, buffers and samplers (what a
-// pixel shader writes too)
+// uniform and maxStored storage ones), or something else than constant buffers, textures, buffers and samplers (or its
+// vertex shader writes)
 export function groupsOf(stages, max, maxStored = 0, compute = false) {
   const groups = [], nearest = nearestIn(stages); let constants = 0, stored = 0;
   for (let s = 0; s < stages.length; s++) for (const b of stages[s].info.resources) {
-    if (!compute && b.kind.startsWith('uav')) return null;
+    if (!compute && !s && b.kind.startsWith('uav')) return null;   // (WebGPU lets a vertex shader write nothing)
     const key = `${b.group}/${b.binding}`, asStored = b.kind === 'cbv' && !!stages[s].stored?.has(b.binding), e = entryOf(b, stages[s].types?.[key] ?? '', !!stages[s].through?.has(key), asStored); if (!e) return null;
     e.visibility = compute ? COMPUTE : s ? FRAGMENT : VERTEX; if (e.sampler?.type === 'filtering' && nearest.has(key)) e.sampler.type = 'non-filtering';
     const list = groups[b.group] ??= [], had = list.find((x) => x.binding === e.binding);

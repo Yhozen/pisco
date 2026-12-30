@@ -2493,7 +2493,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
           stats.bindings.worked++; continue;
         }
         // (one of a table's descriptor, hk, rests on its words alone, whichever root signature has the table: descTables)
-        if (m && m.epoch === resEpoch && !m.r?.gone && (m.rs === rs && m.bp === bp || m.hk >= 0 && w?.table !== undefined) && sameSource(m, w, bp)) { again(m.fx); got[k] = m.resource; stats.bindings.again++; continue; }
+        if (m && m.epoch === resEpoch && !m.r?.gone && (m.rs === rs && m.bp === bp || m.hk >= 0 && w?.table !== undefined) && sameSource(m, w, bp)) { if (m.segment === segment && m.once && !clears.size) { if (m.tex !== null) touch(m.tex, m.texAs); } else { m.segment = segment; again(m.fx); } got[k] = m.resource; stats.bindings.again++; continue; }
         // a table's descriptor worked out before, not the last one (draws that take turns among sets, a set with
         // dynamic offsets copied at each bind): found by a hash of its words, then compared word by word
         let hk = -1;
@@ -2505,7 +2505,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
             // (first a slot of an array by the hash's low bits, no hashing of the key: then the Map)
             const t = list[k].table; if (t.epoch !== resEpoch) { t.epoch = resEpoch; if (t.all.size) { t.all.clear(); t.places.fill(null); } }
             const slot = t.places[hk & DESC_PLACES - 1], mm = slot && slot.hk === hk ? slot : t.all.get(hk);
-            if (mm && mm.epoch === resEpoch && !mm.r?.gone && sameSource(mm, w, bp)) { if (mm !== slot) t.places[hk & DESC_PLACES - 1] = mm; again(mm.fx); got[k] = mm.resource; memo[k] = mm; stats.bindings.again++; continue; }
+            if (mm && mm.epoch === resEpoch && !mm.r?.gone && sameSource(mm, w, bp)) { if (mm !== slot) t.places[hk & DESC_PLACES - 1] = mm; if (mm.segment === segment && mm.once && !clears.size) { if (mm.tex !== null) touch(mm.tex, mm.texAs); } else { mm.segment = segment; again(mm.fx); } got[k] = mm.resource; memo[k] = mm; stats.bindings.again++; continue; }
           }
         }
         const { b, stg, type, isBuffer, uniform, writes, vis, descKind, dimension, filtered, alone, anywhere } = list[k], kind = b.kind;
@@ -2642,7 +2642,9 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
         const fx = rec; rec = null;
         // (all that is done again is of one resource. With nothing to do again, words that name something found none of it)
         if (!fx.length && !fx.no && kind !== 'sampler' && (src.va || src.desc?.[0])) lacked = true;
-        memo[k] = fx.no || w?.constants !== undefined ? null : { epoch: resEpoch, rs, bp, va: src.va, desc: src.desc, resource, fx, hk, r: fx.length ? fx[1] : null };
+        memo[k] = fx.no || w?.constants !== undefined ? null : { epoch: resEpoch, rs, bp, va: src.va, desc: src.desc, resource, fx, hk, r: fx.length ? fx[1] : null, segment, once: true, tex: null, texAs: null };
+        // (once: what is done again is so for the segment, but that the draw or dispatch has the texture: no writes, no level looked for among the targets)
+        if (memo[k]) for (let j = 0; j < fx.length; j += 4) { const t = fx[j]; if (t === 1 || t === 3 || t === 5 || (t === 2 && fx[j + 1].app) || (t === 4 && memo[k].tex !== null)) memo[k].once = false; else if (t === 4 && fx[j + 2] !== 0) { memo[k].tex = fx[j + 1]; memo[k].texAs = fx[j + 2]; } }
         if (memo[k] && hk >= 0) { const t = list[k].table; if (t.epoch === resEpoch) { if (t.all.size >= DESC_PLACES) t.all.clear(); t.all.set(hk, memo[k]); t.places[hk & DESC_PLACES - 1] = memo[k]; } }
       }
       for (let p = 0; p < plan.places.length; p++) {
@@ -2721,9 +2723,19 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
     // takes them ('' when they all agree, or the device cannot have a storage texture of the view's format)
     const storageFormatsOf = (cs, s = st) => {
       if (!cs) return '';
+      // (which texture and format each view had at the shader's last dispatch: the answer is the same then)
+      const own = cs.storages ??= { list: cs.info.resources.filter((b) => b.kind === 'uav' && b.format), rs: null, at: null, was: [], epoch: -1, said: '' }, rs = s.rs[1], n = own.list.length; if (!n) return '';
+      if (rs && own.rs !== rs) { own.rs = rs; own.at = own.list.map((b) => locate(rs, 'uav', b.space, b.register, 0)); own.epoch = -1; }
+      if (rs) {
+        const u = g.u32; let same = own.epoch === resEpoch;
+        for (let j = 0; j < n; j++) {
+          const w = own.at[j], a = w?.table !== undefined ? s.args[1][w.i] : null, i = a ? g.gp(a.handle + GPU.DESC_BYTES * w.table) / 4 : -1, d0 = i < 0 ? 0 : u[i], d1 = i < 0 ? 0 : u[i + 1], d2 = i < 0 ? 0 : u[i + 2];
+          if (own.was[3 * j] !== d0 || own.was[3 * j + 1] !== d1 || own.was[3 * j + 2] !== d2) { same = false; own.was[3 * j] = d0; own.was[3 * j + 1] = d1; own.was[3 * j + 2] = d2; }
+        }
+        if (same) return own.said; own.epoch = resEpoch;
+      }
       const out = [];
-      for (const b of cs.info.resources) {
-        if (b.kind !== 'uav' || !b.format) continue;
+      for (const b of own.list) {
         const d = resolve(1, 'uav', b.space, b.register, 0, s)?.desc; if (!d || d[0] !== GPU.D_UAV) continue;
         const r = res.get(d[1]); if (!r || r.dim === 0) continue;
         const f = viewFormat(r, d[2]), rw = (cs.types[`${b.group}/${b.binding}`] || '').includes('read_write');
@@ -2732,7 +2744,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
         if (words32(r, d[2])) out.push(`${b.binding}=words`);
         else if (f !== b.format && (rw ? readWritable(f) : storable(f))) out.push(`${b.binding}=${f}`);
       }
-      return out.join(',');
+      return own.said = out.join(',');
     };
     // (s: the list's state, or the one a scout keeps for a draw ahead)
     const texelFormatsOf = (bp, shaders, s = st) => boundFormats.of(shaders.asks ??= formatAsks(bp, shaders), s.rs[bp], s.args[bp]);
