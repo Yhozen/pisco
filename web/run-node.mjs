@@ -7,7 +7,7 @@
 // SW_KEYS=<json> is a scripted keyboard ([[ms, code, keyCode, down], ...], times on the virtual clock, as tools/run-chrome.mjs);
 // SW_GPU=native draws with this machine's GPU (web/gpu/native-host.mjs has its settings); without it nothing is drawn (null.js).
 // SW_WINDOW=full or <width>x<height>: with SW_GPU=native, a window with the picture, the keyboard, the mouse and the sound
-// (web/gpu/window.mjs, docs/native-host.md); the app is told of the screen it is on (SW_DISPLAY).
+// (web/gpu/window.mjs, docs/native-host.md); the app is told of the screen it is on (SW_DISPLAY) and of the GPU's memory (SW_GPU_MEMORY).
 // SW_MAX_FRAMES is the runtime's (videoout). SW_STATE=<file>: the app's state file, an AgentFS database
 // (web/state-node.mjs, imported only then: an app's saves in it). SW_ROOT=<folder> (a Linux app): the folder is the root of its file system and every program
 // in it has its module beside it (bin/bash -> bin/bash.wasm), for execve; with SW_EXE=<path of the first program>.
@@ -136,7 +136,7 @@ if (isMainThread) {
       ready = await (await import('./gpu/native-host.mjs')).prepareNative({ window: process.env.SW_WINDOW, log: say, title: image?.config.about?.display_name ?? image?.config.name ?? path.basename(rest[0] || first, path.extname(rest[0] || first)),
         ended: () => { exitFlag[1] = 0; Atomics.store(exitFlag, 0, 1); Atomics.notify(exitFlag, 0); } });
     } catch (x) { say(`no window: ${x.message}`); process.exit(1); }
-    env.SW_DISPLAY ??= `${ready.window.screen.join('x')}@${ready.window.hz}`;
+    env.SW_DISPLAY ??= `${ready.window.screen.join('x')}@${ready.window.hz}`; if (ready.memory) env.SW_GPU_MEMORY ??= `${ready.memory}`;
   }
   GPU_OPEN.onmessage = async (e) => {
     if (typeof e.data === 'object') { ready?.window?.opened(e.data, memory); return; }   // (what a thread of the app opened: its input, its sound)

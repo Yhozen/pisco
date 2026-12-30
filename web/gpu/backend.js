@@ -214,7 +214,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   pipelines = 'wait', records = [], warm = true, foresight = true, savePipelines = null, shaderStore = null, translator = null, hitches = 0, pieces = null, storage = 'written' }) {
   scale = Math.max(1, Math.min(4, Math.floor(+scale || 1))); aniso = Math.max(0, Math.min(16, Math.floor(+aniso || 0)));
   const ring = new Ring(memory, ringAddr, wide, (device.features.has('texture-compression-bc') ? GPU.FEATURE_BC : 0) | (device.features.has('timestamp-query') ? GPU.FEATURE_TIMESTAMP : 0) | (device.rays ? GPU.FEATURE_RAYS : 0) | (device.features.has('texture-formats-tier1') ? GPU.FEATURE_FORMATS : 0) | (device.features.has('shader-f16') && device.features.has('wgpu-shader-i16') ? GPU.FEATURE_16BIT : 0)
-    | (WIDE.every((f) => device.features.has(f)) ? GPU.FEATURE_INT64 : 0) | (device.features.has('subgroups') && device.waves ? GPU.FEATURE_WAVES | Math.log2(device.waves[0]) << GPU.FEATURE_WAVE_LEAST_SHIFT | Math.log2(device.waves[1]) << GPU.FEATURE_WAVE_MOST_SHIFT : 0), device.ownMemory ?? 0), g = ring.g;
+    | (WIDE.every((f) => device.features.has(f)) ? GPU.FEATURE_INT64 : 0) | (device.features.has('subgroups') && device.waves ? GPU.FEATURE_WAVES | Math.log2(device.waves[0]) << GPU.FEATURE_WAVE_LEAST_SHIFT | Math.log2(device.waves[1]) << GPU.FEATURE_WAVE_MOST_SHIFT : 0)), g = ring.g;
   if (typeof requestAnimationFrame === 'function') countRefreshes(ring, GPU.H_REFRESHES);
   // The log of long frames (stops.js). answered(p): the ring waits for something the GPU gives back. The waits it does not
   // wrap are seen as the page's own time: a timestamp's first submit, the debug aids' (probe, floatscan), a capture's
@@ -504,7 +504,8 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       if (scale > 1 && dim === 2 && (flags & 0x20000000) && (flags & 3) && depth === 1 && mips === 1 && samples <= 1) { r.scale = Math.max(1, Math.min(scale, Math.floor(device.limits.maxTextureDimension2D / Math.max(r.width, height)))); if (r.scale > 1) stats.scaled.targets++; }
       const k = r.scale || 1, size = { width: r.width * k, height: dim === 1 ? 1 : height * k, depthOrArrayLayers: depth };
       const viewFormats = SRGB[f] ? [SRGB[f]] : [];
-      r.made = { size, format: f, usage, mipLevelCount: mips, sampleCount: samples, dimension: dim === 3 ? '3d' : dim === 1 ? '1d' : '2d', viewFormats, ...(r.words64 ? { wide: true } : {}) };   // (explicit.js makes it again)
+      if (dim === 1 && mips > 1) log(`gpu: texture ${id}: a 1D texture of ${mips} levels: it has its first alone, as WebGPU's`);
+      r.made = { size, format: f, usage, mipLevelCount: dim === 1 ? 1 : mips, sampleCount: samples, dimension: dim === 3 ? '3d' : dim === 1 ? '1d' : '2d', viewFormats, ...(r.words64 ? { wide: true } : {}) };   // (explicit.js makes it again)
       // (a render target: without that until a shader writes it, storage.js. Not one of Vulkan's, whose sets are bound elsewhere, nor one with texels in app memory)
       if (stored && (flags & 1) && !backing && id < GPU.ID_VULKAN) storages.made(r);
       r.gpu = device.createTexture(r.made);
@@ -3830,7 +3831,10 @@ struct B { dst: vec4f, src: vec4f, size: vec2f, pad: vec2f };
     const kind = isD ? '' : format.endsWith('uint') ? 'u32' : format.endsWith('sint') ? 'i32' : 'f32', key = `${format}|${samples}|${which}|${kind ? value : ''}`;
     let p = partPipelines.get(key); if (p) return p;
     const module = partModules[kind] ??= device.createShaderModule({ label: 'clear of parts', code: `@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0); }
-${kind && `override r: f32; override g: f32; override b: f32; override a: f32;
+${kind && `override r: f32;
+override g: f32;
+override b: f32;
+override a: f32;
 @fragment fn fs() -> @location(0) vec4<${kind}> { return vec4<${kind}>(${kind}(r), ${kind}(g), ${kind}(b), ${kind}(a)); }`}` });
     const face = { compare: 'always', passOp: which & 2 ? 'replace' : 'keep' };
     p = device.createRenderPipeline({ label: 'clear of parts', layout: 'auto', vertex: { module, entryPoint: 'vs' }, primitive: { topology: 'triangle-list' }, multisample: { count: samples },

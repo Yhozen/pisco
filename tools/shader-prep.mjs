@@ -47,11 +47,11 @@ for (const file of files) {
     const size = b.readUInt32LE(at + 24), parts = b.readUInt32LE(at + 28);
     if (b.readUInt32LE(at + 20) !== 1 || size < 32 || at + size > b.length || parts > 64) continue;
     const c = b.subarray(at, at + size);
-    let dxil = false, sm = null, library = false;
+    let dxil = false, sm = null, library = false, kind = 0;
     for (let p = 0; p < parts; p++) {
       const o = c.readUInt32LE(32 + 4 * p); if (o + 8 > size) continue;
       const tag = c.toString('latin1', o, o + 4);
-      if (tag === 'DXIL' || tag === 'ILDB') { dxil = true; library = o + 16 <= size && c.readUInt32LE(o + 8) >>> 16 === 6; }
+      if (tag === 'DXIL' || tag === 'ILDB') { dxil = true; kind = o + 16 <= size ? c.readUInt32LE(o + 8) >>> 16 : 0; library = kind === 6; }
       if ((tag === 'SHDR' || tag === 'SHEX') && o + 16 <= size) sm = c.readUInt32LE(o + 8) >>> 16;
     }
     if ((!dxil && sm === null) || library) continue;   // (a library's shaders are a pipeline's, below)
@@ -66,6 +66,7 @@ for (const file of files) {
     const pair = dxil && at === 0 && /^([0-9a-f]{32})\+[0-9a-f]{32}(?=\.)/.exec(path.basename(file)), both = pair && pair[0];
     if (both && pair[1] === digest && !fs.existsSync(path.join(out, `${both}.wgsl`))) await fromDxil(file, at, both, c, b.subarray(size));
     if (fs.existsSync(wgsl)) continue;
+    if (dxil && kind >= 2 && kind <= 4) { skipped++; console.error(`shader-prep: ${path.basename(file)} (${digest}): not translatable: ${STAGES[kind]} (WebGPU has only vertex, fragment and compute shaders; a geometry shader is with its vertex shader, from SW_SHADER_DUMP)`); continue; }
     if (!dxil) {
       let r;
       try { r = translate(c); } catch (e) {

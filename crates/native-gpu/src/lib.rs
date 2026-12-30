@@ -74,6 +74,7 @@ fn overridden(code: &str, values: &[(String, f64)]) -> Option<String> {
     for line in code.split_inclusive('\n') {
         let (id, rest) = match line.strip_prefix("@id(") { Some(x) => { let (n, rest) = x.split_once(')')?; (Some(n.trim()), rest.trim_start()) } None => (None, line) };
         let Some(rest) = rest.strip_prefix("override ") else { out.push_str(line); continue };
+        if rest.split_once(';').is_some_and(|(_, more)| { let more = more.trim_start(); !more.is_empty() && !more.starts_with("//") }) { return None; }   // (more on the line)
         let (name, rest) = rest.split_once(':')?; let (ty, end) = rest.split_once([';', '='])?; let (name, ty) = (name.trim(), ty.trim());
         let given = values.iter().find(|(k, _)| k == name || Some(k.as_str()) == id).map(|(_, v)| *v);
         any = true;
@@ -90,7 +91,7 @@ mod tests {
         let v = [("a_view".to_string(), 42.0), ("7".to_string(), 1.0), ("k".to_string(), -0.5), ("n".to_string(), -3.0)];
         let code = "override a_view: u32 = 3u;\n@id(7) override yes: bool = false;\noverride k: f32 = 1f;\noverride n: i32;\noverride kept: u32 = 9u;\nfn f() {}\n";
         assert_eq!(super::overridden(code, &v).unwrap(), "const a_view: u32 = 42u;\nconst yes: bool = true;\nconst k: f32 = f32(-0.5);\nconst n: i32 = i32(-3);\nconst kept: u32 = 9u;\nfn f() {}\n");
-        assert_eq!(super::overridden("fn f() {}\n", &v), None); assert_eq!(super::overridden("override gone: u32;\n", &v), None);
+        assert_eq!(super::overridden("fn f() {}\n", &v), None); assert_eq!(super::overridden("override gone: u32;\n", &v), None); assert_eq!(super::overridden("override k: f32; override n: i32;\n", &v), None);
     }
 }
 

@@ -13,10 +13,15 @@
 // submit of its own, the bytes written before it all with the first; the switch, and the devices it is on for by itself.
 // And web/gpu/storage.js, a render target without the usage for a shader's writes until the first one: made again with it
 // then, once, each level and layer copied; and with it from the start where all such targets so far were written.
+//   - with a queue that takes many writes at once (the native host's): the same 3,000 segments, given in one call each
+// And web/gpu/descs.js, the sets of descriptors found again by their words, in guest memory of both widths; and
+// web/gpu/shader-store.mjs, translations kept for the next run: whole or not there, and those of another translator gone.
 globalThis.GPUBufferUsage = { MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8 }; globalThis.GPUMapMode = { WRITE: 2 };
 const { uploads } = await import(new URL('../web/gpu/uploads.js', import.meta.url));
 const { Pieces, piecesOf, encoderOf, PASSES, FRAMES } = await import(new URL('../web/gpu/pieces.js', import.meta.url));
 const { lateStorage, FEW } = await import(new URL('../web/gpu/storage.js', import.meta.url));
+const { descriptors, OLD } = await import(new URL('../web/gpu/descs.js', import.meta.url)), { shaderStoreIn, translatorIs } = await import(new URL('../web/gpu/shader-store.mjs', import.meta.url));
+const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
 const { leave } = await import(new URL('../web/leave.mjs', import.meta.url));
 let fails = 0, checks = 0;
 const check = (ok, what) => { checks++; if (!ok) { fails++; if (fails <= 20) console.log(`FAIL ${what}`); } };
@@ -119,6 +124,42 @@ const src = new SharedArrayBuffer(1 << 16), bytes = new Uint8Array(src); for (le
   check(!target(late, 16, 16).unstored && target(late, 16, 16).gpu.d.usage === 31, 'all of a size written: the next have it at once'); check(target(late, 32, 16).unstored, 'those of another size have not');
   const some = lateStorage(device); for (let i = 0; i < 9; i++) { const t = target(some, 16, 16); check(t.unstored, `one never written: target ${i} is made without`); if (i) some.written(t, enc); }
   check(some.stats.without === 9 && some.stats.again === 8, 'counted'); check(target(lateStorage(device, false), 8, 8).gpu.d.usage === 31, '&storage=made: with it from the start');
+}
+{ // a queue that takes many writes at once: at their place among the submits, in as few calls as there are submits
+  const d = madeUp(), S = 32768, by = []; let calls = 0, soon = 0; const submit = d.queue.submit; d.queue.submit = (l, s) => { soon += !!s; submit(l); };
+  d.queue.writeBuffers = (to, given) => { calls++; for (let k = 0; k < to.length; k += 4) { const [id, off, at, n] = to.subarray(k, k + 4); check(!by[id].dead, 'a write of a destroyed buffer'); by[id].data.set(given.subarray(at, at + n), off); } };
+  const up = uploads({ device: d, part: 65536, many: 64, destroy: (b) => { check(!b.gpu.dead, 'destroyed once'); b.gpu.dead = true; } });
+  const fresh = () => { const gpu = d.createBuffer({ size: S, usage: 8 }); gpu.id = by.length; by.push(gpu); return { gpu, want: new Uint8Array(S) }; }, all = Array.from({ length: 6 }, fresh); let large = 0, wrote = 0;
+  for (let seg = 0; seg < 3000; seg++) {
+    for (let k = rnd(24); k > 0; k--) {
+      const b = all[rnd(all.length)], big = rnd(300) === 0, n = big ? S : 4 * (1 + rnd(700)), off = big ? 0 : 4 * rnd((S - n) / 4 + 1), from = 4 * rnd((src.byteLength - n) / 4 + 1); wrote++;
+      b.want.set(bytes.subarray(from, from + n), off); if (!up.write(b.gpu, off, src, from, n)) { large++; d.queue.writeBuffer(b.gpu, off, src, from, n); } bytes[from + rnd(n)] ^= 0x5A;
+      if (rnd(60) === 0) { const i = rnd(all.length); up.end(all[i]); all[i] = fresh(); }
+    }
+    up.submit([[]], seg % 3 === 0); for (const [i, b] of all.entries()) check(Buffer.compare(b.gpu.data, b.want) === 0, `many at once, segment ${seg}: buffer ${i}`);
+    if (rnd(3)) await d.gpuDone(rnd(d.busy.length + 1));
+  }
+  check(!large && up.stats.writes === wrote && calls < 3600 && calls > 2000 && soon === 1000 && d.made === 0, `${wrote} writes in ${calls} calls, ${large} not taken, ${soon} submits the app waits for, ${d.made} mapped buffers`);
+  check(!up.write(all[0].gpu, 0, src, 0, 65540) && up.stats.full === 1, 'more than a part is not taken');
+}
+for (const wide of [false, true]) { // sets of descriptors: 24 of three tables, eight words each
+  const m = wide ? new WebAssembly.Memory({ initial: 64n, maximum: 262144n, shared: true, address: 'i64' }) : new WebAssembly.Memory({ initial: 64, maximum: 65536, shared: true }), said = [], d = descriptors(m, wide, (l) => said.push(l)), w64 = wide ? 'wasm64' : 'wasm32';
+  if (!d) { check(false, `${w64}: ${said}`); continue; }
+  const g = new Uint32Array(m.buffer), n = 24, of = Array.from({ length: n }, (_, k) => [k % 3, 32 * k]), r = d.room(3, of), r2 = d.room(3, of), w = d.words();
+  const seat = (x) => { for (const q of [r, r2]) for (let t = 0; t < 3; t++) w[q.bases / 4 + 2 * t] = x + 1024 * t; }, find = (q = r, s = 7) => d.find(q.at, n, s), is = (got, want, what) => check(got === want, `${w64}: ${what}: ${got}, not ${want}`);
+  const fill = (x, s) => { for (let k = 0; k < n; k++) for (let j = 0; j < 8; j++) g[(x + 1024 * (k % 3) + 32 * k) / 4 + j] = Math.imul(s * 31 + 8 * k + j, 0x12345679); };
+  fill(4096, 1); fill(12288, 1); fill(20480, 2); seat(4096); is(find(), -1, 'not there yet'); d.add(r.at, n, 11); is(find(), 11, 'found'); seat(12288); is(find(), 11, 'the same words elsewhere');
+  is(find(r2), -1, "another pipeline's places"); is(find(r, 8), -1, 'another seed'); seat(20480); is(find(), -1, 'other words'); d.add(r.at, n, 12); is(find(), 12, 'added'); g[(20480 + 2048 + 32 * 23) / 4 + 7] ^= 1; is(find(), -1, 'the last word changed');
+  seat(4096); d.turn(); is(find(), 11 + OLD, 'one of the older'); d.add(r.at, n, 3); is(find(), 3, 'and new again'); d.turn(); d.turn(); is(find(), -1, 'gone after two turns');
+  let many = 0, wrong = 0; while (!d.full()) { fill(4096, 1000 + many); wrong += d.find(r.at, n, 0) !== -1; d.add(r.at, n, many++); } for (let i = 0; i < many; i++) { fill(4096, 1000 + i); wrong += d.find(r.at, n, 0) !== i; }
+  check(many > 10000 && !wrong, `${w64}: ${many} sets, ${wrong} of them wrong`);
+}
+{ // translations kept
+  const at = fs.mkdtempSync(path.join(os.tmpdir(), 'pisco-store-')), is = translatorIs(), other = '0123456789abcdef', a = shaderStoreIn(at, other); await a.put('aa', { code: 'old', info: {} }); fs.writeFileSync(path.join(at, 'own.txt'), 'x');
+  const s = shaderStoreIn(at, is); check(/^[0-9a-f]{16}$/.test(is) && is === translatorIs() && !fs.existsSync(path.join(at, other)) && fs.existsSync(path.join(at, 'own.txt')), "another translator's are deleted, and nothing else");
+  check(await s.get('aa') === null, 'none there'); await s.put('aa', { code: 'fn f() {}', info: { stage: 'compute' } }); const got = await shaderStoreIn(at, is).get('aa'); check(got?.code === 'fn f() {}' && got.info.stage === 'compute', 'kept for the next run');
+  fs.writeFileSync(path.join(at, is, 'bb.json'), '{}'); fs.writeFileSync(path.join(at, is, 'bb.wgsl.part'), 'fn'); check(await s.get('bb') === null, 'one half written is not there');
+  const lib = path.join(at, 'own.txt'); check(translatorIs([lib]) !== is, "the library's bytes are part of its name"); fs.rmSync(at, { recursive: true });
 }
 console.log(fails ? `${fails} of ${checks} checks failed` : `ok: ${checks} checks`);
 leave(fails ? 1 : 0);

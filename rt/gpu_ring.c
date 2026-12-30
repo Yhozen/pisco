@@ -171,7 +171,6 @@ u32 rt_gpu_features(void) {
   has = __atomic_load_n(&rt_gpu_ring[GPU_H_FEATURES], __ATOMIC_ACQUIRE); __atomic_store_n(&asked, 1, __ATOMIC_RELEASE);
   return has;
 }
-u32 rt_gpu_memory(void) { rt_gpu_features(); return __atomic_load_n(&rt_gpu_ring[GPU_H_MEMORY], __ATOMIC_ACQUIRE); }
 void rt_gpu_finish(void) {
   static int gave_up; if (!ring || gave_up) return;   // (an app of two Direct3Ds asks twice)
   const u32 end = __atomic_load_n(&ring[GPU_H_HEAD], __ATOMIC_ACQUIRE); u32 last = ~end; double since = 0;

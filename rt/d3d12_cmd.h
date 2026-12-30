@@ -65,8 +65,6 @@
 // how many times the display has shown a frame, at most about 60 a second (web/gpu/refresh.js), 0 where the host does not
 // say: a present that waits for the display waits for this word to grow (rt_gpu_refresh)
 #define GPU_H_REFRESHES 11
-// the device's own memory in MiB, set with the features; 0 where the host does not know it (WebGPU does not tell a page)
-#define GPU_H_MEMORY 12
 #define GPU_H_WORDS 16
 
 // The ids in the records (resources, root signatures, pipeline states) are the front end's that makes them, each front

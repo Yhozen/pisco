@@ -202,7 +202,7 @@ class GPUQueue {
 
 class GPUDevice {
   constructor(native, about) {
-    this.native = native; this.features = new Set(about.features); this.readWrite = new Set(about.readWrite); this.filters16 = about.filters16; this.volumes = about.volumes; this.orders = !!about.orders; this.ownMemory = about.memory ?? 0;   // (orders: a pass's dispatches side by side, order.rs)
+    this.native = native; this.features = new Set(about.features); this.readWrite = new Set(about.readWrite); this.filters16 = about.filters16; this.volumes = about.volumes; this.orders = !!about.orders;   // (orders: a pass's dispatches side by side, order.rs)
     this.answersDue = 96;   // (lists whose answers are owed at once, at most: a frame of Unreal Engine's is about 90 lists, and with 16 the reader waited for them, docs/native-host.md)
     // (atomics on textures, which no page has: of words of 32 bits, and of 64, twins.rs)
     this.atomics = this.features.has('wgpu-texture-atomic'); this.atomics64 = this.features.has('wgpu-texture-int64-atomic') && about.backend === 'vulkan'; this.views = this.features.has('wgpu-multiview') ? Math.min(31, about.limits.maxMultiviewViewCount ?? 0) : 0; this.limits = about.limits; this.adapterInfo = infoOf(about); this.rays = this.features.has(RAYS); this.waves = about.waves;   // (waves: the threads of one, at least and at most)
@@ -277,7 +277,7 @@ export function openGpu({ backend = process.env.SW_GPU_BACKEND, name = process.e
     async requestAdapter() {
       const about = JSON.parse(native.open(JSON.stringify({ backend, name, dxc: dxcPath() }), heard));
       return {
-        features: new Set(about.features), limits: about.limits, info: infoOf(about),
+        features: new Set(about.features), limits: about.limits, info: infoOf(about), memory: about.memory ?? 0,
         async requestDevice({ requiredFeatures = [], requiredLimits = {} } = {}) {
           const rays = about.features.includes(RAYS) && process.env.SW_GPU_RAYS !== '0' ? [RAYS, RECORDS].filter((f) => about.features.includes(f)) : [];
           device = new GPUDevice(native, JSON.parse(native.request(JSON.stringify({ features: [...new Set([...requiredFeatures, ...rays, ...NATIVE.filter((f) => about.features.includes(f))])], limits: { ...requiredLimits, ...(about.features.includes('wgpu-multiview') ? { maxMultiviewViewCount: about.limits.maxMultiviewViewCount } : {}) }, load: LOAD })))); return device;

@@ -47,10 +47,10 @@ const loads = (device, frames) => {
 };
 const rgba = (f) => { const p = Uint8Array.from(f.pixels); if (f.format === 'rgb10a2unorm') { const w = new Uint32Array(p.slice().buffer); for (let i = 0; i < w.length; i++) for (let k = 0; k < 3; k++) p[4 * i + k] = Math.round((w[i] >>> 10 * k & 1023) * 255 / 1023); } if (f.format.startsWith('bgra')) for (let i = 0; i < p.length; i += 4) { const b = p[i]; p[i] = p[i + 2]; p[i + 2] = b; } for (let i = 3; i < p.length; i += 4) p[i] = 255; return p; };
 
-// What needs no app yet: the GPU chosen, and the window (`window`: SW_WINDOW's text), so that it is there while the app starts
+// What needs no app yet: the GPU chosen (memory: its own, in MiB), and the window (`window`: SW_WINDOW's text), so that it is there while the app starts
 export async function prepareNative({ window = null, title, log, ended }) {
   const gpu = install(), adapter = await gpu.requestAdapter();
-  return { adapter, window: window ? openWindow({ gpu, size: windowSize(window), title, log, ended }) : null };
+  return { adapter, memory: adapter.memory, window: window ? openWindow({ gpu, size: windowSize(window), title, log, ended }) : null };
 }
 // `read(name)`: the bytes of a file of the app's folder (on this machine, or on its image's drive), or null
 export async function startNative({ memory, ring, wide, read, log, capture = null, shots, png, ready = null }) {

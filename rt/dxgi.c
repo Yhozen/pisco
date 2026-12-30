@@ -116,10 +116,9 @@ IMP(dxgi, Adapter_EnumOutputs) {
 // figure where it says none, as WebGPU does not: 4 GiB; and 1 GiB for a 32-bit one, which may keep it as a signed number. A game sizes
 // its texture streaming by it: with none, BioShock Remastered's budget is 0 and its textures stay at 64 texels; with 4 GiB
 // Gothic 1 Remake's stay blurred at its "High" settings. The console's: none, its memory is shared
-__attribute__((weak)) u32 rt_gpu_memory(void);
 static u64 own_memory(void) {
   if (!rt_dxgi_output || PTR_SIZE == 4) return rt_dxgi_output ? 1ull << 30 : 0;
-  u64 told = rt_gpu_memory ? rt_gpu_memory() : 0; return told ? told << 20 : 4ull << 30;
+  const char *e = getenv("SW_GPU_MEMORY"); u64 told = e ? strtoull(e, 0, 10) : 0; return told ? told << 20 : 4ull << 30;
 }
 // DXGI_ADAPTER_DESC(1): description (128 UTF-16 units), four ids, three memory sizes (SIZE_T: the guest's width), the
 // LUID (the device's), then DESC1's flags. Returns where the flags are.

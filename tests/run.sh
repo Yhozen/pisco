@@ -391,7 +391,8 @@
 #            each vertex format Vulkan offers has its WebGPU one (web/gpu/vertex-formats.js)
 #   uploads  tests/uploads.mjs: web/gpu/uploads.js, buffers' bytes through mapped buffers in place of writeBuffer, on a
 #            stand-in for WebGPU's queue: 3,000 segments of writes over each other, each buffer as writeBuffer alone gives it;
-#            a segment in pieces (web/gpu/pieces.js); render targets a shader may write (web/gpu/storage.js)
+#            the same by the native host's queue; a segment in pieces (web/gpu/pieces.js); render targets a shader may write
+#            (web/gpu/storage.js); sets of descriptors found again (web/gpu/descs.js); translations kept (web/gpu/shader-store.mjs)
 #   badgroup  tests/bad-group.mjs: bind groups WebGPU refuses (web/gpu/group-check.js), on a stand-in for its device: named
 #              once, the draws with one told from the others
 #   pipelines  tests/pipelines.mjs: web/gpu/pipelines.js without a GPU: the policies for a draw whose pipeline is not

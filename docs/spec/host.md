@@ -187,9 +187,7 @@ page that is not seen) is waited for once, 50 ms past the refresh; the runtime t
 A 64-bit Windows app's Vulkan buffer that copies only write, in memory the app maps, has `GPU_RESOURCE_READ_LATE` as
 Direct3D 12's read back heaps do (since 2026-12-29), by the same rule.
 
-The host also says in the header what its device can do: `GPU_H_FEATURES`, set before it reads the first record. With it goes
-`GPU_H_MEMORY`, the device's own memory in MiB, which a 64-bit Windows app is told as its adapter's; a host that cannot know it
-(a page) leaves it 0, and the app is told of 4 GiB.
+The host also says in the header what its device can do: `GPU_H_FEATURES`, set before it reads the first record.
 `GPU_FEATURE_BC` says that textures of the block-compressed formats can be made; OpenGL's S3TC textures are sent as
 their blocks where it is set, and decoded by the runtime where it is not (as with a host that does not know the word).
 `GPU_FEATURE_TIMESTAMP` says that the host writes the GPU's own time for a `GPU_L_TIMESTAMP` in a list: where the work
@@ -368,6 +366,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_GPU_DRAWS` | debug | `before`: Direct3D 9's and OpenGL's draws and the GPU ring's reader as they were before their rework, in the page and in Node ([rendering.md](../rendering.md#the-switch)) |
 | `SW_GPU_HITCHES` | debug | with `SW_GPU=native`: say what each frame longer than this many milliseconds waited for |
 | `SW_GPU_LOAD` | debug | with `SW_GPU=native`: at each shot, how long a frame since the one before kept the ring's reader, the add-on's thread and the GPU busy; `2`: and the pipelines the GPU spent most of it on |
+| `SW_GPU_MEMORY` | run | the GPU's own memory a 64-bit Windows app is told of, in MiB (4096 when it is not there); `SW_WINDOW` sets it to the real one, on Vulkan |
 | `SW_GPU_NAME` | run | with `SW_GPU=native`: the GPU whose name has this in it |
 | `SW_GPU_PIPELINES` | run | with `SW_GPU=native`: a file that keeps the pipelines drawn with, for the next run to make while the app starts |
 | `SW_GPU_RAYS` | debug | with `SW_GPU=native`: `0`, as on a GPU without ray queries |
