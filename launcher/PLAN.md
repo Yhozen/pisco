@@ -25,5 +25,9 @@ controller is the owner's.
 - Saves as files for every host: a save made in Chrome (`pisco open`) is not in PISCO Play's window, which keeps its
   own storage.
 - Games added to Steam (Steam Deck's gaming mode), signing and notarising, updates, Windows.
-- The native host (`docs/hosts.md`, option 4): measured first, then chosen per game under this window.
+- The native host ([docs/native-host.md](../docs/native-host.md)), for the games a browser cannot show as they are: ray
+  tracing. It has a window of its own since 2026-12-29, and `web/run-node.mjs` starts it. What PISCO Play needs to start one:
+  an image's translated shaders read by that host, and `pisco run --window`; a route of `pisco serve` that starts it and
+  says when it ended ([docs/spec/local.md](../docs/spec/local.md)); a key of the recipe that says a game wants it, so
+  that Play goes there and the page says the game has its own window; the add-on in the kit. On a Mac it has no window yet.
 - Artwork made for each game, in place of the cards' motifs.

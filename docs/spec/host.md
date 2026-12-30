@@ -107,7 +107,7 @@ what Steam said, so `pisco` runs and serves such an image with the hosts and pag
 | `store_remove` | `void host_store_remove(const char *name, u32 len)` | core | what the app wrote at a path is gone |
 | `store_save` | `void host_store_save(const char *name, u32 len, const void *data, u32 n)` | core | what the app wrote at a path: kept by the host, apart from the image |
 | `store_time` | `s64 host_store_time(u32 index)` | core | when the host stored file `index`, milliseconds since 1970; 0 when it does not know |
-| `win32_input_open` | `void host_win32_input_open(uptr ring)` | core | the ring the page writes its keyboard and mouse to: words [0] events written (by the page), [1] events read (by the app), [2] how many it holds, [3] the pointer the page draws over the picture while it has the mouse (written by the app: 0 for none, else bit 31, y in bits 14 to 27 and x in bits 0 to 13, each in 16384ths of the picture); from word 4, four words an event: kind, a, b, 0. Kinds: 1 key (a: DirectInput scan code, b: down), 2 motion (a: dx, b: dy, in pixels), 3 button (a: 0 left, 1 right, 2 middle, 3 / 4 the side buttons; b: down), 4 wheel (a: 120 a notch, positive away from the user). Node has no page: its ring stays empty |
+| `win32_input_open` | `void host_win32_input_open(uptr ring)` | core | the ring the page writes its keyboard and mouse to: words [0] events written (by the page), [1] events read (by the app), [2] how many it holds, [3] the pointer the page draws over the picture while it has the mouse (written by the app: 0 for none, else bit 31, y in bits 14 to 27 and x in bits 0 to 13, each in 16384ths of the picture); from word 4, four words an event: kind, a, b, 0. Kinds: 1 key (a: DirectInput scan code, b: down), 2 motion (a: dx, b: dy, in pixels), 3 button (a: 0 left, 1 right, 2 middle, 3 / 4 the side buttons; b: down), 4 wheel (a: 120 a notch, positive away from the user), 5 the person closed the window (the native host's: the app's window gets a WM_CLOSE). Node without a window has nothing to say: its ring stays empty |
 
 ## WASI functions
 
@@ -334,6 +334,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_D3D9_SHADERS` | debug | each Direct3D 9 shader bytecode's length and hash |
 | `SW_D3D9_STATS` | debug | Direct3D 9's calls between checkpoints |
 | `SW_DEBUG_READ` | debug | Node: every file read that finds nothing or less than asked |
+| `SW_DISPLAY` | run | the screen a 64-bit Windows app is told of, `<w>x<h>@<Hz>` (1920x1080@60 when it is not there); `SW_WINDOW` sets it to the real one |
 | `SW_DOS_DRIVER_LOG` | debug | a DOS app: each call into the HMI music driver (not volume changes), its arguments and what it returned (rt/dos/blob.c) |
 | `SW_DUMP_RAW` | debug | Node: every presented frame as packed RGBA, to this file |
 | `SW_ENVIRON` | process | the environment of the program an execve starts, its values separated by 0x1e |
@@ -384,3 +385,4 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_TTY` | run | a Linux app: the standard streams are a terminal (`1`, or `<columns>x<rows>`) |
 | `SW_TZ` | run | a Windows app: its local time, as the TZ rule of POSIX (`STD-1DST-2,M3.5.0/2,M10.5.0/3`); empty or absent, UTC. A host gives its computer's when there is no `SW_CLOCK` ([windows.md](platforms/windows.md#local-time)) |
 | `SW_WATCH` | debug | with a lift traced by pc: a guest byte checked as each block is entered; a change is logged with the blocks before it |
+| `SW_WINDOW` | run | with `SW_GPU=native`: a window with the picture, the keyboard, the mouse and the sound; `full`, or `<width>x<height>` in the screen's pixels ([native-host.md](../native-host.md)) |

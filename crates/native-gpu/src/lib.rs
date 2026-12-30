@@ -11,6 +11,8 @@
 mod auto;
 mod commands;
 mod describe;
+mod sound;
+mod window;
 use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi_derive::napi;
@@ -53,7 +55,7 @@ impl Events {
 }
 
 pub struct Host { pub device: wgpu::Device, pub queue: wgpu::Queue, pub objects: Vec<Object>, waits: mpsc::Sender<Wait>, scopes: Vec<wgpu::ErrorScopeGuard>, submitted: bool, dx12: bool }
-struct Opened { adapter: wgpu::Adapter }
+struct Opened { adapter: wgpu::Adapter, instance: wgpu::Instance }
 thread_local! {
     static OPENED: std::cell::RefCell<Option<Opened>> = const { std::cell::RefCell::new(None) };
     static HOST: std::cell::RefCell<Option<Host>> = const { std::cell::RefCell::new(None) };
@@ -125,7 +127,7 @@ pub fn open(options: String, wake: Function<(), ()>) -> Result<String> {
     all.sort_by_key(|a| (!a.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY), match a.get_info().device_type { wgpu::DeviceType::DiscreteGpu => 0, wgpu::DeviceType::IntegratedGpu => 1, wgpu::DeviceType::VirtualGpu => 2, _ => 3 }));
     let Some(adapter) = all.into_iter().next() else { return bad("no GPU found") };
     let s = about(adapter.get_info(), adapter.features(), adapter.limits(), tier1(&adapter));
-    OPENED.with(|a| *a.borrow_mut() = Some(Opened { adapter }));
+    OPENED.with(|a| *a.borrow_mut() = Some(Opened { adapter, instance }));
     Ok(s)
 }
 

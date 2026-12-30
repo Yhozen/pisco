@@ -205,7 +205,7 @@ IMP(dxgi, SwapChain_GetBuffer) {
   (void)i; RET(E_INVALIDARG);
 #endif
 }
-// (sync interval, flags): with an interval, the present waits for the next 60 Hz vertical blank (SW_PACE=off: none).
+// (sync interval, flags): with an interval, the present waits for the next vertical blank, 60 a second or the host's display's (SW_PACE=off: none).
 // SW_EXIT_FRAMES=N ends the process after N presents (pisco build's shader step: the run only lists the shaders)
 void rt_exit_process(u32 code);
 void rt_call_stats_print(const char *title, const char *dlls); // process.c (SW_CALL_STATS)
@@ -236,7 +236,8 @@ void rt_desktop_present(u32 resource, u64 frame, u32 interval) {
   session_frame((u32)frame);
   if (rt_clock_virtual()) { rt_clock_advance_frame(); return; }
   if (interval && !pace_off()) {
-    static u64 next; u64 now = (u64)host_now_us(), period = 16667ull * (interval > 4 ? 4 : interval);
+    static u32 hz; if (!hz) { s32 w, h; hz = 60; rt_host_display(&w, &h, &hz); }
+    static u64 next; u64 now = (u64)host_now_us(), period = (1000000ull + hz / 2) / hz * (interval > 4 ? 4 : interval);
     // (a frame that comes later than its time is shown at once: the wait is only what is left of the period. An app
     // slower than the display, Testing Chambers at 58 ms a frame, used to wait a whole period more after every frame)
     if (!next) next = now;

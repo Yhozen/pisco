@@ -6,6 +6,8 @@
 // are the host's too. SW_DUMP_RAW=<file> writes each presented frame as packed RGBA (ffmpeg: -f rawvideo -pix_fmt rgba);
 // SW_KEYS=<json> is a scripted keyboard ([[ms, code, keyCode, down], ...], times on the virtual clock, as tools/run-chrome.mjs);
 // SW_GPU=native draws with this machine's GPU (web/gpu/native-host.mjs has its settings); without it nothing is drawn (null.js).
+// SW_WINDOW=full or <width>x<height>: with SW_GPU=native, a window with the picture, the keyboard, the mouse and the sound
+// (web/gpu/window.mjs, docs/native-host.md); the app is told of the screen it is on (SW_DISPLAY).
 // SW_MAX_FRAMES is the runtime's (videoout). SW_STATE=<file>: the app's state file, an AgentFS database
 // (web/state-node.mjs, imported only then: an app's saves in it). SW_ROOT=<folder> (a Linux app): the folder is the root of its file system and every program
 // in it has its module beside it (bin/bash -> bin/bash.wasm), for execve; with SW_EXE=<path of the first program>.
@@ -116,7 +118,17 @@ if (isMainThread) {
   if (env.SW_TZ === undefined && !env.SW_CLOCK) { const zone = zoneRule(); if (zone) env.SW_TZ = zone; }
   const native = process.env.SW_GPU === 'native';   // (drawn for real, on this machine's GPU: web/gpu/native-host.mjs)
   if (process.env.SW_GPU && !native && process.env.SW_GPU !== 'null') { say(`SW_GPU=${process.env.SW_GPU}: native or null`); process.exit(2); }
+  let ready = null;
+  if (process.env.SW_WINDOW) {
+    if (!native) { say('SW_WINDOW needs SW_GPU=native'); process.exit(2); }
+    try {
+      ready = await (await import('./gpu/native-host.mjs')).prepareNative({ window: process.env.SW_WINDOW, log: say, title: image?.config.display_name ?? image?.config.name ?? path.basename(rest[0] || first, path.extname(rest[0] || first)),
+        ended: () => { exitFlag[1] = 0; Atomics.store(exitFlag, 0, 1); Atomics.notify(exitFlag, 0); } });
+    } catch (x) { say(`no window: ${x.message}`); process.exit(1); }
+    env.SW_DISPLAY ??= `${ready.window.screen.join('x')}@${ready.window.hz}`;
+  }
   GPU_OPEN.onmessage = async (e) => {
+    if (typeof e.data === 'object') { ready?.window?.opened(e.data, memory); return; }   // (what a thread of the app opened: its input, its sound)
     const { startNull } = await import('./gpu/null.js');
     if (capDir && !cap) {
       const { startCapture } = await import('./gpu/capture.js');
@@ -126,7 +138,7 @@ if (isMainThread) {
     if (!native) { gpu = startNull(memory, e.data, { dir, log: say, wide, capture: cap }); return; }
     try {
       const { startNative } = await import('./gpu/native-host.mjs');
-      gpu = await startNative({ memory, ring: e.data, wide, dir, log: say, capture: cap, png: writePng, shots: path.resolve(process.env.SW_SHOTS || path.join(image ? first : path.dirname(first), 'shots')) });
+      gpu = await startNative({ ready, memory, ring: e.data, wide, dir, log: say, capture: cap, png: writePng, shots: path.resolve(process.env.SW_SHOTS || path.join(image ? first : path.dirname(first), 'shots')) });
     } catch (x) { say(`the native GPU host did not start: ${x.stack}`); process.exit(1); }
   };
   const compiled = new Map();
@@ -278,25 +290,12 @@ if (isMainThread) {
   // (the same list tools/run-chrome.mjs sends the page). Applied to the input block just after each flip, for the next frame.
   const keyScript = env.SW_KEYS ? JSON.parse(env.SW_KEYS) : [];
   let inputBlock = 0, held = new Map(), dumpRaw = null, shotAt = 0;
-  // SW_KEYS into the event ring as DirectInput scan codes (the page's DIK table, web/browser/main.js), the ones due by ms
-  let win32Ring = 0, keysSent = 0;
-  const dik = (code) => {
-    const named = { Escape: 0x01, Minus: 0x0C, Equal: 0x0D, Backspace: 0x0E, Tab: 0x0F, Enter: 0x1C, ControlLeft: 0x1D, ShiftLeft: 0x2A, ShiftRight: 0x36,
-      AltLeft: 0x38, Space: 0x39, Comma: 0x33, Period: 0x34, Slash: 0x35, ArrowUp: 0xC8, ArrowLeft: 0xCB, ArrowRight: 0xCD, ArrowDown: 0xD0, PageUp: 0xC9, PageDown: 0xD1, Home: 0xC7, End: 0xCF };
-    if (named[code]) return named[code];
-    let m = /^Digit(\d)$/.exec(code); if (m) return m[1] === '0' ? 0x0B : 0x01 + +m[1];
-    m = /^F(\d+)$/.exec(code); if (m && +m[1] <= 10) return 0x3A + +m[1];
-    m = /^Key([A-Z])$/.exec(code); if (m) for (const [row, first] of [['QWERTYUIOP', 0x10], ['ASDFGHJKL', 0x1E], ['ZXCVBNM', 0x2C]]) if (row.includes(m[1])) return first + row.indexOf(m[1]);
-    return 0;
-  };
+  // SW_KEYS into the event ring as DirectInput scan codes (web/browser/input.js), the ones due by ms
+  let win32Ring = 0, keysSent = 0, keysTo = null; const { eventRing } = keyScript.length ? await import('./browser/input.js') : {};
   const win32Keys = (ms) => {
-    if (!win32Ring) return;
-    const i32 = new Int32Array(memory.buffer, win32Ring, 4 + 4 * 512), cap = i32[2];
-    for (; keysSent < keyScript.length && keyScript[keysSent][0] <= ms; keysSent++) {
-      const [, code, , down] = keyScript[keysSent], scan = dik(code); if (!scan) continue;
-      const w = Atomics.load(i32, 0); if (w - Atomics.load(i32, 1) >= cap) break;
-      const at = 4 + 4 * (w % cap); i32[at] = 1; i32[at + 1] = scan; i32[at + 2] = down ? 1 : 0; Atomics.store(i32, 0, w + 1);
-    }
+    if (!win32Ring || !eventRing) return;
+    keysTo ??= eventRing(memory, win32Ring);
+    for (; keysSent < keyScript.length && keyScript[keysSent][0] <= ms; keysSent++) keysTo.key(keyScript[keysSent][1], !!keyScript[keysSent][3]);
   };
   const applyKeys = (ms) => {
     win32Keys(ms);   // a console app has both: its keyboard is the ring's (rt/gdk/gameinput.c), the block's keys are libScePad's
@@ -337,7 +336,7 @@ if (isMainThread) {
     },
     log: (p, n) => { writeOut(2, `pisco: ${text(p, n)}\n`); },
     gpu_open: (ring) => { GPU_OPEN.postMessage(A(ring)); },
-    audio_open: () => {}, // no output in Node: the mixer's ring turns on its own
+    audio_open: (ring) => { if (env.SW_WINDOW) GPU_OPEN.postMessage({ sound: A(ring) }); }, // no output without a window: the mixer's ring turns on its own
     // SW_AUDIO_WAV=<file> everything mixed, as a 48 kHz stereo 32-bit float WAV. The mixer runs on a thread of its
     // own, and with a virtual clock on the thread that moved it, one at a time (mixer_lock), and
     // each thread has this function of its own: so each adds where the file ends, never at a place it counted itself
@@ -380,7 +379,7 @@ if (isMainThread) {
     },
     input_open: (block) => { inputBlock = A(block); applyKeys(0); }, // SW_KEYS writes here; otherwise readings stay empty
     // a Windows desktop app's ring of events (rt/input.c; its sessions come from SW_SESSION); a DOS game reads only this, so SW_KEYS goes here too
-    win32_input_open: (ring) => { win32Ring = A(ring); },
+    win32_input_open: (ring) => { win32Ring = A(ring); if (env.SW_WINDOW) GPU_OPEN.postMessage({ events: win32Ring }); },
     android_input_open: (ring) => parentPort.postMessage({ androidInput: ring >>> 0 }),   // rt/react-native/host.c: SW_INPUT's events go there
     // the image's Steam app, when the Steam client on this computer accepts it (web/steam-node.mjs); 0: no, or no image
     steam_app: () => {

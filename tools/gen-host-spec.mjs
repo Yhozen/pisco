@@ -37,6 +37,8 @@ const SW = {
   SW_GPU: ['run', 'Node: `native` draws on this machine\'s GPU ([native-host.md](../native-host.md)); without it nothing is drawn'],
   SW_GPU_BACKEND: ['run', 'with `SW_GPU=native`: `vulkan`, `dx12` or `metal`'],
   SW_GPU_NAME: ['run', 'with `SW_GPU=native`: the GPU whose name has this in it'],
+  SW_WINDOW: ['run', 'with `SW_GPU=native`: a window with the picture, the keyboard, the mouse and the sound; `full`, or `<width>x<height>` in the screen\'s pixels ([native-host.md](../native-host.md))'],
+  SW_DISPLAY: ['run', 'the screen a 64-bit Windows app is told of, `<w>x<h>@<Hz>` (1920x1080@60 when it is not there); `SW_WINDOW` sets it to the real one'],
   SW_GPU_RAYS: ['debug', 'with `SW_GPU=native`: `0`, as on a GPU without ray queries'],
   SW_SHOTS: ['run', 'with `SW_GPU=native`: the folder a session\'s shots go to (default: `shots/` beside the module)'],
   SW_KEYS: ['run', 'a scripted keyboard: `[[ms, code, keyCode, down], ...]` on the virtual clock'],
@@ -99,7 +101,7 @@ const NOTES = {
   store_read: 'the bytes of stored file `index`',
   store_remove: 'what the app wrote at a path is gone',
   store_save: 'what the app wrote at a path: kept by the host, apart from the image',
-  win32_input_open: 'the ring the page writes its keyboard and mouse to: words [0] events written (by the page), [1] events read (by the app), [2] how many it holds, [3] the pointer the page draws over the picture while it has the mouse (written by the app: 0 for none, else bit 31, y in bits 14 to 27 and x in bits 0 to 13, each in 16384ths of the picture); from word 4, four words an event: kind, a, b, 0. Kinds: 1 key (a: DirectInput scan code, b: down), 2 motion (a: dx, b: dy, in pixels), 3 button (a: 0 left, 1 right, 2 middle, 3 / 4 the side buttons; b: down), 4 wheel (a: 120 a notch, positive away from the user). Node has no page: its ring stays empty',
+  win32_input_open: 'the ring the page writes its keyboard and mouse to: words [0] events written (by the page), [1] events read (by the app), [2] how many it holds, [3] the pointer the page draws over the picture while it has the mouse (written by the app: 0 for none, else bit 31, y in bits 14 to 27 and x in bits 0 to 13, each in 16384ths of the picture); from word 4, four words an event: kind, a, b, 0. Kinds: 1 key (a: DirectInput scan code, b: down), 2 motion (a: dx, b: dy, in pixels), 3 button (a: 0 left, 1 right, 2 middle, 3 / 4 the side buttons; b: down), 4 wheel (a: 120 a notch, positive away from the user), 5 the person closed the window (the native host\'s: the app\'s window gets a WM_CLOSE). Node without a window has nothing to say: its ring stays empty',
 };
 
 // ---- the host functions: HOST("name") in rt/

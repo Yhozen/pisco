@@ -841,6 +841,9 @@
 #   rays     tests/gfx/rays.sh: ray queries through Vulkan (fixtures/vulkan/vkrays.c) on this machine's Vulkan driver, and
 #            lifted, through Vulkan and Direct3D 12 (fixtures/d3d12/rays.c), on the native host (docs/native-host.md), with the other Vulkan fixtures there; and without ray queries.
 #            Needs a driver with ray queries (Mesa's llvmpipe from 24.3 on) and tools/build-native-gpu.sh. Not a default step
+#   window   tests/gfx/window.sh: the native host's window on Xvfb (fixtures/vulkan/vkwindow.c): its picture, the keys and
+#            the mouse the app is told of, closing it; and its sound's reader. Needs tools/build-native-gpu.sh, a Vulkan
+#            driver that shows in an X window (Mesa's llvmpipe), Xvfb and libxkbcommon-x11-0. Not a default step
 #   vulkanw64  the same, the four built as wasm64 with the high heap (VULKAN_WIDTH=wasm64): the memory they allocate,
 #            the GPU ring and the fences above 4 GiB, as No Man's Sky's 8 GB need. Also needs the wasm64 C library
 #            (tools/setup-toolchain.sh wasm64). Not a default step
@@ -1939,6 +1942,7 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW GPU_REPLAY_PARTS=chrome LINES_SHOWN=5 step gpureplaygfx tests/gfx/gpu-replay.sh; fi ;;
   vulkan) if MINGW=$MINGW can vulkan fixtures/vulkan/build.sh; then MINGW=$MINGW LINES_SHOWN=2 step vulkan tests/gfx/vulkan.sh; fi ;;
   rays) if MINGW=$MINGW can rays fixtures/vulkan/build.sh; then MINGW=$MINGW LINES_SHOWN=2 step rays tests/gfx/rays.sh; fi ;;
+  window) if MINGW=$MINGW can window fixtures/vulkan/build.sh; then MINGW=$MINGW LINES_SHOWN=2 step window tests/gfx/window.sh; fi ;;
   vulkanw64) if ! MINGW=$MINGW can vulkanw64 fixtures/vulkan/build.sh; then :
           elif [ ! -d "${WASM64_SYSROOT:-$HOME/tools/wasm64-sysroot-34.1}" ]; then echo "skip  vulkanw64: no wasm64 C library (tools/setup-toolchain.sh wasm64)"
           else MINGW=$MINGW VULKAN_WIDTH=wasm64 LINES_SHOWN=2 step vulkanw64 tests/gfx/vulkan.sh; fi ;;

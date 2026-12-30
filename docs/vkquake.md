@@ -191,6 +191,13 @@ has about 60 structures; about 10 are updated a frame. 72 of its 77 shaders tran
 them. The device there also has 10-bit lightmaps (`Using A2B10G10R10 color buffer format`): with 8 bits a light near a wall
 stopped at half its brightness. The page has them where the browser has `texture-formats-tier1`.
 
+To play it there, full screen at the screen's own size, its settings and saves kept (`game`: the exe's folder, `id1` in it, and
+`shaders` from `tools/shader-prep.mjs game/vkQuake.exe game/SDL3.dll --out game/shaders`):
+
+```sh
+SW_GPU=native SW_WINDOW=full SW_SAVES=<folder> node web/run-node.mjs out/vkquake/app.wasm game/vkQuake.exe -fullscreen +vid_desktopfullscreen 1 +r_rtshadows 3
+```
+
 ### The shaders
 
 `tools/shader-prep.mjs` on the exe and SDL3.dll: 90 SPIR-V modules (53 fragment, 15 vertex, 22 compute). vkQuake's

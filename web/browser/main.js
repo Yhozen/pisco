@@ -61,6 +61,7 @@ import { memoryImport, appMemory, checkMemory } from '../memory64.mjs';
 import { fetchAhead } from './ahead.js';
 import { zoneRule } from '../zone.mjs';
 import { keeper, noticeLine } from './kept.js';
+import { DIK, eventRing } from './input.js';
 const q = new URLSearchParams(location.search);
 const status = document.getElementById('status'), out = document.getElementById('out'), canvas = document.getElementById('screen');
 const workers = [];   // (held here while they live)
@@ -308,51 +309,31 @@ function startInput(addr) {
 // ---- input for a Windows desktop title (rt/windows-x86/input.c): the keyboard as DirectInput scan codes, the mouse as
 // relative motion under Pointer Lock (a click on the canvas takes the pointer; Escape gives it back, as browsers
 // do, and is passed on to the app as its Escape key) ----
-const DIK = { Escape: 0x01, Minus: 0x0C, Equal: 0x0D, Backspace: 0x0E, Tab: 0x0F, BracketLeft: 0x1A, BracketRight: 0x1B, Enter: 0x1C, ControlLeft: 0x1D,
-  Semicolon: 0x27, Quote: 0x28, Backquote: 0x29, ShiftLeft: 0x2A, Backslash: 0x2B, Comma: 0x33, Period: 0x34, Slash: 0x35, ShiftRight: 0x36,
-  NumpadMultiply: 0x37, AltLeft: 0x38, Space: 0x39, CapsLock: 0x3A, NumLock: 0x45, ScrollLock: 0x46, Numpad7: 0x47, Numpad8: 0x48, Numpad9: 0x49,
-  NumpadSubtract: 0x4A, Numpad4: 0x4B, Numpad5: 0x4C, Numpad6: 0x4D, NumpadAdd: 0x4E, Numpad1: 0x4F, Numpad2: 0x50, Numpad3: 0x51, Numpad0: 0x52,
-  NumpadDecimal: 0x53, IntlBackslash: 0x56, F11: 0x57, F12: 0x58, NumpadEnter: 0x9C, ControlRight: 0x9D, NumpadDivide: 0xB5, PrintScreen: 0xB7,
-  AltRight: 0xB8, Pause: 0xC5, Home: 0xC7, ArrowUp: 0xC8, PageUp: 0xC9, ArrowLeft: 0xCB, ArrowRight: 0xCD, End: 0xCF, ArrowDown: 0xD0,
-  PageDown: 0xD1, Insert: 0xD2, Delete: 0xD3, MetaLeft: 0xDB, MetaRight: 0xDC, ContextMenu: 0xDD };
-'1234567890'.split('').forEach((d, i) => { DIK[`Digit${d}`] = 0x02 + i; });
-for (const [row, first] of [['QWERTYUIOP', 0x10], ['ASDFGHJKL', 0x1E], ['ZXCVBNM', 0x2C]]) row.split('').forEach((k, i) => { DIK[`Key${k}`] = first + i; });
-for (let i = 1; i <= 10; i++) DIK[`F${i}`] = 0x3A + i;
 function startWin32Input(addr) {
-  const i32 = new Int32Array(memory.buffer, addr, 4 + 4 * 512), cap = i32[2], held = new Set();
-  const push = (kind, a, b) => {
-    const w = Atomics.load(i32, 0); if (w - Atomics.load(i32, 1) >= cap) return;   // the app has not read for a while: dropped
-    const at = 4 + 4 * (w % cap); i32[at] = kind; i32[at + 1] = a; i32[at + 2] = b; Atomics.store(i32, 0, w + 1);
-  };
-  const key = (code, down) => { const scan = DIK[code]; if (!scan || held.has(code) === down) return false; if (down) held.add(code); else held.delete(code); push(1, scan, down ? 1 : 0); return true; };
-  // the buttons held, so that each is released once: by its mouseup, or when the page loses the focus or the pointer
-  const buttons = new Set();
-  const press = (b, down) => { if (buttons.has(b) === down) return; if (down) buttons.add(b); else buttons.delete(b); push(3, b, down ? 1 : 0); };
-  const releaseAll = () => { for (const code of [...held]) key(code, false); for (const b of [...buttons]) press(b, false); };
-  addEventListener('keydown', (e) => { if (DIK[e.code]) e.preventDefault(); if (!e.repeat) key(e.code, true); });
-  addEventListener('keyup', (e) => { key(e.code, false); });
-  addEventListener('blur', releaseAll);
+  const ring = eventRing(memory, addr);
+  addEventListener('keydown', (e) => { if (DIK[e.code]) e.preventDefault(); if (!e.repeat) ring.key(e.code, true); });
+  addEventListener('keyup', (e) => { ring.key(e.code, false); });
+  addEventListener('blur', ring.releaseAll);
   const locked = () => document.pointerLockElement === canvas;
   // (a phone's browser may have no Pointer Lock.) Chrome refuses the lock for about a second after Escape let it go,
   // and says so by rejecting the promise: the next click takes it, so the refusal is not an error of the page
   canvas.addEventListener('click', () => { if (!locked()) canvas.requestPointerLock?.()?.catch?.(() => {}); });
   let wasLocked = false;
-  document.addEventListener('pointerlockchange', () => { if (wasLocked && !locked()) { for (const b of [...buttons]) press(b, false); push(1, 0x01, 1); push(1, 0x01, 0); } wasLocked = locked(); });
-  addEventListener('mousemove', (e) => { if (locked() && (e.movementX || e.movementY)) push(2, e.movementX, e.movementY); });
-  const button = { 0: 0, 1: 2, 2: 1, 3: 3, 4: 4 };   // the browser's left, middle, right, back, forward -> DirectInput's 0 left, 1 right, 2 middle
-  canvas.addEventListener('mousedown', (e) => { if (locked()) { press(button[e.button] ?? 0, true); e.preventDefault(); } });
-  addEventListener('mouseup', (e) => { press(button[e.button] ?? 0, false); });
-  canvas.addEventListener('wheel', (e) => { if (locked()) { push(4, e.deltaY < 0 ? 120 : -120, 0); e.preventDefault(); } }, { passive: false });
+  document.addEventListener('pointerlockchange', () => { if (wasLocked && !locked()) { ring.releaseButtons(); if (ring.key('Escape', true)) ring.key('Escape', false); } wasLocked = locked(); });
+  addEventListener('mousemove', (e) => { if (locked()) ring.move(e.movementX, e.movementY); });
+  canvas.addEventListener('mousedown', (e) => { if (locked()) { ring.button(e.button, true); e.preventDefault(); } });
+  addEventListener('mouseup', (e) => { ring.button(e.button, false); });
+  canvas.addEventListener('wheel', (e) => { if (locked()) { ring.wheel(e.deltaY < 0 ? 1 : -1); e.preventDefault(); } }, { passive: false });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   // the system's pointer, which the runtime says in word 3 (0: none; else y and x in 16384ths of the picture): the
   // browser hides its own under Pointer Lock, so an arrow is drawn here, over the picture as it is fitted in its box
   const arrow = document.createElement('div'); arrow.id = 'pointer'; arrow.hidden = true; canvas.after(arrow);
   arrow.innerHTML = '<svg width="19" height="28" viewBox="0 0 19 28"><path d="M1 1v22l5-5 4 9 4-2-4-8h7z" fill="#fff" stroke="#000" stroke-width="1.5"/></svg>';
   const point = () => {
-    const p = locked() ? Atomics.load(i32, 3) >>> 0 : 0; arrow.hidden = !p;
+    const p = locked() ? ring.pointer() : null; arrow.hidden = !p;
     if (p) {
       const [fw, fh] = (canvas.dataset.frame || `${canvas.width}x${canvas.height}`).split('x').map(Number), scale = Math.min(canvas.clientWidth / fw, canvas.clientHeight / fh);
-      const x = canvas.offsetLeft + (canvas.clientWidth - fw * scale) / 2 + (p & 16383) / 16384 * fw * scale, y = canvas.offsetTop + (canvas.clientHeight - fh * scale) / 2 + (p >>> 14 & 16383) / 16384 * fh * scale;
+      const x = canvas.offsetLeft + (canvas.clientWidth - fw * scale) / 2 + p[0] * fw * scale, y = canvas.offsetTop + (canvas.clientHeight - fh * scale) / 2 + p[1] * fh * scale;
       arrow.style.transform = `translate(${x}px,${y}px)`;
     }
     requestAnimationFrame(point);
@@ -360,7 +341,7 @@ function startWin32Input(addr) {
   point();
   // scripted input (window.swKeys) for a title that reads only this ring (a DOS game, rt/dos/irq.c): the same list, as scan codes
   playWin32 = (list) => { for (const [ms, code, , down, label] of list) setTimeout(() => {
-    key(code, !!down);
+    ring.key(code, !!down);
     if (label && capture) post('/capture/mark', JSON.stringify({ label, time: performance.timeOrigin + performance.now() }));
   }, ms); };
   if (scripted) playWin32(scripted);

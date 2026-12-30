@@ -61,7 +61,8 @@ const InputEvent *input_event(u32 number) { u32 n = input_event_count(); return 
 // A ring of events in shared memory: words [0] events written (by the page), [1] events read (here), [2] capacity;
 // from word 4, four words an event: kind, a, b, 0. Kinds: 1 key (a: DirectInput scan code, b: down), 2 motion
 // (a: dx, b: dy, in pixels), 3 button (a: 0 left, 1 right, 2 middle, 3 / 4 the side buttons; b: down), 4 wheel
-// (a: 120 a notch, positive away from the user). Node has no page: its ring stays empty.
+// (a: 120 a notch, positive away from the user), 5 the window closed (the native host's: the page has none to close).
+// Node without a window has nothing to say: its ring stays empty.
 // Word [3] goes the other way: the pointer the page draws over the picture while it has the mouse, 0 for none, else
 // bit 31, y in bits 14 to 27 and x in bits 0 to 13, each in 16384ths of the picture.
 HOST("win32_input_open") void host_win32_input_open(uptr ring);
@@ -70,6 +71,8 @@ enum { RING_EVENTS = 512 };
 // finds another one reading returns, as that one is applying the same events.
 static u32 *ring, pointer;
 static pthread_mutex_t poll_lock = PTHREAD_MUTEX_INITIALIZER;
+static int close_asked;
+int input_close_asked(void) { return __atomic_exchange_n(&close_asked, 0, __ATOMIC_ACQ_REL); }
 u32 input_pointer(int shown, s32 x, s32 y, u32 w, u32 h) {
   shown = shown && x >= 0 && y >= 0 && (u32)x < w && (u32)y < h;
   u32 p = shown ? 1u << 31 | (u32)((u64)y * 16384 / h) << 14 | (u32)((u64)x * 16384 / w) : 0;
@@ -89,6 +92,7 @@ void input_poll(void) {
     case 2: input_mouse_move(e[1], e[2], 0); break;
     case 3: input_mouse_button((u32)e[1], e[2]); break;
     case 4: input_mouse_move(0, 0, e[1]); break;
+    case 5: __atomic_store_n(&close_asked, 1, __ATOMIC_RELEASE); break;
     }
   }
   __atomic_store_n(&ring[1], r, __ATOMIC_RELEASE);

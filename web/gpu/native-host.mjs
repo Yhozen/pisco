@@ -1,22 +1,28 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The native host's graphics (SW_GPU=native, docs/native-host.md): the page's GPU back end (backend.js) in Node, on the
-// WebGPU of native.mjs. run-node.mjs starts it where it starts the null back end otherwise. Without a window, frames go
-// into a hidden canvas; a session's shots ("shot <name>") are PNG files in SW_SHOTS (default: shots/ beside the module).
+// WebGPU of native.mjs. run-node.mjs starts it where it starts the null back end otherwise. Frames go into a hidden
+// canvas, and with SW_WINDOW into a window (window.mjs); a session's shots ("shot <name>") are PNG files in SW_SHOTS
+// (default: shots/ beside the module).
 //   SW_GPU_BACKEND=vulkan|dx12|metal, SW_GPU_NAME=<a part of its name>: which GPU (default: the first with ray queries)
 //   SW_GPU_RAYS=0: no ray queries, as on a GPU without them
 import fs from 'node:fs'; import path from 'node:path';
 import { startBackend } from './backend.js'; import { statsLine } from './pipelines.js';
-import { openDevice } from '../browser/gpu-device.js'; import { install, HiddenCanvas } from './native.mjs';
+import { openDevice } from '../browser/gpu-device.js'; import { install, HiddenCanvas } from './native.mjs'; import { openWindow, windowSize } from './window.mjs';
 
 // an app's file as a fetch's answer (the back end asks for its shaders)
 const file = async (name) => { try { return new Response(await fs.promises.readFile(name)); } catch { return new Response('', { status: 404 }); } };
 const rgba = (f) => { const p = Uint8Array.from(f.pixels); if (f.format.startsWith('bgra')) for (let i = 0; i < p.length; i += 4) { const b = p[i]; p[i] = p[i + 2]; p[i + 2] = b; } for (let i = 3; i < p.length; i += 4) p[i] = 255; return p; };
 
-export async function startNative({ memory, ring, wide, dir, log, capture = null, shots, png, canvas = new HiddenCanvas() }) {
-  const gpu = install(), adapter = await gpu.requestAdapter(), { device, features } = await openDevice(adapter);
+// What needs no app yet: the GPU chosen, and the window (`window`: SW_WINDOW's text), so that it is there while the app starts
+export async function prepareNative({ window = null, title, log, ended }) {
+  const gpu = install(), adapter = await gpu.requestAdapter();
+  return { adapter, window: window ? openWindow({ gpu, size: windowSize(window), title, log, ended }) : null };
+}
+export async function startNative({ memory, ring, wide, dir, log, capture = null, shots, png, ready = null }) {
+  const { adapter, window } = await (ready ?? prepareNative({})), { device, features } = await openDevice(adapter), canvas = window?.canvas ?? new HiddenCanvas();
   log(`gpu: ${adapter.info.description}; ray queries: ${device.rays ? 'yes' : 'no'}`);
   const began = performance.now(); let last = began, at = 0;
-  const s = await startBackend({ memory, ring, wide, device, canvas, dir: (name) => (dir ? path.join(dir, name) : null), log, capture, fetchFile: file,
+  const s = await startBackend({ memory, ring, wide, device, canvas, displaySize: window && ((w, h) => window.fit(w, h)), onPresent: window && (() => window.present()), dir: (name) => (dir ? path.join(dir, name) : null), log, capture, fetchFile: file,
     onShot: async (f) => {
       const now = performance.now(); fs.mkdirSync(shots, { recursive: true }); png(path.join(shots, `${f.name}.png`), rgba(f), f.width, f.height);
       log(`shot ${f.name}: frame ${f.index + 1} at ${((now - began) / 1000).toFixed(1)} s; ${f.index + 1 - at} frames since the last in ${((now - last) / 1000).toFixed(1)} s (${(1000 * (f.index + 1 - at) / (now - last)).toFixed(1)} a second)`);
@@ -27,6 +33,6 @@ export async function startNative({ memory, ring, wide, dir, log, capture = null
     // (what an app that ends has still to give: the frames read back, the GPU's last work)
     settled: async () => { await s.settled(); await device.queue.onSubmittedWorkDone(); },
     summary: () => `gpu: ${s.presents} frames, ${s.draws} draws, ${s.pipelines} pipelines (${statsLine(s.pipes)}), ${s.errors.count} errors${Object.keys(s.skipped).length ? `; skipped ${JSON.stringify(s.skipped)}` : ''}${s.errors.count ? `; ${JSON.stringify(s.errors.kinds)}` : ''}`,
-    sent: () => (s.sent?.frames ? s.sentLine() : ''), queriesLine: () => s.queriesLine?.(), pipelinesLine: () => s.computeLine?.(), raysLine: () => s.raysLine?.(),
+    sent: () => [s.sent?.frames ? s.sentLine() : '', window?.summary()].filter(Boolean).join('; '), queriesLine: () => s.queriesLine?.(), pipelinesLine: () => s.computeLine?.(), raysLine: () => s.raysLine?.(),
   };
 }

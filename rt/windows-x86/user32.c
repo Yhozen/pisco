@@ -389,6 +389,7 @@ static u32 mouse_keys(void) { // MK_*
 // rt/input.c's events since the last look, as the messages Windows would post for them
 static void take_input(void) {
   input_poll(); win32_look_at_devices();
+  if (input_close_asked()) { Window *w = focus_window(); if (w) post(w->hwnd, WM_CLOSE, 0, 0); }
   u32 n = input_event_count();
   if (n - input_seen > 1024) {   // (events were lost: what is down is what it is now)
     input_seen = n - 1024; memcpy(held_keys, input_keys(), sizeof held_keys); memcpy(held_buttons, input_mouse_buttons(), sizeof held_buttons);
