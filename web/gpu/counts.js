@@ -13,7 +13,8 @@ export const PART_DRAWS = 200;   // a late list is sent in parts of that many dr
 
 export class Counts {
   // ring: the reader (ring.js), which says how far guest memory is written; find(id): a resource; wrote(r, offset, bytes)
-  constructor(ring, find, wrote) {
+  constructor(ring, find, wrote, atMost = GPU.ANSWERS_DUE) {
+    this.atMost = atMost;
     Object.assign(this, { ring, g: ring.g, find, wrote }); this.sums = new Map();   // query -> samples since its begin
     this.last = Promise.resolve();   // the answers are written one after another, as they were asked; never rejected
     this.due = 0; this.late = 0; this.most = 0;   // (owed now; how many came after the page had read on; the most owed at once)
@@ -50,7 +51,7 @@ export class Counts {
   }
   // Written when `read` (a promise of the counts, or null) is there and every answer before it is: the ring says meanwhile
   // that guest memory is not written past the part of the record being run that asked (GPU_H_SETTLED; ring.js owe,
-  // mark). At most GPU_ANSWERS_DUE at a time: the promise returned is for the caller to wait for, if there is one. (An answer stops being due when the ring stops
+  // mark). At most `atMost` at a time (a page's: GPU_ANSWERS_DUE): the promise returned is for the caller to wait for, if there is one. (An answer stops being due when the ring stops
   // owing it, not a step before: a reader that came between the two waited on the ring for an answer no longer counted,
   // and asked for a 17th; the null back end's did, once it read Direct3D 9's records with no promise)
   // land: [its buffers, write()]: the bytes the list wrote to buffers, put into guest memory in the same order, before
@@ -69,6 +70,6 @@ export class Counts {
     this.late++; this.due++; if (this.due > this.most) this.most = this.due;
     this.last = Promise.all([read, this.last]).then(([seen]) => put(seen, true), () => put(null, false));
     this.ring.owe(this.last); const paid = () => { this.due--; }; this.last.then(paid, paid);
-    return this.due >= GPU.ANSWERS_DUE ? this.ring.paid() : undefined;
+    return this.due >= this.atMost ? this.ring.paid() : undefined;
   }
 }

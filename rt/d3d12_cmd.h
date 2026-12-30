@@ -35,11 +35,11 @@
 // there. So what a list asks early is there before its last part has run. It is at the record's end only when the tail
 // is, and it stays at such a place after the tail has left the record, until what the part from there asked is written:
 // behind the tail it need not be a record's beginning (compare it with a place; do not step records from it). It stays
-// at most GPU_RING_BYTES behind the tail, and at most GPU_ANSWERS_DUE segments of lists are owed at a time: the back end waits before it reads on. A back
+// at most GPU_RING_BYTES behind the tail, and at most GPU_ANSWERS_DUE segments of lists are owed at a time (the native host: 96): the back end waits before it reads on. A back
 // end without it (SETTLES 0) has written it all when the tail moves.
 #define GPU_H_SETTLES 8
 #define GPU_H_SETTLED 9
-#define GPU_ANSWERS_DUE 96
+#define GPU_ANSWERS_DUE 16
 // What the back end's device can do, set before it reads the first record (so it is there once any record was read:
 // rt_gpu_drain); 0 from a back end that does not say
 #define GPU_H_FEATURES 10

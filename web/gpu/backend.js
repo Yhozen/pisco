@@ -270,7 +270,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const PART_MS = 2, CUT_WORDS = 4096; let letGo = 0;   // (letGo: when it last had one)
   const bell = new MessageChannel(); let rung = null; bell.port1.onmessage = () => rung();
   const turn = () => new Promise((r) => { rung = r; bell.port2.postMessage(0); });
-  const counts = new Counts(ring, (id) => res.get(id), (r, offset, n) => book.stale(r, offset, n)), times = new Times(device);   // (occlusion queries; timestamps)
+  const counts = new Counts(ring, (id) => res.get(id), (r, offset, n) => book.stale(r, offset, n), device.answersDue), times = new Times(device, counts.atMost + 1);   // (occlusion queries; timestamps)
   // settled(): when the frames read back for onFrame so far have been given to it (the page waits for it before it
   // says the app ended: an app that ends at a frame, SW_EXIT_FRAMES, would lose its last one)
   const inflight = new Set();
@@ -3576,13 +3576,13 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
     // One wait such a part can add: work later in the list that takes that buffer's bytes from guest memory (a copy out
     // of it) waits in flush until they have landed, as it did after a cut (stats.owedWaits counts those waits)
     let sentAt = stats.draws;
-    const letGoNow = () => counts.due && performance.now() - letGo >= PART_MS;
-    const landsLate = () => { for (const r of written.keys()) if (!(r.flags & READ_LATE)) return false; return counts.due < GPU.ANSWERS_DUE - 1; };
+    const letGoNow = () => counts.due && performance.now() - letGo >= PART_MS, rest = async () => { await turn(); letGo = performance.now(); stats.turns++; };
+    const landsLate = () => { for (const r of written.keys()) if (!(r.flags & READ_LATE)) return false; return counts.due < counts.atMost - 1; };
     const partNow = () => stats.draws - sentAt >= PART_DRAWS && (!written.size || landsLate());
     const between = () => ((late && partNow()) || letGoNow() ? sendPart() : null);
     const sendPart = async () => {
       if (late && partNow()) { await flush(true); sentAt = stats.draws; stats.parts++; }
-      if (letGoNow()) { await turn(); letGo = performance.now(); stats.turns++; }
+      if (letGoNow()) await rest();
     };
     // The list copied into a buffer the app reads (GPU_RESOURCE_READ_LATE): the work up to the copy is sent on its own at
     // the next draw or dispatch, so that the bytes come when the GPU is past the copy and not after the whole list. Rise
@@ -3592,7 +3592,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
     let copiedHome = false, cutAt = -CUT_WORDS;
     const cut = async (i) => {
       copiedHome = false;
-      if (!written.size || w.length - i < CUT_WORDS || i - cutAt < CUT_WORDS || counts.due >= GPU.ANSWERS_DUE - 1) return;
+      if (!written.size || w.length - i < CUT_WORDS || i - cutAt < CUT_WORDS || counts.due >= counts.atMost - 1) return;
       for (const r of written.keys()) if (!(r.flags & READ_LATE)) return;   // (the page would wait for its bytes here)
       cutAt = i; begun = i; await flush(true); sentAt = stats.draws; stats.cuts++;
     };
@@ -3765,7 +3765,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       }
     }
     begun = w.length; await flush(true); done = true;
-    if (letGoNow()) await sendPart();   // (an app of many short lists: Unreal Engine 5's sends 90 a frame, and starts the next frame once the counts of this one are there)
+    if (letGoNow()) await rest();   // (an app of many short lists: Unreal Engine 5's sends 90 a frame, and starts the next frame once the counts of this one are there)
     stats.executes++;
   }
   let pending = []; // (what a fence waits for besides the queue's work: bytes and counts a list's app reads after it)

@@ -143,7 +143,7 @@ ring is free, and what they ask of guest memory is written, but for one case: an
 are still on the GPU, and what the list writes to buffers whose record carries `GPU_RESOURCE_READ_LATE` (Direct3D 11's
 staging buffers that the CPU reads). `GPU_H_SETTLED` is how far those are written too. A host that does this sets `GPU_H_SETTLES` to 1
 before it reads the first record and then keeps `GPU_H_SETTLED`: never past the record at the tail, at most `GPU_RING_BYTES` behind the tail,
-with at most `GPU_ANSWERS_DUE` (96) segments of lists owed at once; at either bound it waits before it reads on. Counts and
+with at most `GPU_ANSWERS_DUE` (16; 96 in the native host) segments of lists owed at once; at either bound it waits before it reads on. Counts and
 bytes are written in the order they were asked for; the bytes of a buffer destroyed since are not, and a host whose
 device is lost moves the word on without them. The runtime answers every Direct3D 11 query, every Map of such a buffer,
 and every wait for the ring to be empty, by that word. So it does a Map that reads a texture: its texels are
