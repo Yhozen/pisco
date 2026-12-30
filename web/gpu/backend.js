@@ -10,6 +10,8 @@
 // with y not flipped (the override pisco_ysign, rt/d3d12_cmd.h).
 // A front end that is not Direct3D 12 (Direct3D 9) sends explicit records instead: explicit.js runs those, on
 // the same resources and with the same present.
+import { VERTEX_FORMATS, VERTEX_SIZE } from './vertex-formats.js';
+import { countRefreshes } from './refresh.js';
 import { GPU } from './cmd.gen.js';
 import { Ring, words } from './ring.js';
 import { memWrite, memFill, memCopy, memWait } from './memops.js';
@@ -50,10 +52,6 @@ const FORMATS = {
   85: 'rgba8unorm', 86: 'rgba8unorm', 87: 'bgra8unorm', 88: 'bgra8unorm', 90: 'bgra8unorm', 91: 'bgra8unorm-srgb', 92: 'bgra8unorm', 93: 'bgra8unorm-srgb',
   94: 'bc6h-rgb-ufloat', 95: 'bc6h-rgb-ufloat', 96: 'bc6h-rgb-float', 97: 'bc7-rgba-unorm', 98: 'bc7-rgba-unorm', 99: 'bc7-rgba-unorm-srgb',
 };
-const VERTEX_FORMATS = { 2: 'float32x4', 3: 'uint32x4', 4: 'sint32x4', 6: 'float32x3', 7: 'uint32x3', 8: 'sint32x3', 10: 'float16x4', 11: 'unorm16x4', 12: 'uint16x4', 13: 'snorm16x4', 14: 'sint16x4',
-  16: 'float32x2', 17: 'uint32x2', 18: 'sint32x2', 24: 'unorm10-10-10-2', 28: 'unorm8x4', 30: 'uint8x4', 31: 'snorm8x4', 32: 'sint8x4', 34: 'float16x2', 35: 'unorm16x2', 36: 'uint16x2', 37: 'snorm16x2', 38: 'sint16x2',
-  41: 'float32', 42: 'uint32', 43: 'sint32', 87: 'unorm8x4-bgra' };
-const VERTEX_SIZE = { float32x4: 16, uint32x4: 16, sint32x4: 16, float32x3: 12, uint32x3: 12, sint32x3: 12, float32x2: 8, uint32x2: 8, sint32x2: 8, float16x4: 8, unorm16x4: 8, uint16x4: 8, snorm16x4: 8, sint16x4: 8 };
 // the formats WebGPU lets a texture be bound as storage (its core list; bgra8unorm with a feature): Direct3D 11 lets
 // an unordered access view have others (Asteroids' r8unorm), which are then only sampled and drawn into
 const STORAGE = new Set(['rgba8unorm', 'rgba8snorm', 'rgba8uint', 'rgba8sint', 'rgba16uint', 'rgba16sint', 'rgba16float',
@@ -203,6 +201,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   pipelines = 'wait', records = [], warm = true, foresight = true, savePipelines = null, shaderStore = null, hitches = 0, pieces = null, storage = 'written' }) {
   scale = Math.max(1, Math.min(4, Math.floor(+scale || 1))); aniso = Math.max(0, Math.min(16, Math.floor(+aniso || 0)));
   const ring = new Ring(memory, ringAddr, wide, (device.features.has('texture-compression-bc') ? GPU.FEATURE_BC : 0) | (device.features.has('timestamp-query') ? GPU.FEATURE_TIMESTAMP : 0) | (device.rays ? GPU.FEATURE_RAYS : 0) | (device.features.has('texture-formats-tier1') ? GPU.FEATURE_FORMATS : 0) | (device.features.has('shader-f16') && device.features.has('wgpu-shader-i16') ? GPU.FEATURE_16BIT : 0)), g = ring.g;
+  if (typeof requestAnimationFrame === 'function') countRefreshes(ring, GPU.H_REFRESHES);
   // The log of long frames (stops.js). answered(p): the ring waits for something the GPU gives back. The waits it does not
   // wrap are seen as the page's own time: a timestamp's first submit, the debug aids' (probe, floatscan), a capture's
   const stops = hitches > 0 ? new Stops({ least: hitches, say: (l) => console.log(l) }) : null, answered = stops ? (p) => stops.wait('answers', p) : (p) => p;
@@ -1634,8 +1633,10 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
     if (vs.info.primitives) buffers[0] = { arrayStride: 0, stepMode: 'instance', attributes: [0, 1].map((x) => ({ shaderLocation: x, offset: 16 * x, format: 'uint32x4' })) };   // (where the draw begins: rowOf)
     else for (let i = 0; i < p.elements.length; i++) {
       const e = p.elements[i], loc = vs.info.inputs.find((x) => x.semantic.toUpperCase() === e.name.toUpperCase() && x.index === e.index);
+      if (!VERTEX_FORMATS[e.format]) once(`vertex|${e.format}`, `gpu: a vertex input of DXGI format ${e.format}, which WebGPU does not have: read as four floats`);
       const format = VERTEX_FORMATS[e.format] || 'float32x4', size = VERTEX_SIZE[format] || 4;
-      const off = e.offset === 0xFFFFFFFF ? (running[e.slot] ?? 0) : e.offset;
+      // (an element that follows the one before it starts at a multiple of its component's size)
+      const own = /16/.test(format) ? 2 : /8/.test(format) ? 1 : 4, off = e.offset === 0xFFFFFFFF ? Math.ceil((running[e.slot] ?? 0) / own) * own : e.offset;
       running[e.slot] = off + size;
       if (!loc) continue;
       // a layout may name an input twice (Shadow of the Tomb Raider's: a mesh with neither of two normals gets a default

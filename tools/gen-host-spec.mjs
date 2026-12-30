@@ -21,7 +21,7 @@ const SW = {
   SW_EXE: ['config', 'a Linux app: the path of its program from the drive\'s root (`run.exe`), which says the root is the image\'s drive; then each execve\'s. A Windows app: its exe\'s path on C: (`run.exe`), whose folder is the title\'s folder by its own name, and its command line\'s and modules\' paths'],
   SW_ARGV0: ['process', 'the first argument of the program an execve starts'],
   SW_CWD: ['process', 'a Linux app: the working folder of the program an execve starts. A Windows app: its current folder at the start, a folder of C: (default `C:\\title`); a host sets it for a folder with `SW_ROOT`'],
-  SW_ENVIRON: ['process', 'the environment of the program an execve starts, its values separated by 0x1e'],
+  SW_ENVIRON: ['process', 'the environment of the program an execve starts, or of a 64-bit Windows app (GetEnvironmentVariable), its values separated by 0x1e'],
   SW_FDS: ['process', 'the open descriptors an execve passes on'],
   SW_CLOCK: ['run', 'the virtual clock: microseconds a presented frame (a run is then the same every time)'],
   SW_SESSION: ['run', 'a session to play ([sessions.md](sessions.md)): the host turns it into SW_SESSION_STEPS'],
@@ -279,6 +279,14 @@ record says when. What a list reads of it is there before the list's record is p
 of the list is for a value that no \`GPU_R_SIGNAL\` writes, before the CPU writes that value. Bytes a list may still read are not
 written. A host that sends the bytes before each list that reads them is right. One that keeps a copy may look for what
 changed once for all the lists whose records are in the ring when it begins, up to such a wait.
+
+A present that waits for the display may go by the host's refreshes: \`GPU_H_REFRESHES\` is 0 until the host counts them, then
+grows by one, never to 0, and wakes who waits on it, each time the display shows a frame: about 60 times a second at most,
+as the runtime tells an app of a display of 60 Hz. A host that does not know the word leaves it 0, and one that stops (a
+page that is not seen) is waited for once, 50 ms past the refresh; the runtime then goes by its clock.
+
+A 64-bit Windows app's Vulkan buffer that copies only write, in memory the app maps, has \`GPU_RESOURCE_READ_LATE\` as
+Direct3D 12's read back heaps do (since 2026-12-29), by the same rule.
 
 The host also says in the header what its device can do: \`GPU_H_FEATURES\`, set before it reads the first record.
 \`GPU_FEATURE_BC\` says that textures of the block-compressed formats can be made; OpenGL's S3TC textures are sent as
