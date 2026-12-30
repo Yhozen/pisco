@@ -124,7 +124,7 @@ say how. They all want a real graphics card and 16 GB of memory. More:
 - [Status and next steps](docs/status.md), by runtime. [The journey so far](docs/journey.md): what was built,
   measured and learned.
 - [How it works](docs/how-it-works.md) · [app images and `pisco`](docs/images.md) ·
-  [wasm32 or wasm64](docs/memory.md) · [hosts: the browser, its limits and a native host](docs/hosts.md)
+  [wasm32 or wasm64](docs/memory.md) · [hosts: the browser, its limits and a native host](docs/hosts.md) · [hardware ray tracing](docs/native-host.md)
 - [What slows a port down](docs/what-slows-a-port.md) · [the speed of lifted code](docs/speed.md) ·
   [the picture and the graphics card](docs/rendering.md) · [the player's page](docs/player.md)
 - [How a change is merged](docs/merging.md) · [the imports and Direct3D 12 methods answered for twelve early

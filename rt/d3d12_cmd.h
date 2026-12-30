@@ -47,6 +47,11 @@
 #define GPU_FEATURE_BC 1
 // GPU_L_TIMESTAMP writes the GPU's own time (WebGPU's timestamp-query)
 #define GPU_FEATURE_TIMESTAMP 2
+// ray queries in shaders, GPU_L_RAYS_BUILD, and storage buffers a shader has by their addresses (no browser has the first:
+// the native host does, docs/native-host.md)
+#define GPU_FEATURE_RAYS 4
+// storage textures of 23 more formats, R8_UNORM and R10G10B10A2_UNORM among them (WebGPU's texture-formats-tier1)
+#define GPU_FEATURE_FORMATS 8
 #define GPU_H_WORDS 16
 
 // The ids in the records (resources, root signatures, pipeline states) are the front end's that makes them, each front
@@ -219,6 +224,8 @@
 // an app made a shader (Direct3D 11's CreateVertexShader, CreatePixelShader). Nothing is drawn with it until a pipeline
 // state carries it (GPU_R_PSO, which carries its bytes again); a back end may compile it ahead, or pass over the record
 #define GPU_R_SHADER_MADE 20
+// the acceleration structure at an address ends (GPU_L_RAYS_BUILD): address lo, hi. The back end lets go of its own
+#define GPU_R_RAYS_END 21
 // the shader's pipeline states have root signatures that give the vertex and the pixel stage parameters of their own
 // (Direct3D 11's)
 #define GPU_SHADER_STAGES_APART 1
@@ -307,6 +314,18 @@
 // GPU_FEATURE_TIMESTAMP): destination buffer id, offset lo, hi. Nanoseconds (u64) on one line that never goes back,
 // written as a query's count is (GPU_H_SETTLED)
 #define GPU_L_TIMESTAMP 41
+// An acceleration structure built (only to a back end with GPU_FEATURE_RAYS): destination address lo, hi, source address
+// lo, hi (an update of what is there, which has the same geometry with vertices elsewhere; 0: built anew), kind (0: of
+// instances, 1: of geometry), the API's build flags (1 may be updated, 2 may be compacted, 4 fast to trace, 8 fast to
+// build, 16 little memory), a count, a word of 0. The structure itself is the back end's: it is known by the destination's
+// address, and the bytes there stay as they are. Of geometry: `count` times GPU_RAYS_WORDS words: type (0 triangles, 1
+// boxes), flags (1 opaque, 2 its any-hit once), transform address lo, hi (0: none; three rows of four floats), index
+// format (DXGI: 57 R16_UINT, 42 R32_UINT, 0: none), vertex format (DXGI), index count, vertex count, indices lo, hi, vertices
+// lo, hi, bytes from a vertex to the next. Of instances: address lo, hi of `count` instances of 64 bytes, as both
+// APIs have them (the 3x4 transform, 24 bits of index and 8 of mask, 24 of record offset and 8 of flags, the address
+// of the structure), then 1 where that is an array of their addresses. They are read as the list reaches the build
+#define GPU_L_RAYS_BUILD 42
+#define GPU_RAYS_WORDS 13
 
 // ---- descriptors: 32-byte records the front end writes into descriptor heaps in guest memory ----
 #define GPU_DESC_BYTES 32
@@ -317,6 +336,7 @@
 #define GPU_D_UAV 4
 #define GPU_D_CBV 5
 #define GPU_D_SAMPLER 6
+#define GPU_D_RAYS 7
 #define GPU_VIEW_REST_SHIFT 8
 // view words: kind, resource id, format, view dimension, first mip, mip count, first slice, slice count
 // a buffer's view (dimension 1): kind, resource id, format, 1, first element, element count, bytes an element (0: the
@@ -325,6 +345,7 @@
 // front end sets it: a buffer's copies (slots) are a multiple of 256 bytes apart, and elements of 12 bytes do not divide
 // that. It is 0 from the others, and in a view that GPU_L_CLEAR_UAV names
 // CBV: kind, 0, va lo, va hi, size
+// rays, an acceleration structure of instances: kind, 0, its address lo, hi (0: a structure of nothing, which no ray hits)
 // sampler: kind, filter, address u, address v, address w, max anisotropy, comparison, max lod (float bits)
 
 // a fence object's completed value (u64) sits at this offset from the object's address

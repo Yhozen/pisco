@@ -5,6 +5,7 @@
 // Environment: SW_* variables reach the runtime (SW_TRACE, SW_STRICT, SW_CLOCK, ...); SW_SAVES, SW_SESSION and SW_AUDIO_WAV
 // are the host's too. SW_DUMP_RAW=<file> writes each presented frame as packed RGBA (ffmpeg: -f rawvideo -pix_fmt rgba);
 // SW_KEYS=<json> is a scripted keyboard ([[ms, code, keyCode, down], ...], times on the virtual clock, as tools/run-chrome.mjs);
+// SW_GPU=native draws with this machine's GPU (web/gpu/native-host.mjs has its settings); without it nothing is drawn (null.js).
 // SW_MAX_FRAMES is the runtime's (videoout). SW_STATE=<file>: the app's state file, an AgentFS database
 // (web/state-node.mjs, imported only then: an app's saves in it). SW_ROOT=<folder> (a Linux app): the folder is the root of its file system and every program
 // in it has its module beside it (bin/bash -> bin/bash.wasm), for execve; with SW_EXE=<path of the first program>.
@@ -103,7 +104,7 @@ if (isMainThread) {
   // an exit from any of the app's threads: a flag in shared memory ([0] set, [1] the code) that this thread waits on.
   // (Not a BroadcastChannel: with one open in a blocked worker, Node took about 50 ms more to end the process.)
   const exitFlag = new Int32Array(new SharedArrayBuffer(8));
-  Atomics.waitAsync(exitFlag, 0, 0).value.then(async () => { cap?.end(); const s = gpu?.summary(); if (s) say(s); const t = gpu?.sent?.(); if (t) say(t); const ql = gpu?.queriesLine?.(); if (ql) say(ql); const pl = gpu?.pipelinesLine?.(); if (pl) say(pl); const code = exitFlag[1] || (gpu?.errors ? 119 : 0); if (state) state.end(code); else (await import('./leave.mjs')).leave(code); });
+  Atomics.waitAsync(exitFlag, 0, 0).value.then(async () => { cap?.end(); await gpu?.settled?.(); const s = gpu?.summary(); if (s) say(s); const t = gpu?.sent?.(); if (t) say(t); const ql = gpu?.queriesLine?.(); if (ql) say(ql); const pl = gpu?.pipelinesLine?.(); if (pl) say(pl); const ry = gpu?.raysLine?.(); if (ry) say(ry); const code = exitFlag[1] || (gpu?.errors ? 119 : 0); if (state) state.end(code); else (await import('./leave.mjs')).leave(code); });
   // SW_SESSION=<session.json>: the runtime's session player gets its steps (rt/windows-x86/input.c)
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('SW_')));
   // the image's settings for the runtime (its registry values: SW_REGISTRY), with the environment's after them
@@ -113,6 +114,8 @@ if (isMainThread) {
   if (process.env.SW_SESSION) { const s = JSON.parse(fs.readFileSync(process.env.SW_SESSION, 'utf8')); env.SW_SESSION_STEPS = sessionSteps(s); for (const [k, v] of Object.entries(sessionEnv(s))) if (!(k in env)) env[k] = v; }
   // the zone of this computer, for an app on the host's clock (docs/spec/platforms/windows.md, Local time)
   if (env.SW_TZ === undefined && !env.SW_CLOCK) { const zone = zoneRule(); if (zone) env.SW_TZ = zone; }
+  const native = process.env.SW_GPU === 'native';   // (drawn for real, on this machine's GPU: web/gpu/native-host.mjs)
+  if (process.env.SW_GPU && !native && process.env.SW_GPU !== 'null') { say(`SW_GPU=${process.env.SW_GPU}: native or null`); process.exit(2); }
   GPU_OPEN.onmessage = async (e) => {
     const { startNull } = await import('./gpu/null.js');
     if (capDir && !cap) {
@@ -120,7 +123,11 @@ if (isMainThread) {
       cap = startCapture({ memory, wide, from: +(process.env.SW_GPU_CAPTURE_FROM || 0), frames: +(process.env.SW_GPU_CAPTURE_FRAMES || 1), shot: process.env.SW_GPU_CAPTURE_AT || null, sink: fileSink(capDir), log: say, host: 'node',
         onEnd: () => say(`gpu capture: written to ${path.relative(process.cwd(), capDir) || '.'} (node tools/gpu-replay.mjs ${path.relative(process.cwd(), capDir)})`) });
     }
-    gpu = startNull(memory, e.data, { dir, log: say, wide, capture: cap });
+    if (!native) { gpu = startNull(memory, e.data, { dir, log: say, wide, capture: cap }); return; }
+    try {
+      const { startNative } = await import('./gpu/native-host.mjs');
+      gpu = await startNative({ memory, ring: e.data, wide, dir, log: say, capture: cap, png: writePng, shots: path.resolve(process.env.SW_SHOTS || path.join(image ? first : path.dirname(first), 'shots')) });
+    } catch (x) { say(`the native GPU host did not start: ${x.stack}`); process.exit(1); }
   };
   const compiled = new Map();
   const moduleOf = (where) => {

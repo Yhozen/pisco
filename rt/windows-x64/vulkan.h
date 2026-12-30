@@ -49,7 +49,7 @@ struct VQueue { VHdr h; u32 id; VDevice *device; VSync *idle; };
 
 // ---- shaders, descriptors, pipelines, passes, queries (vulkan.c makes them; vulkan_cmd.c records with them) ----
 enum { VO_SHADER = 0x200, VO_SAMPLER, VO_SET_LAYOUT, VO_PIPE_LAYOUT, VO_DESC_POOL, VO_SET, VO_PIPELINE, VO_RENDER_PASS, VO_FRAMEBUFFER,
-  VO_QUERY_POOL, VO_PIPE_CACHE, VO_UPDATE_TEMPLATE, VO_YCBCR };
+  VO_QUERY_POOL, VO_PIPE_CACHE, VO_UPDATE_TEMPLATE, VO_YCBCR, VO_ACCEL };
 typedef struct { VHdr h; u32 size; u8 *code; } VShader;        // a SPIR-V module's bytes, as the app gave them
 typedef struct { VHdr h; u32 w[8]; } VSampler;                 // its GPU_D_SAMPLER descriptor words
 // A descriptor set is guest memory of 32-byte descriptors (rt/d3d12_cmd.h): first the CBV/SRV/UAV table, n_res of them,
@@ -61,10 +61,11 @@ typedef struct { VHdr h; u32 refs, n, n_res, n_smp, n_dyn; VBinding *b; } VSetLa
 // A pipeline layout is a root signature (GPU_R_ROOTSIG): parameter 0 the push constants (root constants at space
 // GPU_PUSH_SPACE), then for set s the CBV/SRV/UAV table (parameter 1 + 2s) and the sampler table (2 + 2s)
 #define VSETS_MAX 8
-typedef struct { VHdr h; u32 root, n_sets, push_words; } VPipeLayout;
+typedef struct { VHdr h; u32 root, n_sets, push_words; VSetLayout *sets[VSETS_MAX]; } VPipeLayout;
 typedef struct VSet VSet;
 typedef struct { VHdr h; VSet *first; } VDescPool;
 struct VSet { VHdr h; VSetLayout *layout; VDescPool *pool; VSet *next; u32 *words; };
+void vk_write_set(VSet *s, u64 write);           // one VkWriteDescriptorSet of the app's, at guest address `write`, into s
 u32 vk_binding_at(VSetLayout *l, u32 binding);   // the index of a binding in the layout's list (l->n: none)
 // a render pass: its attachments (`first`: the subpass that uses it first, where a CLEAR load clears it) and subpasses
 // (attachment indices; VK_ATTACHMENT_UNUSED: none)
@@ -81,6 +82,13 @@ typedef struct { VHdr h; u32 id, bind, root, n_sets, push_words, topo, nodraw, d
 // a query pool: a guest buffer of results (u64 each; a GPU_R_RESOURCE buffer for occlusion, which the queue resolves
 // into) and after them a u64 for each, nonzero when the result is there
 typedef struct { VHdr h; u32 type, count, id; u64 words; } VQueryPool;
+
+// an acceleration structure (vulkan_rays.c): `addr`, where the app put it in its buffer, is the address the back end knows it by
+// (GPU_L_RAYS_BUILD). The structure itself is the back end's
+typedef struct { VHdr h; u32 type; u64 size, addr; } VAccel;
+int vk_can(u32 feature);                       // whether the back end's device has it (GPU_FEATURE_...)
+int vk_rays(void);                             // whether the back end's device has ray queries (GPU_FEATURE_RAYS)
+u32 *vk_emit(VCmd *cm, u32 op, u32 n);         // room for a list op's n words in a command buffer, zeroed
 
 #define VOBJ(T, kind_, a) ((T *)vk_obj(a, kind_))
 void *vk_obj(u64 a, u32 kind);                 // the structure at guest address a if it is of that kind, else 0

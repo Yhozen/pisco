@@ -24,6 +24,7 @@ static u32 *emit(VCmd *cm, u32 op, u32 n) {
   memset(p + 1, 0, 4ull * n);
   return p + 1;
 }
+u32 *vk_emit(VCmd *cm, u32 op, u32 n) { return emit(cm, op, n); }
 // an indexed draw's vertex buffers to size when it is submitted: the GPU_L_VB's words at `at` (the slots in `slots`)
 // and the indices it reads (count of isz bytes from ix) with its vertex offset
 struct VFix { u32 at, slots, count, isz; s32 base; u64 ix; };
@@ -363,7 +364,7 @@ IMP(vulkan_1, vkQueueSubmit2) { // (queue, count, submits, fence)
 struct VState {
   VPipeline *pipe[2];
   u32 sent_pso, sent_root[2], sent_topo, bound[2], dirty[2], push_dirty;
-  u64 res[2][VSETS_MAX], smp[2][VSETS_MAX];
+  u64 res[2][VSETS_MAX], smp[2][VSETS_MAX]; VSetLayout *pushed[2][VSETS_MAX];   // (pushed: the layout of the descriptors pushed there, 0: a set is bound)
   u32 push[64];
   u64 vb[16], vb_size[16]; u32 n_vb, vb_dirty, vb_stride[16], vb_sent, vb_said[16];
   u64 ib, ib_size; u32 ib_format, ib_scan, ib_said, ib_dirty;   // ib_scan: its bytes are the app's to read (above)
@@ -415,9 +416,19 @@ IMP(vulkan_1, vkCmdBindDescriptorSets) { // (cb, bind point, layout, first set, 
       }
       res = (uptr)w;
     }
-    s->res[bp][si] = res; s->smp[bp][si] = (uptr)set->words + 32ull * l->n_res;
+    s->res[bp][si] = res; s->smp[bp][si] = (uptr)set->words + 32ull * l->n_res; s->pushed[bp][si] = 0;
     s->bound[bp] |= 1u << si; s->dirty[bp] |= 1u << si;
   }
+}
+IMP(vulkan_1, vkCmdPushDescriptorSetKHR) { // (cb, bind point, layout, set, write count, writes): a set of the command buffer's own
+  VCmd *cm = CMD(ARG(0)); VPipeLayout *pl = VOBJ(VPipeLayout, VO_PIPE_LAYOUT, ARG(2)); u32 bp = (u32)ARG(1), si = (u32)ARG(3);
+  if (!cm || bp > 1 || !pl || si >= pl->n_sets || !pl->sets[si]) return;
+  // (the descriptors pushed before stay: a copy of them, as the draws before read theirs when they run)
+  VState *s = state(cm); VSetLayout *l = pl->sets[si]; u64 bytes = 32ull * (l->n_res + l->n_smp); u32 *w = keep_bytes(cm, bytes ? bytes : 32, 32);
+  if (s->pushed[bp][si] == l) memcpy(w, (void *)(uptr)s->res[bp][si], bytes);
+  else { memset(w, 0, bytes); for (u32 b = 0; b < l->n; b++) if (l->b[b].immutable) memcpy(w + 8 * (l->n_res + l->b[b].smp), l->b[b].immutable, 32ull * l->b[b].count); }
+  VSet set = {.layout = l, .words = w}; for (u32 k = 0; k < (u32)ARG(4); k++) vk_write_set(&set, ARG(5) + (u64)VKS_VkWriteDescriptorSet * k);
+  s->res[bp][si] = (uptr)w; s->smp[bp][si] = (uptr)w + 32ull * l->n_res; s->pushed[bp][si] = l; s->bound[bp] |= 1u << si; s->dirty[bp] |= 1u << si;
 }
 IMP(vulkan_1, vkCmdPushConstants) { // (cb, layout, stages, offset, size, values)
   VCmd *cm = CMD(ARG(0)); u32 off = (u32)ARG(3), n = (u32)ARG(4);

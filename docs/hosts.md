@@ -199,7 +199,8 @@ wamrc --enable-multi-thread -o out/bench/exnref.aot out/bench/exnref.wasm  # sam
    Tauri does fit as the window around option 4: a library, settings, building a title from its installer.
    (2026-12-08: the launcher, PISCO Play, takes option 2 as its window instead, Electron, because the browser host is
    the one that runs today; option 4 would plug in under it, per game: [launcher/README.md](../launcher/README.md).)
-4. **A native Rust host: wasmtime + wgpu** — the proposed fix if the browser becomes the limit. A third host,
+4. **A native Rust host: wasmtime + wgpu** — the proposed fix if the browser becomes the limit. (2026-12-29: its
+   drawing half runs, wgpu under Node with `backend.js` as it is, for ray tracing: [native-host.md](native-host.md).) A third host,
    inside `pisco run`, next to the browser and Node:
    - direct files, Metal / Vulkan / D3D12 through wgpu, real threads, the module compiled ahead of time at build;
    - wgpu's native-only features cover two of O3's gaps: arrays of textures (bindless) and 64-bit integers (mesh

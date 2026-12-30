@@ -343,12 +343,16 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_FILES` | debug | every file the app opens |
 | `SW_FMOD_TRACE` | debug | every FMOD call, to set against Wine's +snoop |
 | `SW_GL_STATS` | debug | OpenGL's calls between checkpoints, and each frame that took longer than 100 ms with what it did |
+| `SW_GPU` | run | Node: `native` draws on this machine's GPU ([native-host.md](../native-host.md)); without it nothing is drawn |
+| `SW_GPU_BACKEND` | run | with `SW_GPU=native`: `vulkan`, `dx12` or `metal` |
 | `SW_GPU_CAPTURE` | debug | a folder under `out/`: the GPU ring's records of some frames and the guest bytes they read are written there, for `tools/gpu-replay.mjs` (`web/gpu/capture.js`), in Node and in the page (`tools/run-chrome.mjs`). It holds the app's data: never committed |
 | `SW_GPU_CAPTURE_AT` | debug | with `SW_GPU_CAPTURE`: the frames after a session's `shot` of this name are captured, in place of `SW_GPU_CAPTURE_FROM`: a moment of a run whose count of presents is not the same twice (the host's clock) |
 | `SW_GPU_CAPTURE_FRAMES` | debug | with `SW_GPU_CAPTURE`: the frames captured (default 1) |
 | `SW_GPU_CAPTURE_FROM` | debug | with `SW_GPU_CAPTURE`: the presents before them (default 0); what makes and fills objects before is kept |
 | `SW_GPU_COUNTS` | debug | the null GPU back end answers occlusion queries, with one sample a draw inside them, this many milliseconds after their list ran (every third answer three times as many; a `GPU_EXECUTE_LATE` list is answered in parts, where its targets change after 200 draws, each part that long after the part before), and writes what a `GPU_EXECUTE_LATE` list copies into a `GPU_RESOURCE_READ_LATE` buffer then too (another list's, Direct3D 12's into a read back heap, at once); without it they answer 0 |
 | `SW_GPU_DRAWS` | debug | `before`: Direct3D 9's and OpenGL's draws and the GPU ring's reader as they were before their rework, in the page and in Node ([rendering.md](../rendering.md#the-switch)) |
+| `SW_GPU_NAME` | run | with `SW_GPU=native`: the GPU whose name has this in it |
+| `SW_GPU_RAYS` | debug | with `SW_GPU=native`: `0`, as on a GPU without ray queries |
 | `SW_GPU_TRACE` | debug | the null GPU back end: every record |
 | `SW_GPU_TRACE_FRAME` | debug | the null GPU back end: the records of this frame |
 | `SW_GPU_VERIFY` | debug | `1`: what a GPU back end keeps of a buffer on the GPU is compared with guest memory at each use, and a write no record reported is said (`web/gpu/sent.js`), in the page and in Node |
@@ -370,6 +374,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_SESSION_STEPS` | run | the steps of a session as the runtime's player reads them, separated by `;` |
 | `SW_SHOT` | test | a React Native app in Node: the last frame presented, as a PNG file |
 | `SW_SHOT_EVERY` | debug | the page saves every nth flip |
+| `SW_SHOTS` | run | with `SW_GPU=native`: the folder a session's shots go to (default: `shots/` beside the module) |
 | `SW_SMC` | debug | a DOS app: the code objects compared with what was loaded, to find code the program writes over (rt/dos) |
 | `SW_SPIRV_CAPTURE` | debug | vkCreateShaderModule logs each SPIR-V module once (pisco's warm-up uses it) |
 | `SW_STATE` | run | Node: the app's state file, an AgentFS database (web/state-node.mjs): what the app writes is kept there, in `/saves/<app>/` |
