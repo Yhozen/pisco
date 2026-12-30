@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Acceleration structures for backend.js (rt/d3d12_cmd.h GPU_L_RAYS_BUILD, GPU_D_RAYS), on a device that has them: the
+// native host's (native.mjs: createBlas, createTlas, buildAccelerationStructures). A structure is known by the address
+// the app builds it at. What a build reads is copied on the GPU into buffers of the structure's own first: wgpu takes
+// vertices at a multiple of their stride only, and from buffers made for that.
+import { GPU } from './cmd.gen.js';
+const INSTANCE = 64, VERTEX = { 6: ['float32x3', 12] }, INDEX = { 57: ['uint16', 2], 42: ['uint32', 4] };
+const BLAS_INPUT = 1024, MAY_UPDATE = 1;
+
+// said(s): logs it once. What a build is given (by), of the list it is in: encoder(), its encoder, outside of a pass; temps(),
+// what goes once the GPU is done; place(va, n): { r: { gpu }, offset } of n bytes the GPU reads there; guest(va, n): (a
+// promise of) their guest address, with what the GPU wrote there (0: none). A wait may begin another encoder
+export function raysOf({ device, g, said }) {
+  const at = new Map(), stats = { built: 0, updated: 0, triangles: 0, tops: 0, instances: 0, copied: 0, live: at };
+  const u64 = (lo, hi) => hi * 4294967296 + lo;
+  let none = null;
+  // n bytes at va in a buffer of ours (which: its name in `own`, the structure's buffers kept for its updates; null: the
+  // build's alone, which then goes with the segment). Copies are of whole words: `rest` bytes come before the first
+  // (least: the bytes the buffer has at least: wgpu wants the last vertex's whole stride)
+  const input = (by, own, which, va, n, least = 0) => {
+    const f = by.place(va, n), temps = by.temps(); if (!f) return null;
+    const rest = f.offset % 4, size = Math.ceil((rest + n) / 4) * 4, room = f.r.gpu.size - (f.offset - rest), has = Math.max(size, Math.ceil(least / 4) * 4); if (size > room) return null;
+    let b = own?.get(which); if (!b || b.size < has) { if (b) temps.push(b); b = device.createBuffer({ size: has, usage: BLAS_INPUT | GPUBufferUsage.COPY_DST }); if (own) own.set(which, b); else temps.push(b); }
+    by.encoder().copyBufferToBuffer(f.r.gpu, f.offset - rest, b, 0, size); stats.copied += size; return { buffer: b, rest };
+  };
+  const bottom = (a, by) => {
+    const to = u64(a[0], a[1]), from = u64(a[2], a[3]), flags = a[5] & 29, sizes = [], reads = [];
+    for (let k = 0; k < a[6]; k++) {
+      const w = a.subarray(8 + GPU.RAYS_WORDS * k, 8 + GPU.RAYS_WORDS * (k + 1)), [type, gflags, , , ixf, vf, indices, vertices] = w, v = VERTEX[vf], ix = INDEX[ixf];
+      if (type !== 0) { said('gpu: rays: geometry of boxes: left out'); continue; }
+      if (!v) { said(`gpu: rays: vertices of DXGI format ${vf}: left out`); continue; }
+      if (!(ix ? indices : vertices) || !vertices) continue;
+      sizes.push({ vertexFormat: v[0], vertexCount: vertices, ...(ix ? { indexFormat: ix[0], indexCount: indices } : {}), flags: gflags & 3 });
+      reads.push({ w, v, ix, indices, vertices, transform: u64(w[2], w[3]) });
+    }
+    if (!sizes.length) { at.set(to, { empty: true }); return; }
+    const key = JSON.stringify([flags, sizes, reads.map((r) => !!r.transform)]); let s = at.get(to);
+    // (built anew where it was: wgpu would update what may be updated, and an app that asks for a build wants its speed back)
+    const update = from > 0 && s?.key === key; if (s?.key !== key || (flags & MAY_UPDATE && !update)) {
+      const own = s?.own; s = { key, own: flags & MAY_UPDATE ? own ?? new Map() : null, blas: device.createBlas({ geometries: sizes, flags: flags | (reads.some((r) => r.transform) ? 32 : 0), update: !!(flags & MAY_UPDATE) }) };
+      if (own && !s.own) by.temps().push(...own.values()); at.set(to, s);
+    }
+    const geometries = [];
+    for (let k = 0; k < reads.length; k++) {
+      const { w, v, ix, indices, vertices, transform } = reads[k], stride = w[12] || v[1];
+      const vb = input(by, s.own, `v${k}`, u64(w[10], w[11]), stride * (vertices - 1) + v[1], stride * vertices), ib = ix ? input(by, s.own, `i${k}`, u64(w[8], w[9]), indices * ix[1]) : null, tb = transform ? input(by, s.own, `t${k}`, transform, 48) : null;
+      if (!vb || (ix && !ib) || (transform && !tb) || vb.rest || (ib && ib.rest % ix[1]) || tb?.rest) { said('gpu: rays: geometry that is not in a buffer, or not at a whole word: its structure is empty'); at.set(to, { empty: true }); return; }
+      geometries.push({ vertexBuffer: vb.buffer, firstVertex: 0, vertexStride: stride, ...(ib ? { indexBuffer: ib.buffer, firstIndex: ib.rest / ix[1] } : {}), ...(tb ? { transformBuffer: tb.buffer, transformOffset: 0 } : {}) });
+      stats.triangles += (ix ? indices : vertices) / 3;
+    }
+    by.encoder().buildAccelerationStructures([{ blas: s.blas, geometries }]); stats[update ? 'updated' : 'built']++;
+  };
+  const top = async (a, by) => {
+    const to = u64(a[0], a[1]), n = a[6], list = u64(a[8], a[9]), instances = []; let rows = n ? await by.guest(list, n * (a[10] ? 8 : INSTANCE)) : 0;
+    if (n && !rows) { said('gpu: rays: instances that are in no memory: a structure of nothing'); }
+    const each = []; for (let k = 0; rows && k < n; k++) { g.refresh(); each.push(a[10] ? await by.guest(u64(g.u32[(g.gp(rows) >> 2) + 2 * k], g.u32[(g.gp(rows) >> 2) + 2 * k + 1]), INSTANCE) : rows + INSTANCE * k); }
+    g.refresh();
+    for (const p of each) {
+      if (!p) { instances.push(null); continue; }
+      const i = g.gp(p) / 4, u = g.u32, m = new Float32Array(12); for (let k = 0; k < 12; k++) m[k] = g.f32[i + k];
+      const of = u64(u[i + 14], u[i + 15]), s = of ? at.get(of) : null;
+      if (of && !s) said('gpu: rays: an instance of a structure that was not built: left out');
+      // (flags: 1 its triangles face both ways, 2 their front counts the other way round, 4 opaque, 8 not. wgpu has the last three)
+      const flags = u[i + 13] >>> 24; instances.push(s?.blas ? { blas: s.blas, transform: m, customData: u[i + 12] & 0xFFFFFF, mask: u[i + 12] >>> 24, record: u[i + 13] & 0xFFFFFF, flags: flags >> 1 & 7 } : null);
+    }
+    let s = at.get(to); if (!s?.tlas || s.room < instances.length || s.flags !== (a[5] & 28)) at.set(to, s = { flags: a[5] & 28, room: Math.max(8, Math.ceil(instances.length * 1.5)), tlas: null }), s.tlas = device.createTlas({ maxInstances: s.room, flags: s.flags });
+    by.encoder().buildAccelerationStructures([], [{ tlas: s.tlas, instances }]); stats.tops++; stats.instances = Math.max(stats.instances, instances.length);
+  };
+  return {
+    stats,
+    // (a: a GPU_L_RAYS_BUILD's words)
+    build: (a, by) => (a[4] === 1 ? bottom(a, by) : top(a, by)),
+    // what a GPU_D_RAYS descriptor binds
+    bound(va, encoder) {
+      const s = va ? at.get(va) : null; if (s?.tlas) return s.tlas;
+      if (va) said('gpu: rays: traced through a structure that was not built: no ray hits');
+      if (!none) { none = device.createTlas({ maxInstances: 1, flags: 4 }); encoder().buildAccelerationStructures([], [{ tlas: none, instances: [] }]); }
+      return none;
+    },
+    end(va) { const s = at.get(va); at.delete(va); return s?.own ? [...s.own.values()] : []; },
+    line: () => (stats.built + stats.tops ? `gpu rays: ${stats.built} structures of triangles built and ${stats.updated} updated (${stats.triangles} triangles), ${stats.tops} of instances (${stats.instances} at most); ${(stats.copied / 1048576).toFixed(1)} MiB copied for them; ${at.size} are there` : ''),
+  };
+}

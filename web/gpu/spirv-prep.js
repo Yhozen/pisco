@@ -36,7 +36,7 @@ const OP = { Name: 5, Extension: 10, Capability: 17, EntryPoint: 15, ExecutionMo
   ConstantComposite: 44, SpecConstantTrue: 48, SpecConstantFalse: 49, SpecConstant: 50, SpecConstantComposite: 51, SpecConstantOp: 52,
   Function: 54, FunctionEnd: 56, FunctionCall: 57, Variable: 59, Load: 61, Store: 62, CopyMemory: 63, AccessChain: 65, InBoundsAccessChain: 66,
   Decorate: 71, MemberDecorate: 72, IsNan: 156, IsInf: 157, FUnordNotEqual: 183, ExecutionModeId: 331 };
-const DEC = { SpecId: 1, Block: 2, BufferBlock: 3, ArrayStride: 6, BuiltIn: 11, NonWritable: 24, Location: 30, Binding: 33, DescriptorSet: 34 };
+const DEC = { SpecId: 1, Block: 2, BufferBlock: 3, ArrayStride: 6, BuiltIn: 11, NonWritable: 24, NonReadable: 25, Location: 30, Binding: 33, DescriptorSet: 34 };
 const SC = { UniformConstant: 0, Input: 1, Uniform: 2, Output: 3, PushConstant: 9, StorageBuffer: 12 };
 const GROUP = { cbv: 0, srv: 1, sampler: 2, uav: 3 };
 // DXIL's resource kinds, which the DXIL translations' JSON says (dxil2spv): the same numbers here
@@ -214,6 +214,9 @@ function typeName(x, t) {
 export function rewrite(bytes) {
   const m = parse(bytes); order(m);
   const fixes = [];
+  // (a buffer that is only written: WebGPU binds one to be read and written. An image's NonReadable stays: it is its access)
+  const buffers = new Set(m.insts.filter((i) => opOf(i) === OP.Variable && i[3] !== SC.UniformConstant).map((i) => i[2]));
+  m.insts = m.insts.filter((i) => !((opOf(i) === OP.MemberDecorate && i[3] === DEC.NonReadable) || (opOf(i) === OP.Decorate && i[2] === DEC.NonReadable && buffers.has(i[1]))));
   // images naga has none of: input attachments, texel buffers, arrays of images (below)
   const B = builder(m), split = new Map(), pointers = bufferPointers(m, B, fixes), rays = rayQueries(m, B, fixes);   // (spirv-rays.js)
   structHoles(m, B, fixes);
@@ -258,9 +261,9 @@ export function rewrite(bytes) {
       continue;
     }
     if (pointers.has(id)) {   // (a buffer by its address in the push constants)
-      const { pointer, binding } = pointers.get(id), mems = x.members.get(t) || [], readonly = mems.some((d) => d[3] === DEC.NonWritable);
+      const { pointer, binding, words } = pointers.get(id), mems = x.members.get(t) || [], readonly = mems.some((d) => d[3] === DEC.NonWritable);
       decorate.push(ins(OP.Decorate, id, DEC.DescriptorSet, GROUP.uav), ins(OP.Decorate, id, DEC.Binding, binding), ...(readonly ? [ins(OP.Decorate, id, DEC.NonWritable)] : []));
-      resources.set(`${GROUP.uav}/${binding}`, { kind: 'uav', space: PUSH_SPACE, register: binding, count: 1, resourceKind: RK.structured, group: GROUP.uav, binding, id, pointer, ...(readonly ? { readonly } : {}) });
+      resources.set(`${GROUP.uav}/${binding}`, { kind: 'uav', space: PUSH_SPACE, register: binding, count: 1, resourceKind: RK.structured, group: GROUP.uav, binding, id, pointer, ...(words ? { words } : {}), ...(readonly ? { readonly } : {}) });
       continue;
     }
     if (texels.has(id)) { kind = 'srv'; rk = RK.typed; }
@@ -878,7 +881,11 @@ function holds(x, t, arrays, seen = new Set()) {
   if (opOf(d) === OP.TypeArray || opOf(d) === OP.TypeRuntimeArray) return holds(x, d[2], arrays, seen);
   return false;
 }
-export const needsSplit = (bytes) => { const m = parse(bytes); return m.insts.some((i) => opOf(i) === OP.TypeSampledImage); };
+// (pointers to buffers kept in local variables, as glslang writes them when it does not optimize: the values themselves)
+export const passesFor = (bytes, fold = false) => {
+  const m = parse(bytes), has = (op, v) => m.insts.some((i) => opOf(i) === op && (v === undefined || i[1] === v));
+  return [...(has(OP.TypeSampledImage) ? ['--split-combined-image-sampler'] : []), ...(fold ? ['--fold-spec-const-op-composite'] : []), ...(has(OP.Capability, 5347) ? ['--eliminate-local-single-block', '--eliminate-local-single-store', '--ssa-rewrite', '--eliminate-dead-code-aggressive'] : [])];
+};
 
 // ---- step 3: the WGSL naga wrote, and the JSON ----
 // naga makes y up (it negates the position's y, as Vulkan's clip space has y down): that negation becomes a product

@@ -13,7 +13,7 @@
 import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import { execFileSync } from 'node:child_process';
 import { translate } from './dxbc-wgsl/dxbc2wgsl.mjs';
 import { findSpirv, spirvDigest } from '../web/gpu/spirv.js';
-import { freeze, rewrite, finish, needsSplit } from '../web/gpu/spirv-prep.js';
+import { freeze, rewrite, finish, passesFor } from '../web/gpu/spirv-prep.js';
 import { leave } from '../web/leave.mjs';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const argv = process.argv.slice(2); let out = null; const files = [];
@@ -103,7 +103,7 @@ function spirv(mod, digest) {
   const run = (cmd, args) => { try { return execFileSync(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { const err = new Error(`${path.basename(cmd)}: ${String(e.stderr || e.message).trim().split('\n').filter((l) => !l.includes('WARN')).slice(0, 4).join(' | ')}`); err.tool = true; throw err; } };
   const once = (all) => {
     const f = freeze(mod, all); let bytes = f.bytes;
-    const passes = [...(needsSplit(bytes) ? ['--split-combined-image-sampler'] : []), ...(f.fold ? ['--fold-spec-const-op-composite'] : [])];
+    const passes = passesFor(bytes, f.fold);
     const a = path.join(tmp, `${digest}.in.spv`), o = path.join(tmp, `${digest}.opt.spv`), s = path.join(tmp, `${digest}.spv`), w = path.join(tmp, `${digest}.wgsl`), v = path.join(tmp, `${digest}.out.wgsl`);
     if (passes.length) { fs.writeFileSync(a, bytes); run(spirvOpt, ['--skip-validation', ...passes, a, '-o', o]); bytes = fs.readFileSync(o); }   // (naga is the judge, not spirv-val)
     const r = rewrite(bytes);

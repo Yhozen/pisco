@@ -1,0 +1,33 @@
+#version 460
+// SPDX-License-Identifier: GPL-2.0-or-later
+// vkrays: a ray a cell of a grid, straight ahead, through a scene of instances. Of the triangles that are not opaque only
+// every second is hit (the shader confirms those). What the nearest hit is goes into the buffer, and whether a second ray,
+// which ends at the first triangle it meets, met one.
+#extension GL_EXT_ray_query : require
+layout(local_size_x = 8, local_size_y = 8) in;
+struct Cell { uint what, triangle, t, place, u, v, origin, any; };
+layout(set = 0, binding = 0, std430) writeonly buffer Out { Cell cell[]; };
+layout(set = 1, binding = 0) uniform accelerationStructureEXT scene;
+layout(push_constant) uniform Push { uint w, h, mask; } push;
+rayQueryEXT q;   // (of the module: vkQuake has it there)
+uint fixed8(float x) { return uint(int(floor(x * 256 + 0.5))); }
+void main() {
+  uvec2 at = gl_GlobalInvocationID.xy; if (at.x >= push.w || at.y >= push.h) return;
+  vec3 from = vec3(float(at.x) + 0.37, float(at.y) + 0.41, -10), ahead = vec3(0, 0, 1);
+  rayQueryInitializeEXT(q, scene, gl_RayFlagsNoneEXT, push.mask, from, 0.001, ahead, 100);
+  while (rayQueryProceedEXT(q)) {
+    if (rayQueryGetIntersectionTypeEXT(q, false) == gl_RayQueryCandidateIntersectionTriangleEXT && (rayQueryGetIntersectionPrimitiveIndexEXT(q, false) & 1) == 0) rayQueryConfirmIntersectionEXT(q);
+  }
+  Cell c = Cell(0, 0, 0, 0, 0, 0, 0, 0);
+  if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionTriangleEXT) {
+    vec2 b = rayQueryGetIntersectionBarycentricsEXT(q, true); mat4x3 m = rayQueryGetIntersectionObjectToWorldEXT(q, true);
+    c.what = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(q, true)) | uint(rayQueryGetIntersectionInstanceIdEXT(q, true)) << 16 | (rayQueryGetIntersectionFrontFaceEXT(q, true) ? 1u << 24 : 0u);
+    c.triangle = uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, true)) | uint(rayQueryGetIntersectionGeometryIndexEXT(q, true)) << 16;
+    c.t = fixed8(rayQueryGetIntersectionTEXT(q, true)); c.place = fixed8(m[3].x); c.u = fixed8(b.x); c.v = fixed8(b.y);
+    c.origin = fixed8(rayQueryGetWorldRayOriginEXT(q).z + rayQueryGetWorldRayDirectionEXT(q).z);
+  }
+  rayQueryEXT near;
+  rayQueryInitializeEXT(near, scene, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT | gl_RayFlagsSkipClosestHitShaderEXT, push.mask, from, 0.0, ahead, 12.5);
+  rayQueryProceedEXT(near); c.any = rayQueryGetIntersectionTypeEXT(near, true) == gl_RayQueryCommittedIntersectionNoneEXT ? 0 : 1;
+  cell[at.y * push.w + at.x] = c;
+}

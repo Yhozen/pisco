@@ -21,6 +21,7 @@ import { overComputeLimits } from './compute-limits.js';
 import { Addresses } from './addresses.js';
 import { pipelineLayouts, sampledIn, firstOnly, nearestIn, ofDirect3D11 } from './layouts.js';
 import { startExplicit } from './explicit.js';
+import { raysOf } from './rays.js';
 import { viewShape, viewFrom, wrongNumbers } from './view-shape.js';
 import { viewFormats } from './view-formats.js';
 import { uploads } from './uploads.js';
@@ -85,7 +86,7 @@ const renderableAlways = (f) => f && !isDepth(f) && !/snorm|^bc|rg11b10|rgb9e5|1
 const DRAWN_AS = { rgba8snorm: 'rgba16float', rg8snorm: 'rg16float', r8snorm: 'r16float', rgba16snorm: 'rgba16float', rg16snorm: 'rg16float', r16snorm: 'r16float',
   rgba16unorm: 'rgba16float', rg16unorm: 'rg16float', r16unorm: 'r16float' };
 const blockOf = (f) => (f && f.startsWith('bc') ? 4 : 1);
-const WORK = new Set([GPU.L_DRAW, GPU.L_DRAW_INDEXED, GPU.L_DRAW_INDEXED_X, GPU.L_DRAW_INDIRECT, GPU.L_DRAW_INDEXED_INDIRECT, GPU.L_DISPATCH, GPU.L_DISPATCH_INDIRECT]);
+const WORK = new Set([GPU.L_DRAW, GPU.L_DRAW_INDEXED, GPU.L_DRAW_INDEXED_X, GPU.L_DRAW_INDIRECT, GPU.L_DRAW_INDEXED_INDIRECT, GPU.L_DISPATCH, GPU.L_DISPATCH_INDIRECT, GPU.L_RAYS_BUILD]);
 const L_CONSTANTS = GPU.L_CONSTANTS, L_DRAW = GPU.L_DRAW, L_DRAW_INDEXED = GPU.L_DRAW_INDEXED, L_SCISSORS = GPU.L_SCISSORS, L_VIEWPORTS = GPU.L_VIEWPORTS;
 const L_TABLE = GPU.L_TABLE, L_BLEND_FACTOR = GPU.L_BLEND_FACTOR, L_STENCIL_REF = GPU.L_STENCIL_REF;
 const u64 = (lo, hi) => hi * 4294967296 + lo; // GPU addresses fit a double
@@ -201,7 +202,7 @@ for (const what of ['setPipeline', 'setVertexBuffer', 'setIndexBuffer', 'setView
 export async function startBackend({ memory, ring: ringAddr, wide = false, device, canvas, dir, log = console.log, onFrame = null, keepAll = false, onShot = null, onPresent = null, fetchFile = fetch, passProbe = null, floatScan = null, scale = 1, aniso = 0, displaySize = null, before = false, verify = false, capture = null,
   pipelines = 'wait', records = [], warm = true, foresight = true, savePipelines = null, shaderStore = null, hitches = 0, pieces = null, storage = 'written' }) {
   scale = Math.max(1, Math.min(4, Math.floor(+scale || 1))); aniso = Math.max(0, Math.min(16, Math.floor(+aniso || 0)));
-  const ring = new Ring(memory, ringAddr, wide, (device.features.has('texture-compression-bc') ? GPU.FEATURE_BC : 0) | (device.features.has('timestamp-query') ? GPU.FEATURE_TIMESTAMP : 0)), g = ring.g;
+  const ring = new Ring(memory, ringAddr, wide, (device.features.has('texture-compression-bc') ? GPU.FEATURE_BC : 0) | (device.features.has('timestamp-query') ? GPU.FEATURE_TIMESTAMP : 0) | (device.rays ? GPU.FEATURE_RAYS : 0)), g = ring.g;
   // The log of long frames (stops.js). answered(p): the ring waits for something the GPU gives back. The waits it does not
   // wrap are seen as the page's own time: a timestamp's first submit, the debug aids' (probe, floatscan), a capture's
   const stops = hitches > 0 ? new Stops({ least: hitches, say: (l) => console.log(l) }) : null, answered = stops ? (p) => stops.wait('answers', p) : (p) => p;
@@ -356,7 +357,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const writes = b.kind === 'uav' && !pl.stages.every((s2) => { const o = s2.info.resources.find((q) => q.group === b.group && q.binding === b.binding); return !o || o.readonly; });
       const type = stg.types[gkey] || '', isBuffer = type.startsWith('array') || type.startsWith('ptr') || !!stg.buffers?.has(gkey);
       const dimension = type.startsWith('texture_cube_array') ? 'cube-array' : type.startsWith('texture_cube') || type.startsWith('texture_depth_cube') ? 'cube' : type.includes('2d_array') ? '2d-array' : type.startsWith('texture_3d') || type.includes('storage_3d') ? '3d' : type.startsWith('texture_1d') || type.includes('storage_1d') ? '1d' : '2d';
-      const descKind = { srv: GPU.D_SRV, uav: GPU.D_UAV, uavsize: GPU.D_UAV, srvfirst: GPU.D_SRV, uavfirst: GPU.D_UAV, sampler: GPU.D_SAMPLER, cbv: GPU.D_CBV }[b.kind];
+      const descKind = { srv: GPU.D_SRV, uav: GPU.D_UAV, uavsize: GPU.D_UAV, srvfirst: GPU.D_SRV, uavfirst: GPU.D_UAV, sampler: GPU.D_SAMPLER, cbv: GPU.D_CBV }[b.kind];   // (not of an acceleration structure: GPU_D_RAYS)
       (groups[b.group] ??= [b.group, []])[1].push(list.length);
       const uniform = b.kind === 'srv' && +/^array<vec4<u32>, (\d+)>$/.exec(type)?.[1] * 16 || 0;   // (a buffer read as a uniform one: its bytes)
       // (of all the stages that read it: they have one entry in the layout. alone: no sampler reads it, and its loads take
@@ -555,6 +556,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     }
   };
 
+  const rays = device.rays ? raysOf({ device, g, said: (s) => once(s, s) }) : null; stats.raysLine = () => rays?.line() ?? '';   // (acceleration structures: the native host's device has them)
   const pipeStats = stats.pipes = pipelineStats();   // (pipelines.js: what was made, waited for and skipped)
   // The policy for a draw whose pipeline is not made, and each frame's budget for waiting (pipelines.js)
   const policy = pipelinePolicy(pipelines), budget = new FrameBudget(policy, pipeStats); pipeStats.policy = policy.name; if (stops) budget.around = (kind, p) => stops.wait(kind, p);
@@ -2364,6 +2366,21 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
     // then of the old one, and all is looked for once more)
     let remade = false;
     const bindGroups = (pl, bp) => { for (;;) { remade = false; const l = bindOnce(pl, bp); if (!remade) return l; } };
+    // a buffer that a SPIR-V shader has by its address, which is in the push constants (spirv-rays.js): what is there now
+    const byAddress = ({ b, writes }, rs, bp) => {
+      const w = rs ? locate(rs, 'cbv', b.space, 0, 0) : null, at = (w ? st.args[bp][w.i]?.block ?? 0 : 0) * 64 + b.pointer / 4, va = u64(cWords[at], cWords[at + 1]), f = va ? bufferAt(va) : null;
+      if (!f) { lack = 'a buffer by an address where none is'; return null; }
+      const past = b.words ? va % 256 : 0, from = f.offset - past;   // (the shader adds those bytes itself)
+      if (from < 0 || from % 256 || past % 4) { lack = 'a buffer by an address that is not at a multiple of 256'; return null; }
+      if (writes) wrote(f.r, f.offset); return { buffer: f.r.gpu, offset: from, size: Math.floor((f.r.gpu.size - from) / 4) * 4 };
+    };
+    const outside = () => { endPass(); flushClears(); return enc; };   // (the encoder, with no pass open)
+    // (the guest address of n bytes at an address of the app's, with what the GPU wrote there read back; 0: none)
+    const inGuest = async (va, n) => {
+      const f = findVA(va); if (!f) return isGuest(va) ? va : 0; if (!f.r.backing) return 0;
+      if (written.has(f.r)) await flushHome(); if (holding.has(f.r) || f.r.held?.length) await home(f.r, f.offset, n, true); return f.r.backing + f.offset;
+    };
+    const raysBy = { encoder: outside, temps: () => temps, place: bufferAt, guest: inGuest };
     const bindOnce = (pl, bp) => {
       if (texelUse.length) texelUse = [];
       if (aside.length) aside = [];
@@ -2411,6 +2428,8 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
         }
         if (kind === 'vertices') { got[k] = fromMultiple(st.vbs[b.register] && vertexPlace(st.vbs[b.register]), st.vbs[b.register]?.size, b.nth); continue; }   // (what a geometry shader that makes triangles reads)
         if (kind === 'indices') { got[k] = fromMultiple(drawIb.at, drawIb.size, -1); continue; }
+        if (b.pointer !== undefined) { if (!(got[k] = byAddress(list[k], rs, bp))) return null; continue; }
+        if (type === 'acceleration_structure') { const d = fetch(w, bp)?.desc; got[k] = rays.bound(d?.[0] === GPU.D_RAYS ? u64(d[2], d[3]) : 0, outside); continue; }   // (its descriptor names an address, and what is there may be built again)
         rec = []; stats.bindings.worked++;
         let rr = fetch(w, bp);
         const src = sourceOf(w, bp, rr);
@@ -3471,6 +3490,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
         case GPU.L_DRAW_INDIRECT: { const w = draw(false, null, null, [res.get(a[0]), u64(a[1], a[2])]); if (w) await w; } break;
         case GPU.L_DRAW_INDEXED_INDIRECT: { const w = draw(true, null, null, [res.get(a[0]), u64(a[1], a[2])]); if (w) await w; } break;
         case GPU.L_DISPATCH_INDIRECT: await dispatch(null, [res.get(a[0]), u64(a[1], a[2])]); break;
+        case GPU.L_RAYS_BUILD: if (rays) await rays.build(a, raysBy); else skip('an acceleration structure on a device without them'); break;
         case GPU.L_DRAW_INDEXED_X: { const format = a[2] === 57 ? 'uint16' : 'uint32', size = a[3] * (format === 'uint16' ? 2 : 4), va = u64(a[0], a[1]); await draw(true, [a[3], 1, 0, 0, 0], { va, size, format, at: bufferAt(va, size) }); break; }
         case GPU.L_COPY_BUFFER: {
           endPass(); flushClears();
@@ -3748,6 +3768,7 @@ ${body}  let sum = ${taps.join('\n    + ')};
     switch (op) {
     case GPU.R_RESOURCE: createResource(words(g, at, Math.min(n >> 2, 15))); break;
     case GPU.R_DESTROY: { const r = res.get(g.u32[at / 4]); if (r) { res.delete(r.id); r.gone = true; if (++dead >= DEAD_KEPT) { resEpoch++; dead = 0; } book.destroyed(r); if (r.dim === 0 && r.va) vas.remove(r.va, r); r.retired = explicit.retire(r); sending.end(r); } break; }   // (retired: explicit.js destroys its own once it is submitted)
+    case GPU.R_RAYS_END: for (const b of rays?.end(u64(g.u32[at / 4], g.u32[at / 4 + 1])) ?? []) sending.end({ gpu: b }); break;
     case GPU.R_ROOTSIG: { const id = g.u32[at / 4], len = g.u32[at / 4 + 1]; rootsigs.set(id, parseRootSignature(g.copy(at + 8, len))); break; }
     case GPU.R_PSO: createPSO(at, n); { const p = psos.get(g.u32[at / 4]); if (p && !rootsigs.get(p.rootId) && p.vsBytes && !p.spirv) { p.rootId = -p.id; rootsigs.set(p.rootId, parseRootSignature(p.vsBytes)); } if (p) delete p.vsBytes; } break;
     case GPU.R_EXECUTE: await execute(at + 4, n - 4); break;

@@ -6,7 +6,9 @@
 //                   PhysicalStorageBuffer): the buffer becomes a storage buffer of the shader's own, at
 //                   @group(3) @binding(POINTER_BINDING and up), and the JSON says where in the push constants its address
 //                   is ("pointer", in bytes): the back end binds what is at that address. An address worked out in
-//                   the shader, or read from a buffer, is refused: nobody could say then what to bind.
+//                   the shader, or read from a buffer, is refused: nobody could say then what to bind. A storage buffer
+//                   is bound at a multiple of 256 bytes, an address may be at any word: where the buffer is an array of
+//                   words, the shader adds the address's last 8 bits to its index, and the JSON says so ("words").
 //   rayQueries      each operation on a ray query becomes a call of a function pisco_rq_<what>, with a stand-in body,
 //                   and a ray query a structure PiscoRayQuery, a variable of the function that uses it. raysOut then
 //                   puts in place of each call what a device has: 'hardware', WGSL's ray queries as wgpu has them
@@ -52,7 +54,10 @@ export function bufferPointers(m, B, fixes) {
     for (const k of c.slice(4)) { const n = consts.get(k), s = types.get(t); if (n === undefined || opOf(s) !== OP.TypeStruct) return undefined; at += offsets.get(`${t}/${n}`) ?? 0; t = s[2 + n]; }
     return at;
   };
-  const vars = new Map(), same = new Map(), dead = new Set();
+  // (an array of words and nothing else: OpTypeStruct of an OpTypeRuntimeArray, 4 bytes from one to the next)
+  const strides = new Map(); for (const i of m.insts) if (opOf(i) === OP.Decorate && i[2] === 6) strides.set(i[1], i[3]);
+  const ofWords = (type) => { const st = types.get(types.get(type)[3]), a = st && opOf(st) === OP.TypeStruct && st.length === 3 ? types.get(st[2]) : null; return !!a && opOf(a) === 29 && strides.get(a[1]) === 4 && [OP.TypeInt, OP.TypeFloat].includes(opOf(types.get(a[2]))); };
+  const vars = new Map(), same = new Map(), dead = new Set(), low = new Map();   // (low: of a pointer, the chain to its two words)
   for (const i of m.insts) {
     const op = opOf(i);
     if (!physical.has(i[1]) || isType(op) || op === OP.Name || op === OP.Decorate || op === OP.MemberDecorate) continue;
@@ -60,10 +65,22 @@ export function bufferPointers(m, B, fixes) {
     if (op !== OP.Bitcast && op !== OP.ConvertUToPtr && op !== OP.Load && op !== OP.CopyObject) throw new Error(`a pointer to a buffer made by op ${op}`);
     const at = place(op === OP.Load ? i[2] : i[3]); if (at === undefined) throw new Error('a pointer to a buffer that is not a push constant as it is');
     const key = `${at}/${i[1]}`; let v = vars.get(key);
-    if (!v) { v = B.id(); vars.set(key, v); out.set(v, { pointer: at, binding: POINTER_BINDING + out.size, type: i[1] }); }
+    if (!v) { v = B.id(); vars.set(key, v); out.set(v, { pointer: at, binding: POINTER_BINDING + out.size, type: i[1], words: ofWords(i[1]) }); }
+    if (out.get(v).words) { let d = op === OP.Load ? i : defs.get(i[3]); while (opOf(d) !== OP.Load) d = defs.get(d[3]); low.set(i[2], defs.get(d[3])); }
     same.set(i[2], v); dead.add(i);
   }
   drop(m, dead);
+  if (low.size) {   // the index of each access, and the words the address is past a multiple of 256
+    const word = B.type(OP.TypePointer, SC.PushConstant, u32), zero = B.constant(u32, 0), mask = B.constant(u32, 255), two = B.constant(u32, 2), l = [];
+    for (const i of m.insts) {
+      if ((opOf(i) === OP.AccessChain || opOf(i) === OP.InBoundsAccessChain) && low.has(i[3]) && i.length > 5) {
+        const [p, w, a, b, c, n] = [B.id(), B.id(), B.id(), B.id(), B.id(), B.id()], t = defs.get(i[5])[1];
+        l.push(ins(OP.AccessChain, word, p, ...low.get(i[3]).slice(3), zero), ins(OP.Load, u32, w, p), ins(199, u32, a, w, mask), ins(194, u32, b, a, two), ins(OP.Bitcast, t, c, b), ins(128, t, n, i[5], c)); i[5] = n;
+      }
+      l.push(i);
+    }
+    m.insts = l;
+  }
   for (const i of m.insts) {
     const op = opOf(i);
     if (op === OP.TypePointer && i[2] === SC.Physical) i[2] = SC.StorageBuffer;
@@ -143,7 +160,7 @@ export function rayQueries(m, B, fixes) {
       other.set(i, [tell(call(`pisco_rq_begin_${s.name}`, 'void', BEGIN, { begin: s.name }), i[1], ...i.slice(3, 9)), ...[...kept.values()].filter((x) => x.query === i[1]).map((x) => ins(OP.Store, x.v, i[3 + x.k]))]);
     } else if (op === 4477) other.set(i, [ins(OP.FunctionCall, i[1], i[2], call('pisco_rq_proceed_', 'bool', [], { proceed: true }), i[3])]);
     else if (DO[op]) other.set(i, [tell(call(`pisco_rq_${DO[op][0]}_`, 'void', DO[op][1], { act: DO[op][0] }), ...i.slice(1))]);
-    else if (ASK[op]) { const [name, result, of] = ASK[op], hit = which(i[4]); other.set(i, [ins(OP.FunctionCall, i[1], i[2], call(`pisco_rq_${name}_${hit}_`, result, [], { hit, of }), i[3])]); }
+    else if (ASK[op]) { const [name, result, of] = ASK[op], hit = which(i[4]); const f = call(`pisco_rq_${name}_${hit}_`, result, [], { hit, of }), n = i[1] === T[result] ? i[2] : B.id(); other.set(i, [ins(OP.FunctionCall, T[result], n, f, i[3]), ...(n === i[2] ? [] : [ins(OP.Bitcast, i[1], i[2], n)])]); }   // (GLSL's numbers are signed)
     else if (KEPT[op] !== undefined) other.set(i, [ins(OP.Load, i[1], i[2], keptOf(i[3], KEPT[op]))]);
     else if (op >= 6016 && op <= 6032) throw new Error(`a ray query asked by op ${op}`);
   }
