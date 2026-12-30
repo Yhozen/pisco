@@ -16,6 +16,17 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>A Vulkan app may use more of what a shader can say <span class="d">2026-12-30</span><span class="tag">PR #660</span></h3>
+<p>Horizon with the shader pack Complementary drew a black world. With the pack's shaders translated ahead it now has its
+light and shadows. What was in the way was not Horizon's:</p>
+<ul>
+<li><b>A logical and or or of vectors</b> in a Vulkan shader, which 23 of the pack's 109 shaders have.</li>
+<li><b>A texture read inside an <code>if</code></b> in a pixel shader, which Vulkan allows and WebGPU refuses unless told.</li>
+<li><b>Eight color targets together with buffers and images</b> in one pass: wgpu had made it three.</li>
+<li><b>A slow pipeline ended the app</b> when it held the next image back for more than a second.</li>
+</ul>
+<p>A pack the player adds is still not drawn: the page does not translate a Vulkan shader made while the app runs.</p>
+
 <h3>Threads no longer wait for each other at the heap <span class="d">2026-12-30</span><span class="tag">PR #659</span></h3>
 <p>A 64-bit Windows program's threads each keep their small freed blocks for the next one of that size. Before, every block took
 two locks of the whole process.</p>
