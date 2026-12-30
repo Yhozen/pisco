@@ -9,11 +9,12 @@
 // window DXGI and Vulkan present to, the size it was created with until SetWindowPos, MoveWindow or ShowWindow changes
 // it (its client area: there is no frame, AdjustWindowRect leaves a rectangle as it is). Classes keep their window
 // procedure; a queue holds posted messages (WM_QUIT), which PeekMessageW / GetMessageW hand out and DispatchMessageW
-// passes to the procedure. Nothing is sent at creation: the titles seen hand every message but WM_CLOSE to
-// DefWindowProc. Changing the window's place, size, visibility or style sends what Windows sends (below). ----
-// (normal: the rectangle a maximised window is restored to; born: created visible, so nothing need show it;
+// passes to the procedure. A window created with a parameter is
+// sent WM_NCCREATE and WM_CREATE, where its procedure takes it; without one nothing is sent at creation: the titles seen
+// hand every message but WM_CLOSE to DefWindowProc. Changing the window's place, size, visibility or style sends what Windows sends (below). ----
+// (paint: a WM_PAINT the program asked for is due (rt_window_paint); normal: the rectangle a maximised window is restored to; born: created visible, so nothing need show it;
 // thread: the id of the one that created it, which reads its messages; parent: of a child, or the owner of another; atom: its class's)
-typedef struct { u32 magic; u32 style, exstyle; u64 proc; s32 w, h; char *title; u64 user, id; s32 x, y; s32 normal[4]; int born; u32 thread; u64 parent; u16 atom; } Window;
+typedef struct { u32 magic; u32 style, exstyle; u64 proc; s32 w, h; char *title; u64 user, id, instance; s32 x, y; s32 normal[4]; int born, paint; u32 thread; u64 parent; u16 atom; } Window;
 typedef struct { u16 atom; char name[64]; u64 proc; } WinClass;
 static WinClass classes[32]; static int nclasses;
 static pthread_mutex_t win_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -45,11 +46,20 @@ static u64 make_window(Cpu *c, int wide) { // (exstyle, class, title, style, x, 
   s32 cw = (s32)ARG(6), ch = (s32)ARG(7);
   w->w = cw > 0 && cw != (s32)0x80000000 ? cw : 1920; w->h = ch > 0 && cw != (s32)0x80000000 ? ch : 1080;
   if (ARG(2)) w->title = wide ? rt_narrow(GWSTR(ARG(2))) : strdup(GSTR(ARG(2)));
+  w->instance = ARG(10);
   if (ARG(3) || ARG(0)) { w->style = (u32)ARG(3); w->exstyle = (u32)ARG(0); }
   w->thread = THREAD(c)->id; w->parent = ARG(8) == ~2ull ? 0 : ARG(8);   // (HWND_MESSAGE, -3)
   w->born = (w->style & 0x10000000u) != 0;
   if (!main_window) main_window = (uptr)w;
-  return (uptr)w;
+  if (!ARG(11) || !w->proc) return (uptr)w;
+  // CREATESTRUCT: the parameter, instance, menu, parent, height, width, y, x, style, title, class, extended style
+  u64 h = (uptr)w, s = (uptr)calloc(1, 80);
+  M64(s) = ARG(11); M64(s + 8) = ARG(10); M64(s + 16) = ARG(9); M64(s + 24) = ARG(8); M32(s + 32) = (u32)w->h; M32(s + 36) = (u32)w->w;
+  M32(s + 48) = w->style; M64(s + 56) = ARG(2); M64(s + 64) = ARG(1); M32(s + 72) = w->exstyle;
+  int made = (u32)rt_guest_call(c, w->proc, h, 0x81, 0, s) && (s32)rt_guest_call(c, w->proc, h, 1, 0, s) != -1;   // WM_NCCREATE: FALSE refuses, WM_CREATE: -1
+  free((void *)GP(s));
+  if (!made) { if (main_window == h) main_window = 0; w->magic = 0; free(w->title); free(w); return 0; }
+  return h;
 }
 static Window *window(u64 h) { Window *w = (Window *)GP(h); return h && w->magic == 0x57494E44u ? w : 0; }
 void rt_window_size(u64 h, u32 *w, u32 *ht) { Window *x = window(h); *w = x ? (u32)x->w : 1920; *ht = x ? (u32)x->h : 1080; } // a swap chain's size when its description says 0
@@ -75,6 +85,27 @@ void rt_thread_post(u32 thread, u32 msg, u64 wp, u64 lp) { post(thread, 0, msg, 
 __attribute__((weak)) void rt_window_input(u64 foreground);
 void rt_window_origin(u64 h, s32 *x, s32 *y) { Window *w = window(h); *x = w ? w->x : 0; *y = w ? w->y : 0; }
 static u64 active;   // the window that was told it is active
+// A WM_PAINT a program asked for (RedrawWindow with RDW_INTERNALPAINT: winit draws its frames in it), handed out once the
+// thread has no posted message, as Windows does; asked for twice before that, it comes once. `paints`: how many are due
+static u32 paints; static u64 painted[16];   // the windows of those
+void rt_window_paint(u64 h, int on) {
+  pthread_mutex_lock(&win_lock);
+  Window *w = window(h);
+  if (w && w->paint != on) {
+    if (on && paints < 16) { w->paint = 1; painted[paints++] = h; }
+    else if (!on) { w->paint = 0; u32 i = 0; while (i < paints && painted[i] != h) i++; if (i < paints) { paints--; memmove(&painted[i], &painted[i + 1], (paints - i) * sizeof painted[0]); } }
+  }
+  pthread_mutex_unlock(&win_lock);
+}
+static u64 paint_due(u32 thread, int remove) {   // (win_lock is held) a visible window of the thread's
+  for (u32 i = 0; i < paints; i++) {
+    Window *w = window(painted[i]); u64 h = painted[i];
+    if (!w || w->thread != thread || !(w->style & 0x10000000u)) continue;
+    if (remove) { w->paint = 0; paints--; memmove(&painted[i], &painted[i + 1], (paints - i) * sizeof painted[0]); }
+    return h;
+  }
+  return 0;
+}
 static void activate(Cpu *c, u64 h);
 static int take(Cpu *c, u64 out, int remove) { // MSG: hwnd, message, wParam (+16), lParam (+24), time (+32), pt (+36)
   u32 me = THREAD(c)->id;
@@ -90,6 +121,9 @@ static int take(Cpu *c, u64 out, int remove) { // MSG: hwnd, message, wParam (+1
     last = m;
     memset((void *)GP(out), 0, 48); M64(out) = m.hwnd; M32(out + 8) = m.msg; M64(out + 16) = m.wp; M64(out + 24) = m.lp;
     M32(out + 32) = (u32)(rt_uptime_us() / 1000);
+  } else if (paints) {
+    u64 h = paint_due(me, remove);
+    if (h) { got = 1; memset((void *)GP(out), 0, 48); M64(out) = h; M32(out + 8) = 0xF; M32(out + 32) = (u32)(rt_uptime_us() / 1000); }
   }
   pthread_mutex_unlock(&win_lock);
   return got;
@@ -139,7 +173,7 @@ IMP(user32, PostThreadMessageA) { RET(post_thread(c)); }
 IMP(user32, PostMessageW) { if (ARG(0)) rt_window_post(ARG(0), (u32)ARG(1), ARG(2), ARG(3)); else post(THREAD(c)->id, 0, (u32)ARG(1), ARG(2), ARG(3), 0); RET(1); }
 IMP(user32, SendMessageW) { RET(send(c, ARG(0), (u32)ARG(1), ARG(2), ARG(3))); }
 IMP(user32, SendMessageA) { RET(send(c, ARG(0), (u32)ARG(1), ARG(2), ARG(3))); }
-static void destroy(Cpu *c, u64 h) { send(c, h, 0x2, 0, 0); if (h == active) active = 0; if (h == main_window) main_window = 0; } // WM_DESTROY
+static void destroy(Cpu *c, u64 h) { rt_window_paint(h, 0); send(c, h, 0x2, 0, 0); if (h == active) active = 0; if (h == main_window) main_window = 0; } // WM_DESTROY
 IMP(user32, DestroyWindow) { destroy(c, ARG(0)); RET(1); }
 IMP(user32, UpdateWindow) { RET(1); }
 
@@ -364,6 +398,7 @@ IMP(user32, IsZoomed) { Window *w = window(ARG(0)); RET(w && (w->style & WS_MAXI
 static u64 def_proc(Cpu *c, u64 h, u32 msg, u64 wp, u64 lp) {
   Window *w = window(h); (void)wp;
   if (!w) return 0;
+  if (msg == 0x81) return 1;   // WM_NCCREATE: the window is made
   if (msg == WM_WINDOWPOSCHANGING) {
     u32 f = M32(lp + 32);
     if (!(f & SWP_NOSIZE) && ((w->style & WS_THICKFRAME) || !(w->style & (WS_POPUP | WS_CHILD)))) {
@@ -381,10 +416,10 @@ static u64 def_proc(Cpu *c, u64 h, u32 msg, u64 wp, u64 lp) {
 }
 IMP(user32, DefWindowProcW) { RET(def_proc(c, ARG(0), (u32)ARG(1), ARG(2), ARG(3))); }
 IMP(user32, DefWindowProcA) { RET(def_proc(c, ARG(0), (u32)ARG(1), ARG(2), ARG(3))); }
-// GWL_STYLE -16, GWL_EXSTYLE -20, GWLP_WNDPROC -4, GWLP_USERDATA -21, GWLP_ID -12: kept; Set returns the old value.
+// GWL_STYLE -16, GWL_EXSTYLE -20, GWLP_WNDPROC -4, GWLP_USERDATA -21, GWLP_ID -12, GWLP_HINSTANCE -6: kept; Set returns the old value.
 // A style is set between WM_STYLECHANGING and WM_STYLECHANGED (STYLESTRUCT: the old style, the new); WS_MINIMIZE
 // stays.
-static u64 *long_of(Window *w, s32 i) { return i == -4 ? &w->proc : i == -21 ? &w->user : i == -12 ? &w->id : 0; }
+static u64 *long_of(Window *w, s32 i) { return i == -4 ? &w->proc : i == -21 ? &w->user : i == -12 ? &w->id : i == -6 ? &w->instance : 0; }
 static u64 get_long(u64 h, s32 i) { Window *w = window(h); u64 *v; return !w ? 0 : i == -16 ? w->style : i == -20 ? w->exstyle : (v = long_of(w, i)) ? *v : 0; }
 static u64 set_long(Cpu *c, u64 h, s32 i, u64 n) {
   Window *w = window(h); u64 old = get_long(h, i), *v;

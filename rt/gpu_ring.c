@@ -59,6 +59,23 @@ void rt_gpu_rec_end(void) {
 }
 void rt_gpu_rec_words(u32 op, const u32 *w, u32 n) { u8 *p = rt_gpu_rec_begin(op, 4 * n); memcpy(p, w, 4 * n); rt_gpu_rec_end(); }
 
+// Waits until the display has shown n frames more than when this last returned; at once when it has already. 0: the host
+// does not count them, or has stopped (a page that is not seen): the caller goes by its clock
+int rt_gpu_refresh(u32 n) {
+  static u32 seen, stopped; if (!ring) return 0;
+  u32 now = __atomic_load_n(&ring[GPU_H_REFRESHES], __ATOMIC_ACQUIRE);
+  if (!now || now == stopped) return 0;
+  stopped = 0; if (!seen) seen = now;
+  double until = host_now_us() + 16667.0 * n + 50000;
+  while ((s32)(now - seen) < (s32)n) {
+    double left = until - host_now_us();
+    if (left <= 0) { seen = stopped = now; return 0; }
+    __builtin_wasm_memory_atomic_wait32((int *)&ring[GPU_H_REFRESHES], (int)now, (s64)(left * 1000));
+    now = __atomic_load_n(&ring[GPU_H_REFRESHES], __ATOMIC_ACQUIRE);
+  }
+  seen = now; return 1;
+}
+
 static u32 presents;
 void rt_gpu_present(u32 resource, u64 token, u32 interval) { // D3D12's PresentX, DXGI's Present (rt/windows/dxgi_swapchain.c), Direct3D 9's Present
   u32 w[4] = {resource, (u32)token, (u32)(token >> 32), interval}; rt_gpu_rec_words(GPU_R_PRESENT, w, 4);

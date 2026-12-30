@@ -1,0 +1,88 @@
+--- a/core/src/sync/atomic.rs
++++ b/core/src/sync/atomic.rs
+@@ -3863,6 +3863,37 @@
+         SeqCst => SeqCst,
+         Acquire => Acquire,
+         AcqRel => Acquire,
++    }
++}
++
++// PISCO: an atomic load or store is a plain `mov` on x86, so a program recompiled for another CPU cannot tell it from
++// any other. These carry a DS prefix (0x3E), which does nothing in 64-bit code, for the recompiler to find.
++#[cfg(all(target_arch = "x86_64", windows))]
++#[inline(always)]
++unsafe fn marked_load<T: Copy>(p: *const T) -> T {
++    // SAFETY: the caller's; T is an integer or a pointer of 1, 2, 4 or 8 bytes
++    unsafe {
++        match size_of::<T>() {
++            1 => { let v: u8; crate::arch::asm!(".byte 0x3e", "mov {v}, byte ptr [{p}]", p = in(reg) p, v = lateout(reg_byte) v, options(nostack, preserves_flags, readonly)); crate::mem::transmute_copy(&v) }
++            2 => { let v: u16; crate::arch::asm!(".byte 0x3e", "mov {v:x}, word ptr [{p}]", p = in(reg) p, v = lateout(reg) v, options(nostack, preserves_flags, readonly)); crate::mem::transmute_copy(&v) }
++            4 => { let v: u32; crate::arch::asm!(".byte 0x3e", "mov {v:e}, dword ptr [{p}]", p = in(reg) p, v = lateout(reg) v, options(nostack, preserves_flags, readonly)); crate::mem::transmute_copy(&v) }
++            8 => { let v: u64; crate::arch::asm!(".byte 0x3e", "mov {v}, qword ptr [{p}]", p = in(reg) p, v = lateout(reg) v, options(nostack, preserves_flags, readonly)); crate::mem::transmute_copy(&v) }
++            _ => intrinsics::atomic_load::<T, { AO::SeqCst }>(p),
++        }
++    }
++}
++#[cfg(all(target_arch = "x86_64", windows))]
++#[inline(always)]
++unsafe fn marked_store<T: Copy>(p: *mut T, val: T) {
++    // SAFETY: as marked_load's
++    unsafe {
++        match size_of::<T>() {
++            1 => { let v: u8 = crate::mem::transmute_copy(&val); crate::arch::asm!(".byte 0x3e", "mov byte ptr [{p}], {v}", p = in(reg) p, v = in(reg_byte) v, options(nostack, preserves_flags)) }
++            2 => { let v: u16 = crate::mem::transmute_copy(&val); crate::arch::asm!(".byte 0x3e", "mov word ptr [{p}], {v:x}", p = in(reg) p, v = in(reg) v, options(nostack, preserves_flags)) }
++            4 => { let v: u32 = crate::mem::transmute_copy(&val); crate::arch::asm!(".byte 0x3e", "mov dword ptr [{p}], {v:e}", p = in(reg) p, v = in(reg) v, options(nostack, preserves_flags)) }
++            8 => { let v: u64 = crate::mem::transmute_copy(&val); crate::arch::asm!(".byte 0x3e", "mov qword ptr [{p}], {v}", p = in(reg) p, v = in(reg) v, options(nostack, preserves_flags)) }
++            _ => intrinsics::atomic_store::<T, { AO::Release }>(p, val),
++        }
+     }
+ }
+ 
+@@ -3872,8 +3903,10 @@
+     // SAFETY: the caller must uphold the safety contract for `atomic_store`.
+     unsafe {
+         match order {
+-            Relaxed => intrinsics::atomic_store::<T, { AO::Relaxed }>(dst, val),
+-            Release => intrinsics::atomic_store::<T, { AO::Release }>(dst, val),
++            #[cfg(all(target_arch = "x86_64", windows))]
++            Relaxed | Release => marked_store(dst, val),
++            #[cfg(not(all(target_arch = "x86_64", windows)))]
++            Relaxed | Release => intrinsics::atomic_store::<T, { AO::Release }>(dst, val),
+             SeqCst => intrinsics::atomic_store::<T, { AO::SeqCst }>(dst, val),
+             Acquire => panic!("there is no such thing as an acquire store"),
+             AcqRel => panic!("there is no such thing as an acquire-release store"),
+@@ -3887,9 +3920,10 @@
+     // SAFETY: the caller must uphold the safety contract for `atomic_load`.
+     unsafe {
+         match order {
+-            Relaxed => intrinsics::atomic_load::<T, { AO::Relaxed }>(dst),
+-            Acquire => intrinsics::atomic_load::<T, { AO::Acquire }>(dst),
+-            SeqCst => intrinsics::atomic_load::<T, { AO::SeqCst }>(dst),
++            #[cfg(all(target_arch = "x86_64", windows))]
++            Relaxed | Acquire | SeqCst => marked_load(dst),
++            #[cfg(not(all(target_arch = "x86_64", windows)))]
++            Relaxed | Acquire | SeqCst => intrinsics::atomic_load::<T, { AO::SeqCst }>(dst),
+             Release => panic!("there is no such thing as a release load"),
+             AcqRel => panic!("there is no such thing as an acquire-release load"),
+         }
+@@ -4370,8 +4404,20 @@
+     // SAFETY: using an atomic fence is safe.
+     unsafe {
+         match order {
++            // PISCO: x86 needs no instruction for this one; another CPU does
++            #[cfg(all(target_arch = "x86_64", windows))]
++            Acquire => intrinsics::atomic_fence::<{ AO::SeqCst }>(),
++            #[cfg(not(all(target_arch = "x86_64", windows)))]
+             Acquire => intrinsics::atomic_fence::<{ AO::Acquire }>(),
++            // PISCO: x86 needs no instruction for this one; another CPU does
++            #[cfg(all(target_arch = "x86_64", windows))]
++            Release => intrinsics::atomic_fence::<{ AO::SeqCst }>(),
++            #[cfg(not(all(target_arch = "x86_64", windows)))]
+             Release => intrinsics::atomic_fence::<{ AO::Release }>(),
++            // PISCO: x86 needs no instruction for this one; another CPU does
++            #[cfg(all(target_arch = "x86_64", windows))]
++            AcqRel => intrinsics::atomic_fence::<{ AO::SeqCst }>(),
++            #[cfg(not(all(target_arch = "x86_64", windows)))]
+             AcqRel => intrinsics::atomic_fence::<{ AO::AcqRel }>(),
+             SeqCst => intrinsics::atomic_fence::<{ AO::SeqCst }>(),
+             Relaxed => panic!("there is no such thing as a relaxed fence"),

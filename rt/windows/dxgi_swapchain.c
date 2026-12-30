@@ -235,7 +235,7 @@ void rt_desktop_present(u32 resource, u64 frame, u32 interval) {
   input_poll();
   session_frame((u32)frame);
   if (rt_clock_virtual()) { rt_clock_advance_frame(); return; }
-  if (interval && !pace_off()) {
+  if (interval && !pace_off() && !rt_gpu_refresh(interval > 4 ? 4 : interval)) {
     static u32 hz; if (!hz) { s32 w, h; hz = 60; rt_host_display(&w, &h, &hz); }
     static u64 next; u64 now = (u64)host_now_us(), period = (1000000ull + hz / 2) / hz * (interval > 4 ? 4 : interval);
     // (a frame that comes later than its time is shown at once: the wait is only what is left of the period. An app

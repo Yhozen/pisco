@@ -385,6 +385,8 @@
 #            for, kept from draw to draw: 40,000 draws, between them views, tables, root signatures and resources changed,
 #            destroyed and made again with a used id, each answer as worked out from nothing; and what is worked out,
 #            counted: nothing for a draw whose views are the last one's
+#   refresh  tests/refresh.mjs: web/gpu/refresh.js, the display's refreshes a waiting present counts, at 50 to 240 Hz; and
+#            each vertex format Vulkan offers has its WebGPU one (web/gpu/vertex-formats.js)
 #   uploads  tests/uploads.mjs: web/gpu/uploads.js, buffers' bytes through mapped buffers in place of writeBuffer, on a
 #            stand-in for WebGPU's queue: 3,000 segments of writes over each other, each buffer as writeBuffer alone gives it;
 #            a segment in pieces (web/gpu/pieces.js); render targets a shader may write (web/gpu/storage.js)
@@ -997,7 +999,7 @@
 #   without `build` first makes what `build` makes (its unit tests aside). tests/run.sh parts: each part's steps, a line each
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps gates build layout gen pagebuild spec store steam steam64 bigapp bigfile servecache pagereads stops node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 pointer win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput smallcalls steer chromeends clockthreads threadsend waits apcs slots loopback streams regions ioport polls dos atari2600 atari800xl linux dotnet avx ffp glffp glarb opengl fna3d sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws viewformats uploads badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx uploadsgfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps gates build layout gen pagebuild spec store steam steam64 bigapp bigfile servecache pagereads stops node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 pointer win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput smallcalls steer chromeends clockthreads threadsend waits apcs slots loopback streams regions ioport polls dos atari2600 atari800xl linux dotnet avx ffp glffp glarb opengl fna3d sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws viewformats refresh uploads badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx uploadsgfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
 # where CI's parts 2, 3 and 4 begin: 14 to 18 minutes each, by the steps' medians of eight runs (2026-12-27). A step may stand behind a cut from
 # the one that made its fixture, or from a `...gfx` step's twin in Node: each makes what is missing
 cuts="insnseq waits d3d11queries"
@@ -1127,6 +1129,12 @@ order() { # fixtures/order: what the lifter says of the list, two runs with it, 
     [ "$got" = "$(tr -d '\r' < fixtures/order/expected.txt)" ] || { echo "order: prints otherwise than fixtures/order/expected.txt: $(head -3 <<<"$got" | tr '\n' ' ')"; return 1; }
   done
   plain=$(SW_STRICT=1 timeout 300 node web/run-node.mjs $d/app/app.wasm $d/order.exe plain 2>&1 | grep -o "older than the flag.*")
+  # the same program with its instructions marked by a prefix in place of the list
+  "$MINGW/bin/x86_64-w64-mingw32-clang" -O1 -Wall fixtures/order/order.c fixtures/order/marked.s -o $d/marked.exe || return 1
+  BASE=windows-x64 tools/build-app.sh $d/marked.exe $d/marked > $d/marked.log 2>&1 || { echo "order: build failed ($d/marked.log)"; return 1; }
+  grep -q "^10 movs with a DS prefix: atomic loads and stores" $d/marked.log || { echo "order: the lifter says of marked.s: $(grep 'DS prefix' $d/marked.log || echo nothing)"; return 1; }
+  got=$(SW_STRICT=1 timeout 300 node web/run-node.mjs $d/marked/app.wasm $d/marked.exe 2>&1 | tr -d '\r')
+  [ "$got" = "$(tr -d '\r' < fixtures/order/expected-marked.txt)" ] || { echo "order: marked.s prints otherwise than fixtures/order/expected-marked.txt: $(head -3 <<<"$got" | tr '\n' ' ')"; return 1; }
   # a recipe's cpu.ordered: the lifter writes it in each file it makes, and the compiler then keeps a store that a later one covers
   target/release/lifter $d/order.exe $d/ordered.c --ordered > /dev/null 2>&1; grep -q '^#define ORDERED_CODE 1' $d/ordered.c || { echo "order: --ordered is not in the lifted C"; return 1; }
   printf '#include "cpu.h"\nvoid f(u64 a) { M32(a) = 1; M32(a + 64) = 2; M32(a) = 3; }\n' > $d/stores.c
@@ -1804,6 +1812,7 @@ for s in ${*:-$default}; do case $s in
   viewplaces) step viewplaces node tests/viewplaces.mjs ;;
   pipelines) step pipelines node tests/pipelines.mjs ;;
   viewformats) step viewformats node tests/view-formats.mjs ;;
+  refresh) step refresh node tests/refresh.mjs ;;
   uploads) step uploads node tests/uploads.mjs ;;
   explicitdraws) step explicitdraws node tests/explicit-draws.mjs ;;
   badgroup) step badgroup node tests/bad-group.mjs ;;

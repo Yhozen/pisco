@@ -814,11 +814,22 @@ fn data_refs(img: &Image) -> std::sync::Arc<BTreeSet<u64>> {
 /// A jump table: its targets and whether it is sure (see jump_table_nth). `chunk`: `insns` are the jump's function's and its chunk
 /// family's (chunk_context): the bound may come from a `jmp` into the jump's block
 fn jump_table_any(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruction, range: Option<(u64, u64)>, chunk: bool) -> Option<(Vec<u64>, bool)> {
+    if spilled_jump(img, jmp) {
+        // each register the function stores in the slot, taken as a jump to it there: the first with a table
+        return insns.values().filter(|i| i.mnemonic() == Mnemonic::Mov && i.op0_kind() == OpKind::Memory && i.op1_kind() == OpKind::Register && i.op1_register().size() == 8
+            && i.memory_base() == Register::RSP && i.memory_index() == Register::None && i.memory_displacement64() == jmp.memory_displacement64())
+            .find_map(|i| {
+                let mut at = Instruction::default();
+                at.set_code(iced_x86::Code::Jmp_rm64); at.set_op0_kind(OpKind::Register); at.set_op0_register(i.op1_register());
+                at.set_len(i.len()); at.set_ip(i.ip());
+                jump_table_any(img, insns, &at, range, chunk)
+            });
+    }
     // the table's base may be set on another path than the closest `lea` before the load (GCC: a loop whose table
     // base is set before it, an error path's `lea` of the same register in between): each in turn, the first
     // whose entries all land in code
     // (a table another function found under a bound is taken before one read here without: see bounded_tables)
-    match (0..4).find_map(|nth| jump_table_nth(img, insns, jmp, range, nth, chunk)) {
+    match (0..12).find_map(|nth| jump_table_nth(img, insns, jmp, range, nth, chunk)) {
         Some((t, true)) => Some((t, true)),
         found => bounded_tables(|m| m.get(&jmp.ip()).cloned()).map(|t| (t, true)).or(found),
     }
@@ -927,11 +938,17 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
         }
         found.or_else(|| insns.values().find(|i| i.mnemonic() == Mnemonic::Lea && i.op0_register().full_register() == r && i.is_ip_rel_memory_operand()).map(|i| i.ip_rel_memory_address()))
     };
-    let base = if nth == 0 { lea_of(base_reg)? } else {
+    let own = if nth == 0 { lea_of(base_reg) } else { None };
+    let base = if let Some(base) = own { base } else {
         // the nth `lea base,[rip+X]` of the function: those before the load, closest first, then the others
         let mut all: Vec<u64> = insns.range(..load.ip()).rev().map(|(_, i)| i).chain(insns.range(load.ip()..).map(|(_, i)| i))
             .filter(|i| i.mnemonic() == Mnemonic::Lea && i.op0_register().full_register() == base_reg && i.is_ip_rel_memory_operand())
             .map(|i| i.ip_rel_memory_address()).collect();
+        // then those of a register the base was copied from (zlib-rs' inflate keeps its table in r10 and in r14 by turns)
+        if img.bits == 64 && !img.elf {
+            let from: BTreeSet<Register> = insns.values().filter(|i| i.mnemonic() == Mnemonic::Mov && i.op_kind(0) == OpKind::Register && i.op_kind(1) == OpKind::Register && i.op0_register() == base_reg).map(|i| i.op1_register()).collect();
+            all.extend(insns.values().filter(|i| i.mnemonic() == Mnemonic::Lea && i.is_ip_rel_memory_operand() && from.contains(&i.op0_register())).map(|i| i.ip_rel_memory_address()));
+        }
         all.dedup();
         *all.get(nth)?
     };
@@ -1233,6 +1250,8 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
             // offsets from the image base (Gothic 1 Remake's switch at 0x144846a90: its second of seven). No jump
             // goes there; the entries after it are the table's
             if e == 0 && img.is_base(rebase) { continue; }
+            // (LLVM does for one no value of the type has, in a table of offsets from itself: a Rust `match` on an enum)
+            if e == 0 && load.mnemonic() == Mnemonic::Movsxd && rebase == table && !img.elf { continue; }
             if load.mnemonic() == Mnemonic::Movsxd { rebase.wrapping_add(e as i32 as i64 as u64) } else { rebase.wrapping_add(u64::from(e)) }
         };
         if out.len() >= 2 && spec && !spec_code(t) { break; }
@@ -1247,6 +1266,10 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
             // before it are the table when each is an instruction of the function
             if out.len() >= 2 && img.is_base(rebase) && t == rebase.wrapping_add(0xcccc_cccc)
                 && (all_in_function(img, jmp.ip(), &out) || behind && out.iter().all(|&t| t >= first && t < table)) { padded = true; break; }
+            // the same of a table of offsets from itself. Rust's `match` on an enum whose tag says all its cases has no compare
+            // that bounds it, and the one before it takes a single case out (Horizon's Definition::clone: `cmp ebp,17h;
+            // jne table`, then a table of 23): its entries up to the first that is not an instruction of the function
+            if out.len() >= 2 && self_rel && (all_in_function(img, jmp.ip(), &out) || all_behind_leaf(img, jmp.ip(), jmp.next_ip(), &out)) { padded = true; break; }
             if dbg { eprintln!("  entry {k}: 0x{t:x} is no code of the function: no table"); }
             if bound.is_some() { return None; }
             break;
@@ -1281,6 +1304,15 @@ fn all_in_function(img: &Image, at: u64, ts: &[u64]) -> bool {
     let Some((&chunk, _)) = img.pdata.range(..=at).next_back().filter(|(_, &e)| at < e) else { return false };
     let Some(parts) = func_ranges(img, chunk_root(img, chunk).unwrap_or(chunk)) else { return false };
     ts.iter().all(|t| parts.iter().any(|&(a, b)| *t >= a && *t < b && sweep_starts(img, a, b).contains(t)))
+}
+
+/// The same for a function that saves nothing and so has no exception-table entry: each of `ts` starts an instruction in a
+/// sweep from behind the jump at `at` to the next function that has one, at most 4 KiB on.
+fn all_behind_leaf(img: &Image, at: u64, next: u64, ts: &[u64]) -> bool {
+    if img.elf || img.bits != 64 || img.pdata.range(..=at).next_back().is_some_and(|(_, &e)| at < e) { return false; }
+    let end = img.pdata.range(next..).next().map_or(next + 0x1000, |(&b, _)| b.min(next + 0x1000));
+    let starts = sweep_starts(img, next, end);
+    ts.iter().all(|t| starts.contains(t))
 }
 
 /// Where the instructions of the code from `a` to `b` (at most 1 MiB) start in a sweep of it, up to the first bytes that
@@ -1703,6 +1735,12 @@ fn jump_tables32(img: &Image, f: &Func, pending: &[u64]) -> Vec<(u64, Vec<u64>, 
     }
     out
 }
+/// `jmp qword ptr [rsp+N]`: LLVM works out where a `switch` in a loop goes before the loop when its value does not change
+/// there, and keeps the address on the stack when it has no register left for it (Horizon's TerrainChunk::update_heightmap).
+fn spilled_jump(img: &Image, i: &Instruction) -> bool {
+    img.bits == 64 && !img.elf && i.op0_kind() == OpKind::Memory && i.memory_base() == Register::RSP && i.memory_index() == Register::None
+}
+
 /// `jmp dword ptr [I*4+table]`: the form of a `switch` in 32-bit code.
 fn is_table_jump(i: &Instruction) -> bool {
     i.op0_kind() == OpKind::Memory && i.memory_base() == Register::None && i.memory_index() != Register::None && i.memory_index_scale() == 4 && i.segment_prefix() == Register::None
@@ -1922,8 +1960,8 @@ fn decode_until(img: &Image, entry: u64, entries: &BTreeSet<u64>, ends: &BTreeSe
                         if m32 {
                             pending.push(ip);
                         } else {
-                            let pe = ins.op0_kind() == OpKind::Register && !img.elf && !img.dos;
-                            let found = if ins.op0_kind() == OpKind::Register { jump_table_any(img, &in_piece(&f.insns, own_piece(ip)), &ins, piece(ip).or_else(|| if img.elf { entries.range(entry + 1..).next().map(|&e| (entry, e)) } else { None }), false) }
+                            let pe = (ins.op0_kind() == OpKind::Register || spilled_jump(img, &ins)) && !img.elf && !img.dos;
+                            let found = if ins.op0_kind() == OpKind::Register || pe { jump_table_any(img, &in_piece(&f.insns, own_piece(ip)), &ins, piece(ip).or_else(|| if img.elf { entries.range(entry + 1..).next().map(|&e| (entry, e)) } else { None }), false) }
                                 else if img.elf { jump_table_abs64(img, &f.insns, &ins, entry).map(|t| (t, true)) } else { None };
                             match found {
                                 // (a table read only while its entries looked like code, in a chunk of a function MSVC
@@ -2205,6 +2243,13 @@ fn gpr(r: Register) -> usize {
 fn high8(r: Register) -> bool {
     matches!(r, Register::AH | Register::CH | Register::DH | Register::BH)
 }
+/// A `mov` to or from memory with a DS prefix, in 64-bit code: an atomic load or store of a program built to be lifted.
+/// The prefix does nothing there and no compiler writes it on a `mov`, so a program whose compiler keeps no list of its
+/// ordered instructions (Image::volatile_metadata) can mark them: docs/spec/platforms/windows.md, "Order between threads"
+fn marked_mov(i: &Instruction) -> bool {
+    i.code_size() == CodeSize::Code64 && i.segment_prefix() == Register::DS && i.mnemonic() == Mnemonic::Mov
+        && (i.op0_kind() == OpKind::Memory || i.op1_kind() == OpKind::Memory)
+}
 thread_local! {
     /// Set when rreg or wreg is handed an operand that is not a register: an emitter that forgot an instruction's
     /// memory form (`pextrw $0, %xmm6, m16` once wrote AL). insn() then makes the instruction a stop.
@@ -2466,7 +2511,7 @@ impl Emit<'_> {
     }
     fn insn(&mut self, i: &Instruction, f: &Func, entries: &BTreeSet<u64>, entry: u64) -> String {
         NOT_A_REGISTER.with(|b| b.set(false));
-        let ordered = !self.img.ordered.is_empty() && self.img.ordered.contains(&i.ip());
+        let ordered = marked_mov(i) || !self.img.ordered.is_empty() && self.img.ordered.contains(&i.ip());
         ORDERED.with(|o| o.set(ordered));
         let s = self.insn_emit(i, f, entries, entry);
         ORDERED.with(|o| o.set(false));
@@ -4365,6 +4410,7 @@ fn lift() {
     } else {
         eprintln!("lifted {} functions ({} from the exception tables) in {} images, {} instructions, {} imports ({} between the images)", entries.len(), img.pdata.len(), mods.len(), total, img.imports.len(), resolved.len());
     }
+    if img.ordered.is_empty() && em.in_order != [0, 0] { eprintln!("{} movs with a DS prefix: atomic loads and stores", em.in_order[0]); }
     if !img.ordered.is_empty() {
         eprintln!("{} instructions whose order other threads rely on (the images' volatile metadata): {} atomic loads and stores, {} between fences", img.ordered.len(), em.in_order[0], em.in_order[1]);
     }
@@ -5425,6 +5471,61 @@ mod tests {
         let got = decode_func(&image32(text, vec![f + 0x13, f + 0x1a, f + 0x38, f + 0x3c]), f, &BTreeSet::from([f])).0;
         assert!([0x10, 0x17, 0x1e, 0x20, 0x21, 0x2b].iter().all(|o| got.insns.contains_key(&(f + o))));
         assert!(got.tables[&(f + 0x17)].contains(&(f + 0x1e)) && !got.bad);
+    }
+    /// Rust's `match` on an enum: a table of offsets from itself that no compare bounds, with a zero where the type has no
+    /// such value. The zero is a hole and the first entry that leads out of the function ends the table: in a function
+    /// with an exception-table entry, in a leaf without one, and where the table's base is copied from another register
+    #[test]
+    fn a_table_of_offsets_from_itself_that_nothing_bounds() {
+        let f = 0x1_4000_1000u64;
+        // lea rdx,[T]; movsxd rax,[rdx+rcx*4]; add rax,rdx; jmp rax; three cases: mov eax,n; ret
+        // (copied: lea r10,[T]; mov rdx,r10 in place of the first)
+        for (head, pdata) in [("488d15f9000000", true), ("488d15f9000000", false), ("4c8d15f90000004c89d2", true)] {
+            let mut text = hex(head);
+            text.extend(hex("4863048a4801d0ffe0"));
+            let (jmp, first) = (f + text.len() as u64 - 2, f + text.len() as u64);
+            text.extend(hex("b800000000c3b801000000c3b802000000c3"));
+            let code = text.len() as u64;
+            text.resize(0x100, 0xcc);
+            let cases = [first, first + 6, first + 12];
+            for e in [cases[0], f + 0x100, cases[1], cases[2]] { text.extend((e.wrapping_sub(f + 0x100) as u32).to_le_bytes()); }
+            text.extend(0x7fff_fff0u32.to_le_bytes());   // (what lies behind the table)
+            let n = text.len() as u64;
+            let own = if pdata { BTreeMap::from([(f, f + code)]) } else { BTreeMap::new() };
+            let img = image64(0x1_4000_0000, text, n, n, own, BTreeMap::new());
+            let (func, _, _) = decode_func(&img, f, &BTreeSet::from([f]));
+            let got: BTreeSet<u64> = func.tables.get(&jmp).unwrap_or_else(|| panic!("{head} {pdata}: no table")).iter().copied().collect();
+            assert_eq!(got, BTreeSet::from(cases), "{head} {pdata}");
+        }
+    }
+    /// A `switch` in a loop whose target is worked out before it and kept on the stack, in a slot that holds another
+    /// register first: the jump through the slot has the table's targets
+    #[test]
+    fn a_table_whose_target_is_kept_on_the_stack() {
+        let f = 0x1_4000_1000u64;
+        // mov [rsp+30h],r14; lea rcx,[T]; movsxd rax,[rcx+rax*4]; add rax,rcx; mov [rsp+30h],rax; L: dec edx; js out; jmp [rsp+30h];
+        // two cases: inc r8d; jmp L; out: ret
+        let mut text = hex("4c897424");
+        text.extend(hex("30488d0df400000048630481" /* T: 5+7+f4 = 100h */));
+        text.extend(hex("4801c84889442430ffca780cff64243041ffc0ebf441ffc1ebefc3"));
+        let code = text.len() as u64;
+        let (jmp, a, b) = (f + 0x1c, f + 0x20, f + 0x25);
+        text.resize(0x100, 0xcc);
+        for e in [a, b] { text.extend((e.wrapping_sub(f + 0x100) as u32).to_le_bytes()); }
+        text.extend(0x7fff_fff0u32.to_le_bytes());
+        let n = text.len() as u64;
+        let img = image64(0x1_4000_0000, text, n, n, BTreeMap::from([(f, f + code)]), BTreeMap::new());
+        let (func, _, _) = decode_func(&img, f, &BTreeSet::from([f]));
+        assert_eq!(func.tables.get(&jmp).map(|t| t.iter().copied().collect()), Some(BTreeSet::from([a, b])), "{:x?}", func.insns.keys());
+    }
+    /// A `mov` to or from memory with a DS prefix is an atomic one, in 64-bit code; the same bytes without it, a `mov`
+    /// between registers and one with another segment are not
+    #[test]
+    fn a_marked_mov() {
+        for (h, bits, marked) in [("3e488b01", 64, true), ("3e488901", 64, true), ("3ec60101", 64, true), ("488b01", 64, false), ("3e4889c8", 64, false), ("65488b01", 64, false), ("3e8b01", 32, false)] {
+            let code = hex(h);
+            assert_eq!(marked_mov(&Decoder::new(bits, &code, DecoderOptions::NONE).decode()), marked, "{h}");
+        }
     }
     /// The same `switch` without an index table: what is read for its table starts in the function's code, where the jump's
     /// own address, which a relocation names, looks like an entry. The table's cases are found all the same

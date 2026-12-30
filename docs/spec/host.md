@@ -179,6 +179,14 @@ of the list is for a value that no `GPU_R_SIGNAL` writes, before the CPU writes 
 written. A host that sends the bytes before each list that reads them is right. One that keeps a copy may look for what
 changed once for all the lists whose records are in the ring when it begins, up to such a wait.
 
+A present that waits for the display may go by the host's refreshes: `GPU_H_REFRESHES` is 0 until the host counts them, then
+grows by one, never to 0, and wakes who waits on it, each time the display shows a frame: about 60 times a second at most,
+as the runtime tells an app of a display of 60 Hz. A host that does not know the word leaves it 0, and one that stops (a
+page that is not seen) is waited for once, 50 ms past the refresh; the runtime then goes by its clock.
+
+A 64-bit Windows app's Vulkan buffer that copies only write, in memory the app maps, has `GPU_RESOURCE_READ_LATE` as
+Direct3D 12's read back heaps do (since 2026-12-29), by the same rule.
+
 The host also says in the header what its device can do: `GPU_H_FEATURES`, set before it reads the first record.
 `GPU_FEATURE_BC` says that textures of the block-compressed formats can be made; OpenGL's S3TC textures are sent as
 their blocks where it is set, and decoded by the runtime where it is not (as with a host that does not know the word).
@@ -337,7 +345,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_DISPLAY` | run | the screen a 64-bit Windows app is told of, `<w>x<h>@<Hz>` (1920x1080@60 when it is not there); `SW_WINDOW` sets it to the real one |
 | `SW_DOS_DRIVER_LOG` | debug | a DOS app: each call into the HMI music driver (not volume changes), its arguments and what it returned (rt/dos/blob.c) |
 | `SW_DUMP_RAW` | debug | Node: every presented frame as packed RGBA, to this file |
-| `SW_ENVIRON` | process | the environment of the program an execve starts, its values separated by 0x1e |
+| `SW_ENVIRON` | process | the environment of the program an execve starts, or of a 64-bit Windows app (GetEnvironmentVariable), its values separated by 0x1e |
 | `SW_EXE` | config | a Linux app: the path of its program from the drive's root (`run.exe`), which says the root is the image's drive; then each execve's. A Windows app: its exe's path on C: (`run.exe`), whose folder is the title's folder by its own name, and its command line's and modules' paths |
 | `SW_EXIT_FRAMES` | run | end the run after this many presents |
 | `SW_FDS` | process | the open descriptors an execve passes on |

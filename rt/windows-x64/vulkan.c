@@ -63,16 +63,16 @@ static s32 list_out(u64 pcount, u64 items, u32 have, u32 elem, void (*put)(u64 a
 typedef struct { u32 vk, dxgi, caps; } Fmt;
 #define SFRB (F_S | F_F | F_R | F_B)
 static const Fmt formats[] = {
-  {VK_FORMAT_R8_UNORM, 61, SFRB}, {VK_FORMAT_R8_SNORM, 63, F_S | F_F}, {VK_FORMAT_R8_UINT, 62, F_S | F_R | F_INT}, {VK_FORMAT_R8_SINT, 64, F_S | F_R | F_INT | F_SIGNED},
-  {VK_FORMAT_R8G8_UNORM, 49, SFRB}, {VK_FORMAT_R8G8_SNORM, 51, F_S | F_F}, {VK_FORMAT_R8G8_UINT, 50, F_S | F_R | F_INT}, {VK_FORMAT_R8G8_SINT, 52, F_S | F_R | F_INT | F_SIGNED},
+  {VK_FORMAT_R8_UNORM, 61, SFRB | F_V}, {VK_FORMAT_R8_SNORM, 63, F_S | F_F | F_V}, {VK_FORMAT_R8_UINT, 62, F_S | F_R | F_INT | F_V}, {VK_FORMAT_R8_SINT, 64, F_S | F_R | F_INT | F_SIGNED | F_V},
+  {VK_FORMAT_R8G8_UNORM, 49, SFRB | F_V}, {VK_FORMAT_R8G8_SNORM, 51, F_S | F_F | F_V}, {VK_FORMAT_R8G8_UINT, 50, F_S | F_R | F_INT | F_V}, {VK_FORMAT_R8G8_SINT, 52, F_S | F_R | F_INT | F_SIGNED | F_V},
   {VK_FORMAT_R8G8B8A8_UNORM, 28, SFRB | F_U | F_V}, {VK_FORMAT_R8G8B8A8_SNORM, 31, F_S | F_F | F_U | F_V}, {VK_FORMAT_R8G8B8A8_UINT, 30, F_S | F_R | F_U | F_V | F_INT},
   {VK_FORMAT_R8G8B8A8_SINT, 32, F_S | F_R | F_U | F_V | F_INT | F_SIGNED}, {VK_FORMAT_R8G8B8A8_SRGB, 29, SFRB},
   {VK_FORMAT_A8B8G8R8_UNORM_PACK32, 28, SFRB | F_U | F_V}, {VK_FORMAT_A8B8G8R8_SNORM_PACK32, 31, F_S | F_F | F_U | F_V}, {VK_FORMAT_A8B8G8R8_UINT_PACK32, 30, F_S | F_R | F_U | F_V | F_INT},
   {VK_FORMAT_A8B8G8R8_SINT_PACK32, 32, F_S | F_R | F_U | F_V | F_INT | F_SIGNED}, {VK_FORMAT_A8B8G8R8_SRGB_PACK32, 29, SFRB},
   {VK_FORMAT_B8G8R8A8_UNORM, 87, SFRB}, {VK_FORMAT_B8G8R8A8_SRGB, 91, SFRB},
   {VK_FORMAT_A2B10G10R10_UNORM_PACK32, 24, SFRB | F_V}, {VK_FORMAT_A2B10G10R10_UINT_PACK32, 25, F_S | F_R | F_INT},
-  {VK_FORMAT_R16_UNORM, 56, F_V}, {VK_FORMAT_R16_SNORM, 58, F_V}, {VK_FORMAT_R16_UINT, 57, F_S | F_R | F_INT}, {VK_FORMAT_R16_SINT, 59, F_S | F_R | F_INT | F_SIGNED},
-  {VK_FORMAT_R16_SFLOAT, 54, SFRB},
+  {VK_FORMAT_R16_UNORM, 56, F_V}, {VK_FORMAT_R16_SNORM, 58, F_V}, {VK_FORMAT_R16_UINT, 57, F_S | F_R | F_INT | F_V}, {VK_FORMAT_R16_SINT, 59, F_S | F_R | F_INT | F_SIGNED | F_V},
+  {VK_FORMAT_R16_SFLOAT, 54, SFRB | F_V},
   {VK_FORMAT_R16G16_UNORM, 35, F_V}, {VK_FORMAT_R16G16_SNORM, 37, F_V}, {VK_FORMAT_R16G16_UINT, 36, F_S | F_R | F_V | F_INT}, {VK_FORMAT_R16G16_SINT, 38, F_S | F_R | F_V | F_INT | F_SIGNED},
   {VK_FORMAT_R16G16_SFLOAT, 34, SFRB | F_V},
   {VK_FORMAT_R16G16B16A16_UNORM, 11, F_V}, {VK_FORMAT_R16G16B16A16_SNORM, 13, F_V}, {VK_FORMAT_R16G16B16A16_UINT, 12, F_S | F_R | F_U | F_V | F_INT},
@@ -199,7 +199,7 @@ static void put_properties(u64 p) {
 #define LF(n, v) MF32(l + VKO_VkPhysicalDeviceLimits_##n) = (v)
 #define L3(n, a, b, c) do { M32(l + VKO_VkPhysicalDeviceLimits_##n) = (a); M32(l + VKO_VkPhysicalDeviceLimits_##n + 4) = (b); M32(l + VKO_VkPhysicalDeviceLimits_##n + 8) = (c); } while (0)
   L32(maxImageDimension1D, 8192); L32(maxImageDimension2D, 8192); L32(maxImageDimension3D, 2048); L32(maxImageDimensionCube, 8192);
-  L32(maxImageArrayLayers, 256); L32(maxTexelBufferElements, 65536); L32(maxUniformBufferRange, 65536); L32(maxStorageBufferRange, 134217728);
+  L32(maxImageArrayLayers, 2048); L32(maxTexelBufferElements, 65536); L32(maxUniformBufferRange, 65536); L32(maxStorageBufferRange, 134217728);
   L32(maxPushConstantsSize, 128); L32(maxMemoryAllocationCount, 4096); L32(maxSamplerAllocationCount, 4000); L64(bufferImageGranularity, 1);
   L32(maxBoundDescriptorSets, VSETS_MAX); L32(maxPerStageDescriptorSamplers, 16); L32(maxPerStageDescriptorUniformBuffers, 12);
   L32(maxPerStageDescriptorStorageBuffers, 8); L32(maxPerStageDescriptorSampledImages, 16); L32(maxPerStageDescriptorStorageImages, 4);
@@ -341,7 +341,7 @@ static s32 image_format(u32 vk, u32 type, u32 tiling, u32 usage, u32 flags, u64 
   u64 e = out + VKO_VkImageFormatProperties_maxExtent;
   M32(e + VKO_VkExtent3D_width) = side; M32(e + VKO_VkExtent3D_height) = type == VK_IMAGE_TYPE_1D ? 1 : side; M32(e + VKO_VkExtent3D_depth) = type == VK_IMAGE_TYPE_3D ? side : 1;
   M32(out + VKO_VkImageFormatProperties_maxMipLevels) = mips;
-  M32(out + VKO_VkImageFormatProperties_maxArrayLayers) = type == VK_IMAGE_TYPE_3D ? 1 : 256;
+  M32(out + VKO_VkImageFormatProperties_maxArrayLayers) = type == VK_IMAGE_TYPE_3D ? 1 : 2048;
   M32(out + VKO_VkImageFormatProperties_sampleCounts) = VK_SAMPLE_COUNT_1_BIT | (type == VK_IMAGE_TYPE_2D && (caps & (F_R | F_D)) && !(flags & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT) && !(usage & VK_IMAGE_USAGE_STORAGE_BIT) ? VK_SAMPLE_COUNT_4_BIT : 0);
   M64(out + VKO_VkImageFormatProperties_maxResourceSize) = 1ull << 31;
   return VK_SUCCESS;
@@ -530,6 +530,10 @@ static s32 bind_buffer(VBuffer *b, VMemory *m, u64 offset) {
   // the frame's draws waited for them to come back (held, twice the frames a second on the Mac's GPU: docs/vkquake.md).
   // The commands that take such a buffer's bytes through guest memory have them read back first (vulkan_cmd.c home()).
   if (!b->host) flags |= GPU_RESOURCE_WRITE_ONLY;
+  // Memory the app maps, of a buffer that copies only write: one the app reads, once a fence says so. Its bytes may come
+  // after the records that follow the copy were read, but before the fence. (The page waited for the GPU at the end of
+  // each frame's last list, which copies 16 bytes of timestamps, and presented the frame after that: docs/horizon.md)
+  else if (b->usage == VK_BUFFER_USAGE_TRANSFER_DST_BIT) flags |= GPU_RESOURCE_READ_LATE;
   u32 w[15] = {b->id, 0, 0, (u32)b->size, (u32)(b->size >> 32), 1, 1, 1, 1, flags, 1, (u32)a, (u32)a, (u32)(a >> 32), (u32)(a >> 32)};
   rt_gpu_rec_words(GPU_R_RESOURCE, w, 15);
   if (traced()) rt_log("vulkan: buffer %u, %llu bytes at 0x%llx", b->id, (unsigned long long)b->size, (unsigned long long)a);
