@@ -27,7 +27,7 @@ controller is the owner's.
 - Games added to Steam (Steam Deck's gaming mode), signing and notarising, updates.
 - An application for Windows. There, `pisco launcher` of a Windows kit opens the same pages in Edge's or Chrome's app mode, and
   plays what is installed; it builds nothing, as the lifter is not built for Windows ([docs/images.md](../docs/images.md#the-kit)).
-- The native host ([docs/native-host.md](../docs/native-host.md)) on a Mac, where it has no window yet, and its add-on in the
+- The native host ([docs/native-host.md](../docs/native-host.md)) on a Mac, where it has a window from a checkout, and its add-on in the
   applications' kits. Where the add-on is there, Play opens a game whose recipe has `[run] native` in a window of its own
   (since 2026-12-29), and the page waits for it.
 - Artwork made for each game, in place of the cards' motifs.

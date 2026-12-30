@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! The native host's window (SW_WINDOW, docs/native-host.md): a frame shown in it, the keyboard and the mouse out of it.
 //!
-//! winit's event loop runs on a thread of its own, so a frame that takes long holds back no key. What happens is an event
+//! winit's event loop runs on a thread of its own, so a frame that takes long holds back no key. On a Mac it cannot: AppKit
+//! tells of a window on the process's first thread only, and that is Node's. There the loop is run a moment at a time,
+//! between Node's own jobs (`window_look`). What happens is an event
 //! like the GPU's (lib.rs, `take`): `{ what: "window", kind, ... }`, and web/gpu/window.mjs writes it into the app's
 //! rings as the page does. The frame is a texture of the size it is shown at (the page's back end made it so): it is
 //! drawn here in the middle of the window, black around it, the system's pointer over it when the app shows one.
@@ -14,7 +16,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
-use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
 fn say(kind: &str, more: Value) {
@@ -44,7 +46,7 @@ fn ask(a: Ask) { if let Some(w) = WINDOW.get() { let _ = w.proxy.send_event(a); 
 
 type Made = std::result::Result<(Arc<Window>, wgpu::Surface<'static>), String>;
 struct App { instance: wgpu::Instance, title: String, start: Option<(u32, u32)>, tell: Option<mpsc::Sender<Made>>, size: Arc<AtomicU64>, window: Option<Arc<Window>>,
-    focused: bool, taken: bool, rest: (f64, f64), wheel: f64 }
+    focused: bool, taken: bool, rest: (f64, f64), wheel: f64, held: ModifiersState }
 impl App {
     // The mouse is the app's: it moves nothing else, and its pointer is not seen. A window that is not in front has none
     fn take(&mut self, on: bool) {
@@ -57,8 +59,19 @@ impl App {
     fn full(&mut self, on: Option<bool>) {
         let Some(w) = &self.window else { return };
         let on = on.unwrap_or(w.fullscreen().is_none());
+        // (a key let go while a Mac moves the window to its own space is never told: all are let go first)
+        if cfg!(target_os = "macos") { say("focus", json!({ "on": false })); }
         w.set_fullscreen(on.then_some(Fullscreen::Borderless(None)));
         if on && self.focused { self.take(true); }
+    }
+    // A Mac's own keys, which the app is not told: Command+Q closes, Control+Command+F is full screen or not (F11 is the system's)
+    fn own(&mut self, k: KeyCode, down: bool) -> bool {
+        if !cfg!(target_os = "macos") || !self.held.super_key() { return false; }
+        match k {
+            KeyCode::KeyQ => { if down { say("close", json!({})); } true }
+            KeyCode::KeyF if self.held.control_key() => { if down { self.full(None); } true }
+            _ => false,
+        }
     }
 }
 impl ApplicationHandler<Ask> for App {
@@ -68,6 +81,8 @@ impl ApplicationHandler<Ask> for App {
         // (one that begins in full screen: three quarters of the screen, once F11 makes a window of it)
         let m = on.primary_monitor().or_else(|| on.available_monitors().next()).map(|m| m.size());
         let (w, h) = self.start.or(m.map(|m| (m.width * 3 / 4, m.height * 3 / 4))).unwrap_or((1280, 720));
+        // (in full screen neither the Dock nor the menu bar comes over the game)
+        #[cfg(target_os = "macos")] let a = winit::platform::macos::WindowAttributesExtMacOS::with_borderless_game(a, true);
         let a = a.with_inner_size(PhysicalSize::new(w, h)).with_fullscreen(full.then_some(Fullscreen::Borderless(None)));
         let made = on.create_window(a).map_err(|e| e.to_string()).and_then(|w| {
             let w = Arc::new(w); let s = self.instance.create_surface(w.clone()).map_err(|e| e.to_string())?; Ok((w, s))
@@ -90,11 +105,12 @@ impl ApplicationHandler<Ask> for App {
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
                 let PhysicalKey::Code(k) = event.physical_key else { return }; let down = event.state == ElementState::Pressed;
                 if k == KeyCode::F11 { if down && !event.repeat { self.full(None); } return; }   // (as in PISCO Play: launcher/shell)
-                if event.repeat { return; }
+                if event.repeat || self.own(k, down) { return; }
                 // (winit's names are KeyboardEvent.code's, but for these)
                 let code = match k { KeyCode::SuperLeft => "MetaLeft".into(), KeyCode::SuperRight => "MetaRight".into(), k => format!("{k:?}") };
                 say("key", json!({ "code": code, "down": down }));
             }
+            WindowEvent::ModifiersChanged(m) => self.held = m.state(),
             WindowEvent::MouseInput { state, button, .. } => {
                 let down = state == ElementState::Pressed;
                 if !self.taken { if down { self.take(true); } return; }
@@ -121,17 +137,10 @@ impl ApplicationHandler<Ask> for App {
 pub struct Screen { surface: wgpu::Surface<'static>, adapter: wgpu::Adapter, _window: Arc<Window>, shown: Option<(u32, u32)>, draw: Option<Draw> }
 struct Draw { pipeline: wgpu::RenderPipeline, layout: wgpu::BindGroupLayout, place: wgpu::Buffer, group: Option<(wgpu::Texture, wgpu::BindGroup)> }
 
-/// A window: `{ title, width, height }`, or full screen when it has no size. After `open`. Returns
-/// `{ width, height, screen: [w, h], hz }`: its picture's size, its screen's, and the times a second that shows one.
-#[napi]
-pub fn window_open(options: String) -> Result<String> {
-    let o: Value = serde_json::from_str(&options).map_err(|e| Error::from_reason(e.to_string()))?;
-    if WINDOW.get().is_some() { return bad("there is a window already"); }
-    if cfg!(target_os = "macos") { return bad("no window on macOS yet: its events come on the process's first thread, which is Node's"); }
-    let Some((instance, adapter)) = OPENED.with(|a| a.borrow().as_ref().map(|a| (a.instance.clone(), a.adapter.clone()))) else { return bad("no adapter") };
-    let size = Arc::new(AtomicU64::new(0)); let (tell, made) = mpsc::channel(); let (up, proxy) = mpsc::channel();
-    let n = |k: &str| o[k].as_u64().filter(|n| *n > 0).map(|n| n as u32);
-    let mut app = App { instance, title: o["title"].as_str().unwrap_or("PISCO").into(), start: n("width").zip(n("height")), tell: Some(tell), size: size.clone(), window: None, focused: false, taken: false, rest: (0.0, 0.0), wheel: 0.0 };
+/// The window's loop, begun: on a thread of its own
+#[cfg(not(target_os = "macos"))]
+fn begin(mut app: App) -> Result<EventLoopProxy<Ask>> {
+    let (up, proxy) = mpsc::channel();
     std::thread::Builder::new().name("window".into()).spawn(move || {
         let mut b = EventLoop::<Ask>::with_user_event();
         #[cfg(windows)] winit::platform::windows::EventLoopBuilderExtWindows::with_any_thread(&mut b, true);
@@ -141,9 +150,46 @@ pub fn window_open(options: String) -> Result<String> {
             Err(e) => { let _ = up.send(Err(e.to_string())); }
         }
     }).map_err(|e| Error::from_reason(e.to_string()))?;
-    let gone = |_| Error::from_reason("the window's thread ended");
-    let proxy = proxy.recv().map_err(gone)?.map_err(Error::from_reason)?;
-    let (window, surface) = made.recv().map_err(gone)?.map_err(Error::from_reason)?;
+    proxy.recv().map_err(|_| Error::from_reason("the window's thread ended"))?.map_err(Error::from_reason)
+}
+/// And on this thread, a Mac's first: kept here, and looked after by `window_look`
+#[cfg(target_os = "macos")]
+fn begin(app: App) -> Result<EventLoopProxy<Ask>> {
+    use winit::platform::macos::EventLoopBuilderExtMacOS;
+    if pthread_main_np() != 1 { return bad("a window on a Mac is opened from the process's first thread"); }
+    // (no menu: its Quit ends the process before the app has heard of it. Command+Q is in `own`)
+    let l = EventLoop::<Ask>::with_user_event().with_default_menu(false).build().map_err(|e| Error::from_reason(e.to_string()))?;
+    let proxy = l.create_proxy(); LOOP.with(|x| *x.borrow_mut() = Some((l, app)));
+    // (while the game runs its screen does not go dark, and the system does not slow it down to save power)
+    use objc2_foundation::{NSActivityOptions as Is, NSProcessInfo, NSString};
+    let told = NSProcessInfo::processInfo().beginActivityWithOptions_reason(Is::UserInitiated | Is::LatencyCritical | Is::IdleDisplaySleepDisabled, &NSString::from_str("a game is played"));
+    std::mem::forget(told);   // (until the process ends)
+    window_look(); Ok(proxy)   // (the first look starts the loop, which makes the window)
+}
+#[cfg(target_os = "macos")]
+unsafe extern "C" { safe fn pthread_main_np() -> i32; }
+#[cfg(target_os = "macos")]
+thread_local! { static LOOP: std::cell::RefCell<Option<(EventLoop<Ask>, App)>> = const { std::cell::RefCell::new(None) }; }
+/// On a Mac: what has happened to the window since the last look, told. JavaScript looks every few milliseconds. (While a
+/// person drags the window's edge, AppKit does not come back from it until the button is let go.) Elsewhere: nothing
+#[napi]
+pub fn window_look() {
+    #[cfg(target_os = "macos")]
+    LOOP.with(|x| if let Ok(mut x) = x.try_borrow_mut() { if let Some((l, app)) = x.as_mut() { winit::platform::pump_events::EventLoopExtPumpEvents::pump_app_events(l, Some(std::time::Duration::ZERO), app); } });
+}
+
+/// A window: `{ title, width, height }`, or full screen when it has no size. After `open`. Returns
+/// `{ width, height, screen: [w, h], hz }`: its picture's size, its screen's, and the times a second that shows one.
+#[napi]
+pub fn window_open(options: String) -> Result<String> {
+    let o: Value = serde_json::from_str(&options).map_err(|e| Error::from_reason(e.to_string()))?;
+    if WINDOW.get().is_some() { return bad("there is a window already"); }
+    let Some((instance, adapter)) = OPENED.with(|a| a.borrow().as_ref().map(|a| (a.instance.clone(), a.adapter.clone()))) else { return bad("no adapter") };
+    let size = Arc::new(AtomicU64::new(0)); let (tell, made) = mpsc::channel();
+    let n = |k: &str| o[k].as_u64().filter(|n| *n > 0).map(|n| n as u32);
+    let app = App { instance, title: o["title"].as_str().unwrap_or("PISCO").into(), start: n("width").zip(n("height")), tell: Some(tell), size: size.clone(), window: None, focused: false, taken: false, rest: (0.0, 0.0), wheel: 0.0, held: ModifiersState::empty() };
+    let proxy = begin(app)?;
+    let (window, surface) = made.recv().map_err(|_| Error::from_reason("the window's loop ended"))?.map_err(Error::from_reason)?;
     let _ = WINDOW.set(Shared { proxy, size });
     let s = window.inner_size(); let m = window.current_monitor().or_else(|| window.primary_monitor());
     let screen = m.as_ref().map(|m| m.size()).unwrap_or(s); let hz = m.and_then(|m| m.refresh_rate_millihertz()).map_or(60, |h| (h + 500) / 1000);
@@ -203,8 +249,10 @@ impl Screen {
                 c.format = [wgpu::TextureFormat::Bgra8Unorm, wgpu::TextureFormat::Rgba8Unorm].into_iter().find(|f| caps.formats.contains(f)).unwrap_or(c.format);
                 // the newest frame at each refresh, none torn, and no wait here: the app keeps its own time (rt/clock.c). In a
                 // window of a Windows desktop none tears however it is shown, and with Mailbox NVIDIA's Vulkan driver had no image
-                // free for 280 ms after every 12 frames or so (an RTX 5080 beside an Intel GPU; none of that in full screen)
-                let [a, b] = if cfg!(windows) && self._window.fullscreen().is_none() { [wgpu::PresentMode::Immediate, wgpu::PresentMode::Mailbox] } else { [wgpu::PresentMode::Mailbox, wgpu::PresentMode::Immediate] };
+                // free for 280 ms after every 12 frames or so (an RTX 5080 beside an Intel GPU; none of that in full screen).
+                // Metal has no Mailbox, and what it shows at once may tear. A Mac shows each frame in turn: in vkQuake 95 % of them
+                // then came within 17 ms of the last at 60 Hz, 22 ms before. An app faster than its screen waits there
+                let [a, b] = if cfg!(target_os = "macos") { [wgpu::PresentMode::Fifo; 2] } else if cfg!(windows) && self._window.fullscreen().is_none() { [wgpu::PresentMode::Immediate, wgpu::PresentMode::Mailbox] } else { [wgpu::PresentMode::Mailbox, wgpu::PresentMode::Immediate] };
                 c.present_mode = [a, b].into_iter().find(|m| caps.present_modes.contains(m)).unwrap_or(wgpu::PresentMode::Fifo);
                 if self.draw.is_none() { say("shows", json!({ "format": format!("{:?}", c.format), "mode": format!("{:?}", c.present_mode) })); self.draw = Some(Draw::new(&h.device, c.format)); }
                 self.surface.configure(&h.device, &c); self.shown = Some((w, ht));

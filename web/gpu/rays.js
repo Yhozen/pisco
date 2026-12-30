@@ -14,16 +14,21 @@ export function raysOf({ device, said }) {
   const at = new Map(), stats = { built: 0, updated: 0, triangles: 0, tops: 0, instances: 0, copied: 0, live: at };
   const u64 = (lo, hi) => hi * 4294967296 + lo;
   let none = null;
+  // (a geometry's own transform is 3x4 by rows. wgpu 31 hands it to Metal, which then reads it by columns: gfx-rs/wgpu#11430. There it is
+  // copied turned, a word at a time. Once wgpu says which it is, this goes)
+  const columns = device.adapterInfo?.backend === 'metal';
   const records = device.features.has('wgpu-ray-tracing-pipelines'), recordOf = (n) => { if (n && !records) said('gpu: rays: this device takes no hit group of an instance: each has the first'); return records ? n : 0; };
   // n bytes at va in a buffer of ours (which: its name in `own`, the structure's buffers kept for its updates; null: the
   // build's alone, which then goes with the segment). Copies are of whole words: `rest` bytes come before the first
   // (least: the bytes the buffer has at least: wgpu wants the last vertex's whole stride. What lies past the end of the app's
   // buffer is zeros: vkQuake gives the number of its vertices for the highest index, one more than there are)
-  const input = (by, own, which, va, n, least = 0) => {
+  const input = (by, own, which, va, n, least = 0, turned = false) => {
     const f = by.place(va, n), temps = by.temps(); if (!f) return null;
     const rest = f.offset % 4, whole = Math.ceil((rest + n) / 4) * 4, has = Math.max(whole, Math.ceil(least / 4) * 4), size = Math.min(whole, Math.floor((f.r.gpu.size - (f.offset - rest)) / 4) * 4); if (size <= 0) return null;
     let b = own?.get(which); if (!b || b.size < has) { if (b) temps.push(b); b = device.createBuffer({ size: has, usage: BLAS_INPUT | GPUBufferUsage.COPY_DST }); if (own) own.set(which, b); else temps.push(b); }
-    by.encoder().copyBufferToBuffer(f.r.gpu, f.offset - rest, b, 0, size); stats.copied += size; return { buffer: b, rest };
+    if (turned && size === 48) for (let i = 0; i < 12; i++) by.encoder().copyBufferToBuffer(f.r.gpu, f.offset + 4 * i, b, 4 * (3 * (i % 4) + (i >> 2)), 4);
+    else by.encoder().copyBufferToBuffer(f.r.gpu, f.offset - rest, b, 0, size);
+    stats.copied += size; return { buffer: b, rest };
   };
   const bottom = (a, by) => {
     const to = u64(a[0], a[1]), from = u64(a[2], a[3]), flags = a[5] & 29, sizes = [], reads = [];
@@ -45,7 +50,7 @@ export function raysOf({ device, said }) {
     const geometries = [];
     for (let k = 0; k < reads.length; k++) {
       const { w, v, ix, indices, vertices, transform } = reads[k], stride = w[12] || v[1];
-      const vb = input(by, s.own, `v${k}`, u64(w[10], w[11]), stride * (vertices - 1) + v[1], stride * vertices), ib = ix ? input(by, s.own, `i${k}`, u64(w[8], w[9]), indices * ix[1]) : null, tb = transform ? input(by, s.own, `t${k}`, transform, 48) : null;
+      const vb = input(by, s.own, `v${k}`, u64(w[10], w[11]), stride * (vertices - 1) + v[1], stride * vertices), ib = ix ? input(by, s.own, `i${k}`, u64(w[8], w[9]), indices * ix[1]) : null, tb = transform ? input(by, s.own, `t${k}`, transform, 48, 0, columns) : null;
       if (!vb || (ix && !ib) || (transform && !tb) || vb.rest || (ib && ib.rest % ix[1]) || tb?.rest) { said('gpu: rays: geometry that is not in a buffer, or not at a whole word: its structure is empty'); at.set(to, { empty: true }); return; }
       geometries.push({ vertexBuffer: vb.buffer, firstVertex: 0, vertexStride: stride, ...(ib ? { indexBuffer: ib.buffer, firstIndex: ib.rest / ix[1] } : {}), ...(tb ? { transformBuffer: tb.buffer, transformOffset: 0 } : {}) });
       stats.triangles += (ix ? indices : vertices) / 3;

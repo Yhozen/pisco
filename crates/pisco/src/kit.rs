@@ -264,11 +264,11 @@ pub fn node(root: &Path, script: &str) -> (Command, String) { let mut c = Comman
 
 /// The native host's add-on in a kit (made with pisco kit --native)
 pub const NATIVE: &str = "native";
-pub const NO_NATIVE: &str = "the native host is not here for this system: tools/build-native-gpu.sh builds it (docs/native-host.md), and a kit carries it when made with --native; it has no window on a Mac yet";
+pub const NO_NATIVE: &str = "the native host is not here for this system: tools/build-native-gpu.sh builds it (docs/native-host.md), and a kit carries it when made with --native";
 /// The native host's add-on for this system (docs/native-host.md), where web/gpu/native.mjs looks: PISCO_NATIVE_GPU, a
-/// kit's native/, a checkout's target/native-gpu/. None on a Mac, where it has no window yet
+/// kit's native/, a checkout's target/native-gpu/
 pub fn native(root: &Path) -> Option<PathBuf> {
-    let (os, cpu) = (match std::env::consts::OS { "windows" => "win32", "linux" => "linux", _ => return None }, match std::env::consts::ARCH { "x86_64" => "x64", "aarch64" => "arm64", a => a });
+    let (os, cpu) = (match std::env::consts::OS { "windows" => "win32", "linux" => "linux", "macos" => "darwin", _ => return None }, match std::env::consts::ARCH { "x86_64" => "x64", "aarch64" => "arm64", a => a });
     let given = std::env::var_os("PISCO_NATIVE_GPU").filter(|v| !v.is_empty()).map(PathBuf::from);
     given.into_iter().chain([NATIVE, "target/native-gpu"].iter().map(|d| root.join(d).join(format!("pisco-native-gpu-{os}-{cpu}.node")))).find(|p| p.is_file())
 }
