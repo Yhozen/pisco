@@ -16,6 +16,19 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>a window for the native host, so vkQuake is played with ray traced shadows <span class="d">2026-12-29</span><span class="tag">PR #656</span></h3>
+<p>The native host draws with hardware ray tracing, and until now it drew where nobody sees it. With <code>SW_WINDOW=full</code> it has
+a window: the picture, the keyboard, the mouse and the sound of a game, with no browser.</p>
+<ul>
+<li><b>Played on an RTX 5080 laptop:</b> vkQuake full screen at 2560x1600 with its ray traced shadows: 171 frames a second over its first five seconds, the loading counted in. A new game was started, walked in and shot in with real key presses.</li>
+<li><b>The same input as the page's.</b> Keys and mouse go into the app by the code the page uses (<code>web/browser/input.js</code>). A small program of our own says each key, button, wheel turn and motion it is told: 17 lines on Windows 11, and the same 17 in pisco's window with the same input.</li>
+<li><b>Closing the window closes the game:</b> it is told as Windows tells it, so vkQuake writes its settings first. One that takes no notice is ended after five seconds.</li>
+<li><b>The sound</b> goes from the game's mixer to the sound card with no JavaScript between, by the rules the page's player has; the same 16 checks run on both. On Linux there is no sound yet.</li>
+<li><b>The screen's real size and refresh</b> are told to a 64-bit Windows game in such a window: 2560x1600 at 240 Hz here, where it used to be told of 1920x1080 at 60.</li>
+</ul>
+<p>Direct3D 12 shows in it as Vulkan does. macOS has no window yet. PISCO Play still plays every game in its own Chromium: starting one on
+this host from there is the next step (<code>launcher/PLAN.md</code>).</p>
+
 <h3>Direct3D 12's ray queries <span class="d">2026-12-29</span><span class="tag">PR #655</span></h3>
 <p>Shaders that trace rays with HLSL's <code>RayQuery</code> (DXR 1.1) run on the native host, on Vulkan and on Direct3D 12. Our test program
 prints the same there as on NVIDIA's and Intel's own drivers. No game with it was tried yet, and games that use
