@@ -17,6 +17,7 @@ import { translate } from './dxbc-wgsl/dxbc2wgsl.mjs';
 import { findSpirv, spirvDigest } from '../web/gpu/spirv.js';
 import { freeze, rewrite, finish, passesFor } from '../web/gpu/spirv-prep.js';
 import { rewriteDxil, finishDxil } from '../web/gpu/dxil-prep.js';
+import { passedOnDxil } from '../web/gpu/dxil-geometry.js';
 import { unpack, packedMagic, packedDigest } from '../web/gpu/rays-state.js';
 import { joinPacked } from '../web/gpu/rays-join.js';
 import { leave } from '../web/leave.mjs';
@@ -64,6 +65,12 @@ for (const file of files) {
     if (digests.has(digest)) continue;
     digests.add(digest);
     const wgsl = path.join(out, `${digest}.wgsl`), json = path.join(out, `${digest}.json`);
+    // (a file <vertex shader's>+<geometry shader's>, SW_SHADER_DUMP writes them: the two, and first the pair)
+    const pair = dxil && at === 0 && /^([0-9a-f]{32})\+[0-9a-f]{32}(?=\.)/.exec(path.basename(file)), both = pair && pair[0];
+    if (both && pair[1] === digest && !fs.existsSync(path.join(out, `${both}.wgsl`))) try {
+      const part = (bytes, n) => { const [src, spv, own] = ['dxbc', 'spv', 'json'].map((e) => path.join(tmp, `pair-${n}.${e}`)); fs.writeFileSync(src, bytes); execFileSync(dxil2spv, [src, spv, own], { stdio: ['ignore', 'ignore', 'pipe'] }); return [fs.readFileSync(spv), JSON.parse(fs.readFileSync(own, 'utf8'))]; };
+      const passed = passedOnDxil(part(b.subarray(size), 'g')[0], b.subarray(size)), [spv, own] = part(c, 'v'); fromDxil(spv, own, c, both, passed); made++;
+    } catch (e) { fail(file, at, both, String(e.stderr || e.message).trim().split('\n').filter((l) => l.trim() && !l.includes('WARN')).slice(0, 4).join(' | ')); }
     if (fs.existsSync(wgsl)) continue;
     if (!dxil) {
       let r;
@@ -119,8 +126,8 @@ console.log(`shader-prep: ${count.dxil} DXIL and ${count.dxbc} DXBC shaders${byS
 leave(failed ? 1 : 0);
 
 // dxil2spv's SPIR-V and JSON of a DXIL shader (container: its bytes) to WGSL, by naga, whose WGSL it reads again
-function fromDxil(bytes, json, container, digest) {
-  const spv = path.join(tmp, `${digest}.spv`), said = path.join(tmp, `${digest}.wgsl`), r = rewriteDxil(bytes, json, container); fs.writeFileSync(spv, r.bytes);
+function fromDxil(bytes, json, container, digest, passed = null) {
+  const spv = path.join(tmp, `${digest}.spv`), said = path.join(tmp, `${digest}.wgsl`), r = rewriteDxil(bytes, json, container, passed); fs.writeFileSync(spv, r.bytes);
   execFileSync(naga, ['--keep-coordinate-space', spv, said], { stdio: ['ignore', 'ignore', 'pipe'] });
   const done = finishDxil(fs.readFileSync(said, 'utf8'), r.made); fs.writeFileSync(said, done.wgsl);
   execFileSync(naga, [said], { stdio: ['ignore', 'ignore', 'pipe'] });

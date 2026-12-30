@@ -663,7 +663,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       }
       const f = await fromFiles(digest); if (!f.why) return made(digest, f.code, f.info, fromFiles);
       if (failed) once(`untranslated|${geometry ? digest.split('+')[1] + failed.message : digest}`, `gpu: shader ${digest} has no translation, and translating it at run time failed: ${failed.message}`);   // (a geometry shader's reason once, whichever vertex shader it is with)
-      else { log(`gpu: shader ${digest} has no translation (tools/shader-prep.mjs): ${f.why}`); onUntranslated?.(digest, bytes); }
+      else { log(`gpu: shader ${digest} has no translation (tools/shader-prep.mjs): ${f.why}`); onUntranslated?.(digest, geometry ? Uint8Array.from([...bytes, ...geometry]) : bytes); }   // (a pair: one after the other)
       return null;
     })());
     return shaders.get(digest);

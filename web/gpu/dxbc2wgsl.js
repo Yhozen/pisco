@@ -167,7 +167,7 @@ export const elementBytes = (d) => typedBytes(d[2]) || d[6] || 4;
 // Typed buffers (their place is an override: typedView) and a texture's texels in words are left alone
 export const FIRST_SHIFT = 330;
 export function viewsAnywhere(code) {
-  const found = Array.from(code.matchAll(/^@group\((\d)\) @binding\((\d+)\) var<storage, (\w+)> ((?:g_)?[tu]\d+): array<(?:u32|atomic<u32>)>;$/gm), ([line, group, binding, access, name]) => ({ line, group, binding: +binding, name, written: access === 'read_write', sized: code.includes(`arrayLength(&${name})`) }))
+  const found = Array.from(code.matchAll(/^@group\((\d)\) @binding\((\d+)\) var<storage, (\w+)> ((?:g_)?[tu]\d+): array<(?:u32|atomic<u32>|vec([24])<u32>)>;$/gm), ([line, group, binding, access, name, of]) => ({ words: +(of ?? 1), line, group, binding: +binding, name, written: access === 'read_write', sized: code.includes(`arrayLength(&${name})`) }))
     .filter((b) => !new RegExp(`\\b${b.name}_(?:view|size)\\b`).test(code));
   if (!found.length) return null;
   let room = MAX_UNIFORM - (code.match(/^@group\(\d\) @binding\(\d+\) var<uniform>/gm) || []).length;
@@ -175,16 +175,18 @@ export function viewsAnywhere(code) {
   if (code.includes('@compute')) room -= (code.match(/ var u\d+: texture_storage_/g) || []).length;
   for (const b of [...found.filter((x) => x.written), ...found.filter((x) => !x.written && x.sized)]) if (room > 0 && b.binding < GEOMETRY_SHIFT) { b.exact = true; room--; }
   const by = new Map(found.map((b) => [b.name, b])), at = new RegExp(`\\b(${found.map((b) => b.name).join('|')})\\[`, 'g');
+  // (a buffer of vectors, a DXIL shader's: its elements are of 2 or 4 words, and so are the words before the view)
+  const firstOf = (n, c) => (by.get(n).words > 1 ? `${n}_first.${c} / ${by.get(n).words}u` : `${n}_first.${c}`);
   const placed = (text) => {
     let out = '', from = 0;
     for (let m; at.lastIndex = from, (m = at.exec(text));) {
       const open = at.lastIndex; let i = open, deep = 1; for (; deep; i++) deep += text[i] === '[' ? 1 : text[i] === ']' ? -1 : 0;
       const index = placed(text.slice(open, i - 1)), n = m[1];
-      out += text.slice(from, open) + (by.get(n).exact ? `_within(${n}_first.x, ${index})]` : `(arrayLength(&${n}) & 63u) + (${index})]`); from = i;
+      out += text.slice(from, open) + (by.get(n).exact ? `_within(${firstOf(n, 'x')}, ${index})]` : `(arrayLength(&${n}) & ${64 / by.get(n).words - 1}u) + (${index})]`); from = i;
     }
     return out + text.slice(from);
   };
-  let out = code.replace(new RegExp(`arrayLength\\(&(${found.map((b) => b.name).join('|')})\\)`, 'g'), (x, n) => (by.get(n).exact ? `(arrayLength(&${n}) - ${n}_first.x - ${n}_first.y)` : `(arrayLength(&${n}) & 0xffffffc0u)`));
+  let out = code.replace(new RegExp(`arrayLength\\(&(${found.map((b) => b.name).join('|')})\\)`, 'g'), (x, n) => (by.get(n).exact ? `(arrayLength(&${n}) - ${firstOf(n, 'x')} - ${firstOf(n, 'y')})` : `(arrayLength(&${n}) & 0x${(0x100000000 - 64 / by.get(n).words).toString(16)}u)`));
   out = placed(out);
   const exact = found.filter((b) => b.exact);
   for (const b of exact) out = out.replace(b.line, () => `${b.line}\n@group(${b.group}) @binding(${b.binding + FIRST_SHIFT}) var<uniform> ${b.name}_first: vec4<u32>;`);

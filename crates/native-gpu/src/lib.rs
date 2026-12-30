@@ -195,6 +195,10 @@ pub fn open(options: String, wake: Function<(), ()>) -> Result<String> {
         Some("vulkan") => wgpu::Backends::VULKAN, Some("dx12") => wgpu::Backends::DX12, Some("metal") => wgpu::Backends::METAL, Some("gl") => wgpu::Backends::GL,
         Some(b) => return bad(format!("no back end {b} (vulkan, dx12, metal, gl)")), None => wgpu::Backends::PRIMARY,
     };
+    // (wgpu's check of an indirect call makes one of more than 65,535 groups a side nothing. Direct3D 12 says as much, and
+    // its drivers run it: Unreal Engine builds its global distance field with 160,000. The dx12 back end needs the check
+    // for its built-ins)
+    if o["backend"].as_str() != Some("dx12") { d.flags.remove(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL); }
     // (Direct3D 12's ray queries need Microsoft's newer compiler: `dxc`, the path of its DLL)
     if let Some(p) = o["dxc"].as_str() { d.backend_options.dx12.shader_compiler = wgpu::Dx12Compiler::DynamicDxc { dxc_path: p.to_string() }; }
     let instance = wgpu::Instance::new(d);

@@ -200,7 +200,7 @@ class GPUDevice {
     this.registry = new FinalizationRegistry((id) => { this.gone.push(id); }); this.queue = new GPUQueue(this);
   }
   newId(o) { const id = this.free.pop() ?? this.top++; this.registry.register(o, id); return id; }
-  letGo() { if (this.gone.length) { const ids = this.gone; this.gone = []; this.native.forget(Uint32Array.from(ids)); this.free.push(...ids); } }
+  letGo() { if (this.gone.length) { const ids = this.gone; this.gone = []; this.native.forget(Uint32Array.from(ids)); for (const id of ids) this.free.push(id); } }
   // what the other side says later, by what it is and its number
   answer(what, id, ask) { const p = new Promise((resolve, reject) => { this.waiting.set(`${what} ${id}`, { resolve, reject }); }); this.stay(1); try { ask(); } catch (e) { this.waiting.delete(`${what} ${id}`); this.stay(-1); throw e; } return p; }
   // (Node ends when nothing is left to do: while an answer is due, there is)
