@@ -202,7 +202,7 @@ class GPUQueue {
 
 class GPUDevice {
   constructor(native, about) {
-    this.native = native; this.features = new Set(about.features); this.readWrite = new Set(about.readWrite); this.filters16 = about.filters16; this.volumes = about.volumes; this.orders = !!about.orders;   // (orders: a pass's dispatches side by side, order.rs)
+    this.native = native; this.features = new Set(about.features); this.readWrite = new Set(about.readWrite); this.filters16 = about.filters16; this.volumes = about.volumes; this.orders = !!about.orders; this.ownMemory = about.memory ?? 0;   // (orders: a pass's dispatches side by side, order.rs)
     // (atomics on textures, which no page has: of words of 32 bits, and of 64, twins.rs)
     this.atomics = this.features.has('wgpu-texture-atomic'); this.atomics64 = this.features.has('wgpu-texture-int64-atomic') && about.backend === 'vulkan'; this.views = this.features.has('wgpu-multiview') ? Math.min(31, about.limits.maxMultiviewViewCount ?? 0) : 0; this.limits = about.limits; this.adapterInfo = infoOf(about); this.rays = this.features.has(RAYS); this.waves = about.waves;   // (waves: the threads of one, at least and at most)
     this.free = []; this.top = 1; this.gone = []; this.waiting = new Map(); this.nextDone = 0; this.nextScope = 0; this.spare = []; this.onuncapturederror = null; this.lost = new Promise((r) => { this.sayLost = r; });

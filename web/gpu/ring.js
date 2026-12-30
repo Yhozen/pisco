@@ -27,13 +27,14 @@ export class Guest {
 
 export class Ring {
   // features: GPU_H_FEATURES, by default those of a back end without a device (null.js), which takes every format
-  constructor(memory, addr, wide = false, features = GPU.FEATURE_BC) {
+  // own: GPU_H_MEMORY
+  constructor(memory, addr, wide = false, features = GPU.FEATURE_BC, own = 0) {
     this.g = new Guest(memory, wide); this.addr = addr; this.h = addr / 4;
     this.data = addr + 4 * GPU.H_WORDS; this.size = GPU.RING_BYTES;
     this.at = this.word(GPU.H_TAIL); this.looked = this.at; this.owed = [];   // at: where the record being run begins; owed: [a place, a promise] for what is still to be written
     this.around = null;   // (around(kind, promise): told each time the reader waits, stops.js; the promise to wait for)
     this.sent = this.at;   // the place up to which the record being run is sent (mark): its beginning, in a record that is not sent in parts
-    this.set(GPU.H_SETTLED, this.at); this.set(GPU.H_SETTLES, 1); this.set(GPU.H_FEATURES, features);
+    this.set(GPU.H_SETTLED, this.at); this.set(GPU.H_SETTLES, 1); this.set(GPU.H_MEMORY, own); this.set(GPU.H_FEATURES, features);
   }
   word(i) { this.g.refresh(); return Atomics.load(this.g.i32, this.h + i) >>> 0; }
   set(i, v) { this.g.refresh(); Atomics.store(this.g.i32, this.h + i, v | 0); Atomics.notify(this.g.i32, this.h + i); }

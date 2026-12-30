@@ -296,7 +296,9 @@ page that is not seen) is waited for once, 50 ms past the refresh; the runtime t
 A 64-bit Windows app's Vulkan buffer that copies only write, in memory the app maps, has \`GPU_RESOURCE_READ_LATE\` as
 Direct3D 12's read back heaps do (since 2026-12-29), by the same rule.
 
-The host also says in the header what its device can do: \`GPU_H_FEATURES\`, set before it reads the first record.
+The host also says in the header what its device can do: \`GPU_H_FEATURES\`, set before it reads the first record. With it goes
+\`GPU_H_MEMORY\`, the device's own memory in MiB, which a 64-bit Windows app is told as its adapter's; a host that cannot know it
+(a page) leaves it 0, and the app is told of 4 GiB.
 \`GPU_FEATURE_BC\` says that textures of the block-compressed formats can be made; OpenGL's S3TC textures are sent as
 their blocks where it is set, and decoded by the runtime where it is not (as with a host that does not know the word).
 \`GPU_FEATURE_TIMESTAMP\` says that the host writes the GPU's own time for a \`GPU_L_TIMESTAMP\` in a list: where the work

@@ -214,7 +214,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   pipelines = 'wait', records = [], warm = true, foresight = true, savePipelines = null, shaderStore = null, translator = null, hitches = 0, pieces = null, storage = 'written' }) {
   scale = Math.max(1, Math.min(4, Math.floor(+scale || 1))); aniso = Math.max(0, Math.min(16, Math.floor(+aniso || 0)));
   const ring = new Ring(memory, ringAddr, wide, (device.features.has('texture-compression-bc') ? GPU.FEATURE_BC : 0) | (device.features.has('timestamp-query') ? GPU.FEATURE_TIMESTAMP : 0) | (device.rays ? GPU.FEATURE_RAYS : 0) | (device.features.has('texture-formats-tier1') ? GPU.FEATURE_FORMATS : 0) | (device.features.has('shader-f16') && device.features.has('wgpu-shader-i16') ? GPU.FEATURE_16BIT : 0)
-    | (WIDE.every((f) => device.features.has(f)) ? GPU.FEATURE_INT64 : 0) | (device.features.has('subgroups') && device.waves ? GPU.FEATURE_WAVES | Math.log2(device.waves[0]) << GPU.FEATURE_WAVE_LEAST_SHIFT | Math.log2(device.waves[1]) << GPU.FEATURE_WAVE_MOST_SHIFT : 0)), g = ring.g;
+    | (WIDE.every((f) => device.features.has(f)) ? GPU.FEATURE_INT64 : 0) | (device.features.has('subgroups') && device.waves ? GPU.FEATURE_WAVES | Math.log2(device.waves[0]) << GPU.FEATURE_WAVE_LEAST_SHIFT | Math.log2(device.waves[1]) << GPU.FEATURE_WAVE_MOST_SHIFT : 0), device.ownMemory ?? 0), g = ring.g;
   if (typeof requestAnimationFrame === 'function') countRefreshes(ring, GPU.H_REFRESHES);
   // The log of long frames (stops.js). answered(p): the ring waits for something the GPU gives back. The waits it does not
   // wrap are seen as the page's own time: a timestamp's first submit, the debug aids' (probe, floatscan), a capture's
@@ -279,7 +279,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     compute: { dispatches: 0, passes: 0, ahead: 0, waits: 0, waited: 0, longest: 0 },   // (dispatches, and the compute passes they are in; their pipelines asked for ahead of them, and the times and the ms the ring waited for one, or for its shader)
     computeLine: () => { const c = stats.compute; return c.dispatches ? `gpu compute: ${c.dispatches} dispatches in ${c.passes} passes; ${stats.pipes.compute} pipelines (${c.ahead} ahead of their dispatches), ${c.waits} waits of ${Math.round(c.waited)} ms in all (the longest ${Math.round(c.longest)} ms)` : ''; },
     // (textures copied for shaders that read or write them as WebGPU does not: texelsOf, bitsAs, numbersAs; and level by level depthAsFloat, floatAsDepth)
-    copies: { texels: { copies: 0, bytes: 0 }, bits: { copies: 0, bytes: 0 }, numbers: { copies: 0, bytes: 0 }, floats: { copies: 0, bytes: 0 }, depths: { copies: 0, bytes: 0 }, formats: { copies: 0, bytes: 0 } },   // (formats: copies the app asked for, copyThrough)
+    copies: { texels: { copies: 0, bytes: 0 }, bits: { copies: 0, bytes: 0 }, numbers: { copies: 0, bytes: 0 }, floats: { copies: 0, bytes: 0 }, depths: { copies: 0, bytes: 0 }, formats: { copies: 0, bytes: 0 }, own: { copies: 0, bytes: 0 } },   // (formats: copies the app asked for, copyThrough; own: asItWas)
     copiesLine: () => {
       const n = Math.max(1, stats.presents), of = ([k, what]) => { const c = stats.copies[k]; return c.copies ? [`${what} ${c.copies} (${(c.copies / n).toFixed(2)} a frame, ${(c.bytes / n / 1048576).toFixed(2)} MiB)`] : []; };
       const parts = Object.entries({ texels: 'texels as words for shaders', bits: "bits read in a view's format", numbers: 'numbers in a format with a filter, or a stencil', floats: 'levels of depth buffers read as floats', depths: 'levels of float textures compared as depths', formats: 'copies between textures of two formats' }).flatMap(of); return parts.length ? `gpu copies: ${parts.join('; ')}` : '';
@@ -1303,6 +1303,14 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
     c.gen = r.gen ?? 0;
     return c;
   };
+  // A level that a draw of Direct3D 12's reads and draws into at once: a copy of it as it is before the draw. Direct3D has no rule for what
+  // such a draw reads, and a GPU gives it what is there. WebGPU refuses the two together
+  const asItWas = (r, mip, enc, before) => {
+    const copies = r.copies ??= new Map(), at = (n) => Math.max(1, n >> mip); let c = copies.get('own');
+    if (!c) copies.set('own', c = { gpu: device.createTexture({ label: 'read by a draw into it', size: { width: r.gpu.width, height: r.gpu.height, depthOrArrayLayers: r.depth }, format: r.format, mipLevelCount: r.mips, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }), views: new Map(), format: r.format, gen: -1 });
+    before(); enc.copyTextureToTexture({ texture: r.gpu, mipLevel: mip }, { texture: c.gpu, mipLevel: mip }, { width: at(r.gpu.width), height: at(r.gpu.height), depthOrArrayLayers: r.depth });
+    countCopy('own', at(r.gpu.width) * at(r.gpu.height) * r.depth * texelBytes(r.format)); return c;
+  };
   // the copy a shader resource view is read through (null: none is needed, or there is none; the pair is then said)
   let through = null;   // (the first copy, when the one readAs gives is made of it)
   const readAs = (r, dxgi, type, filtered, enc, before) => {
@@ -2235,7 +2243,12 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       if (w.view) return { va: a ? a.va : null, desc: null };
       return { va: null, desc: (a && rr?.desc) || null };   // (fetch's own copy, written by nothing)
     };
-    const again = (fx) => { for (let j = 0; j < fx.length; j += 4) { const t = fx[j]; if (t === 0) useBuffer(fx[j + 1], fx[j + 2], fx[j + 3]); else if (t === 1) wrote(fx[j + 1], fx[j + 2], fx[j + 3]); else if (t === 2) syncTitleTexture(fx[j + 1]); else if (t === 3) wroteTexture(fx[j + 1]); else if (t === 4) { const r = fx[j + 1]; clearedFirst(r); if (r.words64) r.wideIn = null; if (fx[j + 2] !== 0) touch(r, fx[j + 2]); } else if (t === 6) { const r = fx[j + 1], u = fx[j + 2]; clearedFirst(r); if (!texelUse.includes(u)) texelUse.push(u); touch(r, fx[j + 3]); } else if (ownLevel(fx[j + 1], fx[j + 2], 1, fx[j + 3]) >= 0) ownRead = true; } };
+    const again = (fx) => { for (let j = 0; j < fx.length; j += 4) { const t = fx[j]; if (t === 0) useBuffer(fx[j + 1], fx[j + 2], fx[j + 3]); else if (t === 1) wrote(fx[j + 1], fx[j + 2], fx[j + 3]); else if (t === 2) syncTitleTexture(fx[j + 1]); else if (t === 3) wroteTexture(fx[j + 1]); else if (t === 4) { const r = fx[j + 1]; clearedFirst(r); if (r.words64) r.wideIn = null; if (fx[j + 2] !== 0) touch(r, fx[j + 2]); } else if (t === 6) { const r = fx[j + 1], u = fx[j + 2]; clearedFirst(r); if (!texelUse.includes(u)) texelUse.push(u); touch(r, fx[j + 3]); } else if (ownLevel(fx[j + 1], fx[j + 2], 1, fx[j + 3]) >= 0) ownRead = `${fx[j + 1].format} ${fx[j + 1].width}x${fx[j + 1].height}, level ${fx[j + 2]}`; } };
+    // (one remembered, done again: false when it is of a level that the draw now has as its target, and so is another thing)
+    const still = (m) => {
+      if (m.segment === segment && m.once && !clears.size) { if (m.tex !== null) touch(m.tex, m.texAs); return true; }
+      const n = texN; m.segment = segment; again(m.fx); if (!ownRead) return true; ownRead = false; texN = n; return false;
+    };
     // Of a view of a texture (`mips` levels from `mip`; part: [its first slice, how many], null: all), the lowest level
     // that is one of the draw's targets, -1: none, or a dispatch (drawing: the draw's pipeline). Direct3D 12 allows such
     // a view when the shader does not read that level or slice; WebGPU refuses the list. (ownRead: a view of one level
@@ -2555,7 +2568,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
           stats.bindings.worked++; continue;
         }
         // (one of a table's descriptor, hk, rests on its words alone, whichever root signature has the table: descTables)
-        if (m && m.epoch === resEpoch && !m.r?.gone && (m.rs === rs && m.bp === bp || m.hk >= 0 && w?.table !== undefined) && sameSource(m, w, bp)) { if (m.segment === segment && m.once && !clears.size) { if (m.tex !== null) touch(m.tex, m.texAs); } else { m.segment = segment; again(m.fx); } got[k] = m.resource; items[k] = m; stats.bindings.again++; continue; }
+        if (m && m.epoch === resEpoch && !m.r?.gone && (m.rs === rs && m.bp === bp || m.hk >= 0 && w?.table !== undefined) && sameSource(m, w, bp) && still(m)) { got[k] = m.resource; items[k] = m; stats.bindings.again++; continue; }
         // a table's descriptor worked out before, not the last one (draws that take turns among sets, a set with
         // dynamic offsets copied at each bind): found by a hash of its words, then compared word by word
         let hk = -1;
@@ -2567,7 +2580,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
             // (first a slot of an array by the hash's low bits, no hashing of the key: then the Map)
             const t = list[k].table; if (t.epoch !== resEpoch) { t.epoch = resEpoch; if (t.all.size) { t.all.clear(); t.places.fill(null); } }
             const slot = t.places[hk & DESC_PLACES - 1], mm = slot && slot.hk === hk ? slot : t.all.get(hk);
-            if (mm && mm.epoch === resEpoch && !mm.r?.gone && sameSource(mm, w, bp)) { if (mm !== slot) t.places[hk & DESC_PLACES - 1] = mm; if (mm.segment === segment && mm.once && !clears.size) { if (mm.tex !== null) touch(mm.tex, mm.texAs); } else { mm.segment = segment; again(mm.fx); } got[k] = mm.resource; memo[k] = items[k] = mm; stats.bindings.again++; continue; }
+            if (mm && mm.epoch === resEpoch && !mm.r?.gone && sameSource(mm, w, bp) && still(mm)) { if (mm !== slot) t.places[hk & DESC_PLACES - 1] = mm; got[k] = mm.resource; memo[k] = items[k] = mm; stats.bindings.again++; continue; }
           }
         }
         const { b, stg, type, isBuffer, uniform, writes, vis, descKind, dimension, filtered, alone, anywhere } = list[k], kind = b.kind;
@@ -2668,14 +2681,15 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
               // makes each level from the one above through a view of all. WebGPU's is by the view: this one ends above
               // the target's level. It rests on the targets, so nothing of it is kept, for a dispatch neither, whose
               // descriptor a draw may have next)
-              let levels = mips;
+              let levels = mips, of = c;
               if (kind === 'srv' && !copied && r.flags & 3 && !ofDirect3D11(r.id)) {
                 const part = r.dim === 3 || !shape.slices ? null : [d[6], shape.slices], l = ownLevel(r, d[4], mips, part);
                 if (mips > 1) { if (bp === 0) rec.no = true; else rec.no ||= 1; } else rec.push(5, r, d[4], part);   // (one level: found again at each draw that has the view)
-                if (l === d[4]) ownRead = `t${b.register}, ${r.format} ${r.width}x${r.height}, level ${l}`;
+                if (l === d[4] && f === r.format && !isDepth(r.format) && (r.samples || 1) <= 1 && r.dim === 2) { of = asItWas(r, l, enc, before); levels = 1; v.apart = true; rec.no = true; }
+                else if (l === d[4]) ownRead = `t${b.register}, ${r.format} ${r.width}x${r.height}, level ${l}`;
                 else if (l > d[4]) { levels = l - d[4]; if (l + 1 < d[4] + mips) once(`own|${stg.digest}|${b.register}`, `gpu: shader ${stg.digest} draws into level ${l} of the texture it reads as t${b.register} (${r.format} ${r.width}x${r.height}): of its view, levels ${d[4]} to ${d[4] + mips - 1}, it can read those above`); }
               }
-              resource = view(c, { format: copied ? c.format : f, dim: dimension, mip: d[4], mips: kind === 'uav' ? 1 : levels, slice: d[6], slices: shape.slices, aspect: !copied && isDepth(r.format) ? 'depth-only' : 'all', alpha: kind === 'srv' && !copied && (r.dxgi === 65 || d[2] === 65) });
+              resource = view(of, { format: copied ? c.format : f, dim: dimension, mip: d[4], mips: kind === 'uav' ? 1 : levels, slice: d[6], slices: shape.slices, aspect: !copied && isDepth(r.format) ? 'depth-only' : 'all', alpha: kind === 'srv' && !copied && (r.dxgi === 65 || d[2] === 65) });
             }
           } else if (r) { useBuffer(r); if (writes) wrote(r); resource = { buffer: r.gpu }; }
         } else if (rr?.desc && rr.desc[0] && (rr.desc[3] === 1 || rr.desc[3] === 11)) { // a buffer's view in a table: words first element, count, stride (0: 4 bytes); 11: Direct3D 11's BufferEx (images built before d3d11.c sent it as 1)

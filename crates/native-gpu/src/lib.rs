@@ -216,11 +216,17 @@ fn filters16(a: &wgpu::Adapter, f: wgpu::Features) -> bool {
     use wgpu::TextureFormat::*;
     f.contains(wgpu::Features::TEXTURE_FORMAT_16BIT_NORM) && [R16Unorm, R16Snorm, Rg16Unorm, Rg16Snorm, Rgba16Unorm, Rgba16Snorm].into_iter().all(|t| a.get_texture_format_features(t).flags.contains(wgpu::TextureFormatFeatureFlags::FILTERABLE))
 }
+/// The adapter's own memory in MiB: the largest heap of a Vulkan device's own; 0: not known
+fn memory(a: &wgpu::Adapter) -> u64 {
+    // SAFETY: a question of a device that is there
+    let heaps = unsafe { a.as_hal::<wgpu::hal::api::Vulkan>().map(|a| a.shared_instance().raw_instance().get_physical_device_memory_properties(a.raw_physical_device())) };
+    heaps.map_or(0, |m| m.memory_heaps_as_slice().iter().filter(|h| h.flags.contains(ash::vk::MemoryHeapFlags::DEVICE_LOCAL)).map(|h| h.size >> 20).max().unwrap_or(0))
+}
 fn about(a: &wgpu::Adapter, f: wgpu::Features, l: wgpu::Limits, tier1: bool) -> String {
     let info = a.get_info();
     let mut has = names(f); if tier1 { has.push(TIER1.into()); }
     json!({ "name": info.name, "driver": info.driver, "driverInfo": info.driver_info, "backend": format!("{:?}", info.backend).to_lowercase(), "type": format!("{:?}", info.device_type),
-        "readWrite": read_write(a, f), "filters16": filters16(a, f), "volumes": twins::can(&info, f), "orders": order::on(), "waves": [info.subgroup_min_size, info.subgroup_max_size], "features": has, "limits": serde_json::to_value(l).unwrap_or(Value::Null) }).to_string()
+        "readWrite": read_write(a, f), "filters16": filters16(a, f), "volumes": twins::can(&info, f), "orders": order::on(), "memory": memory(a), "waves": [info.subgroup_min_size, info.subgroup_max_size], "features": has, "limits": serde_json::to_value(l).unwrap_or(Value::Null) }).to_string()
 }
 
 /// An adapter: `{ backend: "vulkan" | "dx12" | "metal" | "gl", name: a part of its name }`, both optional. The first

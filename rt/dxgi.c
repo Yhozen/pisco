@@ -112,11 +112,15 @@ IMP(dxgi, Adapter_EnumOutputs) {
   if (ARG(2)) MP(ARG(2)) = o;
   RET(o && ARG(2) ? S_OK : DXGI_ERROR_NOT_FOUND);
 }
-// The adapter's own video memory. A desktop's (a runtime with rt_dxgi_output) has a fixed figure, as WebGPU tells none:
-// 1 GiB for a 32-bit program, which may keep it as a signed number, 4 GiB for a 64-bit one. A game sizes its texture
-// streaming by it: with none, BioShock Remastered's budget is 0 and its textures stay at 64 texels. The console's: none,
-// its memory is shared
-static u64 own_memory(void) { return !rt_dxgi_output ? 0 : PTR_SIZE == 4 ? 1ull << 30 : 4ull << 30; }
+// The adapter's own video memory. A desktop's (a runtime with rt_dxgi_output) is what the host says for a 64-bit program, or a fixed
+// figure where it says none, as WebGPU does not: 4 GiB; and 1 GiB for a 32-bit one, which may keep it as a signed number. A game sizes
+// its texture streaming by it: with none, BioShock Remastered's budget is 0 and its textures stay at 64 texels; with 4 GiB
+// Gothic 1 Remake's stay blurred at its "High" settings. The console's: none, its memory is shared
+__attribute__((weak)) u32 rt_gpu_memory(void);
+static u64 own_memory(void) {
+  if (!rt_dxgi_output || PTR_SIZE == 4) return rt_dxgi_output ? 1ull << 30 : 0;
+  u64 told = rt_gpu_memory ? rt_gpu_memory() : 0; return told ? told << 20 : 4ull << 30;
+}
 // DXGI_ADAPTER_DESC(1): description (128 UTF-16 units), four ids, three memory sizes (SIZE_T: the guest's width), the
 // LUID (the device's), then DESC1's flags. Returns where the flags are.
 static u64 adapter_desc(Cpu *c) {

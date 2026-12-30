@@ -230,7 +230,7 @@ if (isMainThread) {
   const strings = (list, ptrs, buf) => { let p = buf; list.forEach((s, i) => { setP(ptrs + W * i, p); const b = Buffer.from(s + '\0'); u8().set(b, p); p += b.length; }); return 0; };
   const sizes = (list, a, b) => { setP(a, list.length); setP(b, list.reduce((n, s) => n + Buffer.byteLength(s) + 1, 0)); return 0; };
   const sleeper = new Int32Array(new SharedArrayBuffer(4));
-  const REST = +(process.env.SW_REST ?? 15), rest = process.env.SW_GPU === 'native' && REST ? (await import('./gpu/addon.mjs')).addon().rest : null;   // (microseconds)
+  const REST = 15, rest = process.env.SW_GPU === 'native' ? (await import('./gpu/addon.mjs')).addon().rest : null;   // (microseconds)
   const wasi = {
     args_get: (p, b) => strings(argv, p, b), args_sizes_get: (a, b) => sizes(argv, a, b),
     environ_get: (p, b) => strings(envv, p, b), environ_sizes_get: (a, b) => sizes(envv, a, b),
