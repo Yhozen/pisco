@@ -10,6 +10,7 @@
 // with y not flipped (the override pisco_ysign, rt/d3d12_cmd.h).
 // A front end that is not Direct3D 12 (Direct3D 9) sends explicit records instead: explicit.js runs those, on
 // the same resources and with the same present.
+import { descriptors, OLD } from './descs.js';
 import { VERTEX_FORMATS, VERTEX_SIZE } from './vertex-formats.js';
 import { countRefreshes } from './refresh.js';
 import { GPU } from './cmd.gen.js';
@@ -243,7 +244,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // kept that found none (lacked), with the id of another, or at an address inside one; and DEAD_KEPT destroyed, so that the
   // dead are let go. (A game makes and destroys some in most frames: each made every binding of every draw old)
   // rec: while a draw's binding is worked out, what it did that a draw must do again, bindGroups
-  let resEpoch = 0, lacked = false, dead = 0, rec = null; const DEAD_KEPT = 1024;
+  let resEpoch = 0, goneCount = 0, lacked = false, dead = 0, rec = null;   // (goneCount: resources that are gone, ever)
+  const DEAD_KEPT = 1024;
   const errors = { count: 0, kinds: {} };   // (kinds: how many of each, by its first line with its numbers as #; 50 kinds at most)
   const probe = passProbe ? makePassProbe(passProbe, { device, log }) : null, viewOf = new WeakMap(); // (?passprobe: probe.js)
   let scan = floatScan ? makeFloatScan(floatScan, { device, log }) : takeApart?.({ device, log }) ?? null;   // (?floatscan: floatscan.js; or asked for from the console)
@@ -355,7 +357,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // binding, not for each pipeline's (2,000 pipelines of 15 bindings each had 8,192 places each: hundreds of MB). All
   // of it is old once resEpoch has changed: it is emptied then. An entry rests on the words, and on the resource they name
   // being there: pipelines of other root signatures, draws and dispatches have the same
-  const descTables = new Map(), DESC_PLACES = 8192;
+  const descTables = new Map(), DESC_PLACES = 8192, descs = descriptors(memory, wide, log), setsOf = [[], []];   // (setsOf: the sets by their index, those of descs' newer table and of its older: recall)
   const descTable = (key) => { let t = descTables.get(key); if (!t) descTables.set(key, t = { epoch: -1, places: new Array(DESC_PLACES).fill(null), all: new Map() }); return t; };
   // a pipeline's bindings, worked out once: each group and binding as the first stage that has it, what kind of
   // descriptor and texture dimension it takes, and whether some stage may write it (a UAV; a SPIR-V storage buffer
@@ -392,7 +394,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // (the uniforms that say where the views of a stage's typed buffers begin: at, their own place in the list, of, the
     // buffers', in the order of the words; words and row: what the last draw had)
     const places = list.flatMap(({ b, stg }, k) => (b.kind !== 'places' ? [] : [{ at: k, row: null, words: [], of: stg.info.resources.filter((q) => q.place !== undefined).sort((x, y) => x.place - y.place).map((q) => list.findIndex((x) => x.b.group === q.group && x.b.binding === q.binding)) }]));
-    return { list, places, writesBuffers, writesTextures, writesTwo, groups: groups.filter(Boolean), layouts: own ? own.groups.slice() : [], cbs: cbs && { list: cbs, group: cbs[0].b.group, rs: null, at: null, from: new Array(cbs.length).fill(null), epoch: -1, bufs: new Array(cbs.length).fill(null), off: new Uint32Array(cbs.length), leaf: null } };
+    return { list, places, writesBuffers, writesTextures, writesTwo, groups: groups.filter(Boolean), layouts: own ? own.groups.slice() : [], q: null, spots: new Map(), got: null, shared: false, items: new Array(list.length), cbs: cbs && { list: cbs, group: cbs[0].b.group, rs: null, at: null, from: new Array(cbs.length).fill(null), epoch: -1, bufs: new Array(cbs.length).fill(null), off: new Uint32Array(cbs.length), leaf: null } };
   })();
   // what a binding of a kind takes of a root signature: [root parameter type, descriptor range type]
   const WANT = { depth: [-1, -1], vertices: [-1, -1], indices: [-1, -1], cbv: [2, 2], srv: [3, 0], uav: [4, 1], uavsize: [4, 1], srvfirst: [3, 0], uavfirst: [4, 1], places: [-1, -1], sampler: [-1, 3] };
@@ -427,7 +429,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
   // 4000 draws a frame: V8 keeps that size outside its heap.)
   let cWords = new Uint32Array(64 * 1024), cTop = 1, cMax = 0;   // (cMax: the most words a record has set, from the first)
   const cBlock = () => { if ((cTop + 1) * 64 > cWords.length) { const n = new Uint32Array(cWords.length * 2); n.set(cWords); cWords = n; } return cTop++; };
-  stats.groups = { asked: 0, made: 0, again: 0 }; stats.bindings = { again: 0, worked: 0 };
+  stats.groups = { asked: 0, made: 0, again: 0 }; stats.bindings = { again: 0, sets: 0, found: 0, worked: 0 };
   // (shader: the digests a pipeline without a translation lacks: stats.skippedBy counts its draws and dispatches by them)
   const skip = (why, shader) => {
     scan?.note(() => `left out: ${why}${shader ? ` (${shader})` : ''}`);
@@ -1143,7 +1145,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
   let depthCopyPipe = null;
   // (the copy as a resource-like object, for view(); before(): ends the pass the copy is recorded outside of)
   const depthAsFloat = (r, enc, before) => {
-    if (rec) rec.no = true;
+    if (rec) rec.no ||= 1;
     if (!r.asFloat) {
       const dim = r.dim === 3 ? '3d' : '2d';
       r.asFloat = { gpu: device.createTexture({ size: { width: r.width, height: r.height, depthOrArrayLayers: r.depth }, label: 'depth as float', format: floatOfDepth, mipLevelCount: r.mips, dimension: dim, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT }), views: new Map(), format: floatOfDepth, gen: -1, parts: [] };
@@ -1215,7 +1217,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
   };
   let copied = [];   // (this segment's copies: they have what its uploads sent)
   const floatAsDepth = (r, enc, before) => {
-    if (rec) rec.no = true;
+    if (rec) rec.no ||= 1;
     if (!r.asDepth) {
       r.asDepth = { gpu: device.createTexture({ size: { width: r.gpu.width, height: r.gpu.height, depthOrArrayLayers: r.depth }, label: 'float as depth', format: 'depth32float', mipLevelCount: r.mips, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT }), views: new Map(), format: 'depth32float', gen: -1, parts: [] };
     }
@@ -1248,7 +1250,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
   // (the copies are kept with the texture, by what they are, and made again when it was written since: r.gen)
   const countCopy = (what, bytes) => { const c = stats.copies[what]; c.copies++; c.bytes += bytes; };
   const bitsAs = (r, format, enc, before) => {
-    if (rec) rec.no = true;
+    if (rec) rec.no ||= 1;
     const copies = r.copies ??= new Map(), key = `bits ${format}`; let c = copies.get(key);
     const at = (m) => ({ width: Math.max(1, r.gpu.width >> m), height: Math.max(1, r.gpu.height >> m), depthOrArrayLayers: r.dim === 3 ? Math.max(1, r.gpu.depthOrArrayLayers >> m) : r.gpu.depthOrArrayLayers }), pitch = (w) => Math.ceil(w * texelBytes(format) / 256) * 256;
     if (!c) {
@@ -1277,7 +1279,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
   const numberPipes = new Map(), STENCIL_VIEW = new Set([22, 47]), wideFloat = device.features.has('float32-filterable') ? '32float' : '16float';
   const filterable = (f) => (!device.filters16 && /^(r|rg|rgba)16[us]norm$/.test(f) ? f.replace(/16[us]norm$/, wideFloat) : '');
   const numbersAs = (r, format, enc, before) => {
-    if (rec) rec.no = true;
+    if (rec) rec.no ||= 1;
     const stencil = isDepth(r.format), copies = r.copies ??= new Map(); let c = copies.get(format);
     if (!c) copies.set(format, c = { gpu: device.createTexture({ size: { width: r.gpu.width, height: r.gpu.height, depthOrArrayLayers: r.depth }, format, mipLevelCount: r.mips, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT }), views: new Map(), format, gen: -1 });
     if (c.gen === (r.gen ?? 0)) return c;
@@ -1302,7 +1304,9 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
     return c;
   };
   // the copy a shader resource view is read through (null: none is needed, or there is none; the pair is then said)
+  let through = null;   // (the first copy, when the one readAs gives is made of it)
   const readAs = (r, dxgi, type, filtered, enc, before) => {
+    through = null;
     if ((r.samples || 1) > 1) return null;
     if (isDepth(r.format)) {
       if (!type.includes('<u32>')) return null;
@@ -1311,7 +1315,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
     const bits = isDepth(r.format) ? null : otherBits(r, dxgi);
     if (bits === null) { once(`view|${r.dxgi}|${dxgi}`, `gpu: a texture of ${r.format} (DXGI format ${r.dxgi}) has a view of DXGI format ${dxgi} (${FORMATS[dxgi]}): read as ${r.format}, no copy of it is made`); return null; }
     const own = bits ? bitsAs(r, bits, enc, before) : null, wide = filtered && r.dim === 2 && type.includes('<f32>') ? filterable(bits || r.format) : '';
-    return wide ? numbersAs(own ?? r, wide, enc, before) : own;
+    through = own; return wide ? numbersAs(own ?? r, wide, enc, before) : own;
   };
   // a texture's writes are counted (r.gen): a copy of it in another format (above) is made again after one. A pass
   // counts as a write of each of its targets, and a binding a shader may write it through as one.
@@ -2253,7 +2257,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
     // Direct3D 11 takes a read view away where a level or layer of it is bound to be written: it reads zeros
     // (by: the register it is written through, null: it is the draw's target)
     const taken = (x, r, v, got, k, by) => {
-      got[k] = x.none ??= nullResource('srv', x.type, x.b.binding); if (x.said) return; x.said = true;
+      gotChanged = true; got[k] = x.none ??= nullResource('srv', x.type, x.b.binding); if (x.said) return; x.said = true;
       once(`taken|${x.stg.digest}|${x.b.register}`, `gpu: shader ${x.stg.digest} reads t${x.b.register} from ${by === null ? "the draw's own target" : `the texture u${by} writes`} (${r.format} ${r.width}x${r.height}x${r.depth}, level ${v.mip}): it reads zeros`);
     };
     // Direct3D 12's rule is by the level: a dispatch makes each from the one above through a view of all. The view (the n-th)
@@ -2263,7 +2267,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       const k = texK[n], e = viewOf.get(got[k])?.entry; if (levels <= 0 || !e) return false;
       if (levels >= e.mips) return true;   // (it ends above a target's level already)
       if (levels + 1 < e.mips) once(`above|${x.stg.digest}|${x.b.register}`, `gpu: shader ${x.stg.digest} writes level ${u.mip} of the texture it reads as t${x.b.register} (${r.format} ${r.width}x${r.height}): of its view, levels ${v.mip} to ${v.mip + e.mips - 1}, it can read those above`);
-      got[k] = view(r, { format: e.format, dim: e.dim, mip: v.mip, mips: levels, slice: v.slice, slices: e.slices, aspect: e.aspect, alpha: e.alpha });
+      gotChanged = true; got[k] = view(r, { format: e.format, dim: e.dim, mip: v.mip, mips: levels, slice: v.slice, slices: e.slices, aspect: e.aspect, alpha: e.alpha });
       texV[n] = (v.above ??= [])[levels] ??= { mip: v.mip, mips: levels, slice: v.slice, slices: v.slices, how: 1, words: null, apart: false };
       return true;
     };
@@ -2418,7 +2422,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       for (const k of written) {
         const x = got[k]; if (!x.root) continue;
         let end = x.from + x.bytes, next = -1; for (const j of written) { const y = got[j]; if (y.buffer === x.buffer && y.from > x.from && y.from < end) { end = y.from; next = j; } }
-        if (next >= 0) { const at = rangeFrom(x.buffer.size, x.from, end - x.from, list[k].anywhere === 'exact'); got[k] = { ...x, size: at.size, bytes: end - x.from, high: end }; once(`ends|${who(next, k)}`, `gpu: ${who(next, k)}: root views of one buffer: the one ends where the other begins`); }
+        if (next >= 0) { const at = rangeFrom(x.buffer.size, x.from, end - x.from, list[k].anywhere === 'exact'); gotChanged = true; got[k] = { ...x, size: at.size, bytes: end - x.from, high: end }; once(`ends|${who(next, k)}`, `gpu: ${who(next, k)}: root views of one buffer: the one ends where the other begins`); }
       }
       const refused = (j, k, why) => { lack = why; once(`aside|${who(j, k)}`, `gpu: ${who(j, k)}: ${why}`); return false; };
       const meet = (x, y) => x.buffer === y.buffer && x.offset < y.offset + y.size && y.offset < x.offset + x.size;
@@ -2434,7 +2438,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
         const n = x.bytes < y.bytes ? k : j, v = got[n], size = 2 ** Math.ceil(Math.log2(Math.max(v.size, 4096))), all = asides[aside.length] ??= new Map();
         let own = all.get(size); if (!own) all.set(size, own = device.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST }));
         aside.push({ buffer: v.buffer, from: v.from, own, at: v.from - v.offset, bytes: Math.ceil(v.bytes / 4) * 4 });
-        got[n] = { buffer: own, offset: 0, size: v.size };
+        gotChanged = true; got[n] = { buffer: own, offset: 0, size: v.size };
         once(`aside|${who(j, k)}`, `gpu: ${who(j, k)} write one buffer side by side: ${v.bytes} bytes copied before the dispatch and back after it`);
       }
       return true;
@@ -2449,7 +2453,56 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
     };
     // (a texture a shader writes for the first time is made again on the way, storage.js: the views found before it are
     // then of the old one, and all is looked for once more)
-    let remade = false;
+    let remade = false, gotChanged = false, setOff_ = false; const copiesMade = [];   // (gotChanged: a binding is not what its descriptor says, for this draw; setOff_: what it is rests on more than those; copiesMade: from, copy, of the textures read through one)
+    // A pipeline's descriptors that it has had before, with all that came of them (descs.js): what each binding is (got), what it
+    // has a draw do (items: as memo's), the groups (out), the copies of textures it reads through (copies: from, copy). q: a
+    // place for the descriptors of a pipeline with this root signature (rs), tables: the root parameters their tables are in,
+    // past: how far each is read; views: those of its root views; stale: a set that is to be worked out again
+    const recall = (q, bp) => {
+      const args = st.args[bp], w = descs.words(), bytes = g.u32.length * 4; let b = q.bases / 4, seed = 0;
+      for (let j = 0; j < q.tables.length; j++, b += 2) {
+        const a = args[q.tables[j]]; if (!a || a.handle === undefined) return null;
+        const p = g.gp(a.handle); if (p + q.past[j] > bytes) return null; w[b] = p; w[b + 1] = p / 4294967296;
+      }
+      for (const i of q.views) { const va = args[i]?.va ?? 0; seed = mixed(mixed(seed, va | 0), va / 4294967296 | 0); }
+      const id = descs.find(q.at, q.n, seed); stats.bindings.sets++; if (id < 0) return null;
+      const set = id >= OLD ? setsOf[1][id - OLD] : setsOf[0][id]; for (let j = 0; j < q.views.length; j++) if (set.vas[j] !== (args[q.views[j]]?.va ?? null)) return null;
+      if (set.epoch !== resEpoch || set.age !== groupAge) { q.stale = set; return null; }
+      if (set.gone !== goneCount) { for (const m of set.items) if (m?.r?.gone) { q.stale = set; return null; } set.gone = goneCount; }
+      for (let j = 0; j < set.copies.length; j += 2) if (set.copies[j + 1].gen !== (set.copies[j].gen ?? 0)) { q.stale = set; return null; }
+      if (id >= OLD) keepSet(q, set);
+      const plan = set.plan, items = set.items; texN = 0; texAll = plan.writesTextures; ownDepth = false; ownRead = false; rec = null; drawing = bp === 0 ? set.pl : null;
+      if (set.segment !== segment) { set.segment = segment; for (let k = 0; k < items.length; k++) { const m = items[k]; if (m === null) continue; texAt = k; if (m.once && m.segment === segment) { if (m.tex !== null) touch(m.tex, m.texAs); } else { m.segment = segment; again(m.fx); } } }
+      else for (const k of set.live) { const m = items[k]; texAt = k; if (m.once) touch(m.tex, m.texAs); else again(m.fx); }
+      if (bp === 0 && (ownRead || texN)) {   // (what it is depends on the draw's targets: worked out, when it is not what it was)
+        gotChanged = false; const fits = !ownRead && settle(plan.list, set.got, bp, set.pl); if (gotChanged) for (let k = 0; k < items.length; k++) if (items[k] !== null) set.got[k] = items[k].resource; if (!fits || gotChanged) return null;
+      }
+      plan.got = set.got; plan.shared = true; stats.bindings.again += items.length; stats.bindings.found++; stats.groups.asked += set.out.length / 2; stats.groups.again += set.out.length / 2; return set;
+    };
+    const keepSet = (q, set) => { if (descs.full()) { descs.turn(); setsOf[1] = setsOf[0]; setsOf[0] = []; } descs.add(q.at, q.n, setsOf[0].length); setsOf[0].push(set); };
+    // after all was worked out: the set, for the next time (null: this pipeline's are not to be had so)
+    const placeFor = (plan, at) => {
+      const { list } = plan, tables = [], past = [], of = [], views = [];
+      for (let k = 0; k < list.length; k++) {
+        const w = at?.[k], { b, type } = list[k]; if (b.kind === 'places') continue; if (!w || w.constants !== undefined || b.pointer !== undefined || type === 'acceleration_structure') return null;
+        if (w.sampler) continue; if (w.view) { if (!views.includes(w.i)) views.push(w.i); continue; }
+        let t = tables.indexOf(w.i); if (t < 0) { t = tables.length; tables.push(w.i); past.push(0); } const off = GPU.DESC_BYTES * w.table; past[t] = Math.max(past[t], off + 32); of.push([t, off]);
+      }
+      const room = descs.room(tables.length, of); return room && { ...room, n: of.length, rs: plan.atRs, tables, past, views, stale: null };
+    };
+    const learn = (pl, plan, at, bp, got, items, out, n) => {
+      if (setOff_ || plan.list.length === 0) return; let q = plan.spots.get(at); if (q === undefined) plan.spots.set(at, q = placeFor(plan, at)); if (q === null) return; plan.q = q;
+      for (let k = 0; k < items.length; k++) if (items[k] === undefined) return;
+      let set = q.stale; q.stale = null;
+      if (set === null) {
+        const args = st.args[bp]; let seed = 0; const w = descs.words(); let b = q.bases / 4; for (const t of q.tables) { const p = g.gp(args[t].handle); w[b] = p; w[b + 1] = p / 4294967296; b += 2; }
+        for (const i of q.views) { const va = args[i]?.va ?? 0; seed = mixed(mixed(seed, va | 0), va / 4294967296 | 0); }
+        const id = descs.find(q.at, q.n, seed); if (id >= 0) return;   // (there is one, for other targets, or the root views' numbers met)
+        keepSet(q, set = {});
+      }
+      const live = []; for (let k = 0; k < items.length; k++) { const m = items[k]; if (m !== null && (!m.once || (m.tex !== null && bp === 0))) live.push(k); }
+      Object.assign(set, { pl, plan, got: got.slice(), items: items.slice(), out: Object.assign(out.slice(0, n), { cbs: plan.cbs }), vas: q.views.map((i) => st.args[bp][i]?.va ?? null), copies: copiesMade.slice(), live, segment, epoch: resEpoch, age: groupAge, gone: goneCount });
+    };
     const bindGroups = (pl, bp) => { for (;;) { remade = false; const l = bindOnce(pl, bp); if (!remade) return l; } };
     // a buffer that a SPIR-V shader has by its address, which is in the push constants (spirv-rays.js): what is there now
     const byAddress = ({ b, writes }, rs, bp) => {
@@ -2476,7 +2529,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       if (aside.length) aside = [];
       // (got: what each binding is, out: the groups, their numbers and objects by turns: kept with the plan and written
       // over at its next draw)
-      const plan = bindingsOf(pl), list = plan.list, got = plan.got ??= new Array(list.length).fill(null);
+      const plan = bindingsOf(pl), list = plan.list;
       const rs = st.rs[bp];
       let at = null;
       if (rs) {
@@ -2485,6 +2538,11 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       }
       const memo = plan.memo ??= []; rec = null; drawing = bp === 0 ? pl : null; ownRead = false; texN = 0; texAll = plan.writesTextures; ownDepth = false;
       lack = 'a binding is missing'; if (plan.cbs && !constants(plan.cbs, plan.layouts[plan.cbs.group], bp)) return null;
+      if (plan.q !== null && plan.q.rs === rs && clears.size === 0 && !probe && !scan) {
+        const set = recall(plan.q, bp); if (set !== null) return set.out;
+        texN = 0; ownRead = false; if (texelUse.length) texelUse = []; lack = 'a binding is missing';
+      }
+      const got = plan.got === null || plan.shared ? plan.got = new Array(list.length).fill(null) : plan.got, items = plan.items; plan.shared = false; gotChanged = setOff_ = false; copiesMade.length = 0; items.fill(undefined);
       for (let k = 0; k < list.length; k++) {
         const w = at ? at[k] : null, m = memo[k]; texAt = k;
         // root constants: their values' slot (no more to work out, and nothing to keep: they change draw to draw)
@@ -2493,7 +2551,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
           stats.bindings.worked++; continue;
         }
         // (one of a table's descriptor, hk, rests on its words alone, whichever root signature has the table: descTables)
-        if (m && m.epoch === resEpoch && !m.r?.gone && (m.rs === rs && m.bp === bp || m.hk >= 0 && w?.table !== undefined) && sameSource(m, w, bp)) { if (m.segment === segment && m.once && !clears.size) { if (m.tex !== null) touch(m.tex, m.texAs); } else { m.segment = segment; again(m.fx); } got[k] = m.resource; stats.bindings.again++; continue; }
+        if (m && m.epoch === resEpoch && !m.r?.gone && (m.rs === rs && m.bp === bp || m.hk >= 0 && w?.table !== undefined) && sameSource(m, w, bp)) { if (m.segment === segment && m.once && !clears.size) { if (m.tex !== null) touch(m.tex, m.texAs); } else { m.segment = segment; again(m.fx); } got[k] = m.resource; items[k] = m; stats.bindings.again++; continue; }
         // a table's descriptor worked out before, not the last one (draws that take turns among sets, a set with
         // dynamic offsets copied at each bind): found by a hash of its words, then compared word by word
         let hk = -1;
@@ -2505,13 +2563,13 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
             // (first a slot of an array by the hash's low bits, no hashing of the key: then the Map)
             const t = list[k].table; if (t.epoch !== resEpoch) { t.epoch = resEpoch; if (t.all.size) { t.all.clear(); t.places.fill(null); } }
             const slot = t.places[hk & DESC_PLACES - 1], mm = slot && slot.hk === hk ? slot : t.all.get(hk);
-            if (mm && mm.epoch === resEpoch && !mm.r?.gone && sameSource(mm, w, bp)) { if (mm !== slot) t.places[hk & DESC_PLACES - 1] = mm; if (mm.segment === segment && mm.once && !clears.size) { if (mm.tex !== null) touch(mm.tex, mm.texAs); } else { mm.segment = segment; again(mm.fx); } got[k] = mm.resource; memo[k] = mm; stats.bindings.again++; continue; }
+            if (mm && mm.epoch === resEpoch && !mm.r?.gone && sameSource(mm, w, bp)) { if (mm !== slot) t.places[hk & DESC_PLACES - 1] = mm; if (mm.segment === segment && mm.once && !clears.size) { if (mm.tex !== null) touch(mm.tex, mm.texAs); } else { mm.segment = segment; again(mm.fx); } got[k] = mm.resource; memo[k] = items[k] = mm; stats.bindings.again++; continue; }
           }
         }
         const { b, stg, type, isBuffer, uniform, writes, vis, descKind, dimension, filtered, alone, anywhere } = list[k], kind = b.kind;
         // (after the buffers it is about. No root signature has a place for one (locate), and nothing of it is kept: neither
         // of the ways above, which most bindings take, comes to one, so they do not ask)
-        if (kind === 'places') continue;
+        if (kind === 'places') { items[k] = null; continue; }
         if (kind === 'depth') {   // (the pass's own depth: early)
           const r = st.dsv && st.dsv[0] ? res.get(st.dsv[1]) : null; if (!r) return null;
           got[k] = view(r, { format: r.format, dim: '2d', mip: st.dsv[4], slice: st.dsv[6], aspect: 'depth-only' }); continue;
@@ -2535,7 +2593,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
             if (!r.words64) { lack = `a ${r.format} texture of ${r.width}x${r.height} with atomics of 64 bits`; rec = null; return null; }
             const t = words64Of(r), v = list[k].loads ? t.both : t.write; syncTitleTexture(r); clearedFirst(r); if (!texelUse.includes(t)) texelUse.push(t); touch(r, v); rec.push(6, r, t, v);
             resource = view(r, { format: 'r64uint', dim: dimension, mip: d[4], slice: d[6], slices: dimension === '2d-array' ? Math.min(d[7] || 1, r.depth - d[6]) : 1 });
-          } else { resource = nullResource('uav', type, b.binding); rec.no = true; }
+          } else { resource = nullResource('uav', type, b.binding); rec.no ||= 1; }
         } else if (b.texels || kind === 'uavsize') {   // a texture's texels as a buffer, and its size
           const r = rr?.desc && rr.desc[0] ? res.get(rr.desc[1]) : null;
           if (r && r.dim !== 0) {
@@ -2590,8 +2648,9 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
             // are not filtered. Not when one of the levels is the draw's own depth: a pass that may write it cannot read it
             // too. draw() opened the pass of st.dsv before this, or goes on in it, so no other depth is the open pass's; a
             // dispatch (bp 1) has ended it. It rests on the targets, so nothing of it is kept for the next draw)
-            if (copied && !as && alone && isDepth(r.format) && !(bp === 0 && st.dsv?.[0] && st.dsv[1] === r.id && st.dsv[4] >= d[4] && st.dsv[4] < d[4] + mips)) { copied = false; rec.no = true; }
+            if (copied && !as && alone && isDepth(r.format) && !(bp === 0 && st.dsv?.[0] && st.dsv[1] === r.id && st.dsv[4] >= d[4] && st.dsv[4] < d[4] + mips)) { copied = false; if (bp === 0) rec.no = true; else rec.no ||= 1; }
             const c = copied ? as ?? (isDepth(r.format) ? depthAsFloat : floatAsDepth)(r, enc, before) : r;
+            if (copied) { if (as && through && through !== c) copiesMade.push(r, through, through, c); else copiesMade.push(r, c); }
             if (kind === 'srv' && !why && wrongNumbers(type, copied ? c.format : f)) why = `a texture of ${copied ? c.format : f}`;
             if (why) {
               once(`shape|${b.register}|${type}|${d[3]}|${why}`, `gpu: shader ${stg.digest} reads t${b.register} as ${type}, bound to it is ${why}: it reads zeros (${r.format} ${r.width}x${r.height}x${r.depth}, view dimension ${d[3]}, format ${d[2]}, level ${d[4]}, ${d[5]} levels, layer ${d[6]}, ${d[7]} layers)`);
@@ -2608,7 +2667,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
               let levels = mips;
               if (kind === 'srv' && !copied && r.flags & 3 && !ofDirect3D11(r.id)) {
                 const part = r.dim === 3 || !shape.slices ? null : [d[6], shape.slices], l = ownLevel(r, d[4], mips, part);
-                if (mips > 1) rec.no = true; else rec.push(5, r, d[4], part);   // (one level: found again at each draw that has the view)
+                if (mips > 1) { if (bp === 0) rec.no = true; else rec.no ||= 1; } else rec.push(5, r, d[4], part);   // (one level: found again at each draw that has the view)
                 if (l === d[4]) ownRead = true;
                 else if (l > d[4]) { levels = l - d[4]; if (l + 1 < d[4] + mips) once(`own|${stg.digest}|${b.register}`, `gpu: shader ${stg.digest} draws into level ${l} of the texture it reads as t${b.register} (${r.format} ${r.width}x${r.height}): of its view, levels ${d[4]} to ${d[4] + mips - 1}, it can read those above`); }
               }
@@ -2631,19 +2690,20 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
         } else if (rr?.va) { const f = bufferAt(rr.va); if (f) { if (writes) wrote(f.r); resource = { buffer: f.r.gpu, offset: f.offset }; if (uniform && !(resource = asUniform(stg, b, uniform, f.r, f.offset, Math.min(uniform, f.r.gpu.size - f.offset)))) return null; if (b.inTexture && !(resource = asTexture(stg, b, f.r, f.offset, f.r.gpu.size - f.offset))) return null; } }
         // a null view (a slot Direct3D 11 left empty, a null descriptor) reads zeros: a texture or buffer of zeros
         // (a null view to be written is the register's own: not kept by its descriptor's words, which others have too)
-        if (!resource && kind !== 'sampler' && rr && (rr.desc ? !rr.desc[0] : !rr.va)) { resource = nullResource(kind, isBuffer ? 'array' : type, b.binding); if (kind === 'uav') rec.no = true; }
+        if (!resource && kind !== 'sampler' && rr && (rr.desc ? !rr.desc[0] : !rr.va)) { resource = nullResource(kind, isBuffer ? 'array' : type, b.binding); if (kind === 'uav') rec.no ||= 1; }
         // a buffer's view where the shader reads a texture, or the other way round: what an empty slot reads
         if (resource && (kind === 'srv' || kind === 'uav') && isBuffer !== !!resource.buffer) {
-          resource = nullResource(kind, isBuffer ? 'array' : type, b.binding); if (kind === 'uav') rec.no = true;
+          resource = nullResource(kind, isBuffer ? 'array' : type, b.binding); if (kind === 'uav') rec.no ||= 1;
         }
         if (!resource) lacking(pl, k, list[k], w, rr, bp);
         got[k] = resource;
         const fx = rec; rec = null;
         // (all that is done again is of one resource. With nothing to do again, words that name something found none of it)
         if (!fx.length && !fx.no && kind !== 'sampler' && (src.va || src.desc?.[0])) lacked = true;
-        memo[k] = fx.no || w?.constants !== undefined ? null : { epoch: resEpoch, rs, bp, va: src.va, desc: src.desc, resource, fx, hk, r: fx.length ? fx[1] : null, segment, once: true, tex: null, texAs: null };
+        const it = { epoch: resEpoch, rs, bp, va: src.va, desc: src.desc, resource, fx, hk, r: fx.length ? fx[1] : null, segment, once: true, tex: null, texAs: null };
         // (once: what is done again is so for the segment, but that the draw or dispatch has the texture: no writes, no level looked for among the targets)
-        if (memo[k]) for (let j = 0; j < fx.length; j += 4) { const t = fx[j]; if (t === 1 || t === 3 || t === 5 || t === 6 || (t === 2 && fx[j + 1].app) || (t === 4 && (memo[k].tex !== null || fx[j + 1].words64))) memo[k].once = false; else if (t === 4 && fx[j + 2] !== 0) { memo[k].tex = fx[j + 1]; memo[k].texAs = fx[j + 2]; } }
+        for (let j = 0; j < fx.length; j += 4) { const t = fx[j]; if (t === 1 || t === 3 || t === 5 || t === 6 || (t === 2 && fx[j + 1].app) || (t === 4 && (it.tex !== null || fx[j + 1].words64))) it.once = false; else if (t === 4 && fx[j + 2] !== 0) { it.tex = fx[j + 1]; it.texAs = fx[j + 2]; } }
+        if (fx.no === true) setOff_ = true; items[k] = it; memo[k] = fx.no || w?.constants !== undefined ? null : it;
         if (memo[k] && hk >= 0) { const t = list[k].table; if (t.epoch === resEpoch) { if (t.all.size >= DESC_PLACES) t.all.clear(); t.all.set(hk, memo[k]); t.places[hk & DESC_PLACES - 1] = memo[k]; } }
       }
       for (let p = 0; p < plan.places.length; p++) {
@@ -2660,7 +2720,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
         const buf = list[k].b.kind === 'srv' || list[k].b.kind === 'vertices' || list[k].b.kind === 'indices' ? got[k]?.buffer : null; if (!buf) continue;
         for (let j = 0; j < list.length; j++) if (list[j].writes && got[j]?.buffer === buf) {
           once(`both|${list[k].stg.digest}|${list[k].b.binding}`, `gpu: shader ${list[k].stg.digest} reads ${list[k].b.kind === 'srv' ? `t${list[k].b.register}` : `its ${list[k].b.kind}`} from the buffer u${list[j].b.register} writes: it reads zeros`);
-          got[k] = nullResource('srv', 'array'); break;
+          gotChanged = true; got[k] = nullResource('srv', 'array'); break;
         }
       }
       if (plan.writesTwo && !setAside(list, got, bp)) return null;
@@ -2698,7 +2758,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
         if (was) { for (let j = 0; j < ks.length; j++) was.got[j] = got[ks[j]]; was.bg = bg; if (!bySlot) was.bySlot = undefined; } else last[gi] = { got: ks.map((k) => got[k]), bg, bySlot: undefined, age: groupAge };
         out[outN++] = i; out[outN++] = bg;
       }
-      out.cbs = plan.cbs;
+      out.cbs = plan.cbs; if (!gotChanged && descs !== null) learn(pl, plan, at, bp, got, items, out, outN);
       if (probe || scan) { out.groups = []; plan.cbs?.list.forEach((x, j) => (out.groups[x.b.group] ??= new Map()).set(x.b.binding, { buffer: plan.cbs.bufs[j], offset: plan.cbs.off[j], size: x.need })); list.forEach(({ b }, k) => (out.groups[b.group] ??= new Map()).set(b.binding, got[k])); }
       return out;
     };
@@ -3143,12 +3203,20 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       const p = psos.get(st.pso); if (!p || p.kind !== 1) return skip('no compute pipeline state');
       if (indirect && !argsBuffer(indirect, 12)) return skip('an indirect dispatch without its buffer');
       if (!p.shaders) await computeWait('shaders', computeThere(p));
-      let pl = computePipeline(p, storageFormatsOf(p.shaders[0]), texelFormatsOf(1, p.shaders));
-      if (pl instanceof Promise) pl = await computeWait('compute', pl);
-      if (!pl) return skip('no compute pipeline', await missing(p));
-      drawnWith(pl);
       if (pass || clears.size) { endPass(); flushClears(); }
-      const bgs = bindGroups(pl, 1); if (!bgs) return skip(lack);
+      // (descriptors its pipelines have had before: which of its forms they take, and its groups)
+      let pl = null, bgs = null;
+      if (p.q && p.q.rs === st.rs[1] && !probe && !scan) {
+        if (texelUse.length) texelUse = []; if (aside.length) aside = [];
+        const set = recall(p.q, 1), c = set?.plan.cbs; if (set !== null) { lack = 'a binding is missing'; if (c && !constants(c, set.plan.layouts[c.group], 1)) return skip(lack); pl = set.pl; bgs = set.out; }
+      }
+      if (bgs === null) {
+        pl = computePipeline(p, storageFormatsOf(p.shaders[0]), texelFormatsOf(1, p.shaders));
+        if (pl instanceof Promise) pl = await computeWait('compute', pl);
+        if (!pl) return skip('no compute pipeline', await missing(p));
+        bgs = bindGroups(pl, 1); if (!bgs) return skip(lack); p.q = pl.bindings.q;
+      }
+      drawnWith(pl);
       if (checked.any && checked.has(bgs)) return skip('a bind group WebGPU refused');
       // (they are copied to and fro outside of a pass; a texture's own words of 64 bits are its shaders' for as long as the pass has no other use of it)
       const texels = texelUse, apart = aside; let within = apart.length === 0; for (const t of texels) if (!t.own || computePass === null || t.r.wideIn !== computePass) within = false;
@@ -3905,7 +3973,7 @@ ${body}  let sum = ${taps.join('\n    + ')};
   const record = async (op, at, n) => {
     switch (op) {
     case GPU.R_RESOURCE: createResource(words(g, at, Math.min(n >> 2, 15))); break;
-    case GPU.R_DESTROY: { const r = res.get(g.u32[at / 4]); if (r) { res.delete(r.id); r.gone = true; if (++dead >= DEAD_KEPT) { resEpoch++; dead = 0; } book.destroyed(r); if (r.dim === 0 && r.va) { vas.remove(r.va, r); for (const b of rays?.gone(r.va, r.size ?? r.gpu?.size ?? 0) ?? []) sending.end({ gpu: b }); } r.retired = explicit.retire(r); sending.end(r); } break; }   // (retired: explicit.js destroys its own once it is submitted)
+    case GPU.R_DESTROY: { const r = res.get(g.u32[at / 4]); if (r) { res.delete(r.id); r.gone = true; goneCount++; if (++dead >= DEAD_KEPT) { resEpoch++; dead = 0; } book.destroyed(r); if (r.dim === 0 && r.va) { vas.remove(r.va, r); for (const b of rays?.gone(r.va, r.size ?? r.gpu?.size ?? 0) ?? []) sending.end({ gpu: b }); } r.retired = explicit.retire(r); sending.end(r); } break; }   // (retired: explicit.js destroys its own once it is submitted)
     case GPU.R_RAYS_END: for (const b of rays?.end(u64(g.u32[at / 4], g.u32[at / 4 + 1])) ?? []) sending.end({ gpu: b }); break;
     case GPU.R_ROOTSIG: { const id = g.u32[at / 4], len = g.u32[at / 4 + 1]; rootsigs.set(id, parseRootSignature(g.copy(at + 8, len))); break; }
     case GPU.R_PSO: createPSO(at, n); { const p = psos.get(g.u32[at / 4]); if (p && !rootsigs.get(p.rootId) && p.vsBytes && !p.spirv) { p.rootId = -p.id; rootsigs.set(p.rootId, parseRootSignature(p.vsBytes)); } if (p) delete p.vsBytes; } break;
