@@ -30,6 +30,8 @@ tests/gfx/window.sh
 - Direct3D 12 needs Microsoft's `dxcompiler.dll` and `dxil.dll` beside the add-on (`tools/setup-toolchain.sh dxc`; the
   build copies them). Without them its device has no ray queries.
 - `SW_GPU_PIPELINES=<file>` keeps the pipelines a run drew with, and the next run makes them while the app starts.
+- `SW_SHADER_STORE=<folder>` keeps the shaders translated as an app ran.
+- `SW_GPU_LOAD=1` says at each shot how busy the threads and the GPU were; with `2`, the pipelines too.
 - To look into a frame: `SW_GPU_APART=<folder>` keeps a picture of what each pass wrote, `SW_GPU_HITCHES=<ms>` says what each
   longer frame waited for ([spec/host.md](spec/host.md)).
 - On Linux, Mesa's llvmpipe has ray queries from 24.3 on, on the processor: enough for the tests.
@@ -91,6 +93,28 @@ error is an `uncapturederror`, or the answer of its error scope.
 **No counter in loops.** wgpu bounds every loop with a counter of its own. NVIDIA's Vulkan compiler gave a shader of Metro Exodus Enhanced
 Edition wrong values with it ([what was seen](metro-exodus-enhanced.md#what-it-asked-for)), so it is left out; the checks of
 indices stay. A shader with an endless loop then hangs the GPU until Windows resets it, as it does on Windows itself.
+
+### Shaders translated as an app runs
+
+An app of Direct3D 12 may make a shader nobody has seen before. The add-on has dxil-spirv as a library beside it (`pisco-dxil`, from
+`tools/dxil-wgsl/dxil2spv.cpp`) and naga in it, and the back end asks them for a shader that has no translation beside the app
+(`web/gpu/dxil-translate.js`, the same steps as `tools/shader-prep.mjs`). `SW_SHADER_STORE` keeps the results in a folder named by the translator's own
+bytes: another translator makes them again. Without the library a shader needs its translation before the run.
+
+### Dispatches side by side
+
+WebGPU has each dispatch of a pass wait for the last where both write one resource. Direct3D 12 waits only where the app says so. For its
+apps the add-on leaves wgpu's waits out and puts one where the app had a barrier (`GPU_L_BARRIER`, `crates/native-gpu/src/order.rs`). wgpu has no way to
+say that, so its Vulkan device gets three functions of ours in its table.
+
+### What is sent together
+
+Encoding is done by up to four threads, and one ("gpu line") sends what they made, in order (`line.rs`). While the GPU has work it holds
+small lists back and sends up to 48 as one: each submission costs that thread 0.1 ms, and the GPU a pause. The bytes an app wrote go as copies of
+Vulkan's own, one command for each buffer (`raw.rs`). Up to 96 lists may owe the app their answers, where a page allows 16: a frame of
+Unreal Engine 5's is about 75 lists.
+
+### The window
 
 **The window is the page's canvas.** The back end draws a frame at the size it is shown at, as it does for the page, into
 a texture; the add-on draws that in the middle of the window, black around it, with the pointer over it when the app

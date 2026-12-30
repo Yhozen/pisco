@@ -220,7 +220,7 @@ layer of the target, so many do that and no more. The pair is drawn as its verte
 several triangles, each the same as the first, the k-th to layer k. The layer's number may be in flat outputs too. The WGSL ends with
 `// (the layer: each of the first <n>)` then, and `layered()` puts the pass's own layer there: each layer's pass draws the triangle once. Such a
 shader has no form for several layers a pass. The layer that a pixel shader reads is a flat input at the register its signature gives it.
-There is no third kind in DXIL yet: a pair that calculates has no translation, and its draws are left out. `tests/run.sh dxil`.
+One that calculates is [the third kind](#a-geometry-shader-that-makes-triangles) in DXIL too. `tests/run.sh dxil`.
 
 `tests/run.sh d3d11layers d3d11layersgfx`.
 
@@ -270,7 +270,11 @@ triangle that the geometry shader may make, and reads the vertices itself.
   by more than 1,024 indices, as each call looks for the strip's start among the indices before its own; an
   indirect draw of an indexed strip; one that writes `SV_IsFrontFace`. `SV_ViewportArrayIndex` is dropped, as [below](#a-layer-of-the-target).
 
-`tests/run.sh d3d11geometry d3d11geometrygfx`; the page's log counts these draws (`gpu geometry: ...`).
+**In DXIL** (`trianglesOfDxil`, `web/gpu/dxil-geometry.js`) the two shaders are translated each for itself, and the WGSL of the geometry shader is
+put into its vertex shader's module. The rules are the same. A geometry shader of shader model 6 has a run-time translation only on the native
+host, or one made from the pair that `SW_SHADER_DUMP` writes.
+
+`tests/run.sh d3d11geometry d3d11geometrygfx dxil d3d12gfx`; the page's log counts these draws (`gpu geometry: ...`).
 
 ## The number of a primitive
 
