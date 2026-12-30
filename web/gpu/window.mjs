@@ -16,7 +16,7 @@ export function openWindow({ gpu, size, title, log, ended }) {
   const native = gpu.native, about = JSON.parse(native.windowOpen(JSON.stringify({ title, ...size })));
   const canvas = new HiddenCanvas(about.width, about.height); let ring = null, memory = null, sounds = false, shows = null, closing = null;
   const w = {
-    canvas, screen: about.screen, hz: about.hz, shown: 0,
+    canvas, screen: about.screen, hz: about.hz, get shown() { return native.windowShown(); },
     // the size a frame of w x h is drawn at: the largest of its shape in the window (the page's object-fit: contain)
     fit(fw, fh) {
       if (!(about.width > 0) || !(about.height > 0)) return null;
@@ -25,7 +25,7 @@ export function openWindow({ gpu, size, title, log, ended }) {
     // the frame just drawn into the canvas, into the window
     present() {
       const t = canvas.context?.texture; if (!t) return;
-      const p = ring?.pointer(); if (native.windowShow(t.id, p?.[0] ?? 0, p?.[1] ?? 0, p ? Math.max(1, about.height / 1080) : 0)) w.shown++;
+      const p = ring?.pointer(); native.windowShow(t.id, p?.[0] ?? 0, p?.[1] ?? 0, p ? Math.max(1, about.height / 1080) : 0);
     },
     // the app's rings, by what the app opened: { events: address }, { sound: address }
     opened(m, mem) {
