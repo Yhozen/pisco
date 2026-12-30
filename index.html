@@ -16,6 +16,19 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Metro Exodus Enhanced Edition, lit by ray tracing <span class="d">2026-12-30</span><span class="tag">PR #661</span></h3>
+<p>A game that does not start without ray tracing hardware now runs: its menu, a new game, the flight over Moscow and the first tunnel, on
+the native host with an RTX 5080 Laptop. In the tunnel it makes 49.5 frames a second at 1920x1200.</p>
+<ul>
+<li><b>It looks like the real one there.</b> Pictures of the tunnel differ from the real game's by 2 to 4 steps of 256 on average; the real game's differ from each other by 2, as the hands and the snow move.</li>
+<li><b>All its shaders are translated:</b> 18,044 of DXIL 6.5, with ray queries, 16-bit numbers and questions to a wave.</li>
+<li><b>The native host is faster.</b> The GPU's calls have a thread of their own, and a shader's constants that move need no new bind group: from 28 to 50 frames a second here.</li>
+<li><b>A shaft of light was missing</b> until a loop counter that wgpu adds was left out: NVIDIA's compiler lost values with it.</li>
+<li><b>A 64-bit game has the real screen's sizes</b> in the native host's window, and <code>ResizeTarget</code> acts.</li>
+</ul>
+<p>It was played by scripts and not past the first tunnel. Its texts are Ukrainian where the real one's are English, as in the 2019 game.
+Tessellation is off. The real game's own speed could not be measured.</p>
+
 <h3>A Vulkan app may use more of what a shader can say <span class="d">2026-12-30</span><span class="tag">PR #660</span></h3>
 <p>Horizon with the shader pack Complementary drew a black world. With the pack's shaders translated ahead it now has its
 light and shadows. What was in the way was not Horizon's:</p>
