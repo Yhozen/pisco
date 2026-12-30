@@ -21,6 +21,10 @@ const fingerprints = {
 
 const text = (value: string) => new TextEncoder().encode(value);
 
+const put = (file: string, bytes: number) => send(file, { key: mine, body: new Uint8Array(bytes) });
+
+const say = (file: string, says: number | null) => send(file, { key: mine, body: new Uint8Array(1), says });
+
 const stored = Effect.fn("stored")(function* (key: string) {
   const { bucket } = yield* LocalDebug;
 
@@ -93,12 +97,11 @@ layer(Layer.merge(debug({ samples: 1000, files: 1000 }), NodeServices.layer))("t
       const { url } = yield* LocalDebug;
       const samples = `${url}/runs/20261230-141502-size/samples`;
       const files = `${url}/runs/20261230-141502-size/files`;
-      const put = (file: string, bytes: number) => send(file, { key: mine, body: new Uint8Array(bytes) });
       assert.strictEqual((yield* put(`${samples}/000001.json.gz`, 262_144)).status, 201);
-      assert.strictEqual((yield* put(`${samples}/000002.json.gz`, 262_145)).status, 413);
+      assert.strictEqual((yield* say(`${samples}/000002.json.gz`, 262_145)).status, 413);
       assert.strictEqual((yield* put(`${files}/a.png`, 8_388_608)).status, 201);
-      assert.strictEqual((yield* put(`${files}/b.png`, 8_388_609)).status, 413);
-      const unsaid = yield* send(`${files}/c.png`, { key: mine, body: new Uint8Array(10), unsaid: true });
+      assert.strictEqual((yield* say(`${files}/b.png`, 8_388_609)).status, 413);
+      const unsaid = yield* say(`${files}/c.png`, null);
       assert.strictEqual(unsaid.status, 411);
       assert.isNull(yield* stored("runs/20261230/mine/20261230-141502-size/files/b.png"));
       assert.isNull(yield* stored("runs/20261230/mine/20261230-141502-size/files/c.png"));
