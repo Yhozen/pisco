@@ -59,6 +59,8 @@ impl App {
     fn full(&mut self, on: Option<bool>) {
         let Some(w) = &self.window else { return };
         let on = on.unwrap_or(w.fullscreen().is_none());
+        // (a key let go while a Mac moves the window to its own space is never told: all are let go first)
+        if cfg!(target_os = "macos") { say("focus", json!({ "on": false })); }
         w.set_fullscreen(on.then_some(Fullscreen::Borderless(None)));
         if on && self.focused { self.take(true); }
     }
@@ -79,6 +81,8 @@ impl ApplicationHandler<Ask> for App {
         // (one that begins in full screen: three quarters of the screen, once F11 makes a window of it)
         let m = on.primary_monitor().or_else(|| on.available_monitors().next()).map(|m| m.size());
         let (w, h) = self.start.or(m.map(|m| (m.width * 3 / 4, m.height * 3 / 4))).unwrap_or((1280, 720));
+        // (in full screen neither the Dock nor the menu bar comes over the game)
+        #[cfg(target_os = "macos")] let a = winit::platform::macos::WindowAttributesExtMacOS::with_borderless_game(a, true);
         let a = a.with_inner_size(PhysicalSize::new(w, h)).with_fullscreen(full.then_some(Fullscreen::Borderless(None)));
         let made = on.create_window(a).map_err(|e| e.to_string()).and_then(|w| {
             let w = Arc::new(w); let s = self.instance.create_surface(w.clone()).map_err(|e| e.to_string())?; Ok((w, s))
