@@ -123,6 +123,28 @@ A pack of the player's own needs the translator in the page. So does any Vulkan 
 shader no run before has shown: from a mod, a graph of its own, or an update's files. An app that only compiles what
 it ships is not one of these.
 
+## What having the source gave
+
+(2026-12-30.) This was the first port here with the app's whole source, a browser port of the same source, and a harness
+that checks its game rules against Java Minecraft (its oracle). How much time each saved was not measured: this is a
+judgement.
+
+- **The source helped most to find causes.** Horizon ended with "surface acquisition failed validation". Followed through
+  Horizon into wgpu, that is a fence waited for one second ([above](#shader-packs)). The limit of 3 color targets was
+  found the same way.
+- **It let the app change.** The marked atomics and the packed data ([the build](#the-build)) are changes to the program.
+  For a closed one the runtime has to do such things itself.
+- **It explained a setting.** Horizon makes two fewer workers than processors, so the recipe says 6.
+- **Its own benchmark** flies fixed scenes with a fixed seed and writes a report, so runs could be compared. This
+  probably saved the most, and it does not need the source.
+- **The browser port** was a number to beat, on the same machine, and showed what this browser can do with the game.
+- **The oracle was not used.** It checks the game's rules, and the faults were in graphics, threads, memory and files. It
+  could show whether the recompiled program computes what the native one does, in world generation for one. That has not
+  been tried, so it is not known here.
+
+Most repairs were still in the runtime, and a closed app that uses the same calls would have needed them too. The source
+made them quicker to find.
+
 ## What is not done
 
 - It was not played by hand: a new world was opened and looked at, and the benchmark's scenes.
