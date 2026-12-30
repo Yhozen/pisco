@@ -5,7 +5,7 @@
 // module), so a text function says it failed, as do shapes that are not done, once in the log. Regions are real.
 #include "rt.h"
 
-enum { SCREEN_W = 1920, SCREEN_H = 1080 };   // desktop.c's
+#include "screen.h"
 enum { T_DC = 1, T_BITMAP, T_FONT, T_BRUSH, T_PEN, T_REGION };
 enum { STOCK = 0x80000000u, FIRST = 0x05050000, OBJECTS = 4096, HDC_SCREEN = 0x01010000 };
 typedef struct { s32 l, t, r, b; } Box;

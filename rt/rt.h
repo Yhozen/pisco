@@ -325,6 +325,7 @@ extern const int rt_pool_work_first;   // [quirks] pool_work_first: milliseconds
 extern const int rt_one_processor;     // [quirks] one_processor: 1: the app's code runs in one thread at a time (process.c)
 int rt_turn_enter(void);               // for a caller of the app's code other than rt_guest_call: the turn is this thread's; whether it took it
 void rt_turn_leave(int took);          // and after the code returned
+int rt_host_display(s32 *w, s32 *h, u32 *hz);   // the display the host has (SW_DISPLAY=<w>x<h>@<hz>), 0 when it does not say (clock.c)
 extern const int rt_display_hz, rt_vsync_forced;   // run.display's refresh (60 when not said); [quirks] vsync = "forced": 1
 extern const int rt_processors;                      // cpu.processors: the processors the system reports (1 when not said)
 extern const int rt_display_w, rt_display_h;       // run.display's size: the display's largest mode (0 x 0 when not said)

@@ -8,7 +8,7 @@
 #define E_NOTIMPL 0x80004001u
 #define E_INVALIDARG 0x80070057u
 #define E_HANDLE 0x80070006u
-enum { SCREEN_W = 1920, SCREEN_H = 1080 };   // desktop.c's
+#include "screen.h"
 
 void rt_window_origin(u64 h, s32 *x, s32 *y);   // rt/gdk/window.c
 void rt_window_size(u64 h, u32 *w, u32 *ht);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The desktop around a 64-bit Windows app's window (first for ezEngine: docs/ezengine.md): one monitor of 1920x1080 at
-// 96 dpi and its one mode, the system's metrics and settings, the cursor (shown, free, moved by the mouse and the
+// 60 Hz, or as large and as fast as the host says the real one is (SW_DISPLAY), at 96 dpi and its one mode, the system's metrics and settings, the cursor (shown, free, moved by the mouse and the
 // app), the keyboard and the mouse as raw input and as the legacy messages, the machine's memory and times, the user's
 // name and folders, CLSIDs read from text, shlwapi's memory stream, and the event tracing (ETW) and job APIs,
 // which answer that they are not there.
@@ -13,7 +13,9 @@
 
 // HMONITOR1: the one screen's handle, the same that DXGI's output gives in its DXGI_OUTPUT_DESC
 // (rt/windows/dxgi_swapchain.c): a game matches its monitors to DXGI's outputs by it
-enum { SCREEN_W = 1920, SCREEN_H = 1080, HMONITOR1 = 0x00010001 };
+enum { HMONITOR1 = 0x00010001 };
+#include "screen.h"
+s32 SCREEN_W = 1920, SCREEN_H = 1080; u32 SCREEN_HZ = 60;
 static void put_wide(u64 to, const char *s, u32 max) { u32 i = 0; for (; s[i] && i + 1 < max; i++) M16(to + 2 * i) = (u8)s[i]; M16(to + 2 * i) = 0; }
 
 // ---- the monitor ----
@@ -105,7 +107,7 @@ IMP(user32, EnumDisplaySettingsW) {
   u32 i = (u32)ARG(1); u64 d = ARG(2);
   if (i != 0 && i < 0xFFFFFFFEu) { RET(0); return; }
   memset((void *)GP(d), 0, 220); put_wide(d, "PISCO WebGPU display", 32); M16(d + 68) = 220;
-  M32(d + 72) = 0x40000 | 0x80000 | 0x100000 | 0x400000; M32(d + 168) = 32; M32(d + 172) = SCREEN_W; M32(d + 176) = SCREEN_H; M32(d + 184) = 60;
+  M32(d + 72) = 0x40000 | 0x80000 | 0x100000 | 0x400000; M32(d + 168) = 32; M32(d + 172) = SCREEN_W; M32(d + 176) = SCREEN_H; M32(d + 184) = SCREEN_HZ;
   RET(1);
 }
 // The same with a DEVMODEA: size (+36), fields (+40), bits per pixel (+104), width (+108), height (+112), frequency (+120); 156 bytes
@@ -113,7 +115,7 @@ IMP(user32, EnumDisplaySettingsA) {
   u32 i = (u32)ARG(1); u64 d = ARG(2);
   if (i != 0 && i < 0xFFFFFFFEu) { RET(0); return; }
   memset((void *)GP(d), 0, 156); strcpy(GSTR(d), "PISCO WebGPU display"); M16(d + 36) = 156;
-  M32(d + 40) = 0x40000 | 0x80000 | 0x100000 | 0x400000; M32(d + 104) = 32; M32(d + 108) = SCREEN_W; M32(d + 112) = SCREEN_H; M32(d + 120) = 60;
+  M32(d + 40) = 0x40000 | 0x80000 | 0x100000 | 0x400000; M32(d + 104) = 32; M32(d + 108) = SCREEN_W; M32(d + 112) = SCREEN_H; M32(d + 120) = SCREEN_HZ;
   RET(1);
 }
 IMP(user32, EnumDisplaySettingsExW) { imp_user32_EnumDisplaySettingsW(c); }
@@ -153,9 +155,13 @@ IMP(user32, SetProcessDpiAwarenessContext) { RET(1); }
 // ---- the cursor: shown, free to leave the window. The mouse's motion moves it (rt_window_input below), and so
 // does the app; it starts at the centre of the first window. GetCursorPos (rt/gdk/window.c) reads it. ----
 static s32 cursor_shown;
-static s32 cursor_x = SCREEN_W / 2, cursor_y = SCREEN_H / 2; static int cursor_placed;
+static s32 cursor_x, cursor_y; static int cursor_placed;
 static pthread_mutex_t input_lock = PTHREAD_MUTEX_INITIALIZER;   // the cursor, the raw input devices and records
-static s32 clip[4] = {0, 0, SCREEN_W, SCREEN_H};   // ClipCursor's rectangle: the cursor stays inside it
+static s32 clip[4];   // ClipCursor's rectangle: the cursor stays inside it
+static __attribute__((constructor)) void the_screen(void) {   // (before main, so before any thread but the first)
+  rt_host_display(&SCREEN_W, &SCREEN_H, &SCREEN_HZ);
+  cursor_x = SCREEN_W / 2; cursor_y = SCREEN_H / 2; clip[2] = SCREEN_W; clip[3] = SCREEN_H;
+}
 static void cursor_clamp(void) {
   if (cursor_x < clip[0]) cursor_x = clip[0]; if (cursor_x >= clip[2]) cursor_x = clip[2] - 1;
   if (cursor_y < clip[1]) cursor_y = clip[1]; if (cursor_y >= clip[3]) cursor_y = clip[3] - 1;
@@ -310,6 +316,7 @@ static void deliver(u64 fg);
 // reads the queue, with the window in front.
 void rt_window_input(u64 fg) {
   input_poll();
+  if (fg && input_close_asked()) rt_window_post(fg, 0x10, 0, 0);   // WM_CLOSE
   pthread_mutex_lock(&input_lock);
   if (!reads_queue(&this_thread) && reader_count < 16) queue_readers[reader_count++] = &this_thread;
   deliver(fg);

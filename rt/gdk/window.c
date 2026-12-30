@@ -139,7 +139,8 @@ IMP(user32, PostThreadMessageA) { RET(post_thread(c)); }
 IMP(user32, PostMessageW) { if (ARG(0)) rt_window_post(ARG(0), (u32)ARG(1), ARG(2), ARG(3)); else post(THREAD(c)->id, 0, (u32)ARG(1), ARG(2), ARG(3), 0); RET(1); }
 IMP(user32, SendMessageW) { RET(send(c, ARG(0), (u32)ARG(1), ARG(2), ARG(3))); }
 IMP(user32, SendMessageA) { RET(send(c, ARG(0), (u32)ARG(1), ARG(2), ARG(3))); }
-IMP(user32, DestroyWindow) { u64 h = ARG(0); send(c, h, 0x2, 0, 0); if (h == active) active = 0; if (h == main_window) main_window = 0; RET(1); } // WM_DESTROY
+static void destroy(Cpu *c, u64 h) { send(c, h, 0x2, 0, 0); if (h == active) active = 0; if (h == main_window) main_window = 0; } // WM_DESTROY
+IMP(user32, DestroyWindow) { destroy(c, ARG(0)); RET(1); }
 IMP(user32, UpdateWindow) { RET(1); }
 
 // ---- the window's place, size, visibility and style, changed as Windows changes them (Wine's dlls/win32u/window.c
@@ -160,7 +161,7 @@ IMP(user32, UpdateWindow) { RET(1); }
 //   to the monitor's rectangle after it.
 // The windows have no order among themselves: of SetWindowPos's z order only HWND_TOPMOST and HWND_NOTOPMOST do
 // something (WS_EX_TOPMOST). No WM_NCCALCSIZE: the client area is the window. SW_TRACE logs each message sent. ----
-enum { WM_MOVE = 3, WM_SIZE = 5, WM_ACTIVATE = 6, WM_SETFOCUS = 7, WM_KILLFOCUS = 8, WM_ACTIVATEAPP = 0x1C, WM_NCACTIVATE = 0x86,
+enum { WM_MOVE = 3, WM_SIZE = 5, WM_ACTIVATE = 6, WM_SETFOCUS = 7, WM_KILLFOCUS = 8, WM_CLOSE = 0x10, WM_ACTIVATEAPP = 0x1C, WM_NCACTIVATE = 0x86,
        WM_SHOWWINDOW = 0x18, WM_GETMINMAXINFO = 0x24, WM_WINDOWPOSCHANGING = 0x46,
        WM_WINDOWPOSCHANGED = 0x47, WM_STYLECHANGING = 0x7C, WM_STYLECHANGED = 0x7D };
 enum { SWP_NOSIZE = 1, SWP_NOMOVE = 2, SWP_NOZORDER = 4, SWP_NOREDRAW = 8, SWP_NOACTIVATE = 0x10, SWP_FRAMECHANGED = 0x20,
@@ -359,7 +360,7 @@ IMP(user32, GetParent) { Window *w = window(ARG(0)); if (!w) SET_LAST_ERROR(1400
 IMP(user32, IsChild) { Window *w = window(ARG(1)); int yes = 0; for (int i = 0; w && w->style & WS_CHILD && !yes && i < 64; i++) { yes = w->parent == ARG(0); w = window(w->parent); } RET(ARG(0) && yes); }   // (parent, window)
 
 IMP(user32, IsZoomed) { Window *w = window(ARG(0)); RET(w && (w->style & WS_MAXIMIZE)); }
-// DefWindowProc: what Windows does for the messages of a window's changes (above); 0 for any other message
+// DefWindowProc: what Windows does for the messages of a window's changes (above), and a WM_CLOSE destroys it; 0 for any other message
 static u64 def_proc(Cpu *c, u64 h, u32 msg, u64 wp, u64 lp) {
   Window *w = window(h); (void)wp;
   if (!w) return 0;
@@ -375,7 +376,7 @@ static u64 def_proc(Cpu *c, u64 h, u32 msg, u64 wp, u64 lp) {
     u32 f = M32(lp + 32);
     if (!(f & SWP_NOCLIENTMOVE)) tell(c, h, WM_MOVE, 0, (u16)w->x | (u32)(u16)w->y << 16);
     if (!(f & SWP_NOCLIENTSIZE) || (f & SWP_STATECHANGED)) tell(c, h, WM_SIZE, w->style & WS_MAXIMIZE ? 2 : 0, (u16)w->w | (u32)(u16)w->h << 16);   // SIZE_MAXIMIZED, SIZE_RESTORED
-  }
+  } else if (msg == WM_CLOSE) destroy(c, h);
   return 0;
 }
 IMP(user32, DefWindowProcW) { RET(def_proc(c, ARG(0), (u32)ARG(1), ARG(2), ARG(3))); }

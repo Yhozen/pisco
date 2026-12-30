@@ -273,7 +273,8 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
 - **Hardware ray tracing** ([native-host.md](native-host.md)): a native host, wgpu under Node, has Vulkan's ray queries and
   acceleration structures. vkQuake's ray traced shadows on an RTX 5080 Laptop are the real vkQuake's in 116 of 120 pictures,
   on Vulkan and on Direct3D 12. Direct3D 12's
-  `RayQuery` prints in our own program what NVIDIA's and Intel's drivers do. No window yet. Next: a game with it.
+  `RayQuery` prints in our own program what NVIDIA's and Intel's drivers do. It has a window, input and sound, and vkQuake
+  is played in it. Next: PISCO Play starts a game on it, and a game with Direct3D 12's rays.
 - **Metro Exodus** ([metro-exodus.md](metro-exodus.md)), GOG's build: a first iteration. It starts, and the opening of its
   first level runs at about 60 frames a second with Direct3D 12 (about 45 with 11) at its highest quality, 1920x1080, on an RTX 5080
   Laptop. Next: played past the first tunnel, its image made by `pisco build`.

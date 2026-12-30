@@ -196,8 +196,8 @@ class GPUDevice {
   answer(what, id, ask) { const p = new Promise((resolve, reject) => { this.waiting.set(`${what} ${id}`, { resolve, reject }); }); this.stay(1); try { ask(); } catch (e) { this.waiting.delete(`${what} ${id}`); this.stay(-1); throw e; } return p; }
   // (Node ends when nothing is left to do: while an answer is due, there is)
   stay(n) { this.due = (this.due ?? 0) + n; if (this.due && !this.timer) this.timer = setInterval(() => {}, 1 << 30); else if (!this.due && this.timer) { clearInterval(this.timer); this.timer = null; } }
-  heard() {
-    for (const e of JSON.parse(this.native.take())) {
+  heard(events) {
+    for (const e of events) {
       if (e.what === 'error') { if (this.onuncapturederror) this.onuncapturederror({ error: { message: e.message } }); else console.error(`gpu: ${e.message}`); continue; }
       if (e.what === 'lost') { this.sayLost({ reason: e.why, message: e.message }); continue; }
       if (e.what === 'made') this.native.place();
@@ -246,10 +246,13 @@ export function openGpu({ backend = process.env.SW_GPU_BACKEND, name = process.e
   const file = addonPath();
   if (!fs.existsSync(file)) throw new Error(`no native GPU add-on at ${file}: tools/build-native-gpu.sh builds it`);
   const native = createRequire(import.meta.url)(file); let device = null;
-  return {
+  // (events of the window and the sound go to who opened them: window.mjs)
+  const heard = () => { const of = Object.groupBy(JSON.parse(native.take()), (e) => (e.what === 'window' || e.what === 'sound' ? 'window' : 'gpu')); if (of.gpu) device?.heard(of.gpu); for (const e of of.window ?? []) gpu.heard?.(e); };
+  const gpu = {
+    native, heard: null,
     getPreferredCanvasFormat: () => 'bgra8unorm',
     async requestAdapter() {
-      const about = JSON.parse(native.open(JSON.stringify({ backend, name, dxc: dxcPath() }), () => device?.heard()));
+      const about = JSON.parse(native.open(JSON.stringify({ backend, name, dxc: dxcPath() }), heard));
       return {
         features: new Set(about.features), limits: about.limits, info: infoOf(about),
         async requestDevice({ requiredFeatures = [], requiredLimits = {} } = {}) {
@@ -259,7 +262,9 @@ export function openGpu({ backend = process.env.SW_GPU_BACKEND, name = process.e
       };
     },
   };
+  return gpu;
 }
+
 
 // A canvas nobody sees: its context's texture is a texture of the canvas's size (what tests read back)
 export class HiddenCanvas {

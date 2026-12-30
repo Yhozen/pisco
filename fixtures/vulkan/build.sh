@@ -5,7 +5,7 @@
 # - as Windows programs into <out>/game (llvm-mingw; Vulkan's headers from Khronos's Vulkan-Headers, by default
 #   Homebrew's vulkan-headers, VULKAN_HEADERS=<include dir> other ones; the import library libvulkan-1.a made from
 #   vulkan-1.def by llvm-dlltool into <out>/lib);
-#   and two benchmarks, vkdraws and vksets, as Windows programs only (how to run them: the top of each);
+#   and two benchmarks, vkdraws and vksets, and vkwindow (a window and its input), as Windows programs only (how to run them: the top of each);
 # - for this machine into <out>/native, the oracle, when there is a C compiler (cc) and a Vulkan loader
 #   (VULKAN_LOADER=<lib dir>, default Homebrew's /opt/homebrew/lib, or /usr/lib/x86_64-linux-gnu and the like).
 # Their shaders are GLSL (the .vert, .frag and .comp files here), compiled to SPIR-V for Vulkan 1.1 by glslangValidator
@@ -18,7 +18,7 @@ here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
 MINGW=${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}; CC=$MINGW/bin/x86_64-w64-mingw32-clang
 progs="vkcopy vktriangle vkcompute vktextures vkdepth vkpush"
 rays="vkrays"   # (a program for a device with ray queries: tests/gfx/rays.sh)
-benches="vkdraws vksets"   # (Windows programs only: they present every frame; tests/gfx/vulkan.sh does not run them)
+benches="vkdraws vksets vkwindow"   # (Windows programs only: they present every frame; tests/gfx/vulkan.sh does not run them. vkwindow: tests/gfx/window.sh)
 headers=${VULKAN_HEADERS:-}
 if [ -z "$headers" ]; then
   for h in /opt/homebrew/opt/vulkan-headers/include /usr/local/opt/vulkan-headers/include /usr/include; do

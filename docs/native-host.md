@@ -3,7 +3,8 @@
 A browser's WebGPU has no ray tracing. The native host draws with the same back end (`web/gpu/backend.js`) and the same
 WGSL as the page, on [wgpu](https://github.com/gfx-rs/wgpu) in place of the browser's WebGPU. wgpu has ray queries on
 Vulkan and on Direct3D 12. It is Node with an add-on in Rust, so everything but the drawing is the Node host as it was.
-There is no window yet: frames go into a hidden canvas, and a session's shots are PNG files.
+It has a window for a person (`SW_WINDOW`); without one, frames go into a hidden canvas, and a session's shots are PNG
+files.
 
 ## Use
 
@@ -11,11 +12,16 @@ There is no window yet: frames go into a hidden canvas, and a session's shots ar
 tools/build-native-gpu.sh                  # the add-on for this machine, into target/native-gpu
 tools/build-native-gpu.sh windows          # for Windows, with llvm-mingw (rustup target add x86_64-pc-windows-gnullvm)
 SW_GPU=native SW_CLOCK=16667 SW_SESSION=<session.json> node web/run-node.mjs out/<app>/app.wasm <exe>
+SW_GPU=native SW_WINDOW=full SW_SAVES=<folder> node web/run-node.mjs out/<app>/app.wasm <exe>   # to play it
 RAYS_PARTS=oracle,native,none tests/gfx/rays.sh
+tests/gfx/window.sh
 ```
 
 - `SW_GPU_BACKEND=vulkan|dx12|metal` and `SW_GPU_NAME=<a part of its name>` choose the GPU; without them it is the first
   one with ray queries, a discrete one before the others. `SW_GPU_RAYS=0`: as on a GPU without them.
+- `SW_WINDOW=full` is full screen, `SW_WINDOW=1280x720` a window of that many of the screen's pixels. F11 changes between the
+  two. In full screen the mouse is the game's at once, in a window with the first click into it; another window in front
+  frees it.
 - Direct3D 12 needs Microsoft's `dxcompiler.dll` and `dxil.dll` beside the add-on (`tools/setup-toolchain.sh dxc`; the
   build copies them). Without them its device has no ray queries.
 - On Linux, Mesa's llvmpipe has ray queries from 24.3 on, on the processor: enough for the tests.
@@ -27,6 +33,9 @@ RAYS_PARTS=oracle,native,none tests/gfx/rays.sh
 | `crates/native-gpu` | wgpu 31 as a Node add-on: objects by number, a pass's commands as words in one call |
 | `web/gpu/native.mjs` | WebGPU's objects over it (`GPUDevice`, encoders, `navigator.gpu`), with `createBlas`, `createTlas` and `buildAccelerationStructures` added |
 | `web/gpu/native-host.mjs` | starts the back end in `web/run-node.mjs` |
+| `web/gpu/window.mjs`, `crates/native-gpu/src/window.rs` | the window: a frame shown, the keyboard and the mouse (winit) |
+| `crates/native-gpu/src/sound.rs` | the mixer's ring on the sound card (cpal) |
+| `web/browser/input.js` | keys and mouse into the app's ring, for the page and the window |
 | `web/gpu/rays.js` | acceleration structures for the back end |
 | `web/gpu/spirv-rays.js` | a SPIR-V module's ray queries and buffer addresses, as WGSL |
 | `rt/windows-x64/vulkan_rays.c` | `VK_KHR_acceleration_structure` for the app |
@@ -54,7 +63,26 @@ means raytracing pipelines, and Direct3D 12 has no way to say "queries only". An
 instances may be in a buffer that is the GPU's only; wgpu wants them on the processor, so they are read back, which waits
 for the GPU at each such build.
 
+**The window is the page's canvas.** The back end draws a frame at the size it is shown at, as it does for the page, into
+a texture; the add-on draws that in the middle of the window, black around it, with the pointer over it when the app
+shows one. It shows the newest frame at each refresh and waits for none: an app that asks for vertical sync waits by its
+own clock (`rt/clock.c`), at the screen's rate, which it is told with the screen's size (`SW_DISPLAY`). The window's
+events come on a thread of their own, and the sound card asks for its frames on another, so a long frame holds back
+neither a key nor a sound.
+
+**Closing it** puts an event in the app's ring, and the app's window gets a `WM_CLOSE`: a game keeps its settings and ends.
+One that has not ended five seconds later is ended. An app that reads no such ring (a console's) is ended at once.
+
 ## Checked
+
+`fixtures/vulkan/vkwindow.c` shows a picture and says what its window is told. `tests/gfx/window.sh` drives it on an X server
+that shows nothing: the picture's pixels, 17 lines of keys, buttons, wheel, motion and the end, which the same program
+said on Windows 11 with the same input, a window made smaller, closed, and closed on an app that takes no notice. The
+sound's reader passes the page's test (`tests/audio/ring.mjs native`): 16 of 16. On Windows, with real key presses and an
+RTX 5080 Laptop (2026-12-29): `vkwindow` in pisco's window is told each key, button, notch and pixel once; vkQuake at
+2560x1600, full screen, over Vulkan and Direct3D 12, played from its menu, no silence for want of frames in the sound,
+and its settings written when it is closed.
+
 
 `fixtures/vulkan/vkrays.c` traces three scenes and prints a letter a ray: instances turned, scaled and slanted, vertices
 moved by a compute shader and their structure updated, triangles that are not opaque, masks, and one query started four
@@ -102,7 +130,12 @@ what takes the time. vkQuake traces them for its lightmaps' texels, not for the 
 
 ## Not there yet
 
-- A window, input and sound of its own: today it is for sessions and tests.
+- Sound on Linux: cpal needs ALSA's headers there, which the build does not ask for. A window on macOS: its events come on
+  the process's first thread, which is Node's. A window on Wayland itself (it is XWayland's).
+- A gamepad, and input for what is no Windows program (a console's, React Native's): the window fills the Windows ring only.
+- An app image: the back end reads an app's translated shaders from a folder here, not yet from an image's drive. PISCO
+  Play needs that ([launcher/PLAN.md](../launcher/PLAN.md)).
+- The pointer in a menu begins in the picture's corner until the mouse moves: on Windows it is where it was before.
 - A game with Direct3D 12's ray queries: so far only our own program has run.
 - Ray tracing pipelines (`DispatchRays`, DXR 1.0; `VK_KHR_ray_tracing_pipeline`): wgpu 31 has none on Direct3D 12.
 - Rays in a browser: the same calls answered by a tree of boxes walked in WGSL.
