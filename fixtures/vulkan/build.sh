@@ -17,7 +17,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
 MINGW=${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}; CC=$MINGW/bin/x86_64-w64-mingw32-clang
 progs="vkcopy vktriangle vkcompute vktextures vkdepth vkpush"
-rays="vkrays"   # (a program for a device with ray queries: tests/gfx/vulkan-rays.sh)
+rays="vkrays"   # (a program for a device with ray queries: tests/gfx/rays.sh)
 benches="vkdraws vksets"   # (Windows programs only: they present every frame; tests/gfx/vulkan.sh does not run them)
 headers=${VULKAN_HEADERS:-}
 if [ -z "$headers" ]; then

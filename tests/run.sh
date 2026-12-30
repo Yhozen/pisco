@@ -838,8 +838,8 @@
 #            (VULKAN_PARTS=oracle,node,chrome chooses). Skipped without glslangValidator, Vulkan's headers or
 #            llvm-mingw (`fixtures/vulkan/build.sh can`); its Chrome part without spirv-opt (tools/setup-toolchain.sh
 #            spirv), naga or Chrome, which the line says
-#   vulkanrays tests/gfx/vulkan-rays.sh: ray queries through Vulkan (fixtures/vulkan/vkrays.c) on this machine's Vulkan driver
-#            and lifted on the native host (docs/native-host.md), with the other Vulkan fixtures there; and without ray queries.
+#   rays     tests/gfx/rays.sh: ray queries through Vulkan (fixtures/vulkan/vkrays.c) on this machine's Vulkan driver, and
+#            lifted, through Vulkan and Direct3D 12 (fixtures/d3d12/rays.c), on the native host (docs/native-host.md), with the other Vulkan fixtures there; and without ray queries.
 #            Needs a driver with ray queries (Mesa's llvmpipe from 24.3 on) and tools/build-native-gpu.sh. Not a default step
 #   vulkanw64  the same, the four built as wasm64 with the high heap (VULKAN_WIDTH=wasm64): the memory they allocate,
 #            the GPU ring and the fences above 4 GiB, as No Man's Sky's 8 GB need. Also needs the wasm64 C library
@@ -1938,7 +1938,7 @@ for s in ${*:-$default}; do case $s in
   gpureplaygfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  gpureplaygfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW GPU_REPLAY_PARTS=chrome LINES_SHOWN=5 step gpureplaygfx tests/gfx/gpu-replay.sh; fi ;;
   vulkan) if MINGW=$MINGW can vulkan fixtures/vulkan/build.sh; then MINGW=$MINGW LINES_SHOWN=2 step vulkan tests/gfx/vulkan.sh; fi ;;
-  vulkanrays) if MINGW=$MINGW can vulkanrays fixtures/vulkan/build.sh; then MINGW=$MINGW LINES_SHOWN=2 step vulkanrays tests/gfx/vulkan-rays.sh; fi ;;
+  rays) if MINGW=$MINGW can rays fixtures/vulkan/build.sh; then MINGW=$MINGW LINES_SHOWN=2 step rays tests/gfx/rays.sh; fi ;;
   vulkanw64) if ! MINGW=$MINGW can vulkanw64 fixtures/vulkan/build.sh; then :
           elif [ ! -d "${WASM64_SYSROOT:-$HOME/tools/wasm64-sysroot-34.1}" ]; then echo "skip  vulkanw64: no wasm64 C library (tools/setup-toolchain.sh wasm64)"
           else MINGW=$MINGW VULKAN_WIDTH=wasm64 LINES_SHOWN=2 step vulkanw64 tests/gfx/vulkan.sh; fi ;;

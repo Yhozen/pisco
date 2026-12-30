@@ -1,14 +1,15 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# tests/gfx/vulkan-rays.sh: ray queries through Vulkan (fixtures/vulkan/vkrays.c: three scenes traced, a letter a ray), and
-# the other Vulkan fixtures on the native host (docs/native-host.md). Its parts, each said as PASS or FAIL:
+# tests/gfx/rays.sh: ray queries through Vulkan (fixtures/vulkan/vkrays.c: three scenes traced, a letter a ray) and through
+# Direct3D 12 (fixtures/d3d12/rays.c: the same scenes, and structures compacted), and the other Vulkan fixtures on the native host (docs/native-host.md). Its parts, each said as PASS or FAIL:
 # oracle  vkrays built for this machine, on its Vulkan loader's driver: it must print fixtures/vulkan/rays-expected.txt
 #         (recorded on Mesa's llvmpipe; NVIDIA's driver on Windows prints the same)
-# native  vkrays lifted, on the native host (SW_GPU=native): the same lines, and no GPU error. Then vkcopy, vktriangle,
+# native  vkrays lifted, on the native host (SW_GPU=native): the same lines, and no GPU error. rays likewise:
+#         fixtures/d3d12/expected-rays.txt, which NVIDIA's and Intel's drivers print on Windows 11. Then vkcopy, vktriangle,
 #         vkcompute, vktextures, vkdepth and vkpush there: fixtures/vulkan/expected.txt (but the frame counts), and no error
-# none    vkrays lifted on the null back end, and on the native host with SW_GPU_RAYS=0: it finds no ray queries and says so
+# none    vkrays and rays lifted on the null back end, and on the native host with SW_GPU_RAYS=0: they find no ray queries and say so
 # oracle and native need a Vulkan driver with ray queries (Mesa's llvmpipe has them from 24.3 on), native the add-on
-# (tools/build-native-gpu.sh). What could not run is named in the last line; a run where neither ran is a FAIL.
+# (tools/build-native-gpu.sh), rays there target/dxil2spv (tools/setup-toolchain.sh dxil). What could not run is named in the last line; a run where neither ran is a FAIL.
 # RAYS_PARTS=oracle,native,none chooses. Environment: MINGW, VULKAN_HEADERS (build.sh), SW_GPU_BACKEND, SW_GPU_NAME.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root"
@@ -19,7 +20,7 @@ result() { printf '%-6s %-10s %s%s\n' "$1" "$2" "$3" "${4:+ ($4)}"; [ "$3" = PAS
 skipped() { echo "$1: not run ($2)"; notrun="$notrun${notrun:+, }$1 ($2)"; }
 lines() { grep "^$1: " | tr -d '\r'; }
 nofr() { grep -v ' frames$'; }
-expected=fixtures/vulkan/rays-expected.txt; addon=${PISCO_NATIVE_GPU:-target/native-gpu/pisco-native-gpu-$(node -p 'process.platform + "-" + process.arch').node}
+dx=out/d3d12; dxwant=fixtures/d3d12/expected-rays.txt; expected=fixtures/vulkan/rays-expected.txt; addon=${PISCO_NATIVE_GPU:-target/native-gpu/pisco-native-gpu-$(node -p 'process.platform + "-" + process.arch').node}
 fixtures/vulkan/build.sh $d > $d.build.log 2>&1 || { tail -5 $d.build.log; echo "the fixtures did not build ($d.build.log)"; echo FAIL; exit 1; }
 if want oracle; then
   if [ ! -x $d/native/vkrays ]; then skipped oracle "no cc or no Vulkan loader"
@@ -30,13 +31,19 @@ if want oracle; then
     else result oracle vkrays FAIL "$dev: exit $rc, $d/rays-oracle.txt"; diff <(lines vkrays < $d/rays-oracle.txt) $expected | head -6; fi
   fi
 fi
+fixtures/d3d12/build.sh $dx > $dx.fixture.log 2>&1 || { tail -5 $dx.fixture.log; echo "the fixtures did not build ($dx.fixture.log)"; echo FAIL; exit 1; }
+build_dx() { local w=$dx/rays/app.wasm
+  if [ -f $w ] && [ $w -nt $dx/rays.exe ] && [ -z "$(find rt bases/windows-x64 tools/build-app.sh target/release/lifter -newer $w -print 2>/dev/null | head -1)" ]; then return; fi
+  env JOBS=${JOBS:-2} BASE=windows-x64 tools/build-app.sh $dx/rays.exe $dx/rays > $dx/build-rays.log 2>&1 || rm -f $w; }
 build() { local p w; for p in "$@"; do w=$d/wasm-$p/app.wasm
   if [ -f $w ] && [ $w -nt $d/game/$p.exe ] && [ -z "$(find rt bases/windows-x64 tools/build-app.sh target/release/lifter -newer $w -print 2>/dev/null | head -1)" ]; then continue; fi
   env JOBS=${JOBS:-2} BASE=windows-x64 tools/build-app.sh $d/game/$p.exe $d/wasm-$p > $d/build-$p.log 2>&1 || rm -f $w; done; }
 others="vkcopy vktriangle vkcompute vktextures vkdepth vkpush"
 native=1; [ -f "$addon" ] || native=0
-build vkrays; if want native && [ $native = 1 ]; then build vkcopy vktriangle vkcompute & build vktextures vkdepth vkpush & wait; fi
+build vkrays & build_dx & wait; if want native && [ $native = 1 ]; then build vkcopy vktriangle vkcompute & build vktextures vkdepth vkpush & wait; fi
 [ -f $d/wasm-vkrays/app.wasm ] || { echo "vkrays did not lift or compile: $d/build-vkrays.log"; echo FAIL; exit 1; }
+[ -f $dx/rays/app.wasm ] || { echo "rays did not lift or compile: $dx/build-rays.log"; echo FAIL; exit 1; }
+play_dx() { local o=$1; shift; env SW_CLOCK=16667 SW_STRICT=1 "$@" timeout 120 node web/run-node.mjs $dx/rays/app.wasm $dx/rays.exe > $o 2>&1; }
 # play <file> <prog> [VAR=value...]
 play() { local o=$1 p=$2; shift 2; env SW_CLOCK=16667 "$@" timeout 120 node web/run-node.mjs $d/wasm-$p/app.wasm $d/game/$p.exe $([ $p = vkrays ] || echo --frames 60) > $o 2>&1; }
 if want native; then
@@ -48,6 +55,14 @@ if want native; then
     if grep -q '; ray queries: no$' $d/rays-native.txt; then skipped "native vkrays" "$dev has no ray queries"
     elif [ $rc = 0 ] && cmp -s <(lines vkrays < $d/rays-native.txt) $expected && grep -q '^pisco: gpu: .* 0 errors$' $d/rays-native.txt; then result native vkrays PASS "$dev"; ran="$ran native"
     else result native vkrays FAIL "exit $rc: $d/rays-native.txt"; diff <(lines vkrays < $d/rays-native.txt) $expected | head -6; fi
+    if [ ! -x "${DXIL2SPV:-target/dxil2spv}" ]; then skipped "native rays" "no target/dxil2spv: tools/setup-toolchain.sh dxil"
+    else
+      rm -rf $dx/shaders; node tools/shader-prep.mjs $dx/rays.exe --out $dx/shaders > $dx/shader-prep.log 2>&1 || result native shaders FAIL "$(tail -1 $dx/shader-prep.log)"
+      play_dx $dx/rays-native.txt SW_GPU=native; rc=$?
+      if grep -q '; ray queries: no$' $dx/rays-native.txt; then skipped "native rays" "no ray queries"
+      elif [ $rc = 0 ] && cmp -s <(lines rays < $dx/rays-native.txt) $dxwant && grep -q '^pisco: gpu: .* 0 errors$' $dx/rays-native.txt; then result native rays PASS "Direct3D 12"
+      else result native rays FAIL "exit $rc: $dx/rays-native.txt"; diff <(lines rays < $dx/rays-native.txt) $dxwant | head -6; fi
+    fi
     for p in $others; do   # (at the same time: each is a few seconds of one thread)
       (play $d/native-host-$p.txt $p SW_GPU=native SW_SESSION=$([ -f fixtures/vulkan/sessions/$p.json ] && echo fixtures/vulkan/sessions/$p.json); echo $? > $d/native-host-$p.rc) &
     done; wait
@@ -60,8 +75,9 @@ fi
 if want none; then
   play $d/rays-null.txt vkrays; rc=$?; [ $rc = 0 ] && [ "$(lines vkrays < $d/rays-null.txt)" = 'vkrays: the device has no ray queries' ] && result none null PASS || result none null FAIL "exit $rc: $d/rays-null.txt"
   if [ $native = 1 ]; then play $d/rays-off.txt vkrays SW_GPU=native SW_GPU_RAYS=0; rc=$?; [ $rc = 0 ] && [ "$(lines vkrays < $d/rays-off.txt)" = 'vkrays: the device has no ray queries' ] && result none native PASS || result none native FAIL "exit $rc: $d/rays-off.txt"; fi
+  play_dx $dx/rays-null.txt; rc=$?; [ $rc = 0 ] && [ "$(lines rays < $dx/rays-null.txt)" = 'rays: the device has no ray queries' ] && result none null-dx PASS || result none null-dx FAIL "exit $rc: $dx/rays-null.txt"
   ran="$ran none"
 fi
-echo "vulkan-rays: ran${ran:- nothing}${notrun:+; not run: $notrun}"
+echo "rays: ran${ran:- nothing}${notrun:+; not run: $notrun}"
 case "$ran" in *oracle*|*native*) ;; *) want oracle || want native || [ -n "$ran" ] || fail=1; if want oracle || want native; then fail=1; fi ;; esac
 [ $fail = 0 ] && echo PASS || echo FAIL; exit $fail
