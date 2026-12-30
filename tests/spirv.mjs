@@ -153,7 +153,7 @@ for (const [name, line] of Object.entries({ 'table-inline': (v) => `let a = (1f 
   return wgsl.includes(text) && json.notes.includes('1 tables left as variables') ? '' : `the WGSL: ${wgsl}`;
 }]);
 
-// ---- structs whose first member is past offset 0 (leadingOffsets) ----
+// ---- structs with holes: before the first member, between two, at an array element's end (structHoles) ----
 // A shader's push constants are written as a tree: F and V2 to V4 are a float and vectors, { name: [offset, type], ... } a
 // struct, [type, count, stride] an array. A read of them is { path, at, load, insert }: the members' names and the
 // arrays' indices ('i': one the shader computes, 1), the byte it must end at, how many of its steps the OpAccessChain
@@ -272,6 +272,11 @@ cases.push(['offset-id-32', offsetsOf(FOG, [chain(64, 'fog_color'), extract(0, 7
 for (const [name, pc, ...reads] of [
   ['offset-0', { tint: [0, V4], fog_color: [16, V3], fog_density: [28, F] }, chain(0, 'tint'), chain(16, 'fog_color'), extract(0, 28, 'fog_density'), insert(0, 28, 'fog_density')],
   ['offset-hole', { a: [0, F], ...FOG }, chain(0, 'a'), chain(64, 'fog_color'), chain(76, 'fog_density')],
+  ['offset-hole-vkquake', { mvp: [0, [V4, 4, 16]], instance_base: [84, F] }, chain(48, 'mvp', 3), chain(84, 'instance_base'), extract(0, 84, 'instance_base'), insert(0, 84, 'instance_base')],
+  ['offset-hole-small', { a: [0, F], b: [12, F], c: [32, V2], d: [44, F] }, chain(0, 'a'), chain(12, 'b'), chain(36, 'c', 1), extract(0, 44, 'd')],
+  ['offset-hole-inside', { fogs: [0, [{ a: [0, V4], b: [40, F] }, 3, 64]], last: [208, F] }, chain(2 * 64 + 40, 'fogs', 2, 'b'), extract(2, 64 + 40, 'fogs', 'i', 'b'), insert(0, 208, 'last')],
+  ['offset-stride-odd', { rows: [0, [{ a: [0, F] }, 3, 36]], last: [108, F] }, chain(72, 'rows', 2, 'a'), chain(108, 'last')],
+  ['offset-stride-scalar', { rows: [0, [F, 3, 16]], last: [48, F] }, chain(32, 'rows', 2), chain(48, 'last')],
   ['offset-stride', { rows: [0, [{ a: [0, F] }, 3, 16]], last: [48, F] }, chain(32, 'rows', 2, 'a'), chain(48, 'last')],
 ]) cases.push([name, offsetsOf(pc, reads, { past0: false })]);
 

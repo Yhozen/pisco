@@ -215,7 +215,7 @@ export function rewrite(bytes) {
   const fixes = [];
   // images naga has none of: input attachments, texel buffers, arrays of images (below)
   const B = builder(m), split = new Map();
-  leadingOffsets(m, B, fixes);
+  structHoles(m, B, fixes);
   inputAttachments(m, B, fixes);
   const texels = texelBuffers(m, B, fixes);
   imageArrays(m, B, fixes, split);
@@ -396,42 +396,91 @@ const OPI = { FunctionParameter: 55, Label: 248, ReturnValue: 254, VectorShuffle
 // image operations whose image (or sampled image) is their operand 3 and that have a result
 const IMAGE_OPS = new Set([87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 100, 101, 102, 103, 104, 105, 106, 107]);
 
-// A struct whose first member is not at offset 0 (vkQuake's modules: the members no stage reads were taken out, so a
-// fragment shader's push constants are { vec3 fog_color @64; float fog_density @76 }): naga's WGSL starts it at 0
-// all the same, and the shader reads other bytes. It gets members before it that fill the gap (an array of uvec4,
-// then u32s), and each index into it moves by their number, at whatever level of an access chain (a constant made
-// for the new index) or of an OpCompositeExtract or OpCompositeInsert it is.
-function leadingOffsets(m, B, fixes) {
-  const offs = new Map();   // struct -> [member, offset] decorations
-  for (const i of m.insts) if (opOf(i) === OP.MemberDecorate && i[3] === 35) { const l = offs.get(i[1]) || []; l.push(i); offs.set(i[1], l); }
-  const gaps = new Map();
-  for (const [t, l] of offs) { const first = Math.min(...l.map((d) => d[4])); if (first > 0 && first % 4 === 0) gaps.set(t, first); }
-  if (!gaps.size) return;
-  const u32 = B.type(OP.TypeInt, 32, 0), shift = new Map();
-  for (const [t, gap] of gaps) {
-    const pads = [], decos = [];
-    if (gap >= 16) {
-      const arr = B.id(); B.global(ins(OP.TypeArray, arr, B.type(OP.TypeVector, u32, 4), B.constant(u32, gap >> 4)));
-      B.annotate(ins(OP.Decorate, arr, DEC.ArrayStride, 16)); pads.push(arr);
+// naga's WGSL says no offsets: each member is where WGSL's alignment has it, right after the one before, whatever byte
+// the SPIR-V gives. vkQuake's modules have holes (the members no stage reads were taken out): a fragment shader's push
+// constants are { vec3 fog_color @64; float fog_density @76 }, a vertex shader's { mat4 mvp @0; uint instance_base @84 }.
+// So a struct gets members that fill its holes: before the first member, between two, and at the end of one that is an
+// array's element when the array's stride is more than its size. Each index into the struct moves with them, at whatever
+// level of an access chain (a constant made for the new index) or of an OpCompositeExtract or OpCompositeInsert it is.
+function structHoles(m, B, fixes) {
+  const offs = new Map(), strides = new Map(), types = B.defs().types;   // struct -> its members' offsets; array -> its stride
+  for (const i of m.insts) {
+    if (opOf(i) === OP.MemberDecorate && i[3] === 35) { const l = offs.get(i[1]) || []; l[i[2]] = i[4]; offs.set(i[1], l); }
+    else if (opOf(i) === OP.Decorate && i[2] === DEC.ArrayStride) strides.set(i[1], i[3]);
+  }
+  if (!offs.size) return;
+  const isArray = (d) => opOf(d) === OP.TypeArray || opOf(d) === OP.TypeRuntimeArray;
+  const element = new Map();   // a struct that is an array's element -> the array's stride (the least, of several)
+  for (const [t, d] of types) if (isArray(d) && offs.has(d[2]) && strides.has(t)) element.set(d[2], Math.min(strides.get(t), element.get(d[2]) ?? Infinity));
+  const uniform = new Set();   // what a uniform block holds: no array of u32 there, and std140Arrays widens its small elements
+  const reach = (t) => { const d = types.get(t); if (!d || uniform.has(t)) return; uniform.add(t); if (opOf(d) === OP.TypeStruct) d.slice(2).forEach(reach); else if (isArray(d)) reach(d[2]); };
+  for (const i of m.insts) if (opOf(i) === OP.Variable && i[3] === SC.Uniform) reach(types.get(i[1])[3]);
+  const up = (n, a) => Math.ceil(n / a) * a, laid = new Map(), plans = new Map();
+  const lengthOf = (c) => m.insts.find((i) => opOf(i) === OP.Constant && i[2] === c)?.[3];
+  const layout = (t) => {   // WGSL's { size, align } of a type; null where it is not known
+    if (laid.has(t)) return laid.get(t);
+    const d = types.get(t), op = d && opOf(d); let l = null;
+    if (op === OP.TypeInt || op === OP.TypeFloat) l = { size: d[2] / 8, align: d[2] / 8 };
+    else if (op === OP.TypePointer) l = { size: 8, align: 8 };   // (a buffer's address)
+    else if (op === OP.TypeVector) { const e = layout(d[2]); l = e && { size: d[3] * e.size, align: (d[3] === 2 ? 2 : 4) * e.size }; }
+    else if (op === 24) { const c = layout(d[2]); l = c && { size: d[3] * up(c.size, c.align), align: c.align }; }   // (OpTypeMatrix)
+    else if (op && isArray(d)) {
+      const e = layout(d[2]), small = e && e.size <= 8 && opOf(types.get(d[2])) !== OP.TypeStruct;
+      const n = op === OP.TypeArray ? lengthOf(d[3]) : 0;
+      if (e && n !== undefined) l = small && uniform.has(t) && strides.get(t) === 16 ? { size: 16 * n, align: 16 } : { size: n * up(e.size, e.align), align: e.align };
+    } else if (op === OP.TypeStruct) l = plan(t, d);
+    laid.set(t, l); return l;
+  };
+  const plan = (t, d) => {
+    const members = d.slice(2).map(layout), off = offs.get(t), holes = []; let end = 0, align = 1;
+    if (members.some((l) => !l)) return null;
+    members.forEach((l) => { align = Math.max(align, l.align); });
+    members.forEach((l, k) => {
+      const at = up(end, l.align), want = off?.[k];
+      if (want > at && want % 4 === 0 && end % 4 === 0) { holes.push({ before: k, from: end, to: want }); end = want + l.size; } else end = at + l.size;
+    });
+    const stride = off && element.get(t);
+    if (stride > up(end, align) && stride % 4 === 0 && end % 4 === 0) { holes.push({ before: members.length, from: end, to: stride }); end = stride; }
+    if (holes.length) plans.set(t, { holes, wide: uniform.has(t) || align === 16 });
+    return { size: up(end, align), align };
+  };
+  for (const t of offs.keys()) layout(t);
+  if (!plans.size) return;
+  const u32 = B.type(OP.TypeInt, 32, 0), moved = new Map();   // struct -> the new number of each member
+  const words = (n, wide) => {
+    const arr = B.id(); B.global(ins(OP.TypeArray, arr, wide ? B.type(OP.TypeVector, u32, 4) : u32, B.constant(u32, n)));
+    B.annotate(ins(OP.Decorate, arr, DEC.ArrayStride, wide ? 16 : 4)); return arr;
+  };
+  let first = 0, inside = 0;
+  for (const [t, { holes, wide }] of plans) {
+    const st = m.insts.find((i) => opOf(i) === OP.TypeStruct && i[1] === t), old = st.slice(2), now = [], to = [], decos = [];
+    const pad = (type, at) => { decos.push(ins(OP.MemberDecorate, t, now.length, 35, at)); now.push(type); };
+    for (let k = 0; k <= old.length; k++) {
+      const h = holes.find((e) => e.before === k);
+      if (h) {
+        let at = h.from;
+        if (wide) { for (; at < h.to && at % 16; at += 4) pad(u32, at); const n = (h.to - at) >> 4; if (n > 0) { pad(words(n, true), at); at += 16 * n; } for (; at < h.to; at += 4) pad(u32, at); }
+        else if (h.to - at > 16) pad(words((h.to - at) >> 2, false), at);
+        else for (; at < h.to; at += 4) pad(u32, at);
+        if (k === 0) first++; else inside++;
+      }
+      if (k < old.length) { to[k] = now.length; now.push(old[k]); }
     }
-    for (let o = gap & ~15; o < gap; o += 4) pads.push(u32);
-    const k = pads.length; shift.set(t, k);
-    const st = m.insts.find((i) => opOf(i) === OP.TypeStruct && i[1] === t); st.splice(2, 0, ...pads);
-    for (const i of m.insts) if ((opOf(i) === OP.MemberDecorate || opOf(i) === OPI.MemberName) && i[1] === t) i[2] += k;
-    for (let j = 0, o = 0; j < k; j++) { decos.push(ins(OP.MemberDecorate, t, j, 35, o)); o += pads[j] === u32 ? 4 : gap & ~15; }
+    st.splice(2, old.length, ...now); st[0] = (st.length << 16) | OP.TypeStruct; moved.set(t, to);
+    for (const i of m.insts) if ((opOf(i) === OP.MemberDecorate || opOf(i) === OPI.MemberName) && i[1] === t) i[2] = to[i[2]];
     B.annotate(...decos);
   }
-  // the indices into them, at every level of an access chain or a composite's literal indices (a struct with a gap
+  // the indices into them, at every level of an access chain or a composite's literal indices (a struct with a hole
   // may be a member of another, or an array's element): each index steps into the type, and one into such a struct moves
   const def = B.defs(), pointee = (p) => def.types.get(def.get(p)?.[1])?.[3], typeOf = (v) => def.get(v)?.[1];
   const walk = (t, at, n, index) => {   // index(j) -> [the index's value (undefined: not a constant), set(v)]
     for (let j = at; j < at + n; j++) {
       const d = def.types.get(t); if (!d) return;
-      const [k, set] = index(j), s = shift.get(t);
+      const [k, set] = index(j), to = moved.get(t);
       if (opOf(d) !== OP.TypeStruct) { t = d[2]; continue; }   // (a vector, matrix, array or run-time array: its element)
-      if (k === undefined) { if (s) throw new Error(`an index into a struct that is no constant (%${t})`); return; }
-      if (s) set(k + s);
-      t = d[2 + k + (s || 0)];
+      if (k === undefined) { if (to) throw new Error(`an index into a struct that is no constant (%${t})`); return; }
+      if (to && to[k] !== k) set(to[k]);
+      t = d[2 + (to ? to[k] : k)];
     }
   };
   for (const i of [...m.insts]) {   // (a constant made goes before the functions: the list moves under a loop by index)
@@ -443,9 +492,11 @@ function leadingOffsets(m, B, fixes) {
       });
     } else if (op === 81) walk(typeOf(i[3]), 4, i.length - 4, (j) => [i[j], (v) => { i[j] = v; }]);   // OpCompositeExtract
     else if (op === 82) walk(typeOf(i[4]), 5, i.length - 5, (j) => [i[j], (v) => { i[j] = v; }]);   // OpCompositeInsert
-    else if (op === OPI.CompositeConstruct && shift.has(i[1])) throw new Error('a struct with a gap before its first member made whole');
+    else if (op === 68) { const to = moved.get(pointee(i[3])); if (to) i[4] = to[i[4]]; }   // OpArrayLength
+    else if ((op === OPI.CompositeConstruct || op === OP.ConstantComposite) && moved.has(i[1])) throw new Error('a struct with a hole made whole');
   }
-  fixes.push(`structs that start past 0 (${gaps.size})`);
+  if (first) fixes.push(`structs that start past 0 (${first})`);
+  if (inside) fixes.push(`holes in structs (${inside})`);
 }
 
 // An input attachment (Dim SubpassData, read by OpImageRead at an offset from the fragment) becomes a 2D sampled image
