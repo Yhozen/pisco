@@ -384,3 +384,5 @@ function entryPoint({ info, io, isg, osg, early }, notes, enables) {
   return [...(ins.length ? [`struct ${I} {`, ...ins.map((s) => `  ${s},`), '}'] : []), ...(outs.length ? [`struct ${O} {`, ...outs.map((s) => `  ${s},`), '}'] : []), attribute,
     `fn main(${ins.length ? `i: ${I}` : ''})${outs.length ? ` -> ${O}` : ''} {`, ...before.map((s) => `  ${s}`), '  run();', ...(outs.length ? [`  var o: ${O};`, ...after.map((s) => `  ${s}`), '  return o;'] : []), '}'].join('\n');
 }
+
+export { reads };

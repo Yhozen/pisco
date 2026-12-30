@@ -6,9 +6,11 @@
 //   - count-*: how many threads of a wave said yes, and how many before this one
 //   - discard-*: a discard in the middle of a block, and the question whether this is a helper after it
 //   - nan-*: the question for a NaN is asked of the bits; memory operands go
+//   - pipeline-*: the name of a raytracing pipeline's shader (web/gpu/rays-state.js) is of all a library says but the names of its values
 // Each module that comes out is read by naga, where one is installed (NAGA, naga), and the WGSL is checked by it again.
 import { writeFileSync, readFileSync, mkdtempSync, rmSync } from 'node:fs'; import { execFileSync } from 'node:child_process'; import { tmpdir } from 'node:os'; import path from 'node:path';
 import { rewriteDxil } from '../web/gpu/dxil-prep.js';
+import { pack, unpack, packedDigest, isPacked } from '../web/gpu/rays-state.js';
 import { leave } from '../web/leave.mjs';
 
 const op = (code, ...w) => [((w.length + 1) << 16) | code, ...w];
@@ -64,6 +66,25 @@ add('discard-asked', () => shader([...kill, op(5381, T.bool, 54), op(169, T.uint
 add('nan-asked', () => shader([load(T.float, 50, T.F), op(156, T.bool, 51, 50), op(169, T.uint, 52, 51, T.two, T.three), store(T.U, 52)]), (l) => (all(l, 156).length ? 'IsNan is still there' : all(l, 172).length !== 1 ? 'its bits are not compared' : null));
 add('nan-constant', () => shader([load(T.float, 50, T.F), op(12, T.float, 51, T.std, 80, 50, 60), store(T.F, 51)], { more: [op(43, T.float, 60, 0x7F800000)] }), (l) => (all(l, 43).some((i) => i[1] === T.float && i[3] === 0x7F800000) ? 'an infinity is a float constant' : null));
 add('memory-operands', () => shader([op(61, T.uint, 50, T.U, 0x20), op(62, T.U, 50, 0x20)]), (l) => (all(l, 61).some((i) => i.length > 4) || all(l, 62).some((i) => i.length > 3) ? 'a memory operand is still there' : null));
+
+// (a DXIL library made here: a module's bit code with a function that has one record and the names of its values)
+function library(record, names, hash) {
+  const bits = [], put = (v, n) => { for (let i = 0; i < n; i++) bits.push(v >>> i & 1); }, align = () => { while (bits.length % 32) bits.push(0); };
+  const block = (outer, id, width, inside) => { put(1, outer); put(id, 8); put(width, 4); align(); const at = bits.length; put(0, 32); inside(width); put(0, width); align(); const n = (bits.length - at) / 32 - 1; for (let i = 0; i < 32; i++) bits[at + i] = n >>> i & 1; };
+  const say = (width, code, ops) => { put(3, width); put(code, 6); put(ops.length, 6); for (const x of ops) put(x, 6); };
+  put(0x42, 8); put(0x43, 8); put(0xC0, 8); put(0xDE, 8);
+  block(2, 8, 3, (w) => block(w, 12, 4, (v) => { say(v, 1, record); block(v, 14, 4, (u) => { for (const n of names) say(u, 1, n); }); }));
+  const code = new Uint8Array(bits.length / 8); bits.forEach((x, i) => { code[i >> 3] |= x << (i & 7); });
+  const b = new Uint8Array(40 + 24 + 8 + 24 + code.length), v = new DataView(b.buffer), tag = (o, t) => b.set(new TextEncoder().encode(t), o);
+  tag(0, 'DXBC'); v.setUint32(24, b.length, true); v.setUint32(28, 2, true); v.setUint32(32, 40, true); v.setUint32(36, 64, true);
+  tag(40, 'HASH'); v.setUint32(44, 16, true); b.fill(hash, 48, 64); tag(64, 'DXIL'); v.setUint32(68, 24 + code.length, true); tag(80, 'DXIL'); v.setUint32(88, 16, true); v.setUint32(92, code.length, true); b.set(code, 96); return b;
+}
+const LINES = 'library\t0\nshader\t0\tgen\t0\tgen\ndepth\t1\n', packed = (l, more = '') => pack(LINES.replace('\t0\n', `\t${l.length}\n`) + more, 'raygen\t0\nmiss\nhits', [l]);
+const first = library([5, 9], [[1, 2, 3]], 7);
+cases.push(['pipeline-back', () => { const b = packed(first), u = unpack(b); return !isPacked(b) ? 'its first bytes are others' : u.libraries.length !== 1 || !first.every((x, i) => u.libraries[0][i] === x) ? 'the library is another' : null; }]);
+cases.push(['pipeline-names', () => (packedDigest(packed(first)) !== packedDigest(packed(library([5, 9], [[4, 4], [2, 6, 8, 1, 1, 1, 3]], 8))) ? 'other names of values give another shader' : null)]);
+cases.push(['pipeline-code', () => (packedDigest(packed(first)) === packedDigest(packed(library([5, 8], [[1, 2, 3]], 7))) ? 'another instruction gives the same shader' : null)]);
+cases.push(['pipeline-roots', () => (packedDigest(packed(first)) !== packedDigest(packed(first, 'local\t77\tgen\n')) ? 'the number of a root signature is in the name' : null)]);
 
 let fail = 0;
 for (const [name, run] of cases) { let problem; try { problem = run(); } catch (e) { problem = `threw: ${e.message}`; } if (problem) { fail = 1; console.log(`FAIL  ${name}: ${problem}`); } }

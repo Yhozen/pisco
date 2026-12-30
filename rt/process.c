@@ -139,10 +139,13 @@ static ImportFn find_import(const char *full) {
   int crt = !strncmp(full, "api-ms-win-crt-", 15) || !strncmp(full, "ucrtbase.dll!", 13) || !strncmp(full, "vcruntime140.dll!", 17) || !strncmp(full, "msvcrt.dll!", 11);
   int core = !strncmp(full, "api-ms-win-core-", 16) || !strncmp(full, "kernelbase.dll!", 15) || !strncmp(full, "ntdll.dll!", 10) || !strncmp(full, "ext-ms-win-", 11);
   if (crt) {
+    if (!strncmp(name, "_o_", 3)) name += 3;   // (api-ms-win-crt-private's names for ucrtbase's functions)
     snprintf(alt, sizeof alt, "ucrtbase.dll!%s", name); if ((f = find_exact(alt))) return f;
     snprintf(alt, sizeof alt, "msvcrt.dll!%s", name); if ((f = find_exact(alt))) return f;
   }
   if (core) { snprintf(alt, sizeof alt, "kernel32.dll!%s", name); if ((f = find_exact(alt))) return f; }
+  if (!strncmp(full, "api-ms-win-core-com-", 20)) { snprintf(alt, sizeof alt, "ole32.dll!%s", name); if ((f = find_exact(alt))) return f; }
+  if (!strncmp(full, "api-ms-win-eventing-", 20)) { snprintf(alt, sizeof alt, "advapi32.dll!%s", name); if ((f = find_exact(alt))) return f; }
   // psapi.dll's functions are kernel32's, named K32...
   if (!strncmp(full, "psapi.dll!", 10)) { snprintf(alt, sizeof alt, "kernel32.dll!K32%s", name); if ((f = find_exact(alt))) return f; }
   // vulkan-1.dll's functions are the runtime's IMP(vulkan_1, ...): a C name has no hyphen

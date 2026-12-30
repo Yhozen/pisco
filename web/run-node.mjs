@@ -149,7 +149,7 @@ if (isMainThread) {
     if (!native) { gpu = startNull(memory, e.data, { dir, log: say, wide, capture: cap }); return; }
     try {
       const { startNative } = await import('./gpu/native-host.mjs');
-      const read = image ? (name) => image.drive.read(driveName(name, folder)) : (name) => fs.promises.readFile(path.join(dir, name));
+      const read = image ? (name) => image.drive.read(driveName(name, folder)) : (name) => fs.promises.readFile(process.env.SW_SHADERS && name.startsWith('shaders/') ? path.join(process.env.SW_SHADERS, name.slice(8)) : path.join(dir, name));
       gpu = await startNative({ ready, memory, ring: e.data, wide, read, log: say, capture: cap, png: writePng, shots: path.resolve(process.env.SW_SHOTS || path.join(image ? first : path.dirname(first), 'shots')) });
     } catch (x) { say(`the native GPU host did not start: ${x.stack}`); process.exit(1); }
   };
@@ -326,11 +326,14 @@ if (isMainThread) {
     view.setUint32(0, view.getUint32(0, true) + 2, true);   // even: whole (odd is a write going on, rt/pad.c)
   };
 
+  const systemDlls = new Map();
   const host = {
     fault: (kind, a) => { console.error(`pisco: ${kinds[kind]}${kind === 5 ? '' : ` at 0x${BigInt.asUintN(64, a).toString(16)}`}`); exit(120); },
     now_us: () => clock() * 1000,
     read_file: (name, nlen, off, len, dst) => {
-      const fd = open(text(name, nlen)); if (fd < 0) { if (process.env.SW_DEBUG_READ) console.error(`read_file ${text(name, nlen)}: not found`); return 0; }
+      // (SW_DLLS: a DLL lifted with the app that a PC has in its system folder, as Visual C++'s libraries, and the app's own has not)
+      let fd = open(text(name, nlen)); if (fd < 0 && process.env.SW_DLLS && /^[^\\/]+\.dll$/i.test(text(name, nlen))) { try { systemDlls.has(text(name, nlen)) || systemDlls.set(text(name, nlen), fs.openSync(path.join(process.env.SW_DLLS, text(name, nlen)), 'r')); fd = systemDlls.get(text(name, nlen)); } catch {} }
+      if (fd < 0) { if (process.env.SW_DEBUG_READ) console.error(`read_file ${text(name, nlen)}: not found`); return 0; }
       const got = fs.readSync(fd, new Uint8Array(memory.buffer, Number(dst), Number(len)), 0, Number(len), Number(off));
       if (got < Number(len) && process.env.SW_DEBUG_READ) console.error(`read_file ${text(name, nlen)} off ${off} len ${len} dst ${dst} -> ${got}`);
       return got;

@@ -23,7 +23,7 @@ import { overComputeLimits } from './compute-limits.js';
 import { Addresses } from './addresses.js';
 import { pipelineLayouts, sampledIn, firstOnly, nearestIn, ofDirect3D11 } from './layouts.js';
 import { startExplicit } from './explicit.js';
-import { raysOf } from './rays.js';
+import { raysOf } from './rays.js'; import { bytesCopier } from './copy-bytes.js'; import { raysPipelines } from './rays-pipeline.js';
 import { viewShape, viewFrom, wrongNumbers } from './view-shape.js';
 import { viewFormats } from './view-formats.js';
 import { uploads } from './uploads.js';
@@ -84,7 +84,7 @@ const renderableAlways = (f) => f && !isDepth(f) && !/snorm|^bc|rg11b10|rgb9e5|1
 const DRAWN_AS = { rgba8snorm: 'rgba16float', rg8snorm: 'rg16float', r8snorm: 'r16float', rgba16snorm: 'rgba16float', rg16snorm: 'rg16float', r16snorm: 'r16float',
   rgba16unorm: 'rgba16float', rg16unorm: 'rg16float', r16unorm: 'r16float' };
 const blockOf = (f) => (f && f.startsWith('bc') ? 4 : 1);
-const WORK = new Set([GPU.L_DRAW, GPU.L_DRAW_INDEXED, GPU.L_DRAW_INDEXED_X, GPU.L_DRAW_INDIRECT, GPU.L_DRAW_INDEXED_INDIRECT, GPU.L_DISPATCH, GPU.L_DISPATCH_INDIRECT, GPU.L_RAYS_BUILD]);
+const WORK = new Set([GPU.L_DRAW, GPU.L_DRAW_INDEXED, GPU.L_DRAW_INDEXED_X, GPU.L_DRAW_INDIRECT, GPU.L_DRAW_INDEXED_INDIRECT, GPU.L_DISPATCH, GPU.L_DISPATCH_INDIRECT, GPU.L_RAYS_BUILD, GPU.L_RAYS_DISPATCH]);
 const L_CONSTANTS = GPU.L_CONSTANTS, L_DRAW = GPU.L_DRAW, L_DRAW_INDEXED = GPU.L_DRAW_INDEXED, L_SCISSORS = GPU.L_SCISSORS, L_VIEWPORTS = GPU.L_VIEWPORTS;
 const L_TABLE = GPU.L_TABLE, L_BLEND_FACTOR = GPU.L_BLEND_FACTOR, L_STENCIL_REF = GPU.L_STENCIL_REF;
 const u64 = (lo, hi) => hi * 4294967296 + lo; // GPU addresses fit a double
@@ -557,7 +557,8 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     }
   };
 
-  const rays = device.rays ? raysOf({ device, g, said: (s) => once(s, s) }) : null; stats.raysLine = () => rays?.line() ?? '';   // (acceleration structures: the native host's device has them)
+  const copyBytes = bytesCopier(device);
+  const rays = device.rays ? raysOf({ device, g, said: (s) => once(s, s) }) : null; stats.raysLine = () => [rays?.line(), raysPipes.line()].filter(Boolean).join('; ');   // (acceleration structures: the native host's device has them)
   const pipeStats = stats.pipes = pipelineStats();   // (pipelines.js: what was made, waited for and skipped)
   // The policy for a draw whose pipeline is not made, and each frame's budget for waiting (pipelines.js)
   const policy = pipelinePolicy(pipelines), budget = new FrameBudget(policy, pipeStats); pipeStats.policy = policy.name; if (stops) budget.around = (kind, p) => stops.wait(kind, p);
@@ -1432,6 +1433,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
     });
     return e;
   };
+  const raysPipes = raysPipelines({ g, shader, rootsigs, psos });
   function createPSO(at, n) {
     g.refresh(); if (!warming) warmEleven = ofDirect3D11(g.u32[at / 4]); startWarm();
     const w = g.u32, h = at / 4, id = w[h], rootId = w[h + 1], kind = w[h + 2], ne = w[h + 3];
@@ -3062,6 +3064,14 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       if (scan?.active(presents)) scan.after(enc, presents, `cs ${pl.stages[0].digest.slice(0, 8)}`, texturesOf(pl.stages[0], bgs, 'uav'), texturesOf(pl.stages[0], bgs, 'srv'));
       if (scan?.active(presents)) scan.whole?.(enc, pl.stages[0].digest, (pl.stages[0].info.resources || []).filter((b) => b.kind !== 'sampler').map((b) => ({ name: `${b.kind}${b.register}`, buffer: bgs.groups?.[b.group]?.get(b.binding), texture: viewOf.get(bgs.groups?.[b.group]?.get(b.binding))?.r })));
     };
+    // rays (Direct3D 12's DispatchRays): the compute shader made of their pipeline, with the arguments of the shader tables (rays-pipeline.js)
+    const dispatchRays = async (a) => {
+      if (!rays) return skip('rays on a device without them');
+      const constants = (l) => { const block = cBlock(); cWords.set(l.length > 64 ? l.slice(0, 64) : l, block * 64); return { block }; };
+      const x = await raysPipes.dispatch(st.rays, a, { words: wordsAt, bound: { rs: st.rs[1], args: st.args[1] ?? [] }, constants }); if (x.nothing) return; if (x.why) return skip(x.why);
+      const was = [st.pso, st.root[1], st.rs[1], st.args[1]]; [st.pso, st.root[1], st.rs[1], st.args[1]] = [x.pso, x.root, x.rs, x.args];
+      try { await dispatch(x.groups); } finally { [st.pso, st.root[1], st.rs[1], st.args[1]] = was; }
+    };
     const subOf = (r, x) => ({ mip: x % r.mips, layer: Math.floor(x / r.mips) });
     // ---- copies from a texture to a texture (docs/spec/host.md) ----
     const reachesOutside = () => once('copy|outside', 'gpu: a copy between textures that reaches outside of one of them: only what is inside is copied');
@@ -3216,7 +3226,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       const off = sl.offset + (box ? box[2] * f.perImage * sl.pitch + box[1] / f.bl * sl.pitch + box[0] / f.bl * texelBytes(d.format) : 0);
       // block-compressed: the copy covers whole 4x4 blocks (a mip smaller than a block included)
       const dst = { texture: d.gpu, mipLevel: m.mip, origin: { x, y, z: d.dim === 3 ? z : m.layer } }, size = { width: Math.ceil(f.wdt / f.bl) * f.bl, height: Math.ceil(f.hgt / f.bl) * f.bl, depthOrArrayLayers: dep };
-      if (sl.pitch % 256 === 0) {
+      if (sl.pitch % 256 === 0 && off % texelBytes(d.format) === 0) {
         useBuffer(s, off, f.span);
         enc.copyBufferToTexture({ buffer: s.gpu, offset: off, bytesPerRow: sl.pitch, rowsPerImage: f.perImage }, dst, size);
       } else if (byRows({ offset: off, pitch: sl.pitch }, f.rowBytes)) {
@@ -3436,6 +3446,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       let state = true; const o = i + 1;
       switch (op) {
       case GPU.L_PSO: st.pso = w[o]; break;
+      case GPU.L_RAYS_PIPELINE: st.rays = w[o]; break;
       case GPU.L_TOPOLOGY: st.topo = st.asked = w[o]; break;
       // (the root signature's object too: no R_ROOTSIG is handled while a list is)
       case GPU.L_ROOTSIG: st.root[w[o]] = w[o + 1]; st.rs[w[o]] = rootsigs.get(w[o + 1]); st.args[w[o]] = []; break;
@@ -3502,6 +3513,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
         case GPU.L_DISPATCH_INDIRECT: await dispatch(null, [res.get(a[0]), u64(a[1], a[2])]); break;
         case GPU.L_RAYS_BUILD: if (rays) await rays.build(a, raysBy); else skip('an acceleration structure on a device without them'); break;
         case GPU.L_RAYS_COPY: rays?.copy(a); break;
+        case GPU.L_RAYS_DISPATCH: await dispatchRays(a); break;
         case GPU.L_PUT: {
           const n = 4 * (a.length - 2), f = bufferAt(u64(a[0], a[1]), n); if (!f || f.offset % 4) { skip('words written to an address in no buffer'); break; }
           const b = device.createBuffer({ size: n, usage: GPUBufferUsage.COPY_SRC, mappedAtCreation: true }); new Uint32Array(b.getMappedRange()).set(a.subarray(2)); b.unmap();
@@ -3512,7 +3524,9 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
           endPass(); flushClears();
           const d = res.get(a[0]), s = res.get(a[3]), n = u64(a[6], a[7]), so = u64(a[4], a[5]), dof = u64(a[1], a[2]); if (!d || !s) break;
           useBuffer(s, so, n); wrote(d, dof, n); if (late && d.flags & READ_LATE) copiedHome = true;
-          const size = Math.ceil(n / 4) * 4;
+          // (a place that is no word's: copy-bytes.js. And the last bytes of a length that is none, unless nothing comes after them)
+          if (so % 4 || dof % 4) { copyBytes(enc, s.gpu, so, d.gpu, dof, n, temps); break; }
+          const last = n % 4 && dof + n < d.size ? n % 4 : 0, size = last ? n - last : Math.ceil(n / 4) * 4; if (last) copyBytes(enc, s.gpu, so + size, d.gpu, dof + size, last, temps); if (!size) break;
           // (two buffers of Direct3D 11 in one slab of slots, or two parts of one: WebGPU copies within no buffer)
           if (s === d) { if (so !== dof) { const t = acrossBuffer(size, temps); enc.copyBufferToBuffer(s.gpu, so, t, 0, size); enc.copyBufferToBuffer(t, 0, d.gpu, dof, size); } } else enc.copyBufferToBuffer(s.gpu, so, d.gpu, dof, size);
           break;
@@ -3791,6 +3805,7 @@ ${body}  let sum = ${taps.join('\n    + ')};
     case GPU.R_EXECUTE: await execute(at + 4, n - 4); break;
     case GPU.R_SUBMIT: book.submit(); break;
     case GPU.R_SHADER_MADE: shaderMade(at); break;
+    case GPU.R_RAYS_PIPELINE: raysPipes.make(at); break;
     case GPU.R_SIGNAL: {
       const fence = g.addr(g.u32[at / 4], g.u32[at / 4 + 3]), v = BigInt(g.u32[at / 4 + 1]) | BigInt(g.u32[at / 4 + 2]) << 32n, wait = pending; pending = []; if (!(signalled.get(fence) >= v)) signalled.set(fence, v);
       const done = device.queue.onSubmittedWorkDone(), set = () => { g.refresh(); g.dv.setBigUint64(fence + GPU.FENCE_VALUE, v, true); ring.bump(); };

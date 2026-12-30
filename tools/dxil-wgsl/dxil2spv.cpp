@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// dxil2spv <container.dxbc> <out.spv> <out.json>: one DXIL shader to SPIR-V for naga, through dxil-spirv's C API
+// dxil2spv <container.dxbc> <out.spv> <out.json> [entry]: one DXIL shader to SPIR-V for naga, through dxil-spirv's C API
 // (github.com/HansKristian-Work/dxil-spirv, MIT). The binding scheme is the contract with web/gpu/backend.js:
 //   CBV b<r> space <s> -> @group(0) @binding(r + 100 s); SRV t -> group 1; sampler s -> group 2; UAV u -> group 3.
+// [entry] is one shader of a library (lib_6_x), by its plain name or the one the compiler wrote: a ray tracing shader stays
+// one here (web/gpu/rays-join.js makes a compute shader of them).
 // Vertex inputs keep their signature row as location; the JSON lists them by semantic for the input layout.
 // D3D's SV_VertexID / SV_InstanceID do not count the base vertex / instance; WebGPU's indices do and WGSL
 // has no builtin for the base, so it is taken as 0 here, and the back end draws with 0 (docs/spec/shaders.md).
@@ -98,7 +100,7 @@ static void drop_draw_parameters(std::vector<uint32_t> &w) {
 }
 
 int main(int argc, char **argv) {
-  if (argc < 4) { fprintf(stderr, "usage: dxil2spv <container> <out.spv> <out.json>\n"); return 2; }
+  if (argc < 4) { fprintf(stderr, "usage: dxil2spv <container> <out.spv> <out.json> [entry]\n"); return 2; }
   FILE *f = fopen(argv[1], "rb"); if (!f) { perror(argv[1]); return 1; }
   std::vector<char> bin; char buf[65536]; size_t k; while ((k = fread(buf, 1, sizeof buf, f)) > 0) bin.insert(bin.end(), buf, buf + k); fclose(f);
   dxil_spv_parsed_blob blob;
@@ -106,6 +108,16 @@ int main(int argc, char **argv) {
   dxil_spv_shader_stage stage = dxil_spv_parsed_blob_get_shader_stage(blob);
   dxil_spv_converter conv;
   if (dxil_spv_create_converter(blob, &conv) != DXIL_SPV_SUCCESS) return 1;
+  if (argc > 4) {
+    unsigned n = 0; const char *found = nullptr; dxil_spv_parsed_blob_get_num_entry_points(blob, &n);
+    for (unsigned i = 0; i < n && !found; i++) {
+      const char *plain = nullptr, *mangled = nullptr;
+      dxil_spv_parsed_blob_get_entry_point_demangled_name(blob, i, &plain); dxil_spv_parsed_blob_get_entry_point_name(blob, i, &mangled);
+      if ((plain && !strcmp(plain, argv[4])) || (mangled && !strcmp(mangled, argv[4]))) found = mangled ? mangled : plain;
+    }
+    if (!found) { fprintf(stderr, "dxil2spv: no shader %s in the library\n", argv[4]); return 1; }
+    dxil_spv_converter_set_entry_point(conv, found); stage = dxil_spv_parsed_blob_get_shader_stage_for_entry(blob, found);
+  }
   dxil_spv_converter_set_srv_remapper(conv, remap_srv, nullptr);
   dxil_spv_converter_set_sampler_remapper(conv, remap_sampler, nullptr);
   dxil_spv_converter_set_uav_remapper(conv, remap_uav, nullptr);

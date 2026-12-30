@@ -232,6 +232,17 @@
 #define GPU_R_SHADER_MADE 20
 // the acceleration structure at an address ends (GPU_L_RAYS_BUILD): address lo, hi. The back end lets go of its own
 #define GPU_R_RAYS_END 21
+// a raytracing pipeline (Direct3D 12's state object): id, global root signature's id (0: none), bytes of the text, bytes of
+// the libraries, then the text and the libraries (DXIL containers), each padded to 4. The text has a line a part, its
+// words separated by a tab:
+//   library <bytes>                                  in the order they follow in
+//   shader <index> <name> <library> <its name there>   an export; the index is what its identifier says
+//   hit <index> <name> <any hit> <closest hit> <intersection>   a hit group (- for none)
+//   local <root signature id> <name>                 the name's local root signature
+//   depth <n>                                        how deep its rays go (1: a ray's shaders trace none)
+// A shader identifier is GPU_RAYS_IDENTIFIER, the state object's id, the index, and 5 words of 0
+#define GPU_R_RAYS_PIPELINE 22
+#define GPU_RAYS_IDENTIFIER 0x52444950
 // the shader's pipeline states have root signatures that give the vertex and the pixel stage parameters of their own
 // (Direct3D 11's)
 #define GPU_SHADER_STAGES_APART 1
@@ -336,6 +347,12 @@
 #define GPU_L_RAYS_COPY 43
 // address lo, hi, then words: they are written to the buffer there as the list reaches this
 #define GPU_L_PUT 44
+// a raytracing pipeline's id: the one GPU_L_RAYS_DISPATCH runs
+#define GPU_L_RAYS_PIPELINE 45
+// rays dispatched, Direct3D 12's DispatchRays: the ray generation shader's record (address lo, hi, bytes lo, hi), the miss
+// shaders' records, the hit groups' and the callable shaders' (each: address lo, hi, bytes lo, hi, stride lo, hi), width,
+// height, depth. Compute's root signature and arguments are what the shaders see. The records are read as the list reaches it
+#define GPU_L_RAYS_DISPATCH 46
 
 // ---- descriptors: 32-byte records the front end writes into descriptor heaps in guest memory ----
 #define GPU_DESC_BYTES 32
