@@ -180,7 +180,7 @@ fn about(a: &wgpu::Adapter, f: wgpu::Features, l: wgpu::Limits, tier1: bool) -> 
     let info = a.get_info();
     let mut has = names(f); if tier1 { has.push(TIER1.into()); }
     json!({ "name": info.name, "driver": info.driver, "driverInfo": info.driver_info, "backend": format!("{:?}", info.backend).to_lowercase(), "type": format!("{:?}", info.device_type),
-        "readWrite": read_write(a, f), "features": has, "limits": serde_json::to_value(l).unwrap_or(Value::Null) }).to_string()
+        "readWrite": read_write(a, f), "waves": [info.subgroup_min_size, info.subgroup_max_size], "features": has, "limits": serde_json::to_value(l).unwrap_or(Value::Null) }).to_string()
 }
 
 /// An adapter: `{ backend: "vulkan" | "dx12" | "metal" | "gl", name: a part of its name }`, both optional. The first

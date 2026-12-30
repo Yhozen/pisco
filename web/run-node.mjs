@@ -332,7 +332,8 @@ if (isMainThread) {
     now_us: () => clock() * 1000,
     read_file: (name, nlen, off, len, dst) => {
       // (SW_DLLS: a DLL lifted with the app that a PC has in its system folder, as Visual C++'s libraries, and the app's own has not)
-      let fd = open(text(name, nlen)); if (fd < 0 && process.env.SW_DLLS && /^[^\\/]+\.dll$/i.test(text(name, nlen))) { try { systemDlls.has(text(name, nlen)) || systemDlls.set(text(name, nlen), fs.openSync(path.join(process.env.SW_DLLS, text(name, nlen)), 'r')); fd = systemDlls.get(text(name, nlen)); } catch {} }
+      let fd = open(text(name, nlen)); const dll = fd < 0 && process.env.SW_DLLS ? /^(?:c:[\\/]windows[\\/]system32[\\/])?([^\\/]+\.dll)$/i.exec(text(name, nlen))?.[1].toLowerCase() : null;
+      if (dll) { try { systemDlls.has(dll) || systemDlls.set(dll, fs.openSync(path.join(process.env.SW_DLLS, dll), 'r')); fd = systemDlls.get(dll); } catch {} }
       if (fd < 0) { if (process.env.SW_DEBUG_READ) console.error(`read_file ${text(name, nlen)}: not found`); return 0; }
       const got = fs.readSync(fd, new Uint8Array(memory.buffer, Number(dst), Number(len)), 0, Number(len), Number(off));
       if (got < Number(len) && process.env.SW_DEBUG_READ) console.error(`read_file ${text(name, nlen)} off ${off} len ${len} dst ${dst} -> ${got}`);

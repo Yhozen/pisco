@@ -18,7 +18,7 @@ export const FLAGS = {
 export const RAYS = 'wgpu-ray-query';   // (the feature's name there)
 // (wgpu takes an instance's record, its place in the hit groups' table, on a device with ray tracing pipelines only. None is made: rays-join.js)
 export const RECORDS = 'wgpu-ray-tracing-pipelines';
-const NATIVE = ['wgpu-shader-i16', 'subgroups'];   // (and what else no page asks for: 16-bit integers; waves)
+const NATIVE = ['wgpu-shader-i16', 'subgroups', 'wgpu-shader-int64', 'wgpu-shader-int64-atomic-min-max', 'wgpu-shader-int64-atomic-all-ops', 'wgpu-texture-int64-atomic', 'wgpu-texture-atomic'];   // (and what else no page asks for: 16-bit integers; waves; 64-bit integers and atomics)
 const root = path.resolve(import.meta.dirname, '../..'), ALL = 0xFFFFFFFF;
 
 // the add-on: PISCO_NATIVE_GPU, else the build's
@@ -195,7 +195,7 @@ class GPUQueue {
 
 class GPUDevice {
   constructor(native, about) {
-    this.native = native; this.features = new Set(about.features); this.readWrite = new Set(about.readWrite); this.limits = about.limits; this.adapterInfo = infoOf(about); this.rays = this.features.has(RAYS);
+    this.native = native; this.features = new Set(about.features); this.readWrite = new Set(about.readWrite); this.limits = about.limits; this.adapterInfo = infoOf(about); this.rays = this.features.has(RAYS); this.waves = about.waves;   // (waves: the threads of one, at least and at most)
     this.free = []; this.top = 1; this.gone = []; this.waiting = new Map(); this.nextDone = 0; this.nextScope = 0; this.spare = []; this.onuncapturederror = null; this.lost = new Promise((r) => { this.sayLost = r; });
     this.registry = new FinalizationRegistry((id) => { this.gone.push(id); }); this.queue = new GPUQueue(this);
   }

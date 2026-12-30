@@ -164,11 +164,12 @@ void rt_gpu_drain(void) {
   }
 }
 // (what the device can do is said once any record was read: d3d12_cmd.h; the end of no structure is one that does nothing)
-int rt_gpu_can(u32 feature) {
-  static u32 has, asked; if (__atomic_load_n(&asked, __ATOMIC_ACQUIRE)) return (has & feature) != 0;
+int rt_gpu_can(u32 feature) { return (rt_gpu_features() & feature) != 0; }
+u32 rt_gpu_features(void) {
+  static u32 has, asked; if (__atomic_load_n(&asked, __ATOMIC_ACQUIRE)) return has;
   rt_gpu_open(); u32 none[2] = {0, 0}; rt_gpu_rec_words(GPU_R_RAYS_END, none, 2); rt_gpu_drain();
   has = __atomic_load_n(&rt_gpu_ring[GPU_H_FEATURES], __ATOMIC_ACQUIRE); __atomic_store_n(&asked, 1, __ATOMIC_RELEASE);
-  return (has & feature) != 0;
+  return has;
 }
 void rt_gpu_finish(void) {
   static int gave_up; if (!ring || gave_up) return;   // (an app of two Direct3Ds asks twice)

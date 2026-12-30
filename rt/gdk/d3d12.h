@@ -27,7 +27,7 @@ typedef struct { Obj o; u64 completed; } Fence; // `completed` is 8-aligned: the
 _Static_assert(__builtin_offsetof(Fence, completed) == GPU_FENCE_VALUE, "fence layout");
 typedef struct Resource { Obj o; u32 dim, format, height, depth, mips, samples, flags, heap; u64 width, backing, va; u8 desc[56]; struct Resource *next; } Resource; // next: in by_id's list (d3d12.c)
 typedef struct { Obj o; u32 type, count, flags; u64 storage; } DescHeap;
-typedef struct { Obj o; u32 type, cpu_page; u64 size, va; } HeapObj; // va: its memory (console: every heap has some)
+typedef struct { Obj o; u32 type, cpu_page; u64 size, va; u8 desc[48]; } HeapObj; // va: its memory (console: every heap has some)
 typedef struct { Obj o; u32 type, count; } QueryHeap;
 typedef struct { Obj o; u32 kind, stride; } CmdSig; // kind: D3D12_INDIRECT_ARGUMENT_TYPE (0 draw, 1 indexed draw, 2 dispatch)
 typedef struct { Obj o; } Simple;
