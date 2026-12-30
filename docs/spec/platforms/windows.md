@@ -331,6 +331,9 @@ which keep no such order for plain loads and stores. What an app gets:
   what follows it, a store after what comes before it. Visual C++ writes the list for `volatile` and `std::atomic`
   accesses into x64 images by default since Visual Studio 2019 16.10 (`/volatileMetadata`): the load configuration's
   `VolatileMetadataPointer`. The build says how many it found.
+- **A 64-bit program that marks its atomic loads and stores** has them in order too: a `mov` to or from memory with a DS
+  segment prefix (`3E`), which does nothing in 64-bit code. It is for a program built from source whose compiler
+  writes no list (Rust's, MinGW's). The build says how many it found.
 - **Any other plain load or store** has no order to rely on: a 32-bit program's, one built earlier or by another compiler, and code of a
   listed program that its list does not cover. Such a program may, rarely, see a flag before the data it stands for.
 - **A recipe's `cpu.ordered = true`** has the compiler do every load and store of the app's code, each in its place. On an
@@ -491,8 +494,12 @@ A present may wait for the display's vertical blank, as the app asks:
   whatever the app asked ([recipe.md](../recipe.md#quirks)).
 - **DXGI**: by `Present`'s sync interval, 0 to 4.
 
-The blanks are those of a display at `run.display`'s refresh (60 Hz when the recipe names none; DXGI's are always
-60 Hz), counted on the host's clock from the first present that waits. A frame that comes later than its blank is
+- **Vulkan** (64-bit): one blank in `FIFO` and `FIFO_RELAXED`, none in `IMMEDIATE` and `MAILBOX`.
+
+The blanks are those of a display at `run.display`'s refresh (60 Hz when the recipe names none; DXGI's and Vulkan's are
+always 60 Hz in a browser, and the real display's in the native host's window). DXGI and Vulkan count the host's own refreshes where it says them (`GPU_H_REFRESHES`,
+[host.md](../host.md)); a host that does not, or a page that is not seen, and Direct3D 9 go by the host's clock, from the
+first present that waits. A frame that comes later than its blank is
 shown at once, and the blanks are counted again from it: an app slower than the display does not wait a period more
 after every frame, as it would on a display, and one that holds itself to fewer frames a second than the display
 never waits. Nothing waits on a virtual clock (`SW_CLOCK`), where a frame is its time already, nor with
@@ -550,7 +557,9 @@ each thread has a queue of 256 messages, made when it makes a window, looks for 
 `PostThreadMessage` to a thread without one fails with `ERROR_INVALID_THREAD_ID`, as on Windows. A window's procedure
 runs on the thread that sends the message, not on the window's own; what it posts with `PostQuitMessage` is still for
 the window's thread. In a 64-bit app the threads' messages are kept in one row of 256, each with its thread, and
-`PostThreadMessage` takes any thread that is there.
+`PostThreadMessage` takes any thread that is there. A window's `WM_PAINT` comes when no posted message is
+left, after a `RedrawWindow` with `RDW_INTERNALPAINT` (once, however often it was asked for before that). A window made
+with a parameter gets `WM_NCCREATE` and `WM_CREATE`; one made without gets no message at its creation.
 
 ## The pointer
 

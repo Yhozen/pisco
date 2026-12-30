@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // tests/spirv.mjs: web/gpu/spirv-prep.js's rewrite on small SPIR-V modules written here word by word (no glslang,
 // spirv-opt or naga needed), for what it changes in a module's instructions:
+//   - extsign: an unsigned minimum of an int gets a bitcast of it (naga takes the function's own sign only); a signed one stays
 //   - pointsize: a write of gl_PointSize goes (WebGPU has none); a write of another member of gl_PerVertex stays,
 //     gl_ClipDistance[1] and gl_CullDistance[1] included (an access chain whose last index is the point size's member
 //     number is not always the point size's), in gl_PerVertex and in an array of them (gl_out[])
@@ -303,6 +304,17 @@ const LOOPS = { 'counter': ['loop { let _e1 = i; let _e2 = _e1 + 1u; continue; c
   'nested': ['let _e0 = n; loop { let _e1 = i; loop { let _e2 = j + _e0; continuing { j = _e2 + _e1; } } if (_e1 > 3u) { let _e3 = 1u; break; } continuing { i = _e1 + v._e3; } }', 'let _e0 = n; loop { let _e1 = i; var pisco_kept_1 = _e1; loop { let _e2 = j + _e0; var pisco_kept_0 = _e2; continuing { j = pisco_kept_0 + _e1; } } if (_e1 > 3u) { let _e3 = 1u; break; } continuing { i = pisco_kept_1 + v._e3; } }'],
   'none': ['loop { if (i > 3u) { break; } continuing { i = i + 1u; } }', null] };
 for (const [name, [code, want]] of Object.entries(LOOPS)) cases.push([`continuing-${name}`, () => { const got = keepForContinuing(code); return got === (want ?? code) ? null : got; }]);
+
+// OpExtInst UMin %int (its operands' sign set aside, as SPIR-V has it) of an int and a uint; and SMin %int of two ints, left alone
+cases.push(['extsign', () => {
+  const b = module(20, [op(17, 1), op(11, 1, ...str('GLSL.std.450')), op(14, 0, 1), op(15, 5, 2, ...str('main')), op(16, 2, 17, 1, 1, 1),
+    op(19, 3), op(33, 4, 3), op(21, 5, 32, 0), op(21, 6, 32, 1), op(43, 5, 7, 9), op(43, 6, 8, 4),
+    op(54, 3, 2, 0, 4), op(248, 9), op(12, 6, 10, 1, 39, 8, 8), op(12, 5, 11, 1, 38, 7, 8), op(253), op(56)]);
+  const r = rewrite(b, { stage: 'cs' }), out = parse(r.bytes), casts = out.filter((i) => (i[0] & 0xffff) === 124), min = out.filter((i) => (i[0] & 0xffff) === 12);
+  if (casts.length !== 1 || casts[0][1] !== 5 || casts[0][3] !== 8) return `${casts.length} bitcasts, not one of the int to uint`;
+  if (min[1][5] !== 7 || min[1][6] !== casts[0][2]) return 'the unsigned minimum does not take the cast operand';
+  return min[0][5] === 8 && min[0][6] === 8 ? '' : 'the minimum of two ints changed';
+}]);
 
 let fail = 0, passed = 0, listed = 0;
 for (const [name, run] of cases) {

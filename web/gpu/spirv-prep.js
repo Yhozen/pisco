@@ -135,6 +135,8 @@ const scalarBits = (x, d) => {
   if ((op === OP.Constant || op === OP.SpecConstant) && d.length === 4) return d[3] >>> 0;
   return undefined;
 };
+// GLSL.std.450's integer functions and the sign of what each takes: UMin, UMax, UClamp; SMin, SMax, SClamp
+const EXT_SIGN = new Map([[38, 0], [41, 0], [44, 0], [39, 1], [42, 1], [45, 1]]);
 export function freeze(bytes, all = false) {
   const m = parse(bytes), x = index(m), want = new Set();
   // (the spec constants and operations a value is made of)
@@ -314,6 +316,12 @@ export function rewrite(bytes) {
       const d = m.header[3]++, e = m.header[3]++, u = m.header[3]++;
       m.insts.splice(k, 1, ins(131, t, d, i[3], i[3]), ins(180, i[1], e, i[3], i[3]), ins(OP.FUnordNotEqual, i[1], u, d, d), ins(167, i[1], i[2], e, u));
       k += 3; if (!fixes.includes('isinf')) fixes.push('isinf');
+    } else if (op === 12 && EXT_SIGN.has(i[4])) {   // OpExtInst UMin %int ...: SPIR-V takes either sign, naga the function's only
+      const want = EXT_SIGN.get(i[4]), signOf = (t) => { let d = x.defs.get(t); if (d && opOf(d) === 23) d = x.defs.get(d[2]); return d && opOf(d) === 21 ? d[3] : -1; };
+      if (signOf(i[1]) !== want) continue;   // (its type is the result's: a result of the other sign is left to naga's word)
+      const casts = [];
+      for (let a = 5; a < i.length; a++) { const t = typeOf.get(i[a]); if (t !== undefined && t !== i[1] && signOf(t) === 1 - want) { const c = m.header[3]++; casts.push(ins(124, i[1], c, i[a])); i[a] = c; } }
+      if (casts.length) { m.insts.splice(k, 0, ...casts); k += casts.length; if (!fixes.includes('extsign')) fixes.push('extsign'); }
     }
   }
   // a write of gl_PointSize (WebGPU has none: points are one pixel) goes

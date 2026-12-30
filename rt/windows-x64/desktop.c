@@ -414,7 +414,7 @@ static u32 queue_status(Cpu *c) {
     u64 sp = R[RSP]; R[RSP] -= 48; M64(R[RSP] + 40) = 0;   // PM_NOREMOVE (the fifth argument, on the stack)
     imp_user32_PeekMessageW(c);
     R[RSP] = sp;
-    if (R[RAX]) { u32 msg = M32(m + 8); st |= msg >= 0x100 && msg <= 0x109 ? 1 : msg == 0x200 ? 2 : msg > 0x200 && msg <= 0x20E ? 4 : msg == WM_INPUT ? 0x400 : 8; }
+    if (R[RAX]) { u32 msg = M32(m + 8); st |= msg >= 0x100 && msg <= 0x109 ? 1 : msg == 0x200 ? 2 : msg > 0x200 && msg <= 0x20E ? 4 : msg == WM_INPUT ? 0x400 : msg == 0xF ? 0x20 : 8; }
     R[RCX] = save[0]; R[RDX] = save[1]; R[8] = save[2]; R[9] = save[3]; R[RAX] = save[4];
     free((void *)GP(m));
   }

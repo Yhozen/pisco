@@ -1,0 +1,86 @@
+# Horizon on the Windows x64 runtime (2026-12-29)
+
+[Horizon](https://github.com/Yhozen/horizon) is Minecraft: Java Edition 26.3 written again in Rust. It draws through
+wgpu, and runs on Windows, macOS and Linux. It also has a build for browsers of its own, made from the same source with
+Rust's wasm target and WebGPU. So it is the first app here that can be compared with its own port: the same scenes, the
+same display, the same machine.
+
+The goal was that the Windows program, recompiled, is faster than that port. It is, in both scenes measured
+([below](#against-its-own-browser-build)).
+
+The program and its data stay outside the repository (rule 4). The data is made by Horizon from the user's own
+Minecraft. The recipe is [recipes/horizon/recipe.toml](../recipes/horizon/recipe.toml).
+
+## The build
+
+`MINGW=<llvm-mingw> recipes/horizon/source/build.sh <Horizon's source> <folder>` makes `horizon-client.exe` and
+`data.bin`. Then `pisco build recipes/horizon --input game=<folder>`. Three things differ from a plain Windows build:
+
+- **Marked atomics.** On x86 an atomic load or store is a plain `mov`, and Rust writes no list of them as Visual C++
+  does. On an ARM host the order is lost. The Rust library is built from a copy with
+  [atomic.patch](../recipes/horizon/source/atomic.patch): its loads and stores carry a DS prefix, which does nothing on a
+  PC, and the lifter keeps those in order ([windows.md](spec/platforms/windows.md)). `fixtures/order` checks it.
+- **Packed data.** The prepared resources are 23,000 small files. Opening each took 30.6 s of the start in Chrome; read
+  as one file of 158 MB, 4.2 s. This is the feature `packed-data` of Horizon.
+- **No sound and no controllers** (`--no-default-features`), as in the build it is compared with.
+
+The recipe's `[run]` has a display of 2560x1440. The game's 48 shaders are translated ahead with `tools/hlsl-prep.mjs`
+(`--app <folder>`) from a run with `SW_SPIRV_CAPTURE=1`.
+
+## What was missing
+
+| What was seen | Why | Now |
+|---|---|---|
+| The lifter stopped at a jump it could not follow | Rust's `match` as a table of offsets that nothing bounds, with holes, or with its target kept on the stack | three more shapes of table, each with a test |
+| Imports without an implementation | the Rust library's own (`ruststd.c`) | there |
+| A black canvas | winit draws in `WM_PAINT`, asked for with `RDW_INTERNALPAINT`, and none came | `WM_PAINT` comes when no posted message is left |
+| No terrain, only sky and water | its vertices have a `uint16`, which the page took for four floats | every one and two component format of 8 and 16 bits |
+| Shaders refused | an unsigned minimum of a signed value: SPIR-V allows it, naga does not | a bitcast before it |
+| Fewer frames shown than the browser build, with vsync on | see below | |
+
+## The display's refresh
+
+With vsync off the game drew 180 frames a second, and with it on 46 of the display's 60 refreshes had a new frame: worse
+than the browser build. No thread was busy (the page's 11 %, the game's 20 %). Two causes:
+
+- **The clock.** A waiting present went by a timer of 16.667 ms with no tie to the display. Some refreshes got two frames
+  and the next none. The page now counts the display's refreshes in the ring's header and the present waits for that.
+- **The timestamps.** The last list of each frame copies 16 bytes of timestamps to a buffer the app reads. The page
+  waited for the GPU to have done the whole frame before it went on to the present. Now such a buffer's bytes come before
+  the fence that follows, as Direct3D 12's read back heaps' do, and the present does not wait.
+
+Refreshes with a new frame, a second, vsync on (one run each):
+
+| | village | forest |
+|---|---|---|
+| Before | 45.7 | 45.3 |
+| Refreshes counted | 55.0 | 51.8 |
+| and timestamps later | 56.3 | 55.2 |
+
+## Against its own browser build
+
+Horizon's `--benchmark` flies over a world for 12 s. A MacBook with an M1, on power, Chrome in a visible window,
+2560x1440, 8 chunks of distance, 60 Hz, no shader pack; the two one after the other, 2026-12-29. The benchmark turns
+vsync off. *Shown* counts, for each refresh of the display, whether it had a new frame: a page cannot show more.
+
+| | Browser build, village | PISCO, village | Browser build, forest | PISCO, forest |
+|---|---|---|---|---|
+| Frames a second, shown | 47.9 | 57.8 | 46.7 | 57.7 |
+| Slowest 1 %, frames a second | 17.1 | 20.4 | 17.7 | 20.3 |
+| 95th percentile, ms | 45.9 | 19.4 | 46.0 | 19.4 |
+| 99th percentile, ms | 52.4 | 40.2 | 51.3 | 40.9 |
+| Longest, ms | 73.5 | 65 | 69.0 | 57.7 |
+| Frames a second, drawn | the display's | 179 | the display's | 172 |
+| The scene loaded, s | 39.8 | 10.5 | 32.4 | 12.6 |
+
+In other runs that day the slowest 1 % and the longest frame were about even (17 to 21 against 17 to 18 frames a
+second, 57 to 107 against 64 to 65 ms), and the rest as here. So the average and the usual frame are better, and the
+rare long frame is at best a little better.
+
+## What is not done
+
+- It was not played by hand: a new world was opened and looked at, and the benchmark's scenes.
+- With vsync on, 2 to 3 % of the frames still take over 33 ms.
+- Its server thread was looked at in play. The benchmark runs without it (`--in-frame`), as the numbers of the browser
+  build do.
+- No sound. No shader packs were tried.
