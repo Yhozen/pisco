@@ -5,6 +5,7 @@ catalog:
   "@alchemy.run/cloudflare": 2.0.0-beta.88
   "@cloudflare/workers-types": 5.20261225.1
   "@effect/platform-node": 4.2.2
+  "@effect/sql-d1": 4.2.2
   alchemy: 2.0.0-beta.88
   effect: 4.2.2
 saveExact: true
@@ -12,5 +13,6 @@ allowBuilds:
   lefthook: true
   workerd: true
 overrides:
+  "@effect/sql-d1": 4.2.2
   vite: npm:@voidzero-dev/vite-plus-core@8.4.5000
   vitest: 5.1.2

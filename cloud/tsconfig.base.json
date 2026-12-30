@@ -31,9 +31,11 @@
           "effect/FileSystem",
           "effect/Path",
           "effect/cli",
+          "effect/crypto",
           "effect/encoding",
           "effect/http",
-          "effect/reactivity"
+          "effect/reactivity",
+          "effect/sql"
         ]
       }
     ]
