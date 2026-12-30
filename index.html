@@ -16,6 +16,24 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Threads no longer wait for each other at the heap <span class="d">2026-12-30</span><span class="tag">PR #659</span></h3>
+<p>A 64-bit Windows program's threads each keep their small freed blocks for the next one of that size. Before, every block took
+two locks of the whole process.</p>
+<ul>
+<li>A test of ours with eight threads takes 123 ms and not 290.</li>
+<li>Horizon, with that and fewer workers: 59 of the display's 60 refreshes a second have a new frame, from 56 to 57, and frames of over 33 ms went from 3 % to under 1 %.</li>
+</ul>
+
+<h3>Horizon, faster than its own browser build <span class="d">2026-12-29</span><span class="tag">PR #658</span></h3>
+<p><a href="https://github.com/Yhozen/horizon">Horizon</a>, Minecraft: Java Edition written again in Rust, runs from its Windows build
+(<a href="https://github.com/Yhozen/pisco/blob/main/docs/horizon.md">docs/horizon.md</a>). You build it and its data from your own
+Minecraft.</p>
+<ul>
+<li><b>Against its own port:</b> 58 of the display's 60 refreshes a second have a new frame, where Horizon's own browser build has 47 to 48, at 2560x1440 on an M1. A scene loads in 11 to 13 s and not 32 to 40.</li>
+<li><b>Vsync:</b> Direct3D 11, 12 and Vulkan games that wait for the display now wait for the real one. They went by a timer, and some refreshes had two frames and the next none.</li>
+<li><b>For programs written in Rust:</b> their jump tables, the system calls of their library, and an order for their atomic loads and stores, when they are built with them marked.</li>
+</ul>
+
 <h3>PISCO Play opens a ray traced game in a window of its own <span class="d">2026-12-29</span><span class="tag">PR #657</span></h3>
 <p>Play on vkQuake's page now starts it on the native host, where the shadows are traced in hardware. The game has the whole
 screen; the page says so, waits, and is as before when the game is closed.</p>
