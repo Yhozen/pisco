@@ -6,7 +6,7 @@
   "scripts": {
     "prepare": "effect-tsgo patch --no-typescript --tsrs --oxlint",
     "check": "pnpm typecheck && pnpm lint && pnpm format:check",
-    "typecheck": "tsrs --noEmit --fast -p tsconfig.json && tsrs --noEmit --fast -p apps/site/tsconfig.json && tsrs --noEmit --fast -p apps/store/tsconfig.json && tsrs --noEmit --fast -p packages/local/tsconfig.json && tsrs --noEmit --fast -p apps/launcher/tsconfig.json",
+    "typecheck": "tsrs --noEmit --fast -p tsconfig.json && tsrs --noEmit --fast -p apps/site/tsconfig.json && tsrs --noEmit --fast -p apps/debug/tsconfig.json && tsrs --noEmit --fast -p apps/store/tsconfig.json && tsrs --noEmit --fast -p packages/local/tsconfig.json && tsrs --noEmit --fast -p apps/launcher/tsconfig.json",
     "lint": "vp lint",
     "format": "vp fmt",
     "format:check": "vp fmt --check",
@@ -17,7 +17,9 @@
     "test:rules": "node --test \"tools/oxlint/anti-slop/**/*.test.ts\"",
     "infra:plan": "pnpm --filter @pisco-cloud/infra run plan",
     "infra:deploy": "pnpm --filter @pisco-cloud/infra run deploy",
-    "dev": "node apps/site/scripts/dev.ts"
+    "dev": "node apps/site/scripts/dev.ts",
+    "debug:runs": "node apps/debug/scripts/runs.ts",
+    "debug:key": "node apps/debug/scripts/new-key.ts"
   },
   "devDependencies": {
     "@cloudflare/oxlint-config": "0.4.0",

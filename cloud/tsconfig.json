@@ -7,6 +7,8 @@
     "apps/infra/**/*.ts",
     "apps/site/scripts/**/*.ts",
     "apps/site/test/**/*.ts",
+    "apps/debug/scripts/**/*.ts",
+    "apps/debug/test/**/*.ts",
     "vitest.config.ts",
     "vitest.smoke.config.ts"
   ],

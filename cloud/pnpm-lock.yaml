@@ -244,6 +244,25 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@types/node@24.19.5)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@24.19.5)(jiti@2.7.0)(yaml@2.9.1))
 
+  apps/debug:
+    dependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.2(effect@4.2.2)(redis@6.4.0)
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.2
+    devDependencies:
+      '@cloudflare/workers-types':
+        specifier: 'catalog:'
+        version: 5.20261225.1
+      miniflare:
+        specifier: 5.20261217.1
+        version: 5.20261217.1(@types/node@24.19.5)
+      rolldown:
+        specifier: 1.6.0
+        version: 1.6.0
+
   apps/infra:
     dependencies:
       '@alchemy.run/cloudflare':

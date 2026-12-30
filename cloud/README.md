@@ -80,6 +80,45 @@ run), and unless `PISCO_CLOUD_DEPLOY` is `false`, and only when the secrets are 
 **Locally**, `pnpm dev [<tree>] [--port 8788]` runs the same Worker in miniflare with the tree put in a local bucket,
 through the same code as `pnpm put`: `http://127.0.0.1:8788/play/<version>/?app=doom`.
 
+## Debug runs
+
+A developer's debug run (a game started to be looked into, never by PISCO Play or `pisco run`) sends its measurements here. The
+Worker `pisco-debug`, at https://pisco-debug.rccpr.tech, takes them into the private bucket `pisco-debug-runs`. It only
+adds: no address reads, lists, changes or deletes, and what a file holds is not looked at. The site's Worker has no part in it.
+Nothing sends to it yet.
+
+| Address (`PUT`)                        | Is                                                                                                                                           | At most               |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| `/runs/<run>/samples/<number>.json.gz` | one sample; `<number>` has six digits                                                                                                        | 256 KiB, 120 a minute |
+| `/runs/<run>/files/<name>`             | anything else: a log, a crash report, a picture. `<name>` is small letters, digits and `-`, with one or two endings. `end.json` is sent last | 8 MiB, 10 a minute    |
+
+`<run>` is when it began, UTC, and four to sixteen letters or digits of chance: `20261230-141502-a1b2c3`. The bucket keeps a file as
+`runs/<yyyymmdd>/<label>/<run>/samples/…` or `…/files/…`, for 90 days.
+
+A request has `Authorization: Bearer <key>` and says its `Content-Length`. The answers:
+
+| Status        | Means                                                                              | The sender            |
+| ------------- | ---------------------------------------------------------------------------------- | --------------------- |
+| 201           | kept                                                                               | is done               |
+| 200           | a file of this name was there and stays as it was: the first answer was lost       | is done               |
+| 429, 503      | too many at once, or the bucket did not take it; `Retry-After` says when           | tries again later     |
+| any other 4xx | 401 no known key, 404 no such address, 405 not `PUT`, 411 no length, 413 too large | gives up, and says so |
+
+**Keys.** `pnpm debug:key <label> <file>` makes one: the key goes into the new file, and its line for `apps/debug/src/keys.ts` is
+printed. That list has a label and a sha256 a key, so it can be public; a label is no person's name. A key works from the next
+deploy on, and ends with the deploy after its line is taken out. A key that got out can add files under its label until then, and
+nothing else. The limits are Cloudflare's own: approximate, and counted in each of its locations apart.
+
+**Reading** takes a login to the account (`CLOUDFLARE_API_TOKEN` with R2 read, `CLOUDFLARE_ACCOUNT_ID`):
+
+```sh
+pnpm debug:runs list --days 7     # each run: whether it ended, is going, or was cut short (no end.json)
+pnpm debug:runs pull <run>        # its files, into out/debug-runs/<run>/
+```
+
+The bucket is protected: a stack without it is refused, not carried out. Its files hold what a run is made of, a game's pictures among it,
+so nothing of it goes into the repository.
+
 ## Deploying
 
 `.github/workflows/cloud.yml` does it: a pull request that touches `cloud/` gets a plan (read-only); a push to `main`
@@ -93,7 +132,7 @@ R2 Storage, Workers Routes / custom domains on `rccpr.tech`, and DNS on `rccpr.t
 
 ```sh
 pnpm install --frozen-lockfile
-CI=true pnpm infra:plan --stage prod     # must show only: [Files] create (pisco-files), [Site] create (pisco-site)
+CI=true pnpm infra:plan --stage prod     # must show only pisco-… resources, and no delete or replace
 pnpm infra:deploy --stage prod           # the domain pisco.rccpr.tech must be free (the placeholder destroyed first)
 pnpm smoke:seed                          # puts the smoke test's one file (324 KB) in pisco-files
 pnpm smoke                               # checks https://pisco.rccpr.tech (PISCO_SITE=<url> for another); the builder
