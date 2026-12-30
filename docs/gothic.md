@@ -36,7 +36,7 @@ what a PC without its client is told; the wrapper then says by itself that the g
 
 [recipes/gothic-nyras-prologue](../recipes/gothic-nyras-prologue/recipe.toml) holds the choices above, and:
 
-- `-dx11`: Direct3D 11 with shader model 5. The game's Direct3D 12 path was not tried.
+- `-dx11`: Direct3D 11 with shader model 5, which a browser can draw. Direct3D 12 runs on the native host ([below](#direct3d-12)).
 - `processors = 8` ([below](#the-crash-that-came-rarely)).
 - wasm64, the C in 160 files, and `-enable-gvn-memdep=false`: with it a file of 30 MB compiles in 46 seconds, without it
   not in 420.
@@ -279,10 +279,48 @@ now, and the page's thread stops half as often for its garbage: 6 times in 130 s
 The game does its benchmark again at each start until its settings file says `IsInstallationInitialized=True`. Whether the
 game sets that by itself after a normal first start was not seen yet.
 
+## Direct3D 12
+
+The game's own default is Direct3D 12 with shader model 6 (2026-12-30). There Unreal Engine draws with Nanite, Lumen and virtual shadow
+maps, which its Direct3D 11 path has not. The native host runs that ([native-host.md](native-host.md)); a browser's WebGPU has no 64-bit
+atomics on textures. On an RTX 5080 Laptop with Windows 11, at 1920x1200 and the highest settings, which the game picks by itself, a script
+started a new game, went through the conversation with Diego and stood in the first camp, free to walk.
+
+**Against the real game** on the same PC, with the same settings and the same keys. The number is how far the average pixel is, of 256
+steps, the largest of red, green and blue:
+
+| | ours and the real one | the real one and itself |
+|---|---|---|
+| the menu | 0.0 | 0.0 |
+| the choice of answers (two people who move) | 8 to 10 | 2 to 6 |
+| the first camp | 5.4 | 1.4 |
+
+The real game looks the same with `-noraytracing`, so its Lumen uses no ray tracing hardware at these settings.
+
+**The speed** in that conversation and in the camp is about 32 and 30 frames a second. The real game's was not measured.
+
+**What it asked for:**
+
+- **3,605 shaders**, all translated, and 6 pairs with a geometry shader, 2 of them. The other four put fog into Unreal's
+  fog volume, each triangle into as many slices as it touches: they calculate, which a pair in DXIL may not yet. Their draws are left out.
+- **A shift that keeps the sign.** Lumen marks a light that has shadows with `(x >> 31) & 16384`. naga 31 makes an unsigned shift of it where
+  the type is unsigned, and dxil-spirv writes every integer so. No light had shadows in the bounced light then, and the sun lit the
+  bottom of the canyon: brown walls, where the real ones are blue from the sky. 453 of the shaders had such a shift that
+  mattered. (None of 20,000 of Metro Exodus Enhanced Edition's has.)
+- **160,000 groups in one dispatch.** The engine builds its field of distances with them. wgpu makes a dispatch of more than 65,535 a side
+  nothing, and Direct3D's documentation has the same limit, but the drivers run it. The field stayed full of holes.
+- **The geometry shader of the colour table**: it passes its triangle on and chooses the slice. Without it every picture was black. Another
+  gives its triangle to each of the 6 faces of a cube.
+- **64-bit atomics on a texture**: Nanite's depth and triangle in one number. The texture is a buffer of its texels.
+- What a device says it can do, down to where the answer stands: feature level 12_1, shader model 6.6, waves, 64-bit integers.
+
+**To run it**, as [the Enhanced Edition](metro-exodus-enhanced.md#run-it), with `-dx12` and the game's DLLs in `LOAD`; the Visual C++ ones in
+`SW_DLLS`. Its shaders come out with `SW_SHADER_DUMP=<folder>`, and `tools/shader-prep.mjs` translates them.
+
 ## What is not known
 
 - Anything past the start of the quest "Finding Jorik": the demo was not played to its end.
 - Its pictures were not compared with Windows'. Five of 1,200 made-up pixel shaders give another picture on the M1's
   graphics card than on the reference (`tools/diffcheck`).
 - Its sound was recorded and measured, not compared with Windows'.
-- Direct3D 12.
+- On Direct3D 12: anything past the first camp, its speed on Windows, and where the time of a frame goes.

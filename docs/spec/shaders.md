@@ -96,6 +96,9 @@ makes it a `const` of the module, `pisco_table_<n>`, and drops the copies.
 
 - **A logical and or or of vectors** is a select: `a && b` is `select(a, b, a)`, `a || b` is `select(b, a, a)`, by
   component. Both sides are values already, so nothing is worked out that was not.
+- **The sign of an operation.** SPIR-V has it in the operation, naga takes it from the type. So the operands and the result of a signed
+  one on unsigned numbers are bit casts to and from the signed type: conversions, minimum, maximum, clamp, absolute value, sign, the
+  highest bit, a field of bits, and a shift to the right, that one in both ways round. Atomics are left as they are.
 - **A derivative where the pixels of a quad may part** (a `textureSample` inside an `if`) is undefined in Vulkan and an
   error in WGSL. A pixel shader that takes one says `diagnostic(off, derivative_uniformity)`, as a DXBC one does.
 
@@ -212,6 +215,12 @@ layer of the target, so many do that and no more. The pair is drawn as its verte
   output the geometry shader does not write is not there; one the vertex shader does not give reads 0.
 - **Every other one of triangles** is the third kind's: one that calculates, reads a constant buffer, a texture or
   `SV_PrimitiveID`, has a branch or a loop, changes the order of the vertices, leaves one out or makes more.
+
+**In DXIL** the pair is found by `web/gpu/dxil-geometry.js` in the geometry shader's SPIR-V, by the same rules, and one more form is taken:
+several triangles, each the same as the first, the k-th to layer k. The layer's number may be in flat outputs too. The WGSL ends with
+`// (the layer: each of the first <n>)` then, and `layered()` puts the pass's own layer there: each layer's pass draws the triangle once. Such a
+shader has no form for several layers a pass. The layer that a pixel shader reads is a flat input at the register its signature gives it.
+There is no third kind in DXIL yet: a pair that calculates has no translation, and its draws are left out. `tests/run.sh dxil`.
 
 `tests/run.sh d3d11layers d3d11layersgfx`.
 
@@ -644,7 +653,8 @@ view is depends on what it does with the buffer:
   words too large. So does a geometry shader joined to its vertex shader.
 
 Typed buffers have a rule of their own (above). A shader without a structured or raw buffer has no such form. The form is
-of `pisco`'s own translations of DXBC. Direct3D 11's views go through the translation as it is: one that does not start at
+of `pisco`'s own translations of DXBC, and of DXIL's, whose buffers may have elements of two or four words: an index and
+the place where the view starts are counted in elements then. Direct3D 11's views go through the translation as it is: one that does not start at
 a multiple of 256 is not bound, and what a read past its end gives is the browser's to say: a word of the view, or 0. `tests/run.sh viewplaces d3d12gfx` checks it.
 
 ## Barriers

@@ -21,7 +21,7 @@ Games, the big ones first, as far as they were seen to run. The speeds are frame
 
 | Game | Draws with | How far | Speed |
 |---|---|---|---|
-| [Gothic 1 Remake: Nyras Prologue](docs/gothic.md) (2025), the demo | Unreal Engine 5.4, Direct3D 11 | the first conversation and the first quest; it saves and goes on; played by hand into the mine | about 16 in the first conversation, 1280x720, medium settings |
+| [Gothic 1 Remake: Nyras Prologue](docs/gothic.md) (2025), the demo | Unreal Engine 5.4, Direct3D 11; Direct3D 12 on the native host | the first conversation and the first quest; it saves and goes on; played by hand into the mine | about 16 in the first conversation, 1280x720, medium settings |
 | [Shadow of the Tomb Raider](docs/shadow-of-the-tomb-raider.md) (2018) | Direct3D 11; its Direct3D 12 renderer draws the benchmark and a piece of the story | from its start to the flood after the first temple | 30 to 35 in open views, 1280x720 |
 | [Rise of the Tomb Raider](docs/rise-of-the-tomb-raider.md) (2016) | Direct3D 11 | played by hand from the first mountain to London | about 35 on the first mountain, 1280x720 |
 | [BioShock Remastered](docs/bioshock.md) (2016) | Direct3D 11, 32 bits | from a new game into its second level, its beginning by hand | about 79 at the dock, 118 and more in the lighthouse |
@@ -50,7 +50,7 @@ These have run by scripts only, most of them without a graphics card, so their s
 | [POSTAL](docs/postal.md) (1997) | SDL 2, Direct3D 9 | its menus and first level, a save and a load |
 | [Daggerfall](docs/daggerfall.md) (1996) | DOS, VGA | a new character, into the first dungeon |
 
-**What this does not say.** None of these games was played to its end but Desire. The pictures of Gothic, both Tomb
+**What this does not say.** None of these games was played to its end but Desire. The pictures of Gothic on Direct3D 11, both Tomb
 Raiders and BioShock were not compared with those of a Windows PC. [Super Hexagon](docs/super-hexagon.md) and
 [Duke Nukem 3D: Megaton Edition](docs/duke-nukem-3d-megaton.md) build, and were not seen past their question to Steam.
 How far each recipe is checked, and by which test: [the levels](docs/status.md#levels).

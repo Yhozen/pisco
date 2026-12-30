@@ -80,6 +80,10 @@ prints what NVIDIA's and Intel's drivers do.
 **A pipeline's values are written into the WGSL.** Where a pipeline sets overrides, the add-on makes them constants first. naga 31 puts
 them in itself otherwise, and four shaders of Metro Exodus came out broken ("Expression can't be introduced").
 
+**No check of an indirect dispatch's size** on Vulkan. wgpu makes one of more than 65,535 groups a side nothing. Direct3D 12 has that limit on
+paper, and its drivers run more: Unreal Engine 5 asks for 160,000 at once. (On the Direct3D 12 back end wgpu needs the check for its own
+built-in values, so there it stays.)
+
 **wgpu has a thread of its own.** The back end's calls are gathered there and answered by events, as a browser's are by its GPU
 process, so the page's thread pays for none of the encoding and submitting. What is read back is read where it is mapped. An
 error is an `uncapturederror`, or the answer of its error scope.
@@ -152,7 +156,8 @@ first level's opening, at 49.5 frames a second in 1920x1200, and next to the rea
 - naga's HLSL works out again, in a loop's `continuing` part, what the body worked out, after the counters have changed: a
   loop ended a round early. `web/gpu/native-wgsl.js` keeps such values in variables, for Direct3D 12 and Metal.
 - naga goes by an integer's type where SPIR-V goes by the operation, and dxil-spirv writes every integer unsigned: in any
-  shader of DXIL `int(-9.5)` was 0. `rewriteDxil` (`web/gpu/spirv-prep.js`) casts around the ten operations it concerns.
+  shader of DXIL `int(-9.5)` was 0. `rewriteDxil` (`web/gpu/spirv-prep.js`) casts around the twelve operations it concerns. The
+  last two were shifts to the right (2026-12-30): `x >> 31` of a negative number was 1, not all ones.
 - A demo played at exactly the rate it was recorded at is no comparison: whether a message is read in this frame or the
   next hangs on a float's last bit, and the real game then differs from itself.
 
