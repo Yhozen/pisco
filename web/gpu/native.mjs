@@ -17,7 +17,7 @@ export const FLAGS = {
 export const RAYS = 'wgpu-ray-query';   // (the feature's name there)
 // (wgpu takes an instance's record, its place in the hit groups' table, on a device with ray tracing pipelines only. None is made: rays-join.js)
 export const RECORDS = 'wgpu-ray-tracing-pipelines';
-const NATIVE = ['texture-component-swizzle', 'wgpu-multiview', 'wgpu-shader-i16', 'subgroups', 'wgpu-shader-int64', 'wgpu-shader-int64-atomic-min-max', 'wgpu-shader-int64-atomic-all-ops', 'wgpu-texture-int64-atomic', 'wgpu-texture-atomic'];   // (and what else no page asks for: 16-bit integers; waves; 64-bit integers and atomics; a pass into several layers at once)
+const NATIVE = ['texture-component-swizzle', 'wgpu-multiview', 'wgpu-clear-texture', 'wgpu-shader-i16', 'subgroups', 'wgpu-shader-int64', 'wgpu-shader-int64-atomic-min-max', 'wgpu-shader-int64-atomic-all-ops', 'wgpu-texture-int64-atomic', 'wgpu-texture-atomic'];   // (and what else no page asks for: 16-bit integers; waves; 64-bit integers and atomics; a pass into several layers at once)
 // SW_GPU_LOAD: how busy the GPU and the add-on's thread are (crates/native-gpu/src/load.rs); 2: by pipeline too
 const LOAD = Math.max(0, +process.env.SW_GPU_LOAD || 0); if (LOAD) NATIVE.push('timestamp-query', 'wgpu-timestamp-query-inside-encoders', 'wgpu-timestamp-query-inside-passes');
 const ALL = 0xFFFFFFFF;
@@ -197,7 +197,7 @@ class GPUQueue {
 
 class GPUDevice {
   constructor(native, about) {
-    this.native = native; this.features = new Set(about.features); this.readWrite = new Set(about.readWrite); this.filters16 = about.filters16; this.views = this.features.has('wgpu-multiview') ? Math.min(31, about.limits.maxMultiviewViewCount ?? 0) : 0; this.limits = about.limits; this.adapterInfo = infoOf(about); this.rays = this.features.has(RAYS); this.waves = about.waves;   // (waves: the threads of one, at least and at most)
+    this.native = native; this.features = new Set(about.features); this.readWrite = new Set(about.readWrite); this.filters16 = about.filters16; this.volumes = about.volumes; this.views = this.features.has('wgpu-multiview') ? Math.min(31, about.limits.maxMultiviewViewCount ?? 0) : 0; this.limits = about.limits; this.adapterInfo = infoOf(about); this.rays = this.features.has(RAYS); this.waves = about.waves;   // (waves: the threads of one, at least and at most)
     this.free = []; this.top = 1; this.gone = []; this.waiting = new Map(); this.nextDone = 0; this.nextScope = 0; this.spare = []; this.onuncapturederror = null; this.lost = new Promise((r) => { this.sayLost = r; });
     this.named = LOAD > 1 ? new Map() : null; this.registry = new FinalizationRegistry((id) => { this.gone.push(id); }); this.queue = new GPUQueue(this);
   }

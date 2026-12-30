@@ -46,9 +46,10 @@ pub fn encode(h: &Host, list: &[u32]) -> Result<wgpu::CommandEncoder> {
 }
 
 fn render(h: &Host, w: &mut Words, e: &mut wgpu::CommandEncoder) -> Result<()> {
-    let n = w.u()?; let mut colors = Vec::with_capacity(n as usize);
+    let n = w.u()?; let mut colors = Vec::with_capacity(n as usize); let mut volumes = vec![];
     for _ in 0..n {
         let (v, slice, resolve, load, st) = (w.u()?, w.u()?, w.u()?, w.u()?, w.u()?); let c = wgpu::Color { r: w.d()?, g: w.d()?, b: w.d()?, a: w.d()? };
+        if let Some(Object::Flat(_, t, mip)) = h.objects.get(v as usize) { volumes.push((t, *mip)); }
         colors.push(if v == 0 { None } else { Some(wgpu::RenderPassColorAttachment { view: h.view(v)?, depth_slice: Some(slice).filter(|s| *s != !0), resolve_target: if resolve != 0 { Some(h.view(resolve)?) } else { None },
             ops: wgpu::Operations { load: if load == 1 { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(c) }, store: store(st) } }) });
     }
@@ -58,6 +59,7 @@ fn render(h: &Host, w: &mut Words, e: &mut wgpu::CommandEncoder) -> Result<()> {
         depth_ops: if dl == 0 { None } else { Some(wgpu::Operations { load: if dl == 1 { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(dc) }, store: store(ds) }) },
         stencil_ops: if sl == 0 { None } else { Some(wgpu::Operations { load: if sl == 1 { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(sc) }, store: store(ss) }) } }) };
     let (occlusion, times, first, last) = (w.u()?, w.u()?, w.u()?, w.u()?); let views = w.u()?;
+    if !volumes.is_empty() { crate::volumes::transition(e, volumes.into_iter()); }
     let mut p = e.begin_render_pass(&wgpu::RenderPassDescriptor { label: None, color_attachments: &colors, depth_stencil_attachment: depth,
         occlusion_query_set: if occlusion != 0 { Some(h.queries(occlusion)?) } else { None }, multiview_mask: crate::describe::views(views),
         timestamp_writes: if times != 0 { Some(wgpu::RenderPassTimestampWrites { query_set: h.queries(times)?, beginning_of_pass_write_index: Some(first).filter(|x| *x != !0), end_of_pass_write_index: Some(last).filter(|x| *x != !0) }) } else { None } });

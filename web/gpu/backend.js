@@ -155,7 +155,7 @@ export function titleLayout(r) {
 // the other layers'. row: the vertex buffer that says which layer it is, 8 bytes each. Where every pipeline has one for
 // several layers a pass (several: made beside it, in the background) and the draws are small, it is played once for so
 // many layers (severalNow, pipelines.js). size: the pixels of a layer; again: the first layer's pass once more, as `first` left it; count: stats.layers;
-// drawn: told each pipeline for several layers that is drawn with; whole: gives the pass into all layers at once, or null (allAt); strip: of depth alone, draws all of it in another way and
+// drawn: told each pipeline for several layers that is drawn with; whole: gives the passes into many layers at once, or null (allAt); strip: of depth alone, draws all of it in another way and
 // gives true, or does nothing and gives false (overStrip); null: there is a colour target
 class LayerPass {
   constructor(enc, first, descs, row, size, again, count, drawn, strip, whole) { Object.assign(this, { enc, first, descs, row, size, again, count, drawn, strip, whole, layers: descs.length + 1, ops: [] }); }
@@ -164,12 +164,15 @@ class LayerPass {
     for (const [what, a] of this.ops) if (what === 'setVertexBuffer' && a[1] === this.row) p.setVertexBuffer(a[0], this.row, 8 * k, 8); else if (several && what === 'setPipeline') { p.setPipeline(a[0].several.pl); this.drawn(a[0].several.pl); } else p[what](...a);
     p.end(); this.count.passes++;
   }
-  // all its layers in one pass, on a device that can (whole: that pass, once every pipeline has its form for it; allAt)
+  // all its layers in one pass, or a few of many each, on a device that can (whole: those passes, once every pipeline has its form for it; allAt)
   atOnce() {
-    const all = this.whole?.(this); if (!all) return false;
-    const p = this.enc.beginRenderPass(all);
-    for (const [what, a] of this.ops) if (what === 'setVertexBuffer' && a[1] === this.row) p.setVertexBuffer(a[0], this.row, 0, 8); else if (what === 'setPipeline') { const pl = a[0].views.get(this.layers); p.setPipeline(pl); this.drawn(pl); } else p[what](...a);
-    p.end(); this.count.passes++; this.count.whole++; return true;
+    const all = this.whole?.(this); if (!all) return false; let k = 0;
+    for (const d of all) {
+      const p = this.enc.beginRenderPass(d);
+      for (const [what, a] of this.ops) if (what === 'setVertexBuffer' && a[1] === this.row) p.setVertexBuffer(a[0], this.row, 8 * k, 8); else if (what === 'setPipeline') { const pl = a[0].views.get(d.views); p.setPipeline(pl); this.drawn(pl); } else p[what](...a);
+      p.end(); this.count.passes++; this.count.whole++; k += d.views;
+    }
+    return true;
   }
   end() {
     if (this.atOnce() || this.strip?.(this)) return;
@@ -516,6 +519,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     else if (aspect === 'stencil-only' && format.includes('stencil8')) format = 'stencil8';
     const d = { format, dimension: dim, baseMipLevel: mip, mipLevelCount: mips, baseArrayLayer: slice, arrayLayerCount: dim === '3d' ? 1 : slices, aspect };
     if (dim === 'cube') d.arrayLayerCount = 6;
+    if (r.dim === 3 && dim === '2d-array') d.flat = true;   // (its slices as layers: the native host's, openLayers)
     // DXGI_FORMAT_A8_UNORM reads as (0, 0, 0, a). WebGPU has no such format: the texture is r8unorm, and a view of
     // it a shader reads (alpha) gives its red as alpha where the device can (texture-component-swizzle). Without that it reads as red
     if (alpha) {
@@ -898,12 +902,16 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     }
     return v;
   };
-  // The vertex shader of a pipeline for a pass into all of n layers at once (dxbc2wgsl.js allLayers), and the pipeline, made
+  // The vertex shader of a pipeline for a pass into n layers at once (dxbc2wgsl.js allLayers), and the pipeline, made
   // in the background when a pass asks for it (allAt). Null: it cannot be so. (Where a layer is a view of the pass:
   // device.views, how many at most, the native host's; 0 in a browser)
   const viewsForm = (sh, n) => {
     const m = (sh.viewsForms ??= new Map()); let v = m.get(n);
-    if (v === undefined) { const code = allLayers(sh.code, n); m.set(n, v = code && formOf(sh, `v=${n}`, () => code, { code })); }
+    if (v === undefined) {
+      let at = 0; while (sh.takes.has(at)) at++; v = null;
+      if (at < device.limits.maxVertexAttributes) { const code = allLayers(sh.code, at); v = code && formOf(sh, `v=${n}`, () => code, { code, layerAt: at }); }
+      m.set(n, v);
+    }
     return v;
   };
   const viewsIt = async (e, key, eleven, vs, ps, last, n) => {
@@ -915,18 +923,21 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
   // The pass into all layers at once of what a LayerPass kept (first, descs: the layers' passes; all: gives the first's attachments, each a
   // view of all the layers; fresh: whether nothing was drawn into the first yet). Null: a pipeline is not there (it is asked
   // for), or the layers do not all begin alike
-  const plainly = (a) => a && JSON.stringify({ ...a, view: 0 }), alike = (a, b) => plainly(a.depthStencilAttachment) === plainly(b.depthStencilAttachment) && a.colorAttachments.every((c, i) => plainly(c) === plainly(b.colorAttachments[i]));
+  // (layersAtOnce: into how many of n layers a pass draws: all, or, of more than the device takes, the largest power of two that divides them; 0: not so)
+  const layersAtOnce = (n) => { if (device.views >= n) return n; let m = 1; while (2 * m <= device.views && n % (2 * m) === 0) m *= 2; return m > 3 ? m : 0; };
+  const plainly = (a) => a && JSON.stringify({ ...a, view: 0, depthSlice: 0 }), alike = (a, b) => plainly(a.depthStencilAttachment) === plainly(b.depthStencilAttachment) && a.colorAttachments.every((c, i) => plainly(c) === plainly(b.colorAttachments[i]));
   const allAt = (p, first, descs, all, fresh) => {
-    const n = p.layers; let there = true;
+    const n = p.layers, m = layersAtOnce(n); let there = true;
     for (const [what, a] of p.ops) if (what === 'setPipeline') {
-      const pl = a[0], m = pl.views ??= new Map(), twin = m.get(n); if (twin) continue; there = false; if (m.has(n)) continue;
-      m.set(n, undefined); (pl.entry.views?.(n) ?? Promise.resolve(null)).catch((err) => { log(`gpu: into all layers at once (shaders ${pl.stages.map((x) => x.name).join(' ')}): ${err.message}`); return null; }).then((x) => m.set(n, x));
+      const pl = a[0], twins = pl.views ??= new Map(), twin = twins.get(m); if (twin) continue; there = false; if (twins.has(m)) continue;
+      twins.set(m, undefined); (pl.entry.views?.(m) ?? Promise.resolve(null)).catch((err) => { log(`gpu: into all layers at once (shaders ${pl.stages.map((x) => x.name).join(' ')}): ${err.message}`); return null; }).then((x) => twins.set(m, x));
     }
     if (!there) return null;
     const from = fresh ? first : { colorAttachments: first.colorAttachments.map((c) => c && { ...c, loadOp: 'load', clearValue: undefined }), depthStencilAttachment: first.depthStencilAttachment && { ...first.depthStencilAttachment, depthLoadOp: 'load', stencilLoadOp: first.depthStencilAttachment.stencilLoadOp && 'load' } };
     if (!descs.every((d) => alike(from, d))) return null;
     if (fresh) p.first.cancel(); else { p.first.end(); p.count.passes++; }
-    return { label: 'all layers', views: n, ...all(from) };
+    const passes = []; for (let k = 0; k < n; k += m) passes.push({ label: 'all layers', views: m, ...all(from, k, m) });
+    return passes;
   };
   // ... and that pipeline, made in the background beside the one for a layer a pass (e: its entry; key; vs, ps: its shaders
   // before the forms whose names come after l=, which `last` makes): what its passes are drawn with once it is there. Only
@@ -2141,9 +2152,9 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       const descs = []; for (let k = 1; k < n; k++) descs.push(passOf(st.rts.map((d) => rtView(d && sliceOf(d, k))), st.dsv && st.dsv[0] ? dsView(sliceOf(st.dsv, k)) : null));
       const rts = st.rts, again = () => ({ colorAttachments: rts.map(rtView).map((c) => c && { view: c.v, depthSlice: c.depthSlice, loadOp: 'load', storeOp: 'store' }) });
       const [w, h] = passSize, d = passDs, drawn = bound.pass === pass && !!bound.pl, at = [passDesc, ...descs].map((x) => x.depthStencilAttachment);
-      // (each attachment as a view of all the layers. A volume's slices are none)
-      const begun = passDesc, colors = st.rts.map(rtView), whole = (c, aspect) => view(c.r, { format: c.f, dim: '2d-array', mip: c.mip, slice: c.slice, slices: n, aspect });
-      const all = (from) => ({ colorAttachments: from.colorAttachments.map((c, i) => c && { ...c, view: whole(colors[i]) }), depthStencilAttachment: from.depthStencilAttachment && { ...from.depthStencilAttachment, view: whole(d) }, ...(qs ? { occlusionQuerySet: qs } : {}) }), may = device.views >= n && !colors.some((c) => c?.r.dim === 3);
+      // (each attachment as a view of the pass's layers, a volume's of its slices: volumes.rs)
+      const begun = passDesc, colors = st.rts.map(rtView), whole = (c, k, m) => view(c.r, { format: c.f, dim: '2d-array', mip: c.mip, slice: (c.depthSlice ?? c.slice) + k, slices: m });
+      const all = (from, k, m) => ({ colorAttachments: from.colorAttachments.map((c, i) => c && { ...c, depthSlice: undefined, view: whole(colors[i], k, m) }), depthStencilAttachment: from.depthStencilAttachment && { ...from.depthStencilAttachment, view: whole(d, k, m) }, ...(qs ? { occlusionQuerySet: qs } : {}) }), may = device.views && layersAtOnce(n) && !colors.some((c) => c?.r.dim === 3 && (!device.volumes || c.mip || c.r.mips > 1));
       pass = new LayerPass(enc, pass, descs, layerRow(n), w * h, again, stats.layers, drawnWith, d && !passFormats.some(Boolean) ? (p) => overStrip(p.enc, temps, p, d, at, w, h, drawn) : null, may ? (p) => allAt(p, begun, descs, all, !drawn) : null);
       pass.setBlendConstant(st.blend); pass.setStencilReference(st.stencil);
     };

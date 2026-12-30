@@ -29,6 +29,13 @@ pub fn make(h: &Host, kind: &str, d: &Value) -> Result<Object> {
                 dimension: match d["dimension"].as_str() { Some("1d") => wgpu::TextureDimension::D1, Some("3d") => wgpu::TextureDimension::D3, _ => wgpu::TextureDimension::D2 },
                 usage: wgpu::TextureUsages::from_bits_truncate(num(&d["usage"], 0)), view_formats: &formats, texture_binding_view_dimension: None }))
         }
+        // (the layers of `flat` are a volume's slices)
+        "view" if d["flat"] == true => {
+            let id = num(&d["texture"], 0); let t = h.texture(id)?; let mip = num(&d["baseMipLevel"], 0); let mut all = h.flats.borrow_mut();
+            if !all.contains_key(&id) { all.insert(id, crate::volumes::flat(device, t, &maybe(&d["format"])?.into_iter().filter(|f| *f != t.format()).collect::<Vec<_>>()).ok_or_else(|| Error::from_reason("no layers over a volume here"))?); }
+            Object::Flat(all[&id].create_view(&wgpu::TextureViewDescriptor { label, format: maybe(&d["format"])?, dimension: Some(wgpu::TextureViewDimension::D2Array), base_mip_level: mip, mip_level_count: Some(1),
+                base_array_layer: num(&d["baseArrayLayer"], 0), array_layer_count: d["arrayLayerCount"].as_u64().map(|n| n as u32), ..Default::default() }), t.clone(), mip)
+        }
         "view" => Object::View(h.texture(num(&d["texture"], 0))?.create_view(&wgpu::TextureViewDescriptor {
             label, format: maybe(&d["format"])?, dimension: maybe(&d["dimension"])?, usage: d["usage"].as_u64().filter(|u| *u != 0).map(|u| wgpu::TextureUsages::from_bits_truncate(u as u32)),
             aspect: or(&d["aspect"], wgpu::TextureAspect::All)?, base_mip_level: num(&d["baseMipLevel"], 0), mip_level_count: d["mipLevelCount"].as_u64().map(|n| n as u32),

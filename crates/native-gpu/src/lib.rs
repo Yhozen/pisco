@@ -19,6 +19,7 @@ mod line;
 mod load;
 mod raw;
 mod rest;
+mod volumes;
 mod trace;
 mod sound;
 mod translate;
@@ -37,6 +38,8 @@ pub enum Object {
     Buffer(wgpu::Buffer),
     Texture(wgpu::Texture),
     View(wgpu::TextureView),
+    /// (a view of a volume's slices as layers, the volume, and which level of it: volumes.rs)
+    Flat(wgpu::TextureView, wgpu::Texture, u32),
     Sampler(wgpu::Sampler),
     Shader(Arc<Shader>),
     GroupLayout(wgpu::BindGroupLayout),
@@ -129,7 +132,7 @@ type Job = Box<dyn FnOnce(&mut Host) -> Result<()> + Send>;
 static JOBS: OnceLock<mpsc::Sender<Vec<Job>>> = OnceLock::new();
 static MAPPED: Mutex<BTreeMap<u32, wgpu::Buffer>> = Mutex::new(BTreeMap::new());
 
-pub struct Host { pub device: wgpu::Device, pub objects: Vec<Object>, scopes: Vec<wgpu::ErrorScopeGuard>, dx12: bool, ahead: line::Ahead, pub meter: std::cell::RefCell<load::Meter> }
+pub struct Host { pub device: wgpu::Device, pub objects: Vec<Object>, scopes: Vec<wgpu::ErrorScopeGuard>, dx12: bool, ahead: line::Ahead, pub meter: std::cell::RefCell<load::Meter>, pub flats: volumes::Flats }
 #[global_allocator]
 static HEAP: mimalloc::MiMalloc = mimalloc::MiMalloc;
 struct Opened { adapter: wgpu::Adapter, instance: wgpu::Instance }
@@ -175,7 +178,7 @@ macro_rules! getter { ($name:ident, $kind:ident, $t:ty) => {
 impl Host {
     getter!(buffer, Buffer, wgpu::Buffer);
     getter!(texture, Texture, wgpu::Texture);
-    getter!(view, View, wgpu::TextureView);
+    pub fn view(&self, id: u32) -> Result<&wgpu::TextureView> { match self.objects.get(id as usize) { Some(Object::View(v) | Object::Flat(v, ..)) => Ok(v), _ => bad(format!("object {id} is not a View")) } }
     getter!(sampler, Sampler, wgpu::Sampler);
     getter!(shader, Shader, Arc<Shader>);
     getter!(group_layout, GroupLayout, wgpu::BindGroupLayout);
@@ -219,7 +222,7 @@ fn about(a: &wgpu::Adapter, f: wgpu::Features, l: wgpu::Limits, tier1: bool) -> 
     let info = a.get_info();
     let mut has = names(f); if tier1 { has.push(TIER1.into()); }
     json!({ "name": info.name, "driver": info.driver, "driverInfo": info.driver_info, "backend": format!("{:?}", info.backend).to_lowercase(), "type": format!("{:?}", info.device_type),
-        "readWrite": read_write(a, f), "filters16": filters16(a, f), "waves": [info.subgroup_min_size, info.subgroup_max_size], "features": has, "limits": serde_json::to_value(l).unwrap_or(Value::Null) }).to_string()
+        "readWrite": read_write(a, f), "filters16": filters16(a, f), "volumes": volumes::can(&info, f), "waves": [info.subgroup_min_size, info.subgroup_max_size], "features": has, "limits": serde_json::to_value(l).unwrap_or(Value::Null) }).to_string()
 }
 
 /// An adapter: `{ backend: "vulkan" | "dx12" | "metal" | "gl", name: a part of its name }`, both optional. The first
@@ -289,7 +292,7 @@ pub fn request(options: String) -> Result<String> {
     let (jobs, todo) = mpsc::channel(); if JOBS.set(jobs).is_err() { return bad("there is a device already"); }
     let meter = load::Meter::new(&device, &queue, o["load"].as_u64().unwrap_or(0) as u32).into();
     let ahead = line::Ahead::new(device.clone(), queue, waits, done, over, lines).map_err(|e| Error::from_reason(e.to_string()))?;
-    std::thread::Builder::new().name("gpu".into()).stack_size(16 << 20).spawn(move || work(Host { device, objects: vec![], scopes: vec![], dx12, ahead, meter }, todo)).map_err(|e| Error::from_reason(e.to_string()))?;
+    std::thread::Builder::new().name("gpu".into()).stack_size(16 << 20).spawn(move || work(Host { device, objects: vec![], scopes: vec![], dx12, ahead, meter, flats: Default::default() }, todo)).map_err(|e| Error::from_reason(e.to_string()))?;
     Ok(s)
 }
 
@@ -306,7 +309,10 @@ pub fn take() -> String {
 /// An object made from its descriptor (describe.rs)
 #[napi]
 pub fn create(kind: String, id: u32, desc: String) -> Result<()> {
-    job(move |h| { let d: Value = serde_json::from_str(&desc).map_err(|e| Error::from_reason(e.to_string()))?; let o = describe::make(h, &kind, &d)?; h.put(id, o); Ok(()) })
+    job(move |h| { let d: Value = serde_json::from_str(&desc).map_err(|e| Error::from_reason(e.to_string()))?; let o = describe::make(h, &kind, &d)?;
+        if let Object::Texture(t) = &o { if volumes::may(&h.device, t) { let t = t.clone(); h.ahead.then(move |l| { l.cleared(&t); Ok(()) })?; } }
+        h.put(id, o); Ok(())
+    })
 }
 /// A pipeline made on a thread of its own: `{ what: "made", id, error }` once it is there
 #[napi]
@@ -473,11 +479,14 @@ pub fn done(id: u32) -> Result<()> {
 
 /// Lets objects go (their numbers are free again)
 #[napi]
-pub fn forget(ids: Uint32Array) -> Result<()> { let ids = ids.to_vec(); job(move |h| { let mut mapped = MAPPED.lock().unwrap(); for i in ids.iter() { mapped.remove(i); if let Some(o) = h.objects.get_mut(*i as usize) { *o = Object::None; } } Ok(()) }) }
+pub fn forget(ids: Uint32Array) -> Result<()> { let ids = ids.to_vec(); job(move |h| { let mut mapped = MAPPED.lock().unwrap(); for i in ids.iter() { mapped.remove(i); h.flats.borrow_mut().remove(i); if let Some(o) = h.objects.get_mut(*i as usize) { *o = Object::None; } } Ok(()) }) }
 /// WebGPU's destroy() of a buffer, a texture or a query set
 #[napi]
 pub fn destroy(id: u32) -> Result<()> {
-    job(move |h| { MAPPED.lock().unwrap().remove(&id); let e = match h.objects.get(id as usize) { Some(Object::Buffer(b)) => line::Ends::Buffer(b.clone()), Some(Object::Texture(t)) => line::Ends::Texture(t.clone()), Some(Object::Queries(q)) => line::Ends::Queries(q.clone()), _ => return Ok(()) }; h.ahead.then(move |l| { l.end(e); Ok(()) }) })
+    job(move |h| {
+        MAPPED.lock().unwrap().remove(&id); if let Some(t) = h.flats.borrow_mut().remove(&id) { h.ahead.then(move |l| { l.end(line::Ends::Texture(t)); Ok(()) })?; }
+        let e = match h.objects.get(id as usize) { Some(Object::Buffer(b)) => line::Ends::Buffer(b.clone()), Some(Object::Texture(t)) => line::Ends::Texture(t.clone()), Some(Object::Queries(q)) => line::Ends::Queries(q.clone()), _ => return Ok(()) }; h.ahead.then(move |l| { l.end(e); Ok(()) })
+    })
 }
 
 #[napi]

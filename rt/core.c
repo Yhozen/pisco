@@ -22,6 +22,11 @@ void rt_fatal(const char *fmt, ...) {
 void rt_trap(u64 a) { rt_fatal("guest trap (int3 / ud2 / divide error) at 0x%llx", a); }
 void rt_unimpl(u64 a) { rt_fatal("instruction at 0x%llx is not lifted yet", a); }
 
+// PAUSE: a thread that polls for what another one does. It told the CPU to go easy; dropped, such a loop ran at full power (Unreal
+// Engine's workers wait so for each other: a fifth of its guest time)
+HOST("rest") void host_rest(u32 us);
+void rt_pause(void) { host_rest(1); }
+
 u32 rt_x16_locks[64];   // cmpxchg16b's (rt/cpu.h X16_LOCK)
 
 // ---- memory: guest regions come from the top of linear memory; malloc shares it through sbrk ----

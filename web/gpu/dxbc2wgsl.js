@@ -1437,12 +1437,12 @@ export function layered(wgsl, location, several = null) {
   const code = layerInput(wgsl.replace(LAYER_AT, (x, l) => (several ? `  o.slot = select(0u, ${l}, ${l} < i.layer.y) - i.layer.x;\n  if (o.slot >= ${several.layers}u) ${out}` : `  if (${l} != i.layer.x && (${l} < i.layer.y || i.layer.x != 0u)) ${out}`)), location);
   return several ? code.replace(/^struct VsOut \{$/m, `struct VsOut {\n  @location(${several.slot}) @interpolate(flat) slot: u32,`) : code;
 }
-// The same vertex shader for a pass that draws into all of `layers` layers at once (WebGPU has none; the native host's
-// multiview): it runs once for each, the number of which is an input. null: a shader this cannot be done to
-export function allLayers(wgsl, layers) {
+// The same vertex shader for a pass that draws into many layers at once (WebGPU has none; the native host's multiview): it
+// runs once for each. The input at `location` is as layered()'s, with the first of the pass's layers. null: a shader this cannot be done to
+export function allLayers(wgsl, location) {
   const out = '{ o.pos = vec4<f32>(2.0f, 2.0f, 2.0f, 1.0f); }', each = EACH_AT.exec(wgsl), input = '  @builtin(view_index) view: u32,'; if (!each && !LAYER_AT.test(wgsl)) return null;
-  const code = each ? wgsl.replace(EACH_AT, `  layer = i.view;\n  if (layer >= ${each[1]}u) ${out}`) : wgsl.replace(LAYER_AT, (x, l) => `  if (${l} != i.view && (${l} < ${layers}u || i.view != 0u)) ${out}`);
-  return withInput(code, input);
+  const code = each ? wgsl.replace(EACH_AT, `  layer = i.layer.x + i.view;\n  if (layer >= ${each[1]}u) ${out}`) : wgsl.replace(LAYER_AT, (x, l) => `  if (${l} != i.layer.x + i.view && (${l} < i.layer.y || i.layer.x + i.view != 0u)) ${out}`);
+  return withInput(layerInput(code, location), input);
 }
 // A pixel shader for such a pass (docs/spec/shaders.md#a-layer-of-the-target): the outputs of the k-th layer are `targets`
 // locations after those of the one before it. The layer the triangle goes to gets what the shader gives, the others

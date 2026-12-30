@@ -333,6 +333,8 @@ if (isMainThread) {
   const host = {
     fault: (kind, a) => { console.error(`pisco: ${kinds[kind]}${kind === 5 ? '' : ` at 0x${BigInt.asUintN(64, a).toString(16)}`}`); exit(120); },
     now_us: () => clock() * 1000,
+    // (a loop that polls: PAUSE)
+    rest: +(process.env.SW_PAUSE ?? 1) === 0 ? () => {} : rest ? (us) => { rest(us * +(process.env.SW_PAUSE ?? 1)); } : (us) => { Atomics.pause?.(); },
     read_file: (name, nlen, off, len, dst) => {
       // (SW_DLLS: a DLL lifted with the app that a PC has in its system folder, as Visual C++'s libraries, and the app's own has not)
       let fd = open(text(name, nlen)); const dll = fd < 0 && process.env.SW_DLLS ? /^(?:c:[\\/]windows[\\/]system32[\\/])?([^\\/]+\.dll)$/i.exec(text(name, nlen))?.[1].toLowerCase() : null;
