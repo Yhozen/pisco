@@ -25,9 +25,9 @@ fn extent(w: &mut Words) -> Result<wgpu::Extent3d> { Ok(wgpu::Extent3d { width: 
 fn store(n: u32) -> wgpu::StoreOp { if n == 1 { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard } }
 fn slice(b: &wgpu::Buffer, at: u64, n: u64) -> wgpu::BufferSlice<'_> { if n == 0 { b.slice(at..) } else { b.slice(at..at + n) } }
 
-pub fn encode(h: &Host, list: &[u32]) -> Result<wgpu::CommandEncoder> {
+pub fn encode(h: &Host, list: &[u32]) -> Result<(wgpu::CommandEncoder, crate::order::Order)> {
     let w = &mut Words { w: list, at: 0 };
-    let mut e = h.device.create_command_encoder(&Default::default());
+    let (mut e, mut order) = (h.device.create_command_encoder(&Default::default()), crate::order::Order::default());
     while let Some(op) = w.next() {
         match op {
             1 => { let (s, a, d, b, n) = (w.u()?, w.l()?, w.u()?, w.l()?, w.l()?); e.copy_buffer_to_buffer(h.buffer(s)?, a, h.buffer(d)?, b, n); }
@@ -37,13 +37,13 @@ pub fn encode(h: &Host, list: &[u32]) -> Result<wgpu::CommandEncoder> {
             5 => { let (b, a, n) = (w.u()?, w.l()?, w.l()?); e.clear_buffer(h.buffer(b)?, a, Some(n).filter(|n| *n != 0)); }
             6 => { let (q, a, n, b, o) = (w.u()?, w.u()?, w.u()?, w.u()?, w.l()?); e.resolve_query_set(h.queries(q)?, a..a + n, h.buffer(b)?, o); }
             7 => render(h, w, &mut e)?,
-            8 => compute(h, w, &mut e)?,
+            8 => compute(h, w, &mut e, &mut order)?,
             9 => build(h, w, &mut e)?,
             10 => { let mut all = vec![]; for _ in 0..w.u()? { all.push(h.texture(w.u()?)?); } crate::twins::stored(&mut e, all.into_iter()); }
             _ => return bad(format!("no command {op}")),
         }
     }
-    Ok(e)
+    Ok((e, order))
 }
 
 fn render(h: &Host, w: &mut Words, e: &mut wgpu::CommandEncoder) -> Result<()> {
@@ -86,8 +86,8 @@ fn render(h: &Host, w: &mut Words, e: &mut wgpu::CommandEncoder) -> Result<()> {
     }
 }
 
-fn compute(h: &Host, w: &mut Words, e: &mut wgpu::CommandEncoder) -> Result<()> {
-    let (times, first, last) = (w.u()?, w.u()?, w.u()?);
+fn compute(h: &Host, w: &mut Words, e: &mut wgpu::CommandEncoder, order: &mut crate::order::Order) -> Result<()> {
+    order.pass(w.u()? != 0); let (times, first, last) = (w.u()?, w.u()?, w.u()?);
     let mut p = e.begin_compute_pass(&wgpu::ComputePassDescriptor { label: None,
         timestamp_writes: if times != 0 { Some(wgpu::ComputePassTimestampWrites { query_set: h.queries(times)?, beginning_of_pass_write_index: Some(first).filter(|x| *x != !0), end_of_pass_write_index: Some(last).filter(|x| *x != !0) }) } else { None } });
     loop {
@@ -95,8 +95,9 @@ fn compute(h: &Host, w: &mut Words, e: &mut wgpu::CommandEncoder) -> Result<()> 
             20 => { if let Some((s, i)) = h.meter.borrow_mut().mark(crate::load::BETWEEN, 2) { p.write_timestamp(s, i); } return Ok(()) }
             21 => { let id = w.u()?; if let Some((s, i)) = h.meter.borrow_mut().mark(id, 2) { p.write_timestamp(s, i); } p.set_pipeline(h.compute(id)?) }
             22 => { let (i, g, n) = (w.u()?, w.u()?, w.u()?); let o = w.some(n as usize)?; if g == 0 { p.set_bind_group(i, None, o) } else { p.set_bind_group(i, h.group(g)?, o) } }
-            35 => p.dispatch_workgroups(w.u()?, w.u()?, w.u()?),
-            36 => { let (b, a) = (w.u()?, w.l()?); p.dispatch_workgroups_indirect(h.buffer(b)?, a); }
+            35 => { order.dispatch(); p.dispatch_workgroups(w.u()?, w.u()?, w.u()?) }
+            37 => order.wait(),
+            36 => { order.dispatch(); let (b, a) = (w.u()?, w.l()?); p.dispatch_workgroups_indirect(h.buffer(b)?, a); }
             op => return bad(format!("no command {op} in a compute pass")),
         }
     }

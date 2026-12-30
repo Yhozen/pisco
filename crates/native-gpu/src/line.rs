@@ -12,6 +12,7 @@
 //! what comes is held until the GPU has no more than AHEAD submissions left, and what was asked to follow it (a map, "is it
 //! done") follows it still. What was held goes in submissions of PART lists: the app hears of a fence when the submission it is
 //! in is over, and an engine that waits for one in the middle of a frame let the GPU run dry once all of it was one. A write of a buffer is a copy at its place among the lists, out of a mapped buffer of the line's.
+use crate::order::Order;
 use crate::{load, raw::{Raw, Region}, wrong, Done, Wait};
 use std::sync::{atomic::{AtomicU64, AtomicUsize, Ordering::*}, mpsc, Arc, Mutex};
 
@@ -50,13 +51,13 @@ impl Line {
     /// A texture of twins.rs `wide` was made: zeros in it, as wgpu's own have
     pub fn zeros(&mut self, t: &wgpu::Texture) {
         self.copied(); let here = !self.scopes.is_empty();
-        if let Some(raw) = &self.raw { for e in raw.zeros(&self.device, t) { self.held.push(self.encodes.finish(e, here)); } }
+        if let Some(raw) = &self.raw { for e in raw.zeros(&self.device, t) { self.held.push(self.encodes.finish((e, Order::default()), here)); } }
     }
     fn copied(&mut self) {
         let Some(e) = self.copies.take() else { return }; let here = !self.scopes.is_empty();
         match self.raw.as_ref().filter(|_| !self.regions.is_empty()) {
-            Some(raw) => for e in raw.copies(&self.device, &self.regions, e) { self.held.push(self.encodes.finish(e, here)); }
-            None => self.held.push(self.encodes.finish(e, here)),
+            Some(raw) => for e in raw.copies(&self.device, &self.regions, e) { self.held.push(self.encodes.finish((e, Order::default()), here)); }
+            None => self.held.push(self.encodes.finish((e, Order::default()), here)),
         }
         self.regions.clear();
     }
@@ -119,7 +120,7 @@ impl Encoded {
     pub fn is(c: wgpu::CommandBuffer) -> Self { let (tell, told) = mpsc::channel(); let _ = tell.send(Some(c)); Encoded(told) }
     fn there(self) -> Option<wgpu::CommandBuffer> { self.0.recv().ok().flatten() }
 }
-type Task = (wgpu::CommandEncoder, mpsc::Sender<Option<wgpu::CommandBuffer>>);
+type Task = (wgpu::CommandEncoder, Order, mpsc::Sender<Option<wgpu::CommandBuffer>>);
 #[derive(Clone)]
 struct Encodes { tasks: mpsc::Sender<Task>, open: Arc<AtomicUsize> }
 fn caught<T>(f: impl FnOnce() -> T) -> Option<T> {
@@ -134,15 +135,15 @@ impl Encodes {
         for _ in 0..many {
             let (todo, open) = (todo.clone(), open.clone());
             std::thread::Builder::new().name("gpu encodes".into()).stack_size(16 << 20).spawn(move || loop {
-                let Ok((e, tell)) = todo.lock().unwrap().recv() else { return }; let c = load::spent(1, || caught(|| e.finish())); open.fetch_sub(1, AcqRel); let _ = tell.send(c);
+                let Ok((e, order, tell)) = todo.lock().unwrap().recv() else { return }; let c = load::spent(1, || caught(|| order.over(|| e.finish()))); open.fetch_sub(1, AcqRel); let _ = tell.send(c);
             })?;
         }
         Ok(Encodes { tasks, open })
     }
     // here: on this thread (an error scope is open, which takes only what goes wrong on its own thread)
-    fn finish(&self, e: wgpu::CommandEncoder, here: bool) -> Encoded {
-        if here { return Encoded::is(e.finish()); }
-        let (tell, told) = mpsc::channel(); self.open.fetch_add(1, AcqRel); let _ = self.tasks.send((e, tell)); Encoded(told)
+    fn finish(&self, (e, order): (wgpu::CommandEncoder, Order), here: bool) -> Encoded {
+        if here { return Encoded::is(order.over(|| e.finish())); }
+        let (tell, told) = mpsc::channel(); self.open.fetch_add(1, AcqRel); let _ = self.tasks.send((e, order, tell)); Encoded(told)
     }
 }
 /// The other threads' side of it
@@ -157,6 +158,6 @@ impl Ahead {
         })?;
         Ok(Ahead { encodes, line })
     }
-    pub fn finish(&self, e: wgpu::CommandEncoder, here: bool) -> Encoded { self.encodes.finish(e, here) }
+    pub fn finish(&self, e: (wgpu::CommandEncoder, Order), here: bool) -> Encoded { self.encodes.finish(e, here) }
     pub fn then(&self, f: impl FnOnce(&mut Line) -> napi::Result<()> + Send + 'static) -> napi::Result<()> { self.line.send(Box::new(f)).map_err(|_| napi::Error::from_reason("the GPU's line ended")) }
 }

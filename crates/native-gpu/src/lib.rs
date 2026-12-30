@@ -15,6 +15,7 @@
 mod auto;
 mod commands;
 mod describe;
+mod order;
 mod line;
 mod load;
 mod raw;
@@ -222,7 +223,7 @@ fn about(a: &wgpu::Adapter, f: wgpu::Features, l: wgpu::Limits, tier1: bool) -> 
     let info = a.get_info();
     let mut has = names(f); if tier1 { has.push(TIER1.into()); }
     json!({ "name": info.name, "driver": info.driver, "driverInfo": info.driver_info, "backend": format!("{:?}", info.backend).to_lowercase(), "type": format!("{:?}", info.device_type),
-        "readWrite": read_write(a, f), "filters16": filters16(a, f), "volumes": twins::can(&info, f), "waves": [info.subgroup_min_size, info.subgroup_max_size], "features": has, "limits": serde_json::to_value(l).unwrap_or(Value::Null) }).to_string()
+        "readWrite": read_write(a, f), "filters16": filters16(a, f), "volumes": twins::can(&info, f), "orders": order::on(), "waves": [info.subgroup_min_size, info.subgroup_max_size], "features": has, "limits": serde_json::to_value(l).unwrap_or(Value::Null) }).to_string()
 }
 
 /// An adapter: `{ backend: "vulkan" | "dx12" | "metal" | "gl", name: a part of its name }`, both optional. The first
@@ -270,12 +271,13 @@ pub fn request(options: String) -> Result<String> {
         for (k, v) in had.as_object().unwrap() { if k.contains("las") && !k.starts_with("maxClass") || k.to_lowercase().contains("accelerationstructure") { limits[k] = v.clone(); } }
         let limits: wgpu::Limits = serde_json::from_value(limits).map_err(|e| Error::from_reason(e.to_string()))?;
         let experimental = features.intersects(wgpu::Features::all_experimental_mask());
-        let (d, q) = pollster::block_on(a.adapter.request_device(&wgpu::DeviceDescriptor {
+        let asked = wgpu::DeviceDescriptor {
             label: Some("pisco"), required_features: features, required_limits: limits,
             // SAFETY: the experimental features' rules are kept here: a structure is built before a shader reads it (web/gpu/rays.js)
             experimental_features: if experimental { unsafe { wgpu::ExperimentalFeatures::enabled() } } else { wgpu::ExperimentalFeatures::disabled() },
             ..Default::default()
-        })).map_err(|e| Error::from_reason(e.to_string()))?;
+        };
+        let (d, q) = match order::device(&a.adapter, &asked) { Some(d) => d, None => pollster::block_on(a.adapter.request_device(&asked)).map_err(|e| Error::from_reason(e.to_string()))? };
         let s = about(&a.adapter, d.features(), d.limits(), d.features().contains(TIER1_IS)); Ok((d, q, s, a.adapter.get_info().backend == wgpu::Backend::Dx12))
     })?;
     device.on_uncaptured_error(Arc::new(|e: wgpu::Error| { if let Some(ev) = EVENTS.get() { ev.say(json!({ "what": "error", "message": text(&e) })); } }));

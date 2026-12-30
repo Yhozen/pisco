@@ -2227,7 +2227,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       if (w.view) return { va: a ? a.va : null, desc: null };
       return { va: null, desc: (a && rr?.desc) || null };   // (fetch's own copy, written by nothing)
     };
-    const again = (fx) => { for (let j = 0; j < fx.length; j += 4) { const t = fx[j]; if (t === 0) useBuffer(fx[j + 1], fx[j + 2], fx[j + 3]); else if (t === 1) wrote(fx[j + 1], fx[j + 2], fx[j + 3]); else if (t === 2) syncTitleTexture(fx[j + 1]); else if (t === 3) wroteTexture(fx[j + 1]); else if (t === 4) { clearedFirst(fx[j + 1]); if (fx[j + 2] !== 0) touch(fx[j + 1], fx[j + 2]); } else if (ownLevel(fx[j + 1], fx[j + 2], 1, fx[j + 3]) >= 0) ownRead = true; } };
+    const again = (fx) => { for (let j = 0; j < fx.length; j += 4) { const t = fx[j]; if (t === 0) useBuffer(fx[j + 1], fx[j + 2], fx[j + 3]); else if (t === 1) wrote(fx[j + 1], fx[j + 2], fx[j + 3]); else if (t === 2) syncTitleTexture(fx[j + 1]); else if (t === 3) wroteTexture(fx[j + 1]); else if (t === 4) { const r = fx[j + 1]; clearedFirst(r); if (r.words64) r.wideIn = null; if (fx[j + 2] !== 0) touch(r, fx[j + 2]); } else if (t === 6) { const r = fx[j + 1], u = fx[j + 2]; clearedFirst(r); if (!texelUse.includes(u)) texelUse.push(u); touch(r, fx[j + 3]); } else if (ownLevel(fx[j + 1], fx[j + 2], 1, fx[j + 3]) >= 0) ownRead = true; } };
     // Of a view of a texture (`mips` levels from `mip`; part: [its first slice, how many], null: all), the lowest level
     // that is one of the draw's targets, -1: none, or a dispatch (drawing: the draw's pipeline). Direct3D 12 allows such
     // a view when the shader does not read that level or slice; WebGPU refuses the list. (ownRead: a view of one level
@@ -2533,10 +2533,9 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
           const r = rr?.desc && rr.desc[0] ? res.get(rr.desc[1]) : null, d = rr?.desc;
           if (r && r.dim !== 0) {
             if (!r.words64) { lack = `a ${r.format} texture of ${r.width}x${r.height} with atomics of 64 bits`; rec = null; return null; }
-            const t = words64Of(r); syncTitleTexture(r); clearedFirst(r); if (!texelUse.includes(t)) texelUse.push(t); touch(r, list[k].loads ? t.both : t.write);
+            const t = words64Of(r), v = list[k].loads ? t.both : t.write; syncTitleTexture(r); clearedFirst(r); if (!texelUse.includes(t)) texelUse.push(t); touch(r, v); rec.push(6, r, t, v);
             resource = view(r, { format: 'r64uint', dim: dimension, mip: d[4], slice: d[6], slices: dimension === '2d-array' ? Math.min(d[7] || 1, r.depth - d[6]) : 1 });
-          } else resource = nullResource('uav', type, b.binding);
-          rec.no = true;
+          } else { resource = nullResource('uav', type, b.binding); rec.no = true; }
         } else if (b.texels || kind === 'uavsize') {   // a texture's texels as a buffer, and its size
           const r = rr?.desc && rr.desc[0] ? res.get(rr.desc[1]) : null;
           if (r && r.dim !== 0) {
@@ -2600,7 +2599,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
             } else if (own) {
               taken(list[k], r, v, got, k, null); resource = got[k]; rec.no = true;
             } else {
-              if (!copied) { rec[at4] = v; touch(r, v); } else if (texAll) { v.apart = true; touch(r, v); }
+              if (!copied) { rec[at4] = v; touch(r, v); if (r.words64) r.wideIn = null; } else if (texAll) { v.apart = true; touch(r, v); }
               if (shape.widened) once(`shape|${b.register}|${type}|${d[3]}`, `gpu: shader ${stg.digest} reads t${b.register} as ${type}, the view bound to it has ${d[7]} layer${d[7] > 1 ? 's' : ''} (view dimension ${d[3]}): it reads the texture's ${shape.slices} (${r.format} ${r.width}x${r.height}x${r.depth})`);
               // (a view of several levels, one of them the draw's target: Direct3D 12's rule is by the level, so an app
               // makes each level from the one above through a view of all. WebGPU's is by the view: this one ends above
@@ -2644,7 +2643,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
         if (!fx.length && !fx.no && kind !== 'sampler' && (src.va || src.desc?.[0])) lacked = true;
         memo[k] = fx.no || w?.constants !== undefined ? null : { epoch: resEpoch, rs, bp, va: src.va, desc: src.desc, resource, fx, hk, r: fx.length ? fx[1] : null, segment, once: true, tex: null, texAs: null };
         // (once: what is done again is so for the segment, but that the draw or dispatch has the texture: no writes, no level looked for among the targets)
-        if (memo[k]) for (let j = 0; j < fx.length; j += 4) { const t = fx[j]; if (t === 1 || t === 3 || t === 5 || (t === 2 && fx[j + 1].app) || (t === 4 && memo[k].tex !== null)) memo[k].once = false; else if (t === 4 && fx[j + 2] !== 0) { memo[k].tex = fx[j + 1]; memo[k].texAs = fx[j + 2]; } }
+        if (memo[k]) for (let j = 0; j < fx.length; j += 4) { const t = fx[j]; if (t === 1 || t === 3 || t === 5 || t === 6 || (t === 2 && fx[j + 1].app) || (t === 4 && (memo[k].tex !== null || fx[j + 1].words64))) memo[k].once = false; else if (t === 4 && fx[j + 2] !== 0) { memo[k].tex = fx[j + 1]; memo[k].texAs = fx[j + 2]; } }
         if (memo[k] && hk >= 0) { const t = list[k].table; if (t.epoch === resEpoch) { if (t.all.size >= DESC_PLACES) t.all.clear(); t.all.set(hk, memo[k]); t.places[hk & DESC_PLACES - 1] = memo[k]; } }
       }
       for (let p = 0; p < plan.places.length; p++) {
@@ -3139,6 +3138,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
     const texturesOf = (stage, bgs, kind) => (stage?.info.resources || []).filter((b) => b.kind === kind && viewOf.has(bgs.groups?.[b.group]?.get(b.binding))).map((b) => { const i = viewOf.get(bgs.groups[b.group].get(b.binding)); return { name: `${kind === 'uav' ? 'u' : 't'}${b.register}`, r: i.r, mip: i.mip, slice: i.slice }; });
     // a dispatch, bound through the compute root signature (bind point 1). It goes into the open compute pass when nothing
     // but dispatches was recorded since that began: WebGPU keeps the order of what the dispatches of a pass write and read
+    const FREE = device.orders ? { free: true } : undefined;
     const dispatch = async (a, indirect) => {
       const p = psos.get(st.pso); if (!p || p.kind !== 1) return skip('no compute pipeline state');
       if (indirect && !argsBuffer(indirect, 12)) return skip('an indirect dispatch without its buffer');
@@ -3150,15 +3150,17 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       if (pass || clears.size) { endPass(); flushClears(); }
       const bgs = bindGroups(pl, 1); if (!bgs) return skip(lack);
       if (checked.any && checked.has(bgs)) return skip('a bind group WebGPU refused');
-      const texels = texelUse, apart = aside; if (texels.length || apart.length) endPass();   // (they are copied to and fro outside of a pass)
-      texelsIn(texels);
+      // (they are copied to and fro outside of a pass; a texture's own words of 64 bits are its shaders' for as long as the pass has no other use of it)
+      const texels = texelUse, apart = aside; let within = apart.length === 0; for (const t of texels) if (!t.own || computePass === null || t.r.wideIn !== computePass) within = false;
+      if (!within) { endPass(); texelsIn(texels); }
       for (const x of apart) enc.copyBufferToBuffer(x.buffer, x.from, x.own, x.at, x.bytes);
-      if (!computePass) { computePass = enc.beginComputePass(); computePl = null; computeSet.length = 0; stats.compute.passes++; }
+      if (!computePass) { computePass = enc.beginComputePass(FREE); computePl = null; computeSet.length = 0; stats.compute.passes++; }
       const cp = computePass; if (computePl !== pl) cp.setPipeline(computePl = pl);
       if (bgs.cbs) { cp.setBindGroup(bgs.cbs.group, bgs.cbs.leaf.bg, bgs.cbs.off, 0, bgs.cbs.list.length); computeSet[bgs.cbs.group] = null; }
       for (let j = 0; j < bgs.length; j += 2) if (computeSet[bgs[j]] !== bgs[j + 1]) cp.setBindGroup(bgs[j], computeSet[bgs[j]] = bgs[j + 1]);
       if (indirect) cp.dispatchWorkgroupsIndirect(indirect[0].gpu, indirect[1]); else cp.dispatchWorkgroups(a[0], a[1], a[2]);
-      stats.compute.dispatches++; if (texels.length || apart.length || scan?.active(presents)) endPass();
+      stats.compute.dispatches++; let ends = apart.length > 0 || !!scan?.active(presents); for (const t of texels) if (t.own) t.r.wideIn = computePass; else ends = true;
+      if (ends) endPass();
       for (const x of apart) enc.copyBufferToBuffer(x.own, x.at, x.buffer, x.from, x.bytes);
       texelsBack(texels);
       if (scan?.active(presents)) scan.after(enc, presents, `cs ${pl.stages[0].digest.slice(0, 8)}`, texturesOf(pl.stages[0], bgs, 'uav'), texturesOf(pl.stages[0], bgs, 'srv'));
@@ -3613,6 +3615,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
         case GPU.L_DRAW_INDEXED: { const w = draw(true, [a[0], a[1], a[2], a[3] | 0, a[4]]); if (w) await w; } break;
         case GPU.L_DRAW_INDIRECT: { const w = draw(false, null, null, [res.get(a[0]), u64(a[1], a[2])]); if (w) await w; } break;
         case GPU.L_DRAW_INDEXED_INDIRECT: { const w = draw(true, null, null, [res.get(a[0]), u64(a[1], a[2])]); if (w) await w; } break;
+        case GPU.L_BARRIER: if (computePass !== null) computePass.wait?.(); break;
         case GPU.L_DISPATCH_INDIRECT: await dispatch(null, [res.get(a[0]), u64(a[1], a[2])]); break;
         case GPU.L_RAYS_BUILD: if (rays) await rays.build(a, raysBy); else skip('an acceleration structure on a device without them'); break;
         case GPU.L_RAYS_COPY: rays?.copy(a); break;

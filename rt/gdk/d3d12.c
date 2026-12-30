@@ -792,7 +792,11 @@ IMP(d3d12, CommandList_RSSetScissorRects) { LIST; u32 n = (u32)ARG(1); u32 *p = 
 IMP(d3d12, CommandList_OMSetBlendFactor) { LIST; u32 *p = d3d12_emit(self, GPU_L_BLEND_FACTOR, 4); if (ARG(1)) memcpy(p, (void *)GP(ARG(1)), 16); else { float one = 1; for (int i = 0; i < 4; i++) memcpy(p + i, &one, 4); } }
 IMP(d3d12, CommandList_OMSetStencilRef) { LIST; d3d12_emit(self, GPU_L_STENCIL_REF, 1)[0] = (u32)ARG(1); }
 IMP(d3d12, CommandList_SetPipelineState) { LIST; d3d12_emit(self, GPU_L_PSO, 1)[0] = d3d12_id_of(ARG(1)); }
-IMP(d3d12, CommandList_ResourceBarrier) {}
+// (the host keeps track of what each resource is used for: only the order of writes from shaders is not to be seen there)
+IMP(d3d12, CommandList_ResourceBarrier) {
+  LIST; u32 n = (u32)ARG(1); const u32 *b = (const u32 *)GP(ARG(2));   // (D3D12_RESOURCE_BARRIER, 32 bytes: type, flags; of a transition the resource, subresource, state before, after)
+  for (u32 i = 0; i < n; i++, b += 8) if (b[0] || (b[5] | b[6]) & 8) { d3d12_emit(self, GPU_L_BARRIER, 0); return; }
+}
 IMP(d3d12, CommandList_SetDescriptorHeaps) {} // descriptor tables are addresses in the heaps' storage
 static void root_sig(Cpu *c, u32 bp) { LIST; u32 *p = d3d12_emit(self, GPU_L_ROOTSIG, 2); p[0] = bp; p[1] = d3d12_id_of(ARG(1)); }
 static void table(Cpu *c, u32 bp) { LIST; u32 *p = d3d12_emit(self, GPU_L_TABLE, 4); u64 h = ARG(2); p[0] = bp; p[1] = (u32)ARG(1); p[2] = (u32)h; p[3] = (u32)(h >> 32); }

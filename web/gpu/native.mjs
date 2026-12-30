@@ -38,7 +38,7 @@ class Words {
   double(x) { this.need(2); this.v.setFloat64(4 * this.n, x, true); this.n += 2; }
 }
 const OP = { COPY_BB: 1, COPY_BT: 2, COPY_TB: 3, COPY_TT: 4, CLEAR: 5, RESOLVE: 6, RENDER: 7, COMPUTE: 8, BUILD: 9, STORED: 10, END: 20, PIPELINE: 21, GROUP: 22, VB: 23, IB: 24, VIEWPORT: 25, SCISSOR: 26, BLEND: 27, STENCIL: 28,
-  DRAW: 29, DRAW_INDEXED: 30, DRAW_INDIRECT: 31, DRAW_INDEXED_INDIRECT: 32, QUERY: 33, QUERY_END: 34, DISPATCH: 35, DISPATCH_INDIRECT: 36 };
+  DRAW: 29, DRAW_INDEXED: 30, DRAW_INDIRECT: 31, DRAW_INDEXED_INDIRECT: 32, QUERY: 33, QUERY_END: 34, DISPATCH: 35, DISPATCH_INDIRECT: 36, ORDER: 37 };
 const ASPECT = { all: 0, 'stencil-only': 1, 'depth-only': 2 };
 const extent = (s) => (typeof s === 'number' ? [s, 1, 1] : Array.isArray(s) ? [s[0], s[1] ?? 1, s[2] ?? 1] : [s.width, s.height ?? 1, s.depthOrArrayLayers ?? 1]);
 const origin = (o) => (!o ? [0, 0, 0] : Array.isArray(o) ? [o[0] ?? 0, o[1] ?? 0, o[2] ?? 0] : [o.x ?? 0, o.y ?? 0, o.z ?? 0]);
@@ -126,6 +126,8 @@ class RenderPass extends Pass {
   endOcclusionQuery() { this.w.put(OP.QUERY_END); }
 }
 class ComputePass extends Pass {
+  /** The dispatches that follow wait for those before */
+  wait() { this.w.put(OP.ORDER); }
   dispatchWorkgroups(x, y = 1, z = 1) { this.w.put(OP.DISPATCH, x, y, z); }
   dispatchWorkgroupsIndirect(b, at) { this.refs.push(b); this.w.put(OP.DISPATCH_INDIRECT, b.id); this.w.long(at); }
 }
@@ -143,7 +145,8 @@ class Encoder {
   }
   /** These textures' words of 64 bits are for the passes that follow (twins.rs) */
   stored(textures) { this.words.put(OP.STORED, textures.length); for (const t of textures) { this.refs.push(t); this.words.put(t.id); } }
-  beginComputePass(d) { this.words.put(OP.COMPUTE); this.times(d?.timestampWrites); this.open = true; return new ComputePass(this); }
+  // (free: its dispatches run side by side, whatever they write, but where it is told to have them wait: order.rs)
+  beginComputePass(d) { this.words.put(OP.COMPUTE, d?.free ? 1 : 0); this.times(d?.timestampWrites); this.open = true; return new ComputePass(this); }
   copyBufferToBuffer(s, sa, d, da, n) {
     if (typeof sa === 'object') [d, sa, da, n] = [sa, 0, 0, d];   // (source, destination[, size])
     this.refs.push(s, d); const w = this.words; w.put(OP.COPY_BB, s.id); w.long(sa); w.put(d.id); w.long(da); w.long(n ?? s.size - sa);
@@ -199,7 +202,7 @@ class GPUQueue {
 
 class GPUDevice {
   constructor(native, about) {
-    this.native = native; this.features = new Set(about.features); this.readWrite = new Set(about.readWrite); this.filters16 = about.filters16; this.volumes = about.volumes;
+    this.native = native; this.features = new Set(about.features); this.readWrite = new Set(about.readWrite); this.filters16 = about.filters16; this.volumes = about.volumes; this.orders = !!about.orders;   // (orders: a pass's dispatches side by side, order.rs)
     // (atomics on textures, which no page has: of words of 32 bits, and of 64, twins.rs)
     this.atomics = this.features.has('wgpu-texture-atomic'); this.atomics64 = this.features.has('wgpu-texture-int64-atomic') && about.backend === 'vulkan'; this.views = this.features.has('wgpu-multiview') ? Math.min(31, about.limits.maxMultiviewViewCount ?? 0) : 0; this.limits = about.limits; this.adapterInfo = infoOf(about); this.rays = this.features.has(RAYS); this.waves = about.waves;   // (waves: the threads of one, at least and at most)
     this.free = []; this.top = 1; this.gone = []; this.waiting = new Map(); this.nextDone = 0; this.nextScope = 0; this.spare = []; this.onuncapturederror = null; this.lost = new Promise((r) => { this.sayLost = r; });

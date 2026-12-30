@@ -282,6 +282,8 @@
 #define GPU_L_BLEND_FACTOR 19
 #define GPU_L_STENCIL_REF 20
 #define GPU_L_DISPATCH 21
+// no words: what follows sees what the dispatches before it wrote (a Direct3D 12 barrier of an unordered access). Only a host
+// that runs a pass's dispatches side by side needs it: WebGPU has each wait for the last (docs/spec/host.md)
 #define GPU_L_BARRIER 22
 // D3D12.X: memory as the GPU sees it is guest memory (UMA). These run in order with the list's other work,
 // once the work before them is done. Addresses are guest addresses (lo, hi).
