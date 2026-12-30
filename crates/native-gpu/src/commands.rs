@@ -63,8 +63,8 @@ fn render(h: &Host, w: &mut Words, e: &mut wgpu::CommandEncoder) -> Result<()> {
         timestamp_writes: if times != 0 { Some(wgpu::RenderPassTimestampWrites { query_set: h.queries(times)?, beginning_of_pass_write_index: Some(first).filter(|x| *x != !0), end_of_pass_write_index: Some(last).filter(|x| *x != !0) }) } else { None } });
     loop {
         match w.u()? {
-            20 => return Ok(()),
-            21 => p.set_pipeline(h.render(w.u()?)?),
+            20 => { if let Some((s, i)) = h.meter.borrow_mut().mark(crate::load::BETWEEN, 2) { p.write_timestamp(s, i); } return Ok(()) }
+            21 => { let id = w.u()?; if let Some((s, i)) = h.meter.borrow_mut().mark(id, 2) { p.write_timestamp(s, i); } p.set_pipeline(h.render(id)?) }
             22 => { let (i, g, n) = (w.u()?, w.u()?, w.u()?); let o = w.some(n as usize)?; if g == 0 { p.set_bind_group(i, None, o) } else { p.set_bind_group(i, h.group(g)?, o) } }
             23 => { let (s, b, a, n) = (w.u()?, w.u()?, w.l()?, w.l()?); if b == 0 { p.set_vertex_buffer(s, None) } else { p.set_vertex_buffer(s, slice(h.buffer(b)?, a, n)) } }
             24 => { let (b, wide, a, n) = (w.u()?, w.u()?, w.l()?, w.l()?); p.set_index_buffer(slice(h.buffer(b)?, a, n), if wide != 0 { wgpu::IndexFormat::Uint32 } else { wgpu::IndexFormat::Uint16 }); }
@@ -89,8 +89,8 @@ fn compute(h: &Host, w: &mut Words, e: &mut wgpu::CommandEncoder) -> Result<()> 
         timestamp_writes: if times != 0 { Some(wgpu::ComputePassTimestampWrites { query_set: h.queries(times)?, beginning_of_pass_write_index: Some(first).filter(|x| *x != !0), end_of_pass_write_index: Some(last).filter(|x| *x != !0) }) } else { None } });
     loop {
         match w.u()? {
-            20 => return Ok(()),
-            21 => p.set_pipeline(h.compute(w.u()?)?),
+            20 => { if let Some((s, i)) = h.meter.borrow_mut().mark(crate::load::BETWEEN, 2) { p.write_timestamp(s, i); } return Ok(()) }
+            21 => { let id = w.u()?; if let Some((s, i)) = h.meter.borrow_mut().mark(id, 2) { p.write_timestamp(s, i); } p.set_pipeline(h.compute(id)?) }
             22 => { let (i, g, n) = (w.u()?, w.u()?, w.u()?); let o = w.some(n as usize)?; if g == 0 { p.set_bind_group(i, None, o) } else { p.set_bind_group(i, h.group(g)?, o) } }
             35 => p.dispatch_workgroups(w.u()?, w.u()?, w.u()?),
             36 => { let (b, a) = (w.u()?, w.l()?); p.dispatch_workgroups_indirect(h.buffer(b)?, a); }

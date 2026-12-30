@@ -28,4 +28,19 @@ case ${1:-this} in
     for d in dxcompiler dxil; do if [ -f "$tools/dxc/bin/x64/$d.dll" ]; then cp "$tools/dxc/bin/x64/$d.dll" "$out/"; else echo "no $d.dll in $tools/dxc: Direct3D 12 without ray queries"; fi; done ;;
   *) echo "tools/build-native-gpu.sh [this | windows]" >&2; exit 2 ;;
 esac
+# The translator of DXIL as a library beside it (tools/dxil-wgsl/dxil2spv.cpp), so that the native host translates a shader model 6
+# shader as the app makes it: from dxil-spirv's source (DXIL_SPIRV, default what tools/setup-toolchain.sh dxil put in ~/scratch/deps)
+D=${DXIL_SPIRV:-$HOME/scratch/deps/dxil-spirv}
+if [ ! -f "$D/CMakeLists.txt" ]; then echo "no dxil-spirv in $D (tools/setup-toolchain.sh dxil): no shader of shader model 6 is translated as an app runs"
+else
+  B=$CARGO_TARGET_DIR/dxil-spirv-${1:-this}; how=(-DCMAKE_BUILD_TYPE=Release -DDXIL_SPIRV_CLI=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON) cxx=${CXX:-c++} ld=(-shared -fPIC) lib=pisco-dxil.so
+  if [ "$(uname)" = Darwin ]; then lib=pisco-dxil.dylib; fi
+  if [ "${1:-this}" = windows ]; then
+    cxx=$mingw/bin/x86_64-w64-mingw32-clang++ ld=(-shared -static) lib=pisco-dxil.dll
+    how+=(-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=AMD64 "-DCMAKE_C_COMPILER=$mingw/bin/x86_64-w64-mingw32-clang" "-DCMAKE_CXX_COMPILER=$cxx" "-DCMAKE_RC_COMPILER=$mingw/bin/x86_64-w64-mingw32-windres")
+  fi
+  cmake -S "$D" -B "$B" "${how[@]}" > /dev/null; cmake --build "$B" -j "$(getconf _NPROCESSORS_ONLN)" --target dxil-spirv-c-static > "$B/build.log" 2>&1 || { tail -20 "$B/build.log" >&2; exit 1; }
+  "$cxx" -O2 -std=c++17 -DPISCO_DXIL_LIBRARY "${ld[@]}" -I"$D" "$root/tools/dxil-wgsl/dxil2spv.cpp" -o "$out/$lib.new" -L"$B" -L"$B/bc" -L"$B/third_party" \
+    -ldxil-spirv-c-static -ldxil-converter -ldxil-utils -ldxil-debug -lspirv-module -lllvm-bc -lbc-decoder -lglslang-spirv-builder -ldxbc-spirv -s; mv "$out/$lib.new" "$out/$lib"; ls -la "$out/$lib"
+fi
 ls -la "$to"

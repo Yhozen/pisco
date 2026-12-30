@@ -15,6 +15,10 @@ crate-type = ["cdylib"]
 [dependencies]
 napi = { version = "3", default-features = false, features = ["napi8", "dyn-symbols", "serde-json"] }
 napi-derive = "3"
+ash = { version = "0.38", default-features = false }
+libloading = "0.8"
+# (wgpu's own, with what makes WGSL of SPIR-V: translate.rs)
+naga = { version = "31", features = ["spv-in", "wgsl-in", "wgsl-out"] }
 pollster = "0.4"
 serde = "1"
 serde_json = "1"

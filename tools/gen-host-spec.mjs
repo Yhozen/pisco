@@ -42,6 +42,8 @@ const SW = {
   SW_WINDOW: ['run', 'with `SW_GPU=native`: a window with the picture, the keyboard, the mouse and the sound; `full`, or `<width>x<height>` in the screen\'s pixels ([native-host.md](../native-host.md))'],
   SW_DISPLAY: ['run', 'the screen a 64-bit Windows app is told of, `<w>x<h>@<Hz>` (1920x1080@60 when it is not there); `SW_WINDOW` sets it to the real one'],
   SW_GPU_PIPELINES: ['run', 'with `SW_GPU=native`: a file that keeps the pipelines drawn with, for the next run to make while the app starts'],
+  SW_SHADER_STORE: ['run', 'with `SW_GPU=native`: the folder where shaders translated while the app runs are kept for the next run (default: `shaders-made` beside the file of `SW_GPU_PIPELINES`; without either they are translated again)'],
+  SW_GPU_LOAD: ['debug', 'with `SW_GPU=native`: at each shot, how long a frame since the one before kept the ring\'s reader, the add-on\'s thread and the GPU busy; `2`: and the pipelines the GPU spent most of it on'],
   SW_GPU_HITCHES: ['debug', 'with `SW_GPU=native`: say what each frame longer than this many milliseconds waited for'],
   SW_GPU_APART: ['debug', 'with `SW_GPU=native`: `<folder>[,<shot>[,<width>[,<targets>[,<shader>]]]]`, the frame after that shot of the session taken apart: a picture of what each pass wrote, and all that the first dispatch of the shader (the start of its digest) is bound to'],
   SW_SHADER_DUMP: ['debug', 'with `SW_GPU=native`: the folder the shaders without a translation are written to as the app makes them, for tools/shader-prep.mjs (a raytracing pipeline as `<digest>.rays`)'],

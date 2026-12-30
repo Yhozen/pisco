@@ -15,7 +15,9 @@
 mod auto;
 mod commands;
 mod describe;
+mod load;
 mod sound;
+mod translate;
 mod window;
 use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
@@ -85,7 +87,30 @@ mod tests {
     }
 }
 
-enum Wait { For(wgpu::SubmissionIndex), Look }
+enum Wait { For(wgpu::SubmissionIndex, u64), Look }
+/// A semaphore of ours that each submission signals with its number (Vulkan). wgpu's own wait keeps a lock (its "snatchable"
+/// one) until the GPU is there, and a buffer's destroy() needs that lock: so the thread that sends stood still at each destroy()
+/// until the GPU had caught up, and the GPU then stood idle until more was sent. Waited for here, without it
+#[derive(Clone)]
+struct Done { device: ash::Device, semaphore: ash::vk::Semaphore }
+impl Done {
+    fn of(queue: &wgpu::Queue) -> Option<Self> {
+        use ash::vk;
+        // SAFETY: the device is wgpu's, which has timeline semaphores (its own fence is one), and lives as long as the process
+        unsafe {
+            let device = queue.as_hal::<wgpu::hal::api::Vulkan>()?.raw_device().clone();
+            let mut kind = vk::SemaphoreTypeCreateInfo::default().semaphore_type(vk::SemaphoreType::TIMELINE);
+            let semaphore = device.create_semaphore(&vk::SemaphoreCreateInfo::default().push_next(&mut kind), None).ok()?; Some(Done { device, semaphore })
+        }
+    }
+    /// The next submission signals it with this number
+    fn signal(&self, queue: &wgpu::Queue, n: u64) { if let Some(q) = unsafe { queue.as_hal::<wgpu::hal::api::Vulkan>() } { q.add_signal_semaphore(self.semaphore, Some(n)); } }
+    fn wait(&self, n: u64) {
+        let (s, n) = ([self.semaphore], [n]);
+        // SAFETY: both are the device's own
+        let _ = unsafe { self.device.wait_semaphores(&ash::vk::SemaphoreWaitInfo::default().semaphores(&s).values(&n), u64::MAX) };
+    }
+}
 type Wake = ThreadsafeFunction<(), (), (), Status, false, true>;
 struct Events { list: Mutex<Vec<Value>>, called: AtomicBool, wake: Wake }
 impl Events {
@@ -100,7 +125,7 @@ type Job = Box<dyn FnOnce(&mut Host) -> Result<()> + Send>;
 static JOBS: OnceLock<mpsc::Sender<Vec<Job>>> = OnceLock::new();
 static MAPPED: Mutex<BTreeMap<u32, wgpu::Buffer>> = Mutex::new(BTreeMap::new());
 
-pub struct Host { pub device: wgpu::Device, pub queue: wgpu::Queue, pub objects: Vec<Object>, waits: mpsc::Sender<Wait>, scopes: Vec<wgpu::ErrorScopeGuard>, submitted: bool, dx12: bool }
+pub struct Host { pub device: wgpu::Device, pub queue: wgpu::Queue, pub objects: Vec<Object>, waits: mpsc::Sender<Wait>, scopes: Vec<wgpu::ErrorScopeGuard>, submitted: bool, dx12: bool, done: Option<Done>, sent: u64, pub meter: std::cell::RefCell<load::Meter> }
 struct Opened { adapter: wgpu::Adapter, instance: wgpu::Instance }
 thread_local! {
     static OPENED: std::cell::RefCell<Option<Opened>> = const { std::cell::RefCell::new(None) };
@@ -127,7 +152,7 @@ fn asked<T: Send + 'static>(f: impl FnOnce(&mut Host) -> Result<T> + Send + 'sta
 fn wrong(message: String) { if let Some(ev) = EVENTS.get() { ev.say(json!({ "what": "error", "message": message })); } }
 fn work(mut h: Host, jobs: mpsc::Receiver<Vec<Job>>) {
     for j in jobs.into_iter().flatten() {
-        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| j(&mut h))) {
+        match load::spent(0, || std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| j(&mut h)))) {
             Ok(Ok(())) => {} Ok(Err(e)) => wrong(e.reason.to_string()),
             Err(p) => wrong(format!("wgpu panicked: {}", p.downcast_ref::<String>().map(String::as_str).or(p.downcast_ref::<&str>().copied()).unwrap_or("?"))),
         }
@@ -151,6 +176,10 @@ impl Host {
     getter!(compute, Compute, wgpu::ComputePipeline);
     getter!(queries, Queries, wgpu::QuerySet);
     getter!(tlas, Tlas, Arc<Mutex<wgpu::Tlas>>);
+    fn send(&mut self, lists: Vec<wgpu::CommandBuffer>) {
+        self.submitted = true; self.sent += 1; if let Some(d) = &self.done { d.signal(&self.queue, self.sent); }
+        let _ = self.waits.send(self.queue.submit(lists).map_or(Wait::Look, |i| Wait::For(i, self.sent)));
+    }
     fn put(&mut self, id: u32, o: Object) {
         let i = id as usize;
         if self.objects.len() <= i { self.objects.resize(i + 1, Object::None); }
@@ -237,15 +266,17 @@ pub fn request(options: String) -> Result<String> {
     })?;
     device.on_uncaptured_error(Arc::new(|e: wgpu::Error| { if let Some(ev) = EVENTS.get() { ev.say(json!({ "what": "error", "message": text(&e) })); } }));
     device.set_device_lost_callback(|why, message| { if let Some(ev) = EVENTS.get() { ev.say(json!({ "what": "lost", "why": format!("{why:?}"), "message": message })); } });
-    let (waits, todo) = mpsc::channel(); let d = device.clone();
+    let (waits, todo) = mpsc::channel(); let d = device.clone(); let done = Done::of(&queue); let watched = done.clone();
     std::thread::Builder::new().name("gpu waits".into()).spawn(move || {
         for w in todo {
-            let _ = match w { Wait::For(i) => d.poll(wgpu::PollType::Wait { submission_index: Some(i), timeout: None }), Wait::Look => d.poll(wgpu::PollType::Poll) };
+            // (after ours wgpu's own is there within microseconds: the same submission signals both)
+            let _ = match w { Wait::For(i, n) => { if let Some(s) = &watched { s.wait(n); } d.poll(wgpu::PollType::Wait { submission_index: Some(i), timeout: None }) } Wait::Look => d.poll(wgpu::PollType::Poll) };
         }
     }).map_err(|e| Error::from_reason(e.to_string()))?;
     // (its error scopes are the thread's that opens them, so the host is made there)
     let (jobs, todo) = mpsc::channel(); if JOBS.set(jobs).is_err() { return bad("there is a device already"); }
-    std::thread::Builder::new().name("gpu".into()).stack_size(16 << 20).spawn(move || work(Host { device, queue, objects: vec![], waits, scopes: vec![], submitted: false, dx12 }, todo)).map_err(|e| Error::from_reason(e.to_string()))?;
+    let meter = load::Meter::new(&device, &queue, o["load"].as_u64().unwrap_or(0) as u32).into();
+    std::thread::Builder::new().name("gpu".into()).stack_size(16 << 20).spawn(move || work(Host { device, queue, objects: vec![], waits, scopes: vec![], submitted: false, dx12, done, sent: 0, meter }, todo)).map_err(|e| Error::from_reason(e.to_string()))?;
     Ok(s)
 }
 
@@ -315,7 +346,7 @@ pub fn shader_info(id: u32) -> Result<String> {
 #[napi]
 pub fn buffer(id: u32, size: f64, usage: u32, mapped: bool, label: String) -> Result<()> {
     job(move |h| {
-        let b = h.device.create_buffer(&wgpu::BufferDescriptor { label: Some(&label), size: size as u64, usage: describe::uses(usage), mapped_at_creation: mapped });
+        let b = load::spent(6, || h.device.create_buffer(&wgpu::BufferDescriptor { label: Some(&label), size: size as u64, usage: describe::uses(usage), mapped_at_creation: mapped }));
         h.put(id, Object::Buffer(b)); Ok(())
     })
 }
@@ -365,7 +396,7 @@ pub fn group(id: u32, layout: u32, items: Float64Array, label: String) -> Result
                 _ => t.next().unwrap().as_binding(),
             } });
         }
-        let g = h.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(&label), layout: h.group_layout(layout)?, entries: &entries });
+        let layout = h.group_layout(layout)?; let g = load::spent(4, || h.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(&label), layout, entries: &entries }));
         drop(entries); drop(tlases); h.put(id, Object::Group(g)); Ok(())
     })
 }
@@ -379,7 +410,7 @@ pub fn pipeline_layout(id: u32, pipeline: u32, index: u32) -> Result<()> {
 }
 
 #[napi]
-pub fn write_buffer(id: u32, offset: f64, from: Uint8Array) -> Result<()> { let from = from.to_vec(); job(move |h| { h.queue.write_buffer(h.buffer(id)?, offset as u64, &from); Ok(()) }) }
+pub fn write_buffer(id: u32, offset: f64, from: Uint8Array) -> Result<()> { let from = from.to_vec(); job(move |h| { let b = h.buffer(id)?; load::spent(5, || h.queue.write_buffer(b, offset as u64, &from)); Ok(()) }) }
 /// texture, level, aspect (0 all, 1 stencil, 2 depth), x, y, z, offset into the bytes, bytes a row, rows an image (0: not said), width, height, layers
 #[napi]
 pub fn write_texture(at: Float64Array, from: Uint8Array) -> Result<()> {
@@ -397,16 +428,17 @@ pub fn submit(words: Uint32Array) -> Result<()> {
     let words = words.to_vec();
     now(move |h| {
         let mut buffers = vec![]; let mut rest: &[u32] = &words;
-        while let Some((n, w)) = rest.split_first() { let (list, more) = w.split_at(*n as usize); buffers.push(commands::encode(h, list)?); rest = more; }
-        h.submitted = true;
-        let _ = h.waits.send(h.queue.submit(buffers).map_or(Wait::Look, Wait::For)); Ok(())
+        buffers.extend(h.meter.get_mut().begin(&h.device));
+        load::spent(1, || -> Result<()> { while let Some((n, w)) = rest.split_first() { let (list, more) = w.split_at(*n as usize); buffers.push(commands::encode(h, list)?); rest = more; } Ok(()) })?;
+        buffers.extend(h.meter.get_mut().end(&h.device));
+        load::spent(2, || h.send(buffers)); h.meter.get_mut().sent(); Ok(())
     })
 }
 /// `{ what: "done", id }` once the work submitted so far is. (wgpu never says so before the first submission: an empty one)
 #[napi]
 pub fn done(id: u32) -> Result<()> {
     now(move |h| {
-        if !h.submitted { h.submitted = true; if let Some(i) = h.queue.submit([]) { let _ = h.waits.send(Wait::For(i)); } } h.queue.on_submitted_work_done(move || { if let Some(ev) = EVENTS.get() { ev.say(json!({ "what": "done", "id": id })); } }); let _ = h.waits.send(Wait::Look); Ok(()) })
+        if !h.submitted { h.send(vec![]); } h.queue.on_submitted_work_done(move || { if let Some(ev) = EVENTS.get() { ev.say(json!({ "what": "done", "id": id })); } }); let _ = h.waits.send(Wait::Look); Ok(()) })
 }
 
 /// Lets objects go (their numbers are free again)
@@ -415,7 +447,7 @@ pub fn forget(ids: Uint32Array) -> Result<()> { let ids = ids.to_vec(); job(move
 /// WebGPU's destroy() of a buffer, a texture or a query set
 #[napi]
 pub fn destroy(id: u32) -> Result<()> {
-    job(move |h| { MAPPED.lock().unwrap().remove(&id); match h.objects.get(id as usize) { Some(Object::Buffer(b)) => b.destroy(), Some(Object::Texture(t)) => t.destroy(), Some(Object::Queries(q)) => q.destroy(), _ => {} } Ok(()) })
+    job(move |h| { MAPPED.lock().unwrap().remove(&id); load::spent(3, || match h.objects.get(id as usize) { Some(Object::Buffer(b)) => b.destroy(), Some(Object::Texture(t)) => t.destroy(), Some(Object::Queries(q)) => q.destroy(), _ => {} }); Ok(()) })
 }
 
 #[napi]
@@ -430,6 +462,9 @@ pub fn pop_scope(id: u32) -> Result<()> {
         if let Some(ev) = EVENTS.get() { ev.say(json!({ "what": "scope", "id": id, "message": e })); } Ok(())
     })
 }
+/// How busy this thread and the GPU were so far (load.rs), as JSON
+#[napi]
+pub fn load() -> String { load::told().to_string() }
 /// Waits until all that was asked for is done here (the process ends: a thread inside the driver would end with it)
 #[napi]
 pub fn finish() -> Result<()> { if JOBS.get().is_none() { return Ok(()); } asked(|_| Ok(())) }

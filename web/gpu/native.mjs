@@ -19,6 +19,8 @@ export const RAYS = 'wgpu-ray-query';   // (the feature's name there)
 // (wgpu takes an instance's record, its place in the hit groups' table, on a device with ray tracing pipelines only. None is made: rays-join.js)
 export const RECORDS = 'wgpu-ray-tracing-pipelines';
 const NATIVE = ['texture-component-swizzle', 'wgpu-shader-i16', 'subgroups', 'wgpu-shader-int64', 'wgpu-shader-int64-atomic-min-max', 'wgpu-shader-int64-atomic-all-ops', 'wgpu-texture-int64-atomic', 'wgpu-texture-atomic'];   // (and what else no page asks for: 16-bit integers; waves; 64-bit integers and atomics)
+// SW_GPU_LOAD: how busy the GPU and the add-on's thread are (crates/native-gpu/src/load.rs); 2: by pipeline too
+const LOAD = Math.max(0, +process.env.SW_GPU_LOAD || 0); if (LOAD) NATIVE.push('timestamp-query', 'wgpu-timestamp-query-inside-encoders', 'wgpu-timestamp-query-inside-passes');
 const root = path.resolve(import.meta.dirname, '../..'), ALL = 0xFFFFFFFF;
 
 // the add-on: PISCO_NATIVE_GPU, else the build's
@@ -27,6 +29,8 @@ export function addonPath() {   // (a kit's native/, or a checkout's target/nati
   return process.env.PISCO_NATIVE_GPU || (fs.existsSync(kits) ? kits : path.join(root, 'target/native-gpu', name));
 }
 
+// What makes SPIR-V of DXIL, a library beside the add-on (tools/build-native-gpu.sh; crates/native-gpu/src/translate.rs)
+export const dxilPath = () => path.join(path.dirname(addonPath()), `pisco-dxil.${{ win32: 'dll', darwin: 'dylib' }[process.platform] ?? 'so'}`);
 // Microsoft's shader compiler, beside the add-on (tools/build-native-gpu.sh windows)
 const dxcPath = () => { const p = path.join(path.dirname(addonPath()), 'dxcompiler.dll'); return process.platform === 'win32' && fs.existsSync(p) ? p : undefined; };
 
@@ -197,7 +201,7 @@ class GPUDevice {
   constructor(native, about) {
     this.native = native; this.features = new Set(about.features); this.readWrite = new Set(about.readWrite); this.limits = about.limits; this.adapterInfo = infoOf(about); this.rays = this.features.has(RAYS); this.waves = about.waves;   // (waves: the threads of one, at least and at most)
     this.free = []; this.top = 1; this.gone = []; this.waiting = new Map(); this.nextDone = 0; this.nextScope = 0; this.spare = []; this.onuncapturederror = null; this.lost = new Promise((r) => { this.sayLost = r; });
-    this.registry = new FinalizationRegistry((id) => { this.gone.push(id); }); this.queue = new GPUQueue(this);
+    this.named = LOAD > 1 ? new Map() : null; this.registry = new FinalizationRegistry((id) => { this.gone.push(id); }); this.queue = new GPUQueue(this);
   }
   newId(o) { const id = this.free.pop() ?? this.top++; this.registry.register(o, id); return id; }
   letGo() { if (this.gone.length) { const ids = this.gone; this.gone = []; this.native.forget(Uint32Array.from(ids)); for (const id of ids) this.free.push(id); } }
@@ -230,7 +234,7 @@ class GPUDevice {
     this.native.group(g.id, d.layout.id, a, g.label); return g;
   }
   pipeline(kind, d, later) {
-    const p = new Pipeline(this, d), text = pipelineOf(d);
+    const p = new Pipeline(this, d), text = pipelineOf(d); this.named?.set(p.id, `${kind} ${d.label ?? ''}`);
     if (!later) { this.native.create(kind, p.id, text); return p; }
     return this.answer('made', p.id, () => this.native.createLater(kind, p.id, text)).then(() => p);
   }
@@ -258,8 +262,11 @@ export function openGpu({ backend = process.env.SW_GPU_BACKEND, name = process.e
   // (events of the window and the sound go to who opened them: window.mjs)
   const heard = () => { const of = Object.groupBy(JSON.parse(native.take()), (e) => (e.what === 'window' || e.what === 'sound' ? 'window' : 'gpu')); if (of.gpu) device?.heard(of.gpu); for (const e of of.window ?? []) gpu.heard?.(e); };
   process.on('exit', () => native.finish());   // (what was asked for last is done first)
+  const module = ({ spirv, json }) => ({ bytes: spirv, json: JSON.parse(json) });
   const gpu = {
     native, heard: null,
+    // dxil-translate.js's tools, when the library is there
+    tools: native.dxilLibrary(dxilPath()) ? { spirv: async (b, entry) => module(await native.dxil(b, entry)), spirvNow: (b, entry) => module(native.dxilNow(b, entry)), wgsl: (b) => native.wgslOf(b), check: (text) => native.wgslCheck(text) } : null,
     getPreferredCanvasFormat: () => 'bgra8unorm',
     async requestAdapter() {
       const about = JSON.parse(native.open(JSON.stringify({ backend, name, dxc: dxcPath() }), heard));
@@ -267,7 +274,7 @@ export function openGpu({ backend = process.env.SW_GPU_BACKEND, name = process.e
         features: new Set(about.features), limits: about.limits, info: infoOf(about),
         async requestDevice({ requiredFeatures = [], requiredLimits = {} } = {}) {
           const rays = about.features.includes(RAYS) && process.env.SW_GPU_RAYS !== '0' ? [RAYS, RECORDS].filter((f) => about.features.includes(f)) : [];
-          device = new GPUDevice(native, JSON.parse(native.request(JSON.stringify({ features: [...new Set([...requiredFeatures, ...rays, ...NATIVE.filter((f) => about.features.includes(f))])], limits: requiredLimits })))); return device;
+          device = new GPUDevice(native, JSON.parse(native.request(JSON.stringify({ features: [...new Set([...requiredFeatures, ...rays, ...NATIVE.filter((f) => about.features.includes(f))])], limits: requiredLimits, load: LOAD })))); return device;
         },
       };
     },

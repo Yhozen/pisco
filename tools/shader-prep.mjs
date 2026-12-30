@@ -16,10 +16,8 @@ import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'
 import { translate } from './dxbc-wgsl/dxbc2wgsl.mjs';
 import { findSpirv, spirvDigest } from '../web/gpu/spirv.js';
 import { freeze, rewrite, finish, passesFor } from '../web/gpu/spirv-prep.js';
-import { rewriteDxil, finishDxil } from '../web/gpu/dxil-prep.js';
-import { passedOnDxil } from '../web/gpu/dxil-geometry.js';
-import { unpack, packedMagic, packedDigest } from '../web/gpu/rays-state.js';
-import { joinPacked } from '../web/gpu/rays-join.js';
+import { translateDxil } from '../web/gpu/dxil-translate.js';
+import { packedMagic, packedDigest } from '../web/gpu/rays-state.js';
 import { leave } from '../web/leave.mjs';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const argv = process.argv.slice(2); let out = null; const files = [], without = new Map();
@@ -36,8 +34,6 @@ const spirvOpt = process.env.SPIRV_OPT || (() => {
   const p = v && path.join(process.env.TOOLS || path.join(os.homedir(), 'tools'), `spirv-tools-${v}`, 'bin/spirv-opt');
   return p && fs.existsSync(p) ? p : 'spirv-opt';
 })();
-// (a container with nothing in it: a compute shader made of several has none of its own)
-const NOTHING = Buffer.alloc(32); NOTHING.write('DXBC'); NOTHING.writeUInt32LE(32, 24);
 const STAGES = ['pixel', 'vertex', 'geometry', 'hull', 'domain', 'compute'];
 const count = { dxil: 0, dxbc: 0, spirv: 0, rays: 0 }, stages = {}, spirvStages = {}, digests = new Set();
 let made = 0, failed = 0, skipped = 0;
@@ -68,10 +64,7 @@ for (const file of files) {
     const wgsl = path.join(out, `${digest}.wgsl`), json = path.join(out, `${digest}.json`);
     // (a file <vertex shader's>+<geometry shader's>, SW_SHADER_DUMP writes them: the two, and first the pair)
     const pair = dxil && at === 0 && /^([0-9a-f]{32})\+[0-9a-f]{32}(?=\.)/.exec(path.basename(file)), both = pair && pair[0];
-    if (both && pair[1] === digest && !fs.existsSync(path.join(out, `${both}.wgsl`))) try {
-      const part = (bytes, n) => { const [src, spv, own] = ['dxbc', 'spv', 'json'].map((e) => path.join(tmp, `pair-${n}.${e}`)); fs.writeFileSync(src, bytes); execFileSync(dxil2spv, [src, spv, own], { stdio: ['ignore', 'ignore', 'pipe'] }); return [fs.readFileSync(spv), JSON.parse(fs.readFileSync(own, 'utf8'))]; };
-      const passed = passedOnDxil(part(b.subarray(size), 'g')[0], b.subarray(size)), [spv, own] = part(c, 'v'); fromDxil(spv, own, c, both, passed); made++;
-    } catch (e) { fail(file, at, both, String(e.stderr || e.message).trim().split('\n').filter((l) => l.trim() && !l.includes('WARN')).slice(0, 4).join(' | ')); }
+    if (both && pair[1] === digest && !fs.existsSync(path.join(out, `${both}.wgsl`))) await fromDxil(file, at, both, c, b.subarray(size));
     if (fs.existsSync(wgsl)) continue;
     if (!dxil) {
       let r;
@@ -85,22 +78,14 @@ for (const file of files) {
       fs.writeFileSync(json, JSON.stringify(r.info) + '\n'); fs.renameSync(t, wgsl); made++;
       continue;
     }
-    const src = path.join(tmp, `${digest}.dxbc`), spv = path.join(tmp, `${digest}.spv`), own = path.join(tmp, `${digest}.json`);
-    fs.writeFileSync(src, c);
-    try {
-      execFileSync(dxil2spv, [src, spv, own], { stdio: ['ignore', 'ignore', 'pipe'] });
-      fromDxil(fs.readFileSync(spv), JSON.parse(fs.readFileSync(own, 'utf8')), c, digest); made++;
-    } catch (e) { if (process.env.KEEP) for (const f of [src, spv, path.join(tmp, `${digest}.wgsl`)]) if (fs.existsSync(f)) fs.copyFileSync(f, path.join(process.env.KEEP, path.basename(f))); fail(file, at, digest, String(e.stderr || e).trim().split('\n').filter((l) => l.trim() && !l.includes('WARN')).slice(0, 4).join(' | ')); }
+    await fromDxil(file, at, digest, c);
   }
   // a raytracing pipeline (web/gpu/rays-state.js; SW_SHADER_DUMP writes them): its libraries' shaders as one compute shader
   for (let at = b.indexOf(packedMagic); at >= 0; at = b.indexOf(packedMagic, at + 8)) {
     if (at + 16 > b.length) break; const size = b.readUInt32LE(at + 8); if (size < 16 || at + size > b.length) continue;
     const c = b.subarray(at, at + size), digest = packedDigest(c); count.rays++; if (digests.has(digest)) continue; digests.add(digest);
     const wgsl = path.join(out, `${digest}.wgsl`); if (fs.existsSync(wgsl)) continue;
-    try {
-      let n = 0; const spirvOf = (library, entry) => { const [src, spv, own] = ['dxbc', 'spv', 'json'].map((e) => path.join(tmp, `${digest}-${n}.${e}`)); n++; fs.writeFileSync(src, library); execFileSync(dxil2spv, [src, spv, own, entry], { stdio: ['ignore', 'ignore', 'pipe'] }); return { bytes: new Uint8Array(fs.readFileSync(spv)), json: JSON.parse(fs.readFileSync(own, 'utf8')) }; };
-      const j = joinPacked(unpack(c), spirvOf); fromDxil(j.bytes, j.json, NOTHING, digest); made++;
-    } catch (e) { fail(file, at, digest, String(e.stderr || e.message).trim().split('\n').filter((l) => l.trim() && !l.includes('WARN')).slice(0, 4).join(' | ')); }
+    await fromDxil(file, at, digest, c);
   }
   for (const s of findSpirv(b)) {
     count.spirv++;
@@ -126,13 +111,19 @@ const byStage = Object.entries(stages).map(([s, n]) => `${n} ${s}`).join(', ');
 console.log(`shader-prep: ${count.dxil} DXIL and ${count.dxbc} DXBC shaders${byStage ? ` (${byStage})` : ''}, ${digests.size} different: ${made} translated now${count.dxbc && !hasNaga ? ' (no naga: not validated)' : ''}, ${skipped} not translatable, ${left ? `${left} left out, ` : ''}${failed} failed -> ${out}`);
 leave(failed ? 1 : 0);
 
-// dxil2spv's SPIR-V and JSON of a DXIL shader (container: its bytes) to WGSL, by naga, whose WGSL it reads again
-function fromDxil(bytes, json, container, digest, passed = null) {
-  const spv = path.join(tmp, `${digest}.spv`), said = path.join(tmp, `${digest}.wgsl`), r = rewriteDxil(bytes, json, container, passed); fs.writeFileSync(spv, r.bytes);
-  execFileSync(naga, ['--keep-coordinate-space', spv, said], { stdio: ['ignore', 'ignore', 'pipe'] });
-  const done = finishDxil(fs.readFileSync(said, 'utf8'), r.made); fs.writeFileSync(said, done.wgsl);
-  execFileSync(naga, [said], { stdio: ['ignore', 'ignore', 'pipe'] });
-  fs.writeFileSync(path.join(out, `${digest}.json`), JSON.stringify(done.info) + '\n'); fs.copyFileSync(said, path.join(out, `${digest}.wgsl`));
+// A DXIL shader (its container; with its geometry shader's, a pair; or a raytracing pipeline) by dxil2spv and naga, each run on
+// files in tmp. KEEP=<folder>: those of one that fails are copied there
+async function fromDxil(file, at, digest, container, geometry = null) {
+  let n = 0; const names = [], put = (e, bytes) => { const f = path.join(tmp, `${digest}${n ? `-${n}` : ''}.${e}`); n++; names.push(f); if (bytes) fs.writeFileSync(f, bytes); return f; }, run = (tool, args) => execFileSync(tool, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+  const spirv = (bytes, entry) => { const [src, spv, own] = [put('dxbc', bytes), put('spv'), put('json')]; run(dxil2spv, [src, spv, own, ...(entry ? [entry] : [])]); return { bytes: new Uint8Array(fs.readFileSync(spv)), json: JSON.parse(fs.readFileSync(own, 'utf8')) }; };
+  const wgsl = (bytes) => { const [spv, said] = [put('spv', bytes), put('wgsl')]; run(naga, ['--keep-coordinate-space', spv, said]); return fs.readFileSync(said, 'utf8'); };
+  try {
+    const { code, info } = await translateDxil(container, geometry, { spirv, spirvNow: spirv, wgsl, check: (text) => run(naga, [put('wgsl', text)]) });
+    fs.writeFileSync(path.join(out, `${digest}.json`), JSON.stringify(info) + '\n'); fs.writeFileSync(path.join(out, `${digest}.wgsl`), code); made++;
+  } catch (e) {
+    if (process.env.KEEP) for (const f of names) if (fs.existsSync(f)) fs.copyFileSync(f, path.join(process.env.KEEP, path.basename(f)));
+    fail(file, at, digest, String(e.stderr || e.message).trim().split('\n').filter((l) => l.trim() && !l.includes('WARN')).slice(0, 4).join(' | '));
+  } finally { for (const f of names) fs.rmSync(f, { force: true }); }
 }
 
 // one SPIR-V module to WGSL and its JSON: spec constants frozen where naga needs it (all of them, when naga refused the
