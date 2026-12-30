@@ -217,14 +217,16 @@ pub fn place() -> Result<()> { with(|h| { for (id, o) in std::mem::take(&mut *MA
 pub fn shader(id: u32, code: String, label: String) -> Result<()> {
     with(|h| {
         let d = wgpu::ShaderModuleDescriptor { label: Some(&label), source: wgpu::ShaderSource::Wgsl(code.as_str().into()) };
-        // naga 31's HLSL keeps a ray query's state across its next rayQueryInitialize ("finished" stays set), so of the rays a
-        // loop starts only the first is traced. Its check is left out there: what it checks (a query is started before it is
-        // read) is the app's to do on any driver. (naga's main branch has it right: the next wgpu)
-        let m = if h.dx12 && code.contains("rayQueryInitialize") {
-            let checks = wgpu::ShaderRuntimeChecks { ray_query_initialization_tracking: false, ..wgpu::ShaderRuntimeChecks::checked() };
-            // SAFETY: the module's queries are started before use, as the app's own driver wants them (above)
-            unsafe { h.device.create_shader_module_trusted(d, checks) }
-        } else { h.device.create_shader_module(d) };
+        // Two of wgpu's checks are left out; those of an index into a buffer or an array stay.
+        // - The counter it puts into every loop, so that none runs for ever. With it NVIDIA's Vulkan compiler (seen on an RTX
+        //   5080) gets a loop of Metro Exodus Enhanced wrong: its fog's lights after the first were all read as light 0, and
+        //   the shaft of light in the first tunnel was missing. An app's own driver counts no loops either.
+        // - On Direct3D 12, whether a ray query was started. naga 31's HLSL keeps a query's state across its next
+        //   rayQueryInitialize ("finished" stays set), so of the rays a loop starts only the first is traced. (naga's main
+        //   branch has it right: the next wgpu)
+        let checks = wgpu::ShaderRuntimeChecks { force_loop_bounding: false, ray_query_initialization_tracking: !h.dx12, ..wgpu::ShaderRuntimeChecks::checked() };
+        // SAFETY: the shaders are the app's, written for a driver that has neither check: its loops end and its queries are started
+        let m = unsafe { h.device.create_shader_module_trusted(d, checks) };
         h.put(id, Object::Shader(Arc::new(Shader { module: m, code, read: OnceLock::new() }))); Ok(())
     })
 }

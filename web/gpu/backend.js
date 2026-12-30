@@ -3059,6 +3059,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       for (const x of apart) enc.copyBufferToBuffer(x.own, x.at, x.buffer, x.from, x.bytes);
       texelsBack(texels);
       if (scan?.active(presents)) scan.after(enc, presents, `cs ${pl.stages[0].digest.slice(0, 8)}`, texturesOf(pl.stages[0], bgs, 'uav'), texturesOf(pl.stages[0], bgs, 'srv'));
+      if (scan?.active(presents)) scan.whole?.(enc, pl.stages[0].digest, (pl.stages[0].info.resources || []).filter((b) => b.kind !== 'sampler').map((b) => ({ name: `${b.kind}${b.register}`, buffer: bgs.groups?.[b.group]?.get(b.binding), texture: viewOf.get(bgs.groups?.[b.group]?.get(b.binding))?.r })));
     };
     const subOf = (r, x) => ({ mip: x % r.mips, layer: Math.floor(x / r.mips) });
     // ---- copies from a texture to a texture (docs/spec/host.md) ----

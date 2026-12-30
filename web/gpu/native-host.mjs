@@ -7,7 +7,7 @@
 //   SW_GPU_RAYS=0: no ray queries, as on a GPU without them
 //   SW_GPU_PIPELINES=<file>: the record of the pipelines a run made (pipelines.js), kept there for the next run, which makes them as it starts
 //   SW_GPU_HITCHES=<ms>: each frame that took at least so long, in a line of the log, with what it waited for
-//   SW_GPU_APART=<folder>[,<shot>[,<width>[,<targets>]]]: the frame after that shot taken apart, a picture of what each part of it wrote (apart.js)
+//   SW_GPU_APART=<folder>[,<shot>[,<width>[,<targets>[,<shader>]]]]: the frame after that shot taken apart, a picture of what each part of it wrote, and all that shader's first dispatch is bound to (apart.js)
 //   SW_SHADER_DUMP=<folder>: the shaders the app makes that have no translation, as <digest>.dxbc or .spv (tools/shader-prep.mjs reads them)
 import fs from 'node:fs'; import path from 'node:path';
 import { startBackend } from './backend.js'; import { statsLine } from './pipelines.js'; import { frameApart } from './apart.js';
@@ -25,8 +25,8 @@ const answer = (read) => {
 };
 const dump = (dir) => dir && ((digest, bytes) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, `${digest}.${bytes[0] === 0x44 ? 'dxbc' : 'spv'}`), Uint8Array.from(bytes)); });
 const apart = (text, png) => {
-  if (!text) return null; const [dir, shot, width, each] = text.split(',');
-  return (on) => { fs.mkdirSync(dir, { recursive: true }); return frameApart({ ...on, shot, width: +width || 320, each: +each || Infinity, save: (name, w, h, px) => png(path.join(dir, name), px, w, h), text: (name, lines) => fs.writeFileSync(path.join(dir, name), lines.join('\n') + '\n') }); };
+  if (!text) return null; const [dir, shot, width, each, shader] = text.split(',');
+  return (on) => { fs.mkdirSync(dir, { recursive: true }); return frameApart({ ...on, shot, width: +width || 320, each: +each || Infinity, shader, keep: (name, bytes) => fs.writeFileSync(path.join(dir, name), bytes), save: (name, w, h, px) => png(path.join(dir, name), px, w, h), text: (name, lines) => fs.writeFileSync(path.join(dir, name), lines.join('\n') + '\n') }); };
 };
 // (the record beside the file and renamed over it: a run stopped as it writes leaves the one before)
 const pipelines = (file) => (file ? { records: fs.existsSync(file) ? [fs.readFileSync(file, 'utf8')] : [], savePipelines: (text) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(`${file}.part`, text); fs.renameSync(`${file}.part`, file); } } : {});
