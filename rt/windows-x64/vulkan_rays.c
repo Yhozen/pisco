@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // vulkan-1.dll's acceleration structures (VK_KHR_acceleration_structure) and what ray queries need beside them, offered
-// where the back end's device has ray queries (vk_rays; docs/native-host.md).
+// where the back end's device has ray queries (GPU_FEATURE_RAYS; docs/native-host.md).
 // - A structure is the back end's own, known by its address: the place in the app's buffer it was made at. So the sizes
 //   asked for are small and nothing is written there; the scratch memory of a build is not used.
 // - A build is GPU_L_RAYS_BUILD. Its counts are read when it is recorded, its triangles and instances when it runs.

@@ -118,6 +118,8 @@ export const GPU = {
   L_TIMESTAMP: 41,
   L_RAYS_BUILD: 42,
   RAYS_WORDS: 13,
+  L_RAYS_COPY: 43,
+  L_PUT: 44,
   DESC_BYTES: 32,
   D_NONE: 0,
   D_RTV: 1,

@@ -210,13 +210,16 @@ function typeName(x, t) {
   }
 }
 
+// (a buffer that is only written: WebGPU binds one to be read and written. An image's NonReadable stays: it is its access)
+function onlyWritten(m) {
+  const buffers = new Set(m.insts.filter((i) => opOf(i) === OP.Variable && i[3] !== SC.UniformConstant).map((i) => i[2]));
+  m.insts = m.insts.filter((i) => !((opOf(i) === OP.MemberDecorate && i[3] === DEC.NonReadable) || (opOf(i) === OP.Decorate && i[2] === DEC.NonReadable && buffers.has(i[1]))));
+}
 // ---- step 2: bindings, push constants, and what naga refuses ----
 export function rewrite(bytes) {
   const m = parse(bytes); order(m);
   const fixes = [];
-  // (a buffer that is only written: WebGPU binds one to be read and written. An image's NonReadable stays: it is its access)
-  const buffers = new Set(m.insts.filter((i) => opOf(i) === OP.Variable && i[3] !== SC.UniformConstant).map((i) => i[2]));
-  m.insts = m.insts.filter((i) => !((opOf(i) === OP.MemberDecorate && i[3] === DEC.NonReadable) || (opOf(i) === OP.Decorate && i[2] === DEC.NonReadable && buffers.has(i[1]))));
+  onlyWritten(m);
   // images naga has none of: input attachments, texel buffers, arrays of images (below)
   const B = builder(m), split = new Map(), pointers = bufferPointers(m, B, fixes), rays = rayQueries(m, B, fixes);   // (spirv-rays.js)
   structHoles(m, B, fixes);
@@ -376,6 +379,34 @@ export function rewrite(bytes) {
   }
   specs.sort((a, b) => a.id - b.id);
   return { bytes: emit(m), info: { entries, inputs, resources, specs, fixes, tables, rays } };
+}
+// A module of DXIL's (dxil2spv, whose bindings are the back end's already): what naga refuses in it, or reads as something
+// else, is rewritten and the rest stays: a buffer that is only written (WebGPU binds one to be read and written), signed
+// operations on unsigned types, and ray queries; `rays` is then what raysOut needs for the WGSL naga makes of it. Null when
+// it has none of them.
+export function rewriteDxil(bytes) {
+  const m = parse(bytes), n = m.insts.length, B = builder(m); onlyWritten(m); const cast = signs(m, B);
+  const rays = m.insts.some((i) => opOf(i) === OP.Capability && i[1] === 4472) ? rayQueries(m, B, []) : null; if (!rays && !cast && m.insts.length === n) return null;
+  if (rays || cast) order(m); for (const s of rays?.structures ?? []) { s.group = s.set; s.binding = s.register; }
+  return { bytes: emit(m), rays };
+}
+// SPIR-V's integers have a sign in the operation, not in the type: OpConvertFToS to a uint is int(x)'s bits, and dxil-spirv
+// writes every integer as a uint. naga goes by the type, and int(-9.5) was 0, max(-1, 3) was -1. So what goes into such an
+// operation, and what comes out, is of the signed type, with a bit cast on each side. (Division, comparisons, shifts to the
+// right: naga casts those itself. Signed atomics on unsigned memory stay wrong: a cast cannot reach them.) How many
+const SIGNED = new Map([[110, []], [111, [3]], [114, [3]], [126, [3]], [202, [3]]]), SIGNED_EXT = new Set([5, 7, 39, 42, 45, 74]);   // opcode -> its integer operands; GLSL.std.450's SAbs, SSign, SMin, SMax, SClamp, FindSMsb
+function signs(m, B) {
+  const x = B.defs(), std = new Set(m.insts.filter((i) => opOf(i) === 11).map((i) => i[1])), out = []; let n = 0;
+  const signed = (t) => { const d = x.types.get(t); if (!d) return 0; if (opOf(d) === OP.TypeInt) return d[3] ? 0 : B.type(OP.TypeInt, d[2], 1); const e = opOf(d) === OP.TypeVector ? signed(d[2]) : 0; return e ? B.type(OP.TypeVector, e, d[3]) : 0; };
+  for (const i of [...m.insts]) {
+    const op = opOf(i), ext = op === 12 && std.has(i[3]) && SIGNED_EXT.has(i[4]), args = ext ? i.slice(5).map((_, k) => k + 5) : SIGNED.get(op); if (!args) continue;
+    const before = [], after = [];
+    for (const k of args) { const t = signed(x.get(i[k])?.[1]); if (t) { const c = B.id(); before.push(ins(OPI.Bitcast, t, c, i[k])); i[k] = c; } }
+    const t = op === 111 ? 0 : signed(i[1]); if (t) { const r = B.id(); after.push(ins(OPI.Bitcast, i[1], i[2], r)); i[1] = t; i[2] = r; }
+    if (before.length || after.length) { out.push([i, before, after]); n++; }
+  }
+  if (n) { const at = new Map(out.map((o) => [o[0], o])); m.insts = m.insts.flatMap((i) => { const o = at.get(i); return o ? [...o[1], i, ...o[2]] : [i]; }); }
+  return n;
 }
 // ---- images naga has none of ----
 // Ids, types and constants found or made: a new one goes before the first function, and order() then puts it after

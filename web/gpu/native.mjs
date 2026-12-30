@@ -8,6 +8,7 @@
 // hands them over at once, so a draw costs no call. What a list of commands names is kept until it was submitted (refs);
 // an object nobody holds any more is let go there when the garbage collector says so.
 import fs from 'node:fs'; import path from 'node:path'; import { createRequire } from 'node:module';
+import { keepForContinuing } from './native-wgsl.js';
 
 export const FLAGS = {
   GPUBufferUsage: { MAP_READ: 1, MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256, QUERY_RESOLVE: 512, BLAS_INPUT: 1024 },
@@ -79,7 +80,7 @@ class GPUTexture extends Thing {
 class GPUTextureView extends Thing { constructor(device, texture, d) { super(device, d.label); this.texture = texture; device.native.create('view', this.id, JSON.stringify({ ...d, texture: texture.id })); } }
 class Made extends Thing { constructor(device, kind, d) { super(device, d?.label); device.native.create(kind, this.id, JSON.stringify(d ?? {})); } }
 class GPUShaderModule extends Thing {
-  constructor(device, d) { super(device, d.label); device.native.shader(this.id, d.code, this.label); }
+  constructor(device, d) { super(device, d.label); device.native.shader(this.id, device.adapterInfo.backend === 'vulkan' ? d.code : keepForContinuing(d.code), this.label); }
   async getCompilationInfo() { return { messages: JSON.parse(this.device.native.shaderInfo(this.id)) }; }
 }
 class GroupLayout extends Thing {}

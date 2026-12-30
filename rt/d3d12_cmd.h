@@ -326,6 +326,10 @@
 // of the structure), then 1 where that is an array of their addresses. They are read as the list reaches the build
 #define GPU_L_RAYS_BUILD 42
 #define GPU_RAYS_WORDS 13
+// address lo, hi, of a structure lo, hi: the structure at the second has the first for an address too, as it is now
+#define GPU_L_RAYS_COPY 43
+// address lo, hi, then words: they are written to the buffer there as the list reaches this
+#define GPU_L_PUT 44
 
 // ---- descriptors: 32-byte records the front end writes into descriptor heaps in guest memory ----
 #define GPU_DESC_BYTES 32

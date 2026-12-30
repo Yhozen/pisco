@@ -610,9 +610,9 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     code = prepared(digest, code, info);
     if (info.notes?.some((x) => x.startsWith('SV_ViewportArrayIndex is dropped'))) once('viewports', `gpu: shader ${digest} (others are not named) chooses a viewport: all it draws goes to the first`);
     const types = {};
-    // (a SPIR-V translation's buffers are structs: which bindings are buffers is said by their address space)
+    // (which bindings are buffers is said by their address space: SPIR-V's translations, and DXIL's, have structs there)
     const buffers = new Set();
-    for (const m of code.matchAll(/@group\((\d+)\) @binding\((\d+)\)\s*var(<[^>]*>)?\s+\w+\s*:\s*([^;]+);/g)) { types[`${m[1]}/${m[2]}`] = m[4].trim(); if (info.spirv && /^<(storage|uniform)/.test(m[3] || '')) buffers.add(`${m[1]}/${m[2]}`); }
+    for (const m of code.matchAll(/@group\((\d+)\) @binding\((\d+)\)\s*var(<[^>]*>)?\s+\w+\s*:\s*([^;]+);/g)) { types[`${m[1]}/${m[2]}`] = m[4].trim(); if (/^<(storage|uniform)/.test(m[3] || '')) buffers.add(`${m[1]}/${m[2]}`); }
     const sh = { digest, name: digest, info, types, code, buffers, again, through: info.spirv ? null : sampledIn(code), firsts: info.spirv ? null : firstOnly(code) };
     // (which of the vertex's and the instance's number a Direct3D vertex shader reads: 1, 2. There they do not count
     // the draw's first ones, WebGPU's do: movedOf. Vulkan's count them, as WebGPU's)
@@ -2375,12 +2375,17 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       if (writes) wrote(f.r, f.offset); return { buffer: f.r.gpu, offset: from, size: Math.floor((f.r.gpu.size - from) / 4) * 4 };
     };
     const outside = () => { endPass(); flushClears(); return enc; };   // (the encoder, with no pass open)
-    // (the guest address of n bytes at an address of the app's, with what the GPU wrote there read back; 0: none)
-    const inGuest = async (va, n) => {
-      const f = findVA(va); if (!f) return isGuest(va) ? va : 0; if (!f.r.backing) return 0;
-      if (written.has(f.r)) await flushHome(); if (holding.has(f.r) || f.r.held?.length) await home(f.r, f.offset, n, true); return f.r.backing + f.offset;
+    // n bytes at an address of the app's as words, with what the GPU wrote there (a buffer that is the GPU's only is read
+    // back, which waits for all before it: Direct3D 12's instances may be there); null: none
+    const wordsAt = async (va, n) => {
+      const f = findVA(va), guest = (p) => { g.refresh(); return new Uint32Array(g.copy(p, n).buffer); };
+      if (!f) return isGuest(va) && va ? guest(va) : null;
+      if (f.r.backing) { if (written.has(f.r)) await flushHome(); if (holding.has(f.r) || f.r.held?.length) await home(f.r, f.offset, n, true); return guest(f.r.backing + f.offset); }
+      if (f.offset % 4 || f.offset + n > f.r.gpu.size) return null;
+      const b = device.createBuffer({ size: n, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }); useBuffer(f.r, f.offset, n); outside().copyBufferToBuffer(f.r.gpu, f.offset, b, 0, n);
+      await flush(); await b.mapAsync(GPUMapMode.READ); const l = new Uint32Array(b.getMappedRange().slice(0)); b.destroy(); return l;
     };
-    const raysBy = { encoder: outside, temps: () => temps, place: bufferAt, guest: inGuest };
+    const raysBy = { encoder: outside, temps: () => temps, place: bufferAt, words: wordsAt };
     const bindOnce = (pl, bp) => {
       if (texelUse.length) texelUse = [];
       if (aside.length) aside = [];
@@ -2429,7 +2434,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
         if (kind === 'vertices') { got[k] = fromMultiple(st.vbs[b.register] && vertexPlace(st.vbs[b.register]), st.vbs[b.register]?.size, b.nth); continue; }   // (what a geometry shader that makes triangles reads)
         if (kind === 'indices') { got[k] = fromMultiple(drawIb.at, drawIb.size, -1); continue; }
         if (b.pointer !== undefined) { if (!(got[k] = byAddress(list[k], rs, bp))) return null; continue; }
-        if (type === 'acceleration_structure') { const d = fetch(w, bp)?.desc; got[k] = rays.bound(d?.[0] === GPU.D_RAYS ? u64(d[2], d[3]) : 0, outside); continue; }   // (its descriptor names an address, and what is there may be built again)
+        if (type === 'acceleration_structure') { const f = fetch(w, bp), d = f?.desc; got[k] = rays.bound(f?.va ?? (d?.[0] === GPU.D_RAYS ? u64(d[2], d[3]) : 0), outside); continue; }   // (its descriptor names an address, and what is there may be built again)
         rec = []; stats.bindings.worked++;
         let rr = fetch(w, bp);
         const src = sourceOf(w, bp, rr);
@@ -3491,6 +3496,12 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
         case GPU.L_DRAW_INDEXED_INDIRECT: { const w = draw(true, null, null, [res.get(a[0]), u64(a[1], a[2])]); if (w) await w; } break;
         case GPU.L_DISPATCH_INDIRECT: await dispatch(null, [res.get(a[0]), u64(a[1], a[2])]); break;
         case GPU.L_RAYS_BUILD: if (rays) await rays.build(a, raysBy); else skip('an acceleration structure on a device without them'); break;
+        case GPU.L_RAYS_COPY: rays?.copy(a); break;
+        case GPU.L_PUT: {
+          const n = 4 * (a.length - 2), f = bufferAt(u64(a[0], a[1]), n); if (!f || f.offset % 4) { skip('words written to an address in no buffer'); break; }
+          const b = device.createBuffer({ size: n, usage: GPUBufferUsage.COPY_SRC, mappedAtCreation: true }); new Uint32Array(b.getMappedRange()).set(a.subarray(2)); b.unmap();
+          wrote(f.r, f.offset, n); outside().copyBufferToBuffer(b, 0, f.r.gpu, f.offset, n); temps.push(b); break;
+        }
         case GPU.L_DRAW_INDEXED_X: { const format = a[2] === 57 ? 'uint16' : 'uint32', size = a[3] * (format === 'uint16' ? 2 : 4), va = u64(a[0], a[1]); await draw(true, [a[3], 1, 0, 0, 0], { va, size, format, at: bufferAt(va, size) }); break; }
         case GPU.L_COPY_BUFFER: {
           endPass(); flushClears();
@@ -3767,7 +3778,7 @@ ${body}  let sum = ${taps.join('\n    + ')};
   const record = async (op, at, n) => {
     switch (op) {
     case GPU.R_RESOURCE: createResource(words(g, at, Math.min(n >> 2, 15))); break;
-    case GPU.R_DESTROY: { const r = res.get(g.u32[at / 4]); if (r) { res.delete(r.id); r.gone = true; if (++dead >= DEAD_KEPT) { resEpoch++; dead = 0; } book.destroyed(r); if (r.dim === 0 && r.va) vas.remove(r.va, r); r.retired = explicit.retire(r); sending.end(r); } break; }   // (retired: explicit.js destroys its own once it is submitted)
+    case GPU.R_DESTROY: { const r = res.get(g.u32[at / 4]); if (r) { res.delete(r.id); r.gone = true; if (++dead >= DEAD_KEPT) { resEpoch++; dead = 0; } book.destroyed(r); if (r.dim === 0 && r.va) { vas.remove(r.va, r); for (const b of rays?.gone(r.va, r.size ?? r.gpu?.size ?? 0) ?? []) sending.end({ gpu: b }); } r.retired = explicit.retire(r); sending.end(r); } break; }   // (retired: explicit.js destroys its own once it is submitted)
     case GPU.R_RAYS_END: for (const b of rays?.end(u64(g.u32[at / 4], g.u32[at / 4 + 1])) ?? []) sending.end({ gpu: b }); break;
     case GPU.R_ROOTSIG: { const id = g.u32[at / 4], len = g.u32[at / 4 + 1]; rootsigs.set(id, parseRootSignature(g.copy(at + 8, len))); break; }
     case GPU.R_PSO: createPSO(at, n); { const p = psos.get(g.u32[at / 4]); if (p && !rootsigs.get(p.rootId) && p.vsBytes && !p.spirv) { p.rootId = -p.id; rootsigs.set(p.rootId, parseRootSignature(p.vsBytes)); } if (p) delete p.vsBytes; } break;
