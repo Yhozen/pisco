@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Backward x86 string copies preserve the order of overlapping writes <span class="d">2026-12-31</span><span class="tag">PR #715</span></h3>
+<p>In the December 31 nightly, a 32-bit <code>rep movsd</code> copied two dwords backward with overlapping source and
+destination. LLVM moved both loads ahead of the stores. The backward Wasm copy now runs in order, so the
+second load sees the bytes already written by the first store. <a href="https://github.com/Yhozen/pisco/issues/706">Nightly issue</a></p>
+
 <h3>The native host is as fast on a Mac as it was <span class="d">2026-12-31</span><span class="tag">PR #711</span></h3>
 <p>Since Gothic's Direct3D 12 work the native host holds small lists of commands back while the GPU has work, and sends them together. That
 is for games with a hundred of them a frame. On a Mac it cost a game with few a fifth of its speed.</p>
