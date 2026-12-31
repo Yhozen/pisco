@@ -35,3 +35,9 @@ app = 'C:\DAGGER'
 # Steam's DOSBox runs, gives it (its path line names c:\dagger\arena2\)
 exe = 'C:\DAGGER\FALL.EXE'
 args = ["z.cfg"]
+
+[quirks]
+# the game draws a picture for each tick of its 140 Hz timer and moves by whole units for the time since the last one:
+# at 140 pictures a second a step backwards comes to nothing. Three ticks at once, 47 pictures a second, are the fewest
+# with which he walks every way and his SPEED counts; with two all steps are one unit (measured: docs/daggerfall.md)
+ticks_at_once = 3

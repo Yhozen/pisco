@@ -252,6 +252,7 @@ void rt_dispatch(Cpu *c, u64 t) {
   if (i >= 0) { if (!(t >> 32)) __atomic_store_n(RT_CALL_ENTRY(t), (u64)(uptr)fn_ptrs[i] << 32 | (u32)t, __ATOMIC_RELAXED); fn_ptrs[i](c); return; }
 #ifdef GUEST_DOS
   if (dos_call_copy(c, t)) return;
+  if (dos_call_made(c, (u32)t)) return;
 #endif
 #if GUEST_BITS == 32 && defined(__wasm__)
   // what is there (code the program made or loaded, or a pointer gone wrong) and the registers, to tell which

@@ -76,6 +76,10 @@ pub struct Recipe {
     pub native: Option<Vec<String>>,
     /// [run] cwd: a Windows app's current folder at its start, a folder of C: (none: C:\title, the exe's folder)
     pub cwd: Option<String>,
+    /// run.blaster (dos): the sound card, as the DOS environment's BLASTER says it
+    pub blaster: Option<String>,
+    /// run.env (dos): variables of the DOS environment
+    pub env: BTreeMap<String, String>,
     pub cpu: Option<Vec<String>>, pub dll: BTreeMap<String, String>, pub registry: Vec<RegValue>,
     pub processors: Option<u32>, // cpu.processors: the processors Windows reports to the app (one when not said)
     pub ordered: bool, // cpu.ordered: the app's loads and stores stay in the order its code has them
@@ -100,6 +104,8 @@ pub struct Recipe {
     /// [quirks] pool_work_first = <ms>: a call that gives work to the thread pool returns when the work's callback has
     /// returned, or after that much time (the Windows bases; rt/kernel32.c)
     pub pool_work_first: Option<u32>,
+    /// [quirks] ticks_at_once = <n>: a DOS program's timer interrupts come so many together (rt/dos/irq.c)
+    pub ticks_at_once: Option<u32>,
     /// [quirks] opengl = "2.1": the app is told of OpenGL 2.1, GLSL 1.20 and framebuffer objects, not of 1.1
     /// (base/windows-x86's opengl32)
     pub opengl_21: bool,
@@ -221,7 +227,7 @@ pub const KEYS: &[&str] = &["schema", "name", "from", "libraries",
     "about.display_name", "about.version", "about.revision", "about.notes",
     "input.id", "input.kind", "input.file", "input.files", "input.sha256", "input.built_by", "input.unpinned", "input.url", "input.size", "input.where", "input.steam", "input.beside",
     "extract.kind", "extract.input", "extract.app", "extract.map", "extract.language", "extract.root", "extract.groups", "extract.from", "extract.files", "extract.to",
-    "run.exe", "run.cwd", "run.display", "run.args", "run.native",
+    "run.exe", "run.cwd", "run.display", "run.args", "run.env", "run.blaster", "run.native",
     "cpu.features", "cpu.processors", "cpu.ordered", "dll", "registry", "files", "quirks",
     "code.entries", "code.base", "code.load", "warmup.frames", "warmup.session", "shaders.translate", "shaders.without", "shaders.pipelines", "shaders.pipeline_wait", "permissions.network", "hints"];
 /// [hints.pisco] opt as clang's arguments: its level (-O0 to -O3, -Os, -Oz), then any of LLVM's own options, each as
@@ -247,6 +253,12 @@ pub fn display_mode(d: &str) -> R<(u32, u32, u32)> {
     if !(1..=1000).contains(&hz) { return Err(format!("\"{d}\": a refresh of 1 to 1000 Hz")); }
     Ok((w, h, hz))
 }
+/// run.blaster: the settings of a Sound Blaster 16, each once and in this order, as Creative's setup writes them
+pub fn sound_blaster_16(b: &str) -> bool {
+    let w: Vec<&str> = b.split(' ').collect();
+    let one = |k: usize, of: &[&str]| of.contains(&w[k]);
+    w.len() == 5 && one(0, &["A220", "A240", "A260", "A280"]) && one(1, &["I5", "I7", "I10"]) && one(2, &["D0", "D1", "D3"]) && one(3, &["H5", "H6", "H7"]) && w[4] == "T6"
+}
 /// pisco's own options, [hints.pisco] (docs/spec/recipe.md)
 pub const HINTS: &[&str] = &["split", "opt", "width"];
 /// The keys of [input.steam] (docs/spec/recipe.md#steam)
@@ -255,11 +267,11 @@ pub const STEAM_KEYS: &[&str] = &["app", "depot", "manifest", "path"];
 pub const BESIDE_KEYS: &[&str] = &["file", "size", "sha256"];
 pub const EXTRACT_KINDS: &[&str] = &["innosetup", "zip", "wise", "installshield-setup", "installshield", "file", "folder", "cab", "copy"];
 pub const DLL_CHOICES: &[&str] = &["native", "builtin"];
-pub const QUIRKS: &[&str] = &["heap_fill", "longest_frame", "one_processor", "opengl", "pool_work_first", "vsync"];
+pub const QUIRKS: &[&str] = &["heap_fill", "longest_frame", "one_processor", "opengl", "pool_work_first", "ticks_at_once", "vsync"];
 impl Recipe {
     /// [quirks] as gen.rs's recipe_c reads it: the one place, for `pisco recipe --json` and for `pisco build`
     pub fn quirks_json(&self) -> serde_json::Value {
-        serde_json::json!({ "heap_fill": self.heap_fill, "longest_frame": self.longest_frame, "one_processor": self.one_processor.then_some(true), "opengl": self.opengl_21.then_some("2.1"), "pool_work_first": self.pool_work_first, "vsync": self.vsync_forced.then_some("forced") })
+        serde_json::json!({ "heap_fill": self.heap_fill, "longest_frame": self.longest_frame, "one_processor": self.one_processor.then_some(true), "opengl": self.opengl_21.then_some("2.1"), "pool_work_first": self.pool_work_first, "ticks_at_once": self.ticks_at_once, "vsync": self.vsync_forced.then_some("forced") })
     }
 }
 /// The CPU features a recipe may name (crates/pisco/src/gen.rs has their bits)
@@ -467,7 +479,7 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
 
     // [run], by platform
     let run = table(&t, "run")?.ok_or(format!("{at}: no [run]"))?;
-    let run_keys: &[&str] = match platform.as_str() { "linux-x64" | "linux-a64" | "linux-rv64" | "ps5" | "dos" | "dotnet" => &["exe", "args"], "atari-2600" | "atari-800xl" | "react-native" => &["exe"], "windows-x86" | "windows-x64" => &["exe", "cwd", "display", "args", "native"], _ => &["exe", "display", "args"] };
+    let run_keys: &[&str] = match platform.as_str() { "linux-x64" | "linux-a64" | "linux-rv64" | "ps5" | "dotnet" => &["exe", "args"], "dos" => &["exe", "args", "env", "blaster"], "atari-2600" | "atari-800xl" | "react-native" => &["exe"], "windows-x86" | "windows-x64" => &["exe", "cwd", "display", "args", "native"], _ => &["exe", "display", "args"] };
     if let Some(k) = run.keys().find(|k| !run_keys.contains(&k.as_str())) { return Err(format!("{at}: [run] {k}: not a key of {platform}'s [run] ({}; docs/spec/platforms/)", run_keys.join(", "))); }
     let exe = s(run, "exe").ok_or(format!("{at}: [run] exe"))?;
 
@@ -512,6 +524,16 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
             Some(d) => { display_mode(&d).map_err(|e| format!("{at}: run.display: {e}"))?; Some(d) }
         },
         args: strs(run, "args")?.unwrap_or_default(),
+        env: table(run, "env")?.into_iter().flatten().try_fold((BTreeMap::new(), 0), |(mut all, size), (k, v)| match v.as_str() {
+            Some(v) if !k.is_empty() && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') && v.bytes().all(|b| (0x20..0x7F).contains(&b)) => {
+                if k.eq_ignore_ascii_case("BLASTER") { return Err(format!("{at}: run.env.{k}: run.blaster says the sound card")); }
+                let size = size + k.len() + v.len() + 2;   // (rt/dos/start.c has room for so much after its own)
+                if size > 800 { return Err(format!("{at}: run.env: more than 800 bytes")); }
+                if all.insert(k.to_ascii_uppercase(), v.to_string()).is_some() { return Err(format!("{at}: run.env.{k}: named twice (DOS's names have no case)")); }
+                Ok((all, size))
+            }
+            _ => Err(format!("{at}: run.env.{k}: NAME = \"a value\", printable ASCII")),
+        })?.0,
         native: match strs(run, "native")? {
             Some(_) if s(run, "display").is_none() => return Err(format!("{at}: run.native: for an app that draws (run.display)")),
             n => n,
@@ -520,6 +542,10 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
             None => None,
             Some(Value::String(d)) if d.starts_with("C:\\") && !d.contains('/') && !d[3..].split('\\').any(|p| p.is_empty() || p == "." || p == "..") => Some(d.clone()),
             Some(_) => return Err(format!("{at}: run.cwd: a folder of C:, as 'C:\\Games\\X'")),
+        },
+        blaster: match run.get("blaster") {
+            None => None,
+            Some(v) => Some(v.as_str().filter(|b| sound_blaster_16(b)).ok_or(format!("{at}: run.blaster: a Sound Blaster 16, \"A220 I7 D1 H5 T6\": port 220 to 280, IRQ 5, 7 or 10, DMA 0, 1 or 3, 16-bit DMA 5 to 7, type 6"))?.to_string()),
         },
         cpu, processors, ordered, dll, files,
         registry: registry(table(&t, "registry")?)?,
@@ -557,6 +583,13 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
             Some(v) => {
                 if !platform.starts_with("windows-") { return Err(format!("{at}: [quirks] pool_work_first: for the Windows bases")); }
                 Some(v.as_integer().filter(|n| (1..=1000).contains(n)).ok_or(format!("{at}: quirks.pool_work_first: milliseconds, 1 to 1000"))? as u32)
+            }
+        },
+        ticks_at_once: match quirks.get("ticks_at_once") {
+            None => None,
+            Some(v) => {
+                if platform != "dos" { return Err(format!("{at}: [quirks] ticks_at_once: for base/dos")); }
+                Some(v.as_integer().filter(|n| (2..=16).contains(n)).ok_or(format!("{at}: quirks.ticks_at_once: 2 to 16"))? as u32)
             }
         },
         opengl_21: match quirks.get("opengl") {
