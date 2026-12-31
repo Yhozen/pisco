@@ -8,7 +8,7 @@ import { driveName, rootedName, Drive, fileUrl } from '../image.mjs';
 import { sha256 } from '../sha256.mjs';
 import { processImports } from '../kernel.mjs';
 import { aheadOfReads } from './ahead.js';
-import { appClock } from '../clock.mjs';
+import { pageClock } from '../clock.mjs';
 // to the page, on this worker's own port; `app`: main.js's heard(), not the messages of a process or a machine below
 const bus = { postMessage: (m, transfer) => postMessage({ app: m }, transfer) };
 const gone = new Error('the process has ended');   // (thrown out of the app's code: kernel.mjs's end and exec, below)
@@ -29,7 +29,9 @@ onmessage = (e) => {
 };
 function run(d) {
   const { module, memory, dir, drive = null, driveIndex = null, files: filesAt = null, folder = null, rooted = null, steam = null, tids, tid, args, env, start, pool, store = [], t0 = 0, kernel = null, programs = null, pid = 1, mode = 'start', wide = false } = d;
-  const nowUs = appClock(t0, d.clockLast), clock = () => nowUs() / 1000;   // one monotonic clock for every thread
+  // one monotonic clock for every thread (a page that gave no words for it ends the app: the fault would show nowhere else)
+  let nowUs; try { nowUs = pageClock(t0, d.clockWords); } catch (e) { bus.postMessage({ out: `pisco: ${e.message}\n` }); bus.postMessage({ exit: 120, crash: e.message }); return; }
+  const clock = () => nowUs() / 1000;
   const u8 = () => new Uint8Array(memory.buffer), dv = () => new DataView(memory.buffer);
   // a wasm64 build (docs/memory.md): its pointers and sizes are 64 bits, in WASI's structures too
   const W = wide ? 8 : 4;
