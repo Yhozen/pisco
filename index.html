@@ -501,6 +501,18 @@ second to wait for it: beside such a wait the clock now moves a millisecond at a
 was.</p>
 <p><code>tests/run.sh clockthreads</code> has six cases beside such a wait, and two with a timer that is set again.</p>
 
+<h3>NAM, a Build engine game, on the DOS runtime <span class="d">2026-12-25</span><span class="tag">PR #685</span></h3>
+<p>NAM (1998, from your own copy on Steam) runs lifted: <code>NAM.EXE</code>, a 32-bit DOS program on the Build engine, is the second
+DOS game after Daggerfall. In Node and headless Chrome it goes from its intro into its levels at 800x600, with music
+and sound; it saves, loads and quits. The first level's opening view is DOSBox's in all 480,000 pixels, but for one
+step of rounding in the colours. <a href="https://github.com/Yhozen/pisco/blob/main/docs/nam.md">docs/nam.md</a> has the details.</p>
+<ul>
+<li><b>Code that writes over itself</b>, in a program's own code: counts, strides and addresses inside instructions, also written through a register, and an instruction turned into another by one byte.</li>
+<li><b>VESA modes</b> (VBE 2.0, 256 colours, a linear frame buffer), and a <b>Sound Blaster 16</b>, which a recipe asks for with <code>run.blaster</code>.</li>
+<li>A DOS app's folder has its own name (<code>C:\NAM</code>), and a file opened for writing but only read is no longer copied.</li>
+</ul>
+<p>No level has been played to its end yet.</p>
+
 <h3>Nine small Windows functions <span class="d">2026-12-25</span><span class="tag">PR #611</span></h3>
 <p>Nine functions that games for Windows ask for and the runtime did not have. Volgarr the Viking imports them all.</p>
 <ul>
@@ -646,6 +658,31 @@ in a <code>push</code> or <code>mov</code>, now counts as a pointer into it only
 missing. Tag has 146 fewer. The list names none of the functions that are gone. Programs and DLLs that stay where they
 were linked are read as before.</p>
 
+<h3>A DOS program that writes over its own code, in more ways <span class="d">2026-12-25</span><span class="tag">PR #685</span></h3>
+<p>Games on the Build engine (NAM, Duke Nukem 3D) draw with loops that write shift counts, strides and addresses into
+their own instructions first. The lifter knew this from Daggerfall, whose written code lies among its data. It now
+finds it in a program's code too, and reads each written field from memory where the instruction runs.</p>
+<ul>
+<li><b>Through a register</b>: an address loaded first and written through within the next eight instructions (Apogee's sound library).</li>
+<li><b>A byte that changes the instruction</b>: <code>mov ah, [edi]</code> made <code>mov al, [edi]</code> by its ModRM byte. Both are lifted, and the byte in memory says which one runs. This is done for instructions of one kind that touch no flag.</li>
+<li><b>Anything else stops the app</b>: each written byte the lifted code does not read is compared, where the instruction runs, with the byte that was lifted. Before, the lifter only said so and the old instruction ran.</li>
+<li><b><code>shld</code> and <code>shrd</code></b> took their count from the file, even where the program had written another.</li>
+<li><b>A jump to one of many pieces of code of one size</b>, with no table: its shift says how far apart they are.</li>
+<li><b><code>popf</code> and <code>popfd</code></b> set the interrupt flag, and a <b>stack in a selector with a base</b> is where the program put it.</li>
+</ul>
+<ul>
+<li><b>A routine that is copied and run where it was copied</b> (Daggerfall's lighting): only what lies in the copy reads its fields there. A routine elsewhere that it calls, and an interrupt that comes meanwhile, read their own. (The copy calling its own original is not told apart, and a part of less than 8 bytes is not seen.)</li>
+</ul>
+<ul>
+<li><b>A routine behind a table</b>, in a program's data, whose address is only stored in a field and called there. Four of Daggerfall's texture mappers were missing, and the game stopped in its first dungeon when it needed one ("no lifted function").</li>
+<li><b><code>loop</code> and <code>jcxz</code> that count in CX</b>: Daggerfall's questions for a character's class stopped at one.</li>
+</ul>
+<p>A store the lifter does not find still runs the old code: one whose address is worked out further away, has an index, or
+is a string instruction's. <code>SW_SMC=1</code> shows the bytes that changed. Where a selector's limit reaches past its own base,
+an ESP can be an offset or a saved address; it is taken as an offset, and the log says so.</p>
+<p>For Windows programs two things change: a written count of a <code>shld</code> or <code>shrd</code> is read too, and <code>loop</code>, <code>loope</code>, <code>loopne</code>
+and <code>jcxz</code> with the prefix 67h count in CX (they counted in ECX).</p>
+
 <h3>Functions that hid behind a table or a text in 32-bit programs <span class="d">2026-12-25</span><span class="tag">PR #598</span></h3>
 <p>A 32-bit Windows program keeps the tables of its <code>switch</code>es, and short texts, between its functions. Three cases made
 PISCO read such bytes as code, or as more of a table than there is, and leave out the function behind them. The program
@@ -658,6 +695,14 @@ then stopped when it called that function ("no lifted function").</p>
 <p>Found with Strife, LUFTRAUSERS and SteamWorld Dig. Strife's <code>cgame.dll</code> with the DLLs it loads has 159,235 functions,
 20 more than before, and none is lost; of its 1,468 tables two have fewer cases, <code>printf</code>'s, which were another's.
 DOS and 64-bit programs are read as before.</p>
+
+<h3>LUFTRAUSERS plays <span class="d">2026-12-25</span><span class="tag">PR #685</span></h3>
+<p>Vlambeer's LUFTRAUSERS (2014) builds from the copy Steam installed on your computer and plays in the browser: the
+tutorial, the fights, the missions, the hangar with its new parts, and the sound. Your score and your parts are kept. It
+plays as on a PC where Steam is not running, without achievements or leaderboards.</p>
+<p>So far scripts have played it, at last on an RTX 5080 Laptop, where it draws 30 frames a second, the game's own rate.
+Nobody has played it by hand yet, and a gamepad has not been tried. What was measured and what is not known is in
+<a href="https://github.com/Yhozen/pisco/blob/main/docs/luftrausers.md">docs/luftrausers.md</a>.</p>
 
 <h3>Super Hexagon builds, as far as Steam's question <span class="d">2026-12-25</span><span class="tag">PR #615</span></h3>
 <p>Super Hexagon has a recipe: <code>pisco build</code> makes its image from the folder Steam installed. The game asks Steam at its
@@ -691,6 +736,18 @@ its first level.</p>
 <p>For it, the 32-bit runtime measures a wide text (<code>DrawTextW</code>), tells a time as text (<code>_ctime64</code>), and takes Winsock 1's
 blocking hook, which the game's multiplayer menu sets. What <code>GetDIBits</code> and <code>GetObject</code> tell of a bitmap is now what
 Wine tells.</p>
+
+<h3>SteamWorld Dig, from your own Steam copy <span class="d">2026-12-25</span><span class="tag">PR #686</span></h3>
+<p>SteamWorld Dig (Image &amp; Form, 2013), the Windows version from Steam, starts and plays its first mine: the menu, the
+intro, the first dialogues, over the platforms to the pickaxe, and digging. It has a recipe, <code>steamworld-dig</code>, that
+takes your own installed copy. It runs as on a PC without Steam: nobody is signed in.</p>
+<p>It draws with OpenGL 2.1. The 32-bit Windows runtime also has regions, <code>GetClassInfoA</code>,
+<code>PostThreadMessageA</code> and an answer to <code>CreateNamedPipeA</code>: no pipe is made.</p>
+<p>One line of the first dialogue was compared with the game under Wine, at 1280x720: 95.2 % of the values are within 2 of
+255, and what differs more is what moves. The menu's music is the game's file, second by second. Without a graphics
+card the page draws 5 to 6 frames a second; on an RTX 5080 Laptop 240, its display's rate. By keys sent step by
+step it went on into the big mine and up to the town, where the game saves; that game was there after a restart. No
+person has played it yet, and it was not tried with a gamepad.</p>
 
 <h3>OpenGL for 64-bit programs <span class="d">2026-12-25</span><span class="tag">PR #690</span></h3>
 <p>The 64-bit Windows runtime has an OpenGL of its own, 2.1 as a program with GLSL shaders uses it: shaders are translated to
@@ -728,6 +785,22 @@ makes one list of several, for a recipe to ship, and names the shaders that stil
 are 1.3 to 1.7 s in all, and were 2.1 to 3.3 s (6 and 8 runs). A walk through its valley is no smoother: 21 to 25 frames
 took over 90 ms, and 11 to 29 before (five runs each). There the log puts most of a long frame down to the page's own work.</p>
 <p><code>tests/run.sh stops</code> runs these in Chrome through a server that answers late.</p>
+
+<h3>The Elder Scrolls: Arena, a DOS game in real mode <span class="d">2026-12-25</span><span class="tag">PR #685</span></h3>
+<p>Arena (1994), the copy Steam gives away, runs from its own DOS program, compiled ahead of time to WebAssembly. No
+emulator runs it. It is the first 16-bit program here: Daggerfall, the other DOS game, is 32-bit.</p>
+<p>A new game goes through the intro, the making of a character and the first dungeon: its map, its key and gate, its
+first rat. There is FM music and there are digital effects. A saved game loads again after the page is closed and
+opened.</p>
+<ul>
+<li><b>The program is packed</b> by PKLITE: it is unpacked when it is compiled, and again when it starts</li>
+<li><b>It writes code while it runs</b>, to scale its walls and creatures: the DOS runtime runs the forms it writes, and stops at any other</li>
+<li><b>Its sound drivers</b> are compiled with it, named in the recipe</li>
+<li><b>Recipes of DOS apps</b> may give the program's environment: <code>env</code> in <code>[run]</code></li>
+</ul>
+<p>Not done: nothing is compared with DOSBox yet, and the cities, travel, spells and later dungeons have not been played.
+The music is the Sound Blaster's, where Steam's copy uses General MIDI.</p>
+<p><code>pisco build recipes/arena</code> finds the game in a Steam library.</p>
 
 <h3>A cube of shadows in one pass <span class="d">2026-12-25</span><span class="tag">PR #605</span></h3>
 <p>A Direct3D 11 game can draw the shadows around a lamp into the six faces of a cube with one draw: its vertex shader says
