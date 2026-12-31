@@ -7,8 +7,9 @@
 // - A swap chain's images are textures made as vkCreateImage and vkBindImageMemory make them (vulkan.c), so every
 //   command takes them as it takes an image of the app's.
 // - vkAcquireNextImageKHR hands out the images in turn and never waits (rt_gpu_present keeps at most three frames in
-//   flight; the next frame's writes to an image come after the present that reads it, on the one queue). Its semaphore is nothing (one queue, in order); its fence is signalled by the queue (GPU_R_SIGNAL after
-//   the work submitted so far).
+//   flight; the next frame's writes to an image come after the present that reads it, on the one queue). Its semaphore is nothing (one queue, in order); its fence is signalled at once, as
+//   the image is free at once: wgpu waits a second for it on Windows and ends the app when a slow pipeline holds the
+//   queue longer, which a fence behind the queue's work was.
 // - vkQueuePresentKHR is DXGI's Present (rt/windows/dxgi_swapchain.c rt_desktop_present): the image's texture
 //   presented, then SW_EXIT_FRAMES, the page's input, the session's steps (SW_SESSION's shots), the frame's time.
 //   Its semaphores are nothing: the present comes after the work submitted before it on the one ring.
@@ -154,14 +155,14 @@ IMP(vulkan_1, vkGetSwapchainImagesKHR) { // (device, swap chain, &count, images)
   M32(pcount) = n; RES(n < s->count ? VK_INCOMPLETE : VK_SUCCESS);
 }
 // the next image, in turn: it is free at once (the back end has shown or will show the ones presented before it, in
-// order). The fence is signalled once the work submitted so far has run.
+// order), so the fence is signalled at once.
 static s32 acquire(u64 swapchain, u64 semaphore, u64 fence, u64 index) {
   VSwapchain *s = VOBJ(VSwapchain, VO_SWAPCHAIN, swapchain); (void)semaphore;
   if (!s) return VK_ERROR_SURFACE_LOST_KHR;
   if (s->retired) return VK_ERROR_OUT_OF_DATE_KHR;
   M32(index) = s->next; s->next = (s->next + 1) % s->count;
   VSync *f = VOBJ(VSync, VO_FENCE, fence);
-  if (f) { f->want = f->next++; vk_signal_rec(GPU_R_SIGNAL, f, f->want); }
+  if (f) vk_signal_now(f);
   return VK_SUCCESS;
 }
 IMP(vulkan_1, vkAcquireNextImageKHR) { RES(acquire(ARG(1), ARG(3), ARG(4), ARG(5))); } // (device, swap chain, timeout, semaphore, fence, &index)

@@ -2,6 +2,7 @@
 // kernel32 as an Unreal Engine 5 program asks it between its first initialiser and its first frame: what the process
 // is (its name, its memory, its handles, no job), the machine (one NUMA node, mains power, enough memory), the console it
 // does not have, .ini files, and resources read from an image. tests/run.sh unreal64 checks each.
+#include <math.h>
 #include <strings.h>
 #include "rt.h"
 #include "vfs.h"
@@ -99,6 +100,7 @@ IMP(kernel32, SetConsoleMode) { RET(bad(c, 6)); }
 IMP(kernel32, SetConsoleScreenBufferSize) { RET(bad(c, 6)); }
 IMP(kernel32, SetConsoleWindowInfo) { RET(bad(c, 6)); }
 IMP(kernel32, SetConsoleTitleW) { RET(bad(c, 6)); }
+IMP(kernel32, SetConsoleTitleA) { RET(bad(c, 6)); }
 IMP(kernel32, ReadConsoleA) { RET(bad(c, 6)); }
 
 // ---- names of files ----
@@ -119,3 +121,11 @@ IMP(kernel32, GetTempFileNameW) {
   if (u) rt_widen(out, GWSTR(ARG(3)), 260);
   RET(u ? u : (u32)bad(c, 5));
 }
+
+// ---- the C runtime's questions about floats (the 32-bit base has its own, on the x87: rt/windows-x86/msvcrt32.c) ----
+IMP(ucrtbase, _fpclass) { // _FPCLASS_*: SNAN 1, QNAN 2, NINF 4, NN 8, ND 0x10, NZ 0x20, PZ 0x40, PD 0x80, PN 0x100, PINF 0x200
+  double v = DA(0); u64 b; memcpy(&b, &v, 8); int neg = (int)(b >> 63);
+  RET(isnan(v) ? (b & (1ull << 51) ? 2 : 1) : isinf(v) ? (neg ? 4 : 0x200) : v == 0 ? (neg ? 0x20 : 0x40) : fpclassify(v) == FP_SUBNORMAL ? (neg ? 0x10 : 0x80) : neg ? 8 : 0x100);
+}
+IMP(ucrtbase, _clearfp) { u32 s = c->mxcsr & 0x3F; c->mxcsr &= ~0x3Fu;   // MXCSR's exception flags, in float.h's bits
+  RET((s & 1 ? 0x10 : 0) | (s & 2 ? 0x80000 : 0) | (s & 4 ? 0x08 : 0) | (s & 8 ? 0x04 : 0) | (s & 16 ? 0x02 : 0) | (s & 32 ? 0x01 : 0)); }

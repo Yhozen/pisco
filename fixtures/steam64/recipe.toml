@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# fixtures/steam64/steam64.c as an app image (tests/run.sh steam64): a 64-bit program that asks Steam at its start. The host
+# asks the Steam client on this computer about app 1, which is no game
+schema = 1
+name = "steam64-fixture"
+from = "base/windows-x64:1"
+libraries = ["steam"]
+
+[about]
+display_name = "steam64"
+revision = 1
+
+[[input]]
+# built from source in this repository, so no sha256
+id = "program"
+file = "../../out/steam64/steam64.exe"
+built_by = "fixtures/steam64/build.sh"
+
+[[input]]
+# what stands for the game's own files, the 32-bit fixture's: pinned, and the Steam app named beside the sha256
+id = "game"
+kind = "folder"
+file = "../steam/game"
+files = ["game.txt", "steam_appid.txt"]
+sha256 = "c4c43527d8ad78ceef2ba0758abe905b21d985cb055a3231c65d99bb42d6a141"
+where = "in fixtures/steam"
+steam = { app = 1 }
+
+[[extract]]
+kind = "file"
+input = "program"
+
+[[extract]]
+kind = "copy"
+input = "game"
+to = 'C:\Program Files\steam64'
+
+[run]
+exe = 'C:\Program Files\steam64\steam64.exe'
+
+[dll]
+"steam_api64.dll" = "builtin"

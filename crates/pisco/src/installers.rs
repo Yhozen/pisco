@@ -727,10 +727,15 @@ pub fn xml_elements(xml: &str, tag: &str) -> Vec<BTreeMap<String, String>> {
     out
 }
 
-/// A file of a cabinet, by its name (without regard to case), read whole
-fn cab_file<F: std::io::Read + std::io::Seek>(c: &mut cab::Cabinet<F>, name: &str) -> R<Option<Vec<u8>>> {
-    let names: Vec<String> = c.folder_entries().flat_map(|f| f.file_entries().map(|e| e.name().to_string()).collect::<Vec<_>>()).collect();
-    let Some(n) = names.iter().find(|x| x.eq_ignore_ascii_case(name)) else { return Ok(None) };
+/// A cabinet's own name for one of its files, found without regard to case
+fn cab_name<F: std::io::Read + std::io::Seek>(c: &cab::Cabinet<F>, name: &str) -> Option<String> {
+    c.folder_entries().flat_map(|f| f.file_entries()).find(|e| e.name().eq_ignore_ascii_case(name)).map(|e| e.name().to_string())
+}
+
+/// A file of a cabinet, by its name (without regard to case), read whole: one of more than `most` bytes is an error
+fn cab_file<F: std::io::Read + std::io::Seek>(c: &mut cab::Cabinet<F>, name: &str, most: u32) -> R<Option<Vec<u8>>> {
+    let Some(n) = &cab_name(c, name) else { return Ok(None) };
+    if let Some(e) = c.get_file_entry(n).filter(|e| e.uncompressed_size() > most) { return Err(format!("{n}: {} bytes, more than {most}", e.uncompressed_size())); }
     let mut data = Vec::new();
     std::io::Read::read_to_end(&mut c.read_file(n).map_err(|e| format!("{n}: {e}"))?, &mut data).map_err(|e| format!("{n}: {e}"))?;
     Ok(Some(data))
@@ -748,12 +753,13 @@ fn burn(src: &std::path::Path, files: &[String], to: &std::path::Path, pc: Optio
     let mut head = vec![0u8; len.min(1 << 20) as usize];
     f.read_exact(&mut head).map_err(|e| io(e, src))?;
     let Some(containers) = burn_containers(&head, len)? else { return Ok(None) };
-    let open = |k: usize| -> R<cab::Cabinet<std::io::BufReader<Window<std::fs::File>>>> {
+    let blocks = Blocks::of_the_program();
+    let open = |k: usize| -> R<cab::Cabinet<Counted<std::io::BufReader<Window<std::fs::File>>>>> {
         let (start, len) = containers[k];
         let f = std::fs::File::try_clone(&f).map_err(|e| io(e, src))?;
-        cab::Cabinet::new(std::io::BufReader::new(Window { f, start, len, pos: 0 })).map_err(|e| format!("container {k} of the bundle is not a cabinet that can be read: {e}"))
+        cab::Cabinet::new(Counted { b: std::io::BufReader::new(Window { f, start, len, pos: 0 }), blocks: blocks.clone() }).map_err(|e| format!("container {k} of the bundle is not a cabinet that can be read: {e}"))
     };
-    let manifest = cab_file(&mut open(0)?, "0")?.ok_or("its UX container has no manifest (0)")?;
+    let manifest = cab_file(&mut open(0)?, "0", LARGEST_MANIFEST)?.ok_or("its UX container has no manifest (0)")?;
     let manifest = String::from_utf8_lossy(&manifest);
     let index: BTreeMap<String, usize> = xml_elements(&manifest, "Container").into_iter()
         .filter_map(|c| Some((c.get("Id")?.clone(), c.get("AttachedIndex")?.parse().ok()?))).collect();
@@ -766,75 +772,144 @@ fn burn(src: &std::path::Path, files: &[String], to: &std::path::Path, pc: Optio
         if let Some(c) = p.get("Id").and_then(|id| left_out.get(id)) { out_of.insert(path.clone(), c); }
         Some((path, k, p.get("SourcePath")?.clone()))
     }).collect();
-    let mut cabs: BTreeMap<usize, cab::Cabinet<std::io::BufReader<Window<std::fs::File>>>> = BTreeMap::new();
+    let mut cabs: BTreeMap<usize, cab::Cabinet<Counted<std::io::BufReader<Window<std::fs::File>>>>> = BTreeMap::new();
     let mut payload = |path: &str| -> R<Vec<u8>> {
         let (p, k, name) = payloads.iter().find(|(p, ..)| p.eq_ignore_ascii_case(path)).ok_or(format!("{path}: not among the bundle's payloads"))?;
         if *k >= containers.len() { return Err(format!("{p}: in container {k}, which the bundle does not have")); }
         if let std::collections::btree_map::Entry::Vacant(e) = cabs.entry(*k) { e.insert(open(*k)?); }
-        cab_file(cabs.get_mut(k).unwrap(), name)?.ok_or(format!("{p}: {name} is not in container {k}"))
+        cab_file(cabs.get_mut(k).unwrap(), name, LARGEST_PACKAGE)?.ok_or(format!("{p}: {name} is not in container {k}"))
     };
     packages(files, to, payloads.iter().map(|(p, ..)| p.clone()).collect(), &out_of, &mut payload).map(Some)
+}
+
+/// The most rows of a bundle's File tables that may install one of the files asked for (a package has one for each folder
+/// the file goes to)
+const MOST_PLACES: usize = 100;
+/// The most blocks of cabinets (of 32 KiB, as they are unpacked) read to compare files of one name, in the whole bundle:
+/// 4 GiB, so that a file at the end of the largest folder a cabinet can have (2 GiB) can be compared
+const MOST_AGAIN: u64 = (4 << 30) >> 15;
+/// The most blocks read of the setup program's own cabinets: 16 GiB. Its packages and their cabinets are taken one at a
+/// time, and for each what lies before it in its folder is unpacked and gone past
+const MOST_OF_THE_PROGRAM: u64 = (16 << 30) >> 15;
+/// The most packages of a setup program
+const MOST_PACKAGES: usize = 1000;
+/// The most bytes of tables, strings and directories read in all the packages of a setup program together
+const MOST_TABLES: u64 = 256 << 20;
+/// The largest package, or cabinet beside one, in a setup program: it is held in memory
+const LARGEST_PACKAGE: u32 = 1 << 30;
+/// The largest manifest of a bundle. In memory its elements take up to 40 times its text
+const LARGEST_MANIFEST: u32 = 8 << 20;
+
+/// A count of the blocks a cabinet's reader unpacks, while `on`: the `cab` library seeks twice for each (its header, its
+/// data), those it goes past to get to a file among them. `left`: the seeks left, then it is an error, `more`. (A block
+/// of a malformed cabinet can have 64 KiB: it counts as one)
+#[derive(Clone)]
+struct Blocks { on: std::rc::Rc<std::cell::Cell<bool>>, left: std::rc::Rc<std::cell::Cell<u64>>, more: &'static str }
+impl Blocks {
+    fn new(most: u64, on: bool, more: &'static str) -> Blocks { Blocks { on: std::rc::Rc::new(on.into()), left: std::rc::Rc::new((2 * most).into()), more } }
+    fn to_compare() -> Blocks { Blocks::new(MOST_AGAIN, false, "more than 4 GiB unpacked to compare files of one name") }
+    fn of_the_program() -> Blocks { Blocks::new(MOST_OF_THE_PROGRAM, true, "more than 16 GiB unpacked to get the packages out of the setup program") }
+    fn seek(&self) -> std::io::Result<()> {
+        if !self.on.get() { return Ok(()); }
+        self.left.set(self.left.get().checked_sub(1).ok_or_else(|| std::io::Error::other(self.more))?); Ok(())
+    }
+}
+struct Counted<F> { b: F, blocks: Blocks }
+impl<F: std::io::Read> std::io::Read for Counted<F> { fn read(&mut self, to: &mut [u8]) -> std::io::Result<usize> { self.b.read(to) } }
+impl<F: std::io::Seek> std::io::Seek for Counted<F> { fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> { self.blocks.seek()?; self.b.seek(to) } }
+
+/// Whether what is left of two readers is the same
+fn same(a: &mut impl std::io::Read, b: &mut impl std::io::Read) -> std::io::Result<bool> {
+    let (mut x, mut y) = (vec![0u8; 1 << 16], vec![0u8; 1 << 16]);
+    let fill = |r: &mut dyn std::io::Read, to: &mut [u8]| -> std::io::Result<usize> { let mut n = 0; while n < to.len() { let k = r.read(&mut to[n..])?; if k == 0 { break; } n += k; } Ok(n) };
+    loop {
+        let (n, m) = (fill(a, &mut x)?, fill(b, &mut y)?);
+        if x[..n] != y[..m] { return Ok(false); }
+        if n < x.len() { return Ok(true); }
+    }
 }
 
 /// The files asked for out of the Windows Installer packages among a bundle's files (`names`; `payload` reads one), each
 /// into `to` under the name it installs as. `out_of`: the packages the bundle does not install here, with why
 fn packages(files: &[String], to: &std::path::Path, names: Vec<String>, out_of: &BTreeMap<String, &String>, payload: &mut dyn FnMut(&str) -> R<Vec<u8>>) -> R<usize> {
     let io = |e: std::io::Error, p: &std::path::Path| format!("{}: {e}", p.display());
-    // each file asked for, as each package installs it
-    struct Found { msi: String, long: String, key: String, size: i32, cabinet: String }
-    let mut found: BTreeMap<String, Vec<Found>> = BTreeMap::new();
-    let msis: Vec<String> = names.into_iter().filter(|p| p.to_ascii_lowercase().ends_with(".msi")).collect();
-    let (mut dbs, mut elsewhere) = (BTreeMap::new(), BTreeMap::new());
-    for m in &msis {
-        let db = crate::msi::Msi::read(payload(m)?).map_err(|e| format!("{m}: {e}"))?;
+    // the files asked for, by their names in lower case: the place written to, the package. Each is written while its
+    // package is read, and nothing else is kept: neither the packages nor the files' bytes
+    let mut taken: BTreeMap<String, (std::path::PathBuf, String)> = BTreeMap::new();
+    let blocks = Blocks::to_compare();
+    // (for each: how many rows install it, and its name as the first of them writes it)
+    let (mut places, mut elsewhere) = (BTreeMap::<String, (usize, String)>::new(), BTreeMap::new());
+    let names: Vec<String> = names.into_iter().filter(|p| p.to_ascii_lowercase().ends_with(".msi")).collect();
+    if names.len() > MOST_PACKAGES { return Err(format!("{} packages in the setup program, more than {MOST_PACKAGES}", names.len())); }
+    let mut tables = 0;
+    for m in names {
+        let db = crate::msi::Msi::read(payload(&m)?).map_err(|e| format!("{m}: {e}"))?;
         let (ft, mt) = (db.table("File").map_err(|e| format!("{m}: {e}"))?, db.table("Media").map_err(|e| format!("{m}: {e}"))?);
-        let mut media: Vec<(i32, String)> = mt.rows.iter().filter_map(|r| Some((mt.int(r, "LastSequence")?, mt.str(r, "Cabinet")?.to_string()))).collect();
-        media.sort();
-        for r in &ft.rows {
+        tables += db.taken();
+        if tables > MOST_TABLES { return Err(format!("{m}: more than {} MiB of tables in the setup program's packages", MOST_TABLES >> 20)); }
+        let mut media: Vec<(i32, &str)> = mt.rows().filter_map(|r| Some((mt.int(r, "LastSequence")?, mt.str(r, "Cabinet")?))).collect();
+        media.sort_by_key(|x| x.0);
+        // what to take from each of its cabinets: the name asked for, the one it installs as, its key and its size
+        let mut from: BTreeMap<&str, Vec<(String, &str, &str, i32)>> = BTreeMap::new();
+        for r in ft.rows() {
             let (Some(key), Some(name), Some(size), Some(seq)) = (ft.str(r, "File"), ft.str(r, "FileName"), ft.int(r, "FileSize"), ft.int(r, "Sequence")) else { continue };
-            let long = name.rsplit('|').next().unwrap_or(name);
-            let Some(want) = files.iter().find(|w| w.eq_ignore_ascii_case(long)) else { continue };
-            if let Some(c) = out_of.get(m) { elsewhere.entry(want.to_lowercase()).or_insert_with(|| format!("{m}, which it does not install on this base's PC ({c})")); continue; }
-            let cabinet = media.iter().find(|(last, _)| *last >= seq).map(|x| x.1.clone()).ok_or(format!("{m}: {long}: no cabinet in its Media table holds sequence {seq}"))?;
-            found.entry(want.to_lowercase()).or_default().push(Found { msi: m.clone(), long: long.to_string(), key: key.to_string(), size, cabinet });
+            // ("SHORT~1.DLL|the long name.dll", or one name. Only its end is looked at: many rows may name one long string)
+            let Some((want, long)) = files.iter().find_map(|w| {
+                let (rest, long) = name.split_at_checked(name.len().checked_sub(w.len())?)?;
+                (w.eq_ignore_ascii_case(long) && (rest.is_empty() || rest.ends_with('|'))).then_some((w.to_lowercase(), long))
+            }) else { continue };
+            if let Some(c) = out_of.get(&m) { elsewhere.entry(want).or_insert_with(|| format!("{m}, which it does not install on this base's PC ({c})")); continue; }
+            let cabinet = media.get(media.partition_point(|(last, _)| *last < seq)).ok_or(format!("{m}: {long}: no cabinet in its Media table holds sequence {seq}"))?.1;
+            if key.len().max(cabinet.len()) > crate::msi::LONGEST_NAME { return Err(format!("{m}: {long}: its key or its cabinet has a name longer than one can be")); }
+            // (each that differs from the others is unpacked and compared)
+            let n = &mut places.entry(want.clone()).or_insert_with(|| (0, long.to_string())).0; *n += 1;
+            if *n > MOST_PLACES { return Err(format!("{m}: {long}: more than {MOST_PLACES} rows of File tables install it")); }
+            let (rows, row) = (from.entry(cabinet).or_default(), (want, long, key, size));
+            if !rows.contains(&row) { rows.push(row); }
         }
-        dbs.insert(m.clone(), db);
-    }
-    if let Some((want, only)) = elsewhere.iter().find(|(w, _)| !found.contains_key(*w)) { return Err(format!("{want}: the bundle has it only in {only}")); }
-    let mut n = 0;
-    for (want, at) in &found {
-        let mut first: Option<(Vec<u8>, String)> = None;
-        for Found { msi: m, long, key, size, cabinet } in at {
-            let cab_bytes = if let Some(stream) = cabinet.strip_prefix('#') {
-                dbs[m].cfb.stream(stream).ok_or(format!("{m}: its cabinet {stream} is not a stream in it"))??
+        for (cabinet, rows) in from {
+            let bytes = if let Some(stream) = cabinet.strip_prefix('#') {
+                db.cfb.stream(stream, usize::MAX).ok_or(format!("{m}: its cabinet {stream} is not a stream in it"))??
             } else {
                 payload(&format!("{}{cabinet}", m.rfind('\\').map(|i| &m[..=i]).unwrap_or("")))?
             };
-            let mut c = cab::Cabinet::new(std::io::Cursor::new(cab_bytes)).map_err(|e| format!("{m}: {cabinet}: not a cabinet that can be read: {e}"))?;
-            let data = cab_file(&mut c, key)?.ok_or(format!("{m}: {long}: {key} is not in {cabinet}"))?;
-            if data.len() as i64 != *size as i64 { return Err(format!("{m}: {long}: {} bytes in {cabinet}, its File table says {size}", data.len())); }
-            match &first {
-                Some((d, other)) if *d != data => return Err(format!("{want}: two of the bundle's packages install it with different bytes ({other}, {m}): which one is not decided here")),
-                Some(_) => {}
-                None => first = Some((data, m.clone())),
+            let mut c = cab::Cabinet::new(Counted { b: std::io::Cursor::new(bytes), blocks: blocks.clone() }).map_err(|e| format!("{m}: {cabinet}: not a cabinet that can be read: {e}"))?;
+            for (want, long, key, size) in rows {
+                let held = cab_name(&c, key).ok_or(format!("{m}: {long}: {key} is not in {cabinet}"))?;
+                let said = c.get_file_entry(&held).map_or(0, |e| e.uncompressed_size());
+                if said as i64 != size as i64 { return Err(format!("{m}: {long}: {said} bytes in {cabinet}, its File table says {size}")); }
+                let was = taken.get(&want);
+                blocks.on.set(was.is_some());
+                let broken = |e: std::io::Error| format!("{m}: {long}: {key} in {cabinet}: {e}");
+                let mut data = c.read_file(&held).map_err(broken)?;
+                if let Some((dst, other)) = was {
+                    let mut first = std::fs::File::open(dst).map_err(|e| io(e, dst))?;
+                    if !same(&mut data, &mut first).map_err(broken)? {
+                        let _ = std::fs::remove_file(dst);
+                        return Err(format!("{want}: two of the bundle's packages install it with different bytes ({other}, {m}): which one is not decided here"));
+                    }
+                } else {
+                    let name = &places[&want].1;
+                    if name.contains(['/', '\\']) || name == ".." || name == "." { return Err(format!("{name}: a name that leaves the folder")); }
+                    let dst = to.join(name);
+                    let n = std::io::copy(&mut data, &mut std::fs::File::create(&dst).map_err(|e| io(e, &dst))?).map_err(|e| { let _ = std::fs::remove_file(&dst); broken(e) })?;
+                    if n != said as u64 { let _ = std::fs::remove_file(&dst); return Err(format!("{m}: {long}: {n} bytes in {cabinet}, its File table says {size}")); }
+                    taken.insert(want, (dst, m.clone()));
+                }
             }
         }
-        let (data, _) = first.unwrap();
-        let name = &at[0].long;
-        if name.contains(['/', '\\']) || name == ".." || name == "." { return Err(format!("{name}: a name that leaves the folder")); }
-        let dst = to.join(name);
-        std::fs::write(&dst, data).map_err(|e| io(e, &dst))?;
-        n += 1;
     }
-    Ok(n)
+    if let Some((want, only)) = elsewhere.iter().find(|(w, _)| !taken.contains_key(*w)) { return Err(format!("{want}: the bundle has it only in {only}")); }
+    Ok(taken.len())
 }
 
 // ---- Microsoft's own setup programs of 2010: an exe with a cabinet in its last section ----
 // The Visual C++ 2010 redistributable (vcredist_x86.exe, vcredist_x64.exe; that of 2008 SP1 is made the same way)
-// unpacks a cabinet it carries and starts the Setup.exe in it. The cabinet is in the file's bytes of the program's last section, past those the section has in
-// memory (its virtual size, up to the file's alignment). It holds a Windows Installer package (vc_red.msi), that
-// package's cabinet beside it (vc_red.cab) and a patch (.msp), which is not read: the files are the package's own. Its
-// names have `.` folders: `.\.\.\.\vc_red.msi`. Written from the PE format and from the package as it is found.
+// unpacks a cabinet it carries and starts the Setup.exe in it. The cabinet is in the file's bytes of the program's last
+// section, past those the section has in memory (its virtual size, up to the file's alignment). It holds a Windows
+// Installer package (vc_red.msi), that package's cabinet beside it (vc_red.cab) and a patch (.msp), which is not read:
+// the files are the package's own. Its names have `.` folders: `.\.\.\.\vc_red.msi`. Written from the PE format and from
+// the package as it is found.
 
 /// Where such a program's cabinet starts in its file, and the bytes the section has from there: None when `head` is no
 /// PE, or its last section has nothing past its virtual size
@@ -864,14 +939,14 @@ fn setup_2010(src: &std::path::Path, files: &[String], to: &std::path::Path) -> 
     if f.seek(std::io::SeekFrom::Start(start)).and_then(|_| f.read_exact(&mut h)).is_err() || h[..8] != *b"MSCF\0\0\0\0" { return Ok(None); }
     let len = u32::from_le_bytes([h[8], h[9], h[10], h[11]]) as u64;
     if len > rest { return Err(format!("{}: its cabinet says {len} bytes, {rest} are there", src.display())); }
-    let mut c = cab::Cabinet::new(std::io::BufReader::new(Window { f, start, len, pos: 0 })).map_err(|e| format!("{}: the cabinet it carries cannot be read: {e}", src.display()))?;
+    let mut c = cab::Cabinet::new(Counted { b: std::io::BufReader::new(Window { f, start, len, pos: 0 }), blocks: Blocks::of_the_program() }).map_err(|e| format!("{}: the cabinet it carries cannot be read: {e}", src.display()))?;
     // (each by its path without the `.` folders, `\` between names as a package's Media table has them)
     let held: Vec<(String, String)> = c.folder_entries().flat_map(|f| f.file_entries().map(|e| e.name().to_string()).collect::<Vec<_>>())
         .map(|n| (n.split(['/', '\\']).filter(|p| !p.is_empty() && *p != ".").collect::<Vec<_>>().join("\\"), n)).collect();
     if !held.iter().any(|(p, _)| p.to_ascii_lowercase().ends_with(".msi")) { return Ok(None); }
     let mut payload = |path: &str| -> R<Vec<u8>> {
         let (p, name) = held.iter().find(|(p, _)| p.eq_ignore_ascii_case(path)).ok_or(format!("{path}: not in the setup program's cabinet"))?;
-        cab_file(&mut c, name)?.ok_or(format!("{p}: not in the setup program's cabinet"))
+        cab_file(&mut c, name, LARGEST_PACKAGE)?.ok_or(format!("{p}: not in the setup program's cabinet"))
     };
     packages(files, to, held.iter().map(|(p, _)| p.clone()).collect(), &BTreeMap::new(), &mut payload).map(Some)
 }
@@ -968,7 +1043,7 @@ mod burn_tests {
     fn a_bundles_packages_by_their_conditions() {
         let package = |bytes: &[u8], names: &[&str]| {
             let file = vec![("File", S), ("Component_", S), ("FileName", S), ("FileSize", I4), ("Sequence", I2)];
-            let rows = names.iter().map(|n| vec![Cell::Str(format!("F_{n}")), Cell::Str("C".into()), Cell::Str(n.to_string()), Cell::Int(bytes.len() as i32), Cell::Int(1)]).collect();
+            let rows = names.iter().map(|n| vec![Cell::Str(format!("F_{n}").into()), Cell::Str("C".into()), Cell::Str((*n).into()), Cell::Int(bytes.len() as i32), Cell::Int(1)]).collect();
             let held: Vec<(String, Vec<u8>)> = names.iter().map(|n| (format!("F_{n}"), bytes.to_vec())).collect();
             let inner = cabinet(&held.iter().map(|(n, b)| (n.as_str(), b.clone())).collect::<Vec<_>>());
             msi(&[("File", file, rows), ("Media", vec![("DiskId", I2), ("LastSequence", I4), ("Cabinet", SN)], vec![vec![Cell::Int(1), Cell::Int(1), Cell::Str("#c.cab".into())]])], false, &[("c.cab", inner)])
@@ -1028,10 +1103,55 @@ mod burn_tests {
         assert!(take(&long, "r.dll").unwrap_err().contains("are there"));
         std::fs::remove_dir_all(&d).unwrap();
     }
-    /// tests/galaxy.sh: the named files (PISCO_BURN_FILES, `,` between) of a bundle (PISCO_BURN) into PISCO_BURN_OUT,
+    #[test]
+    fn readers_compared() {
+        let (a, b) = (vec![7u8; 200_000], { let mut b = vec![7u8; 200_000]; b[199_999] = 8; b });
+        for (x, y, want) in [(&a[..], &a[..], true), (&a, &b, false), (&a, &a[..199_999], false), (&a[..65_536], &a[..], false), (&a[..65_536], &a[..65_536], true), (&[], &[], true)] {
+            assert_eq!(same(&mut &x[..], &mut &y[..]).unwrap(), want);
+        }
+    }
+    #[test]
+    fn blocks_are_counted_while_they_are_asked_to_be() {
+        // a folder of 8 blocks, a file at its end: what is gone past is counted too
+        let bytes = cabinet(&[("long", vec![1; 7 * 0x8000]), ("end", b"x".to_vec())]);
+        let blocks = Blocks::new(20, false, "more than there may be");
+        let mut c = cab::Cabinet::new(Counted { b: std::io::Cursor::new(bytes), blocks: blocks.clone() }).unwrap();
+        assert_eq!(cab_file(&mut c, "END", 1).unwrap().unwrap(), b"x");
+        assert_eq!(blocks.left.get(), 40);
+        blocks.on.set(true);
+        cab_file(&mut c, "end", 1).unwrap();
+        assert!(cab_file(&mut c, "end", 0).unwrap_err().contains("more than 0"));
+        assert!((16..=20).contains(&(40 - blocks.left.get())), "{} seeks", 40 - blocks.left.get());
+        assert!((0..2).map(|_| cab_file(&mut c, "end", 1)).any(|x| x.is_err_and(|e| e.contains("more than there may be"))));
+    }
+    #[test]
+    fn a_name_in_many_rows() {
+        // `rows` rows of each of `n` packages install the file asked for, under this key
+        let take = |rows: usize, n: usize, key: &str| {
+            let row = vec![Cell::Str(key.into()), Cell::Str("C".into()), Cell::Str("SHORT~1.DLL|r.dll".into()), Cell::Int(1), Cell::Int(1)];
+            let package = msi(&[("File", vec![("File", S), ("Component_", S), ("FileName", S), ("FileSize", I4), ("Sequence", I2)], vec![row; rows]),
+                ("Media", vec![("DiskId", I2), ("LastSequence", I4), ("Cabinet", SN)], vec![vec![Cell::Int(1), Cell::Int(1), Cell::Str("#c.cab".into())]])], false, &[("c.cab", cabinet(&[("F", b"x".to_vec())]))]);
+            let d = std::env::temp_dir().join(format!("pisco-test-rows-{rows}-{n}-{}-{}", key.len(), std::process::id()));
+            std::fs::create_dir_all(&d).unwrap();
+            let mut reads = 0;
+            let got = packages(&["R.dll".into(), "other.dll".into()], &d, (0..n).map(|k| format!("{k}.msi")).collect(), &BTreeMap::new(), &mut |_| { reads += 1; Ok(package.clone()) });
+            let there = std::fs::read(d.join("r.dll")).ok();
+            std::fs::remove_dir_all(&d).unwrap();
+            (got, there, reads)
+        };
+        // each package is read once, however many rows it has
+        assert_eq!(take(100, 1, "F"), (Ok(1), Some(b"x".to_vec()), 1));
+        assert_eq!(take(50, 2, "F"), (Ok(1), Some(b"x".to_vec()), 2));
+        for (rows, n) in [(101, 1), (1, 101)] {
+            assert!(take(rows, n, "F").0.unwrap_err().contains("more than 100 rows"));
+        }
+        assert!(take(1, MOST_PACKAGES + 1, "F").0.unwrap_err().contains("packages in the setup program"));
+        assert!(take(1, 1, &"k".repeat(crate::msi::LONGEST_NAME + 1)).0.unwrap_err().contains("longer than one can be"));
+    }
+    /// tests/galaxy.sh, tests/vc2010.sh: the named files (PISCO_BURN_FILES, `,` between) of a bundle (PISCO_BURN) into PISCO_BURN_OUT,
     /// for the PC of a platform (PISCO_BURN_PC)
     #[test]
-    #[ignore = "tests/galaxy.sh runs it, with a bundle"]
+    #[ignore = "tests/galaxy.sh and tests/vc2010.sh run it, with a bundle"]
     fn burn_bundle() {
         let src = std::path::PathBuf::from(std::env::var("PISCO_BURN").expect("PISCO_BURN"));
         let to = std::path::PathBuf::from(std::env::var("PISCO_BURN_OUT").expect("PISCO_BURN_OUT"));

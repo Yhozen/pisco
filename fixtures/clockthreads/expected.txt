@@ -18,3 +18,11 @@ frame 100: 3606.700 ms
 frame 110: 3773.370 ms
 frame 120: 3940.040 ms
 the threads ended (0)
+beside a wait of 24 days, waited for a thread that computes (0): 0.000 ms
+beside a wait of 24 days, waited for a thread that reads the clock for 2 ms (0): 2.000 ms
+beside a wait of 24 days, waited for a thread that reads it and sleeps 0 (0): 2.000 ms
+beside a wait of 24 days, waited for a thread that looks at a flag set after 500 ms (0): 500.000 ms
+beside a wait of 24 days, slept 0 until the clock had moved 2 ms (0): 2.000 ms
+beside a wait of an hour, waited for a thread that reads it and sleeps 0 (0): 2.000 ms
+a timer set again, from two hours to 10 ms (0): 10.000 ms
+a timer set again, from never to 24 days, beside a thread that computes (0): 0.000 ms

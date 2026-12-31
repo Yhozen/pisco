@@ -727,7 +727,7 @@ was left on. 9,728 constant buffers were given a slot, all in one slab of 4 MiB;
 (its seven dynamic vertex buffers of 1 MiB, two slots each, and the rest); the module's memory 1,312 MiB; no wait for
 the GPU.
 
-Not done: a default buffer keeps memory of its own ([one slot, or two](#one-copy-of-a-buffer-written-once)), and a write
+Not done: a default buffer of more than 4 KiB keeps memory of its own ([one slot, or two](#one-copy-of-a-buffer-written-once)), and a write
 that comes back to a slot the GPU may still read waits, as `pools.c`'s default pool does (a small vertex or index buffer
 no longer: [below](#small-default-buffers-written-many-times-a-frame)). Dynamic vertex and index buffers take their slots from the
 slabs now ([below](#what-direct3d-11s-dynamic-buffers-cost)).
@@ -858,6 +858,27 @@ times: with two slots a buffer its four frames wait 279 times to write a buffer,
 frame that are left, one is the large buffer's, at its limit. What it costs: the GPU's buffer grows with the guest's
 memory (the page makes it the same size), a buffer keeps its slots until it is released, and the limit is each buffer's:
 nothing limits the sum over all of them.
+
+#### Small buffers are parts of a slab from the start
+
+An engine may make small buffers anew each frame for its small meshes, fill them when it makes them, draw once and let
+them go. Unreal Engine 5 does: Gothic 1 Remake makes about 110 a frame of 12 to 48 bytes, 22 of them for indices and
+the others for vertices that shaders can read too. Each was a GPU buffer made, asked for and destroyed, and a bind group that no later
+frame could use again. It also makes 4 dynamic ones of 64 bytes a frame that shaders read, which had 1,024 slots of their own
+each, 256 KiB. Since 2026-12-28 (`rt/windows/d3d11.c`, `in_slabs`):
+
+- **Which ones.** A default or immutable buffer of up to 4 KiB (`SMALL_MOST`) and a dynamic one of up to 64 KiB, when it is only of
+  vertices, of indices or read by shaders, in any mix: typed, raw or structured. No unordered access, no stream output,
+  no indirect arguments. (Constant buffers, and dynamic vertices and indices, were there before.)
+- **A view follows its buffer.** A table says of a view the slab's number and the element where the slot begins, and
+  the bytes left where elements do not divide a multiple of 256. It is written again when the slot is another one.
+- **A copy between two of them** can be a copy within one GPU buffer, which WebGPU refuses. The page takes it through a buffer
+  of its own (`GPU_L_COPY_BUFFER`). Direct3D 12 allows such a copy too, and there the page had an error before.
+- **Queries' answers** are 8,192 to a buffer, not one each. A query's place is used again once the GPU is done with it.
+
+`d3d11typed` reads 24 such buffers side by side, writes a part of one, copies one into another and one into itself.
+`d3d11cbs` draws with buffers that move to the slabs, and again with small ones (`--small`), which are there from the start.
+What it gave is in [rendering.md](rendering.md#the-pages-garbage).
 
 A frame of a game can be captured and drawn again without the game (`SW_GPU_CAPTURE`, `tools/gpu-replay.mjs`:
 [rendering.md](rendering.md#a-frame-captured-and-drawn-again)), in Node and in the page, to measure what it costs each
@@ -1033,7 +1054,8 @@ real DXBC (shader model 5.0), and the GPU back end translates it when it first s
 - **The back end** (`backend.js`, `shader(digest, bytes)`): when `shaders/<digest>.wgsl` and `.json` are not there
   and the container is DXBC with `SHDR` or `SHEX`, it translates the container and uses the result as it would the
   files. It says so once a shader: `gpu: shader <digest> translated at run time (<ms> ms)`. A translation that
-  throws is logged and the shader draws nothing, as one without files did. DXIL is still translated ahead of time
+  throws is logged and the shader draws nothing, as one without files did. (Since 2026-12-26 the page translates first and
+  asks for the files only where it cannot: [rendering.md](rendering.md#what-it-does-now).) DXIL is still translated ahead of time
   only (dxil2spv and naga are native tools). Direct3D 12's pipeline states carry their blobs the same way, so a
   DXBC shader there is translated too.
 - **Node's null back end** (`null.js`) translates such a shader as well, so a run in Node fails on a shader the
@@ -1074,7 +1096,7 @@ answered. They are answered now, without building either image (each takes the m
   app reads the base's and the recipe's `[registry]` too; an `HKEY` is pointer-sized there. A key's subkeys are
   the keys of the values below it.
 - **XInput** (`ezGameEngine.dll`), `rt/windows-x64/xinput.c`: `XInputGetState` reads controller 0 from the host's
-  first gamepad, the block GameInput reads (`rt/gdk/gameinput.c` opens it once for both), as XInput's buttons,
+  first gamepad, the block GameInput reads (`rt/pad.c` opens it once for all), as XInput's buttons,
   triggers and sticks; without a gamepad, or for controllers 1 to 3, `ERROR_DEVICE_NOT_CONNECTED`.
   `XInputSetState` accepts a vibration and plays nothing. Nothing loads XInput by name, so it has no module handle.
 - **The CRT**: `_open`, `_wopen` and `_close` (zlib's `gzopen`), with descriptors from 3 up that `_read`, `_write`,
@@ -1442,7 +1464,8 @@ Waits with a time-out end on the clock's time, on any thread; WASAPI's event is 
 Every thread that waits or blocks is counted; when all of them are, the clock moves to the earliest wake time, so a
 frame thread that waits for a sleeping thread (a join at exit, an event another thread sets after a sleep) goes on.
 A thread that only spins (64 `Sleep(0)` or reads since the clock last moved) counts as waiting. If the frame thread
-waits and nothing changes for a second of the host's time, the clock moves on anyway, and the log says so.
+waits and nothing changes for a second of the host's time, the clock moves on anyway, and the log says so
+(not to the end of a wait of an hour or more: [sessions.md](spec/sessions.md#time)).
 
 `fixtures/clockthreads` (`tests/run.sh clockthreads`) has the three kinds of thread: one calls `Sleep(10)` in a loop,
 one waits 500 ms on an event nobody sets, sleeps 250 ms and signals the main thread, one spins on `Sleep(0)`, while

@@ -82,6 +82,12 @@ static void versions(void) {
   sprintf(line, "RtlGetVersion, RTL_OSVERSIONINFOEXW: 0x%lx, %lu.%lu.%lu, platform %lu, suites 0x%x, product type %u\n",
     (unsigned long)st, r.dwMajorVersion, r.dwMinorVersion, r.dwBuildNumber, r.dwPlatformId, r.wSuiteMask, r.wProductType);
   out(line);
+  // any other size: the version and an empty name, and nothing past them (Windows 11 does the same)
+  RTL_OSVERSIONINFOEXW o; memset(&o, 0xAA, sizeof o); o.dwOSVersionInfoSize = sizeof(OSVERSIONINFOEXA);
+  st = RtlGetVersion((RTL_OSVERSIONINFOW *)&o);
+  sprintf(line, "RtlGetVersion, %u bytes: 0x%lx, %lu.%lu.%lu, platform %lu, name 0x%04x 0x%04x, suites 0x%x\n", (unsigned)sizeof(OSVERSIONINFOEXA),
+    (unsigned long)st, o.dwMajorVersion, o.dwMinorVersion, o.dwBuildNumber, o.dwPlatformId, o.szCSDVersion[0], o.szCSDVersion[1], o.wSuiteMask);
+  out(line);
   // the PEB's OSMajorVersion (+0x118), OSMinorVersion (+0x11C), OSBuildNumber (+0x120), OSPlatformId (+0x124)
   const BYTE *peb = (const BYTE *)NtCurrentTeb()->ProcessEnvironmentBlock;
   sprintf(line, "the PEB: %lu.%lu.%u, platform %lu\n", *(const ULONG *)(peb + 0x118), *(const ULONG *)(peb + 0x11C), *(const USHORT *)(peb + 0x120), *(const ULONG *)(peb + 0x124));

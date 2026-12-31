@@ -457,7 +457,7 @@ dependencies = [
 
 [[package]]
 name = "pisco"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "cab",
  "codepage",
@@ -474,7 +474,7 @@ dependencies = [
 
 [[package]]
 name = "pisco-lifter"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "capstone-sys",
  "iced-x86",

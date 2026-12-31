@@ -112,19 +112,25 @@ IMP(dxgi, Adapter_EnumOutputs) {
   if (ARG(2)) MP(ARG(2)) = o;
   RET(o && ARG(2) ? S_OK : DXGI_ERROR_NOT_FOUND);
 }
-// The adapter's own video memory. A desktop's (a runtime with rt_dxgi_output) has a fixed figure, as WebGPU tells none:
-// 1 GiB for a 32-bit program, which may keep it as a signed number, 4 GiB for a 64-bit one. A game sizes its texture
-// streaming by it: with none, BioShock Remastered's budget is 0 and its textures stay at 64 texels. The console's: none,
-// its memory is shared
-static u64 own_memory(void) { return !rt_dxgi_output ? 0 : PTR_SIZE == 4 ? 1ull << 30 : 4ull << 30; }
+// The adapter's own video memory. A desktop's (a runtime with rt_dxgi_output) is what the host says for a 64-bit program, or a fixed
+// figure where it says none, as WebGPU does not: 4 GiB; and 1 GiB for a 32-bit one, which may keep it as a signed number. A game sizes
+// its texture streaming by it: with none, BioShock Remastered's budget is 0 and its textures stay at 64 texels; with 4 GiB
+// Gothic 1 Remake's stay blurred at its "High" settings. The console's: none, its memory is shared
+static u64 own_memory(void) {
+  if (!rt_dxgi_output || PTR_SIZE == 4) return rt_dxgi_output ? 1ull << 30 : 0;
+  const char *e = getenv("SW_GPU_MEMORY"); u64 told = e ? strtoull(e, 0, 10) : 0; return told ? told << 20 : 4ull << 30;
+}
 // DXGI_ADAPTER_DESC(1): description (128 UTF-16 units), four ids, three memory sizes (SIZE_T: the guest's width), the
 // LUID (the device's), then DESC1's flags. Returns where the flags are.
 static u64 adapter_desc(Cpu *c) {
   u64 d = ARG(1); if (!d) { RET(E_INVALIDARG); return 0; }
   u64 luid = d + 272 + 3 * PTR_SIZE;
   memset((void *)GP(d), 0, (size_t)(luid + 8 - d));
-  const char *name = "pisco WebGPU (D3D12.X)";
+  const char *name = rt_dxgi_output ? "pisco WebGPU" : "pisco WebGPU (D3D12.X)";
   for (int i = 0; name[i]; i++) M16(d + 2 * i) = (u8)name[i];
+  // vendor and device: a PC's card has both, and Metro Exodus takes a Direct3D 12 adapter whose device is 0 for none. WebGPU
+  // does not tell the card's. These are nobody's: a game that knows a maker's cards takes its way for an unknown one
+  if (rt_dxgi_output) { M32(d + 256) = 0x5357; M32(d + 260) = 0x5357; }
   // dedicated video memory; dedicated system memory: none; shared system memory: the console's (all a 32-bit SIZE_T holds, there)
   u64 shared = 13824ull << 20;
   MP(d + 272) = own_memory(); MP(d + 272 + PTR_SIZE) = 0; MP(d + 272 + 2 * PTR_SIZE) = PTR_SIZE == 4 && shared > 0xFFFFFFFFu ? 0xFFFFFFFFu : shared;

@@ -4,8 +4,8 @@ A 64-bit Windows game of 2016 on Direct3D 11 or 12: Crystal Dynamics' engine (it
 by Nixxes, with FMOD Ex and Scaleform linked into the exe, Bink 2 movies, and GOG's stand-in for Steam's API over
 GOG Galaxy. This page is its census (milestone RT0): what it is made of, what it asks of Windows, what PISCO lacked
 for it, and a plan; then what was done: [its code builds](#the-first-lift-rt1-2026-12-21), [it
-starts](#the-start-rt2-2026-12-21), and [it shows frames](#the-first-frames-rt3-under-way), so far in Node with no
-GPU. The game's files, Microsoft's DLLs, shader dumps and
+starts](#the-start-rt2-2026-12-21), [it runs in Node with no GPU](#the-first-frames-rt3), and [it is
+played in Chrome](#played-in-chrome), from the first mountain to London. The game's files, Microsoft's DLLs, shader dumps and
 disassembly stay outside the repository: this page holds names, counts, sizes and hashes only.
 
 The census was read from the installed files in place, with llvm-mingw's `llvm-readobj` and `llvm-objdump`,
@@ -545,7 +545,7 @@ shlwapi, iphlpapi, uxtheme and comdlg32. The functions the game loads by name ar
 
 ## The start (RT2, 2026-12-21)
 
-This is how far it came at first; [the next section](#the-first-frames-rt3-under-way) is how far it comes now.
+This is how far it came at first; [the next section](#the-first-frames-rt3) is how far it comes now.
 `tests/run.sh rottr` started the build in Node: `SW_STRICT=1`, `SW_CLOCK=16667`, and the recipe's
 `-nolauncher`, which skips the settings window. The game's folder is read in place, and nothing is written to it.
 On the M1, the run takes about a second from Node's start to the stop. In order:
@@ -584,7 +584,7 @@ What the start needed, each a pull request of its own with its test:
 - the C runtime's (#421);
 - Galaxy (#422) and Tobii (#423).
 
-## The first frames (RT3, under way)
+## The first frames (RT3)
 
 **In Node: done** (2026-12-21). The command, to be run after a change to the runtime as well:
 
@@ -610,8 +610,24 @@ the virtual clock Bink's sound is not whole ([spec/sessions.md](spec/sessions.md
 The run gets no input, and Node draws nothing, so it does not say what was on the screen. The game saves through
 Galaxy's storage ([above](#the-stores)), and what it writes to its registry is kept with its saves.
 
-**In Chrome: open.** The milestone asks for pictures of the logos and the menu, from a commit of main, looked at by a
-person. They are not on this page yet, so RT3 is not done.
+## Played in Chrome
+
+On 2026-12-22 a person played it in their own Chrome on an M1 with 16 GB, on Direct3D 11 at 1280x720, from a new game
+over the first mountain to London. Up to there the player found nothing wrong but the faces: no mouth moved in speech.
+In London the picture had white blobs, hair was black in small squares, and the sound crackled until the page was loaded
+again. What was found and changed for the picture and the faces:
+
+- A texture that is cleared and then only read showed what it held before.
+- A pixel shader that asks for the depth test before it runs did not get it, so pixels behind a wall still wrote.
+- A vertex shader that reads its vertex's number got one counted from another place, and read another mesh's elements
+  or zeros ([above](#the-shaders)).
+
+After that a run in headless Chrome, from a save in London, showed no blob and no square, had no WebGPU error, and went on
+into Syria. The sound was given two repairs the same day; that one of them was the crackle's cause was not shown. The build a person plays since is main at `b3607485`: headless, with anti-aliasing off, it had 36 to 38 frames a
+second on the first ice wall and 44 on the rope. The tab and Chrome's GPU process took 7 to 8.5 GB together.
+
+Not known: how a person finds the game after London; its pictures beside Windows'; the sound beside Windows';
+a gamepad; Direct3D 12 (RT7).
 
 ## Not found out
 

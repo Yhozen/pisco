@@ -38,6 +38,19 @@ IMP(ucrtbase, _get_initial_narrow_environment) { init_globals(); RET(MP(environ_
 IMP(ucrtbase, _set_app_type) {}
 IMP(ucrtbase, _set_invalid_parameter_handler) { RET(0); }
 IMP(ucrtbase, _set_new_mode) { RET(0); }
+// (category, locale or null): the only locale is "C", as setlocale's (msvcrt.c)
+IMP(ucrtbase, _wsetlocale) { static u64 name; if (!name) { name = (uptr)calloc(2, 2); M16(name) = 'C'; } RET(name); }
+IMP(ucrtbase, _heapmin) { RET(0); }   // (nothing to give back)
+// (dst, size, src, count): at most count characters (_TRUNCATE: what fits) after dst's, and a zero; 0, EINVAL 22, ERANGE 34, STRUNCATE 80
+IMP(ucrtbase, strncat_s) {
+  u64 size = ARG(1), n = ARG(3); char *d = GSTR(ARG(0));
+  if (!ARG(0) || !size) { RET(22); return; }
+  u64 l = strnlen(d, size); if (l == size) { d[0] = 0; RET(22); return; }
+  if (!ARG(2)) { if (!n) { RET(0); return; } d[0] = 0; RET(22); return; }
+  u64 room = size - l - 1, k = strnlen(GSTR(ARG(2)), n == GUEST_SIZE_MAX ? room + 1 : n);
+  if (k > room) { if (n == GUEST_SIZE_MAX) { memcpy(d + l, GSTR(ARG(2)), room); d[size - 1] = 0; RET(80); return; } d[0] = 0; RET(34); return; }
+  memcpy(d + l, GSTR(ARG(2)), k); d[l + k] = 0; RET(0);
+}
 IMP(ucrtbase, _configthreadlocale) { RET(2); }
 IMP(ucrtbase, _fpreset) {}
 IMP(ucrtbase, _seh_filter_exe) { RET(0); } // EXCEPTION_CONTINUE_SEARCH
@@ -53,6 +66,17 @@ IMP(ucrtbase, rand) {
   do n = s * 214013u + 2531011u; while (!__atomic_compare_exchange_n(&rand_state, &s, n, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED));
   RET((n >> 16) & 0x7FFF);
 }
+// (the heap below malloc: the same one here)
+IMP(ucrtbase, _malloc_base) { RET((uptr)calloc(1, ARG(0) ? ARG(0) : 1)); }
+IMP(ucrtbase, _calloc_base) { RET((uptr)calloc(ARG(0) ? ARG(0) : 1, ARG(1) ? ARG(1) : 1)); }
+IMP(ucrtbase, _free_base) { free((void *)GP(ARG(0))); }
+IMP(ucrtbase, _recalloc) { // (block, count, size): realloc, what is new zeroed
+  u64 n = ARG(1) * ARG(2), had = ARG(0) ? malloc_usable_size((void *)GP(ARG(0))) : 0; u8 *p = realloc((void *)GP(ARG(0)), n ? n : 1);
+  if (p && n > had) memset(p + had, 0, n - had);
+  RET((uptr)p);
+}
+IMP(ucrtbase, _resetstkoflw) { RET(1); }
+IMP(ucrtbase, _ismbblead) { RET(0); }   // (the "C" locale's code page has no lead bytes)
 IMP(ucrtbase, _register_onexit_function) {
   // an _onexit_table_t: first / last / end pointers into a malloc'd array (the guest's pointers: 4 bytes in a 32-bit app)
   u64 t = ARG(0), fn = ARG(1);
@@ -139,7 +163,7 @@ IMP(ucrtbase, __stdio_common_vfwprintf) { RET(0); }
 // wide printf: the format narrowed with Microsoft's wide meanings made explicit (%s and %c: wide, %S: narrow),
 // formatted by the narrow formatter, then widened into the caller's buffer. Returns the length, or -1 when
 // `cap` (in characters) is too small; the result is truncated and terminated then.
-static int wide_format(Cpu *c, u64 buf, u64 cap, u64 wfmt, u64 va) {
+int rt_wide_format(Cpu *c, u64 buf, u64 cap, u64 wfmt, u64 va) {
   const wchar16 *w = GWSTR(wfmt); size_t n = rt_wcslen(w);
   char *f = malloc(2 * n + 1), *o = f;
   for (size_t i = 0; i < n; i++) {
@@ -162,10 +186,10 @@ static int wide_format(Cpu *c, u64 buf, u64 cap, u64 wfmt, u64 va) {
   free(f); free((void *)GP(tmp));
   return ok || !buf ? len : -1;
 }
-IMP(ucrtbase, __stdio_common_vswprintf) { int n = wide_format(c, OA(1), OA(2), OA(3), OA(5)); RET((s64)n); } // (options, buffer, count, format, locale, va_list)
-IMP(ucrtbase, __stdio_common_vswprintf_s) { int n = wide_format(c, OA(1), OA(2), OA(3), OA(5)); RET((s64)n); }
+IMP(ucrtbase, __stdio_common_vswprintf) { int n = rt_wide_format(c, OA(1), OA(2), OA(3), OA(5)); RET((s64)n); } // (options, buffer, count, format, locale, va_list)
+IMP(ucrtbase, __stdio_common_vswprintf_s) { int n = rt_wide_format(c, OA(1), OA(2), OA(3), OA(5)); RET((s64)n); }
 IMP(ucrtbase, __stdio_common_vsnwprintf_s) { // (options, buffer, count, max, format, locale, va_list)
-  u64 cap = OA(2), max = OA(3); int n = wide_format(c, OA(1), max + 1 < cap ? max + 1 : cap, OA(4), OA(6)); RET((s64)n);
+  u64 cap = OA(2), max = OA(3); int n = rt_wide_format(c, OA(1), max + 1 < cap ? max + 1 : cap, OA(4), OA(6)); RET((s64)n);
 }
 u32 rt_ucrt_fmode(void) { return fmode ? M32(fmode) : 0; }
 IMP(ucrtbase, _set_fmode) { init_globals(); M32(fmode) = (u32)ARG(0); RET(0); }
@@ -216,6 +240,7 @@ IMP(ucrtbase, _wremove) { WIDE_NAME(vfs_remove(n, 0)); }
 IMP(ucrtbase, _rmdir) { RET(file_result(c, vfs_remove(GSTR(ARG(0)), 1))); }
 IMP(ucrtbase, _wrmdir) { WIDE_NAME(vfs_remove(n, 1)); }
 IMP(ucrtbase, _chdir) { RET(file_result(c, vfs_chdir(GSTR(ARG(0))))); }
+IMP(ucrtbase, _chdrive) { u32 d = (u32)ARG(0); if (d == 3) { RET(0); return; } M32(THREAD(c)->teb + TEB_ERRNO) = d < 1 || d > 26 ? 22 : 13; RET(-1); }   // 3 is C:, the only drive
 IMP(ucrtbase, _wchdir) { WIDE_NAME(vfs_chdir(n)); }
 IMP(ucrtbase, rename) { RET(file_result(c, vfs_rename(GSTR(ARG(0)), GSTR(ARG(1)), 0))); }
 IMP(ucrtbase, _wrename) { char *a = rt_narrow(GWSTR(ARG(0))), *b = rt_narrow(GWSTR(ARG(1))); RET(file_result(c, vfs_rename(a, b, 0))); free(a); free(b); }
@@ -521,6 +546,7 @@ IMP(ucrtbase, atol) { RET((u64)(s64)(s32)atol(GSTR(ARG(0)))); }
 IMP(ucrtbase, strtold) { const char *s = GSTR(ARG(0)); char *e; double v = strtod(s, &e); if (ARG(1)) MP(ARG(1)) = ARG(0) + (u64)(e - s); DRET(v); }   // (a long double is a double on Windows)
 IMP(ucrtbase, strtof) { const char *s = GSTR(ARG(0)); char *e; float v = strtof(s, &e); if (ARG(1)) MP(ARG(1)) = ARG(0) + (u64)(e - s); FRET(v); }
 IMP(ucrtbase, btowc) { s32 ch = (s32)ARG(0); RET(ch < 0 || ch > 255 ? 0xffff : (u16)ch); }
+IMP(ucrtbase, wctob) { u16 ch = (u16)ARG(0); RET(ch > 255 ? (u32)-1 : ch < 128 ? ch : (u32)(s32)(signed char)ch); }   // EOF; a char's value, which is signed
 IMP(ucrtbase, strcspn) { RET(strcspn(GSTR(ARG(0)), GSTR(ARG(1)))); }
 IMP(ucrtbase, __strncnt) { const char *s = GSTR(ARG(0)); u64 n = ARG(1), i = 0; while (i < n && s[i]) i++; RET(i); }
 IMP(ucrtbase, wcsncmp) { const wchar16 *a = GWSTR(ARG(0)), *b = GWSTR(ARG(1)); u64 n = ARG(2); for (u64 i = 0; i < n; i++) { if (a[i] != b[i]) { RET(a[i] < b[i] ? (u64)-1 : 1); return; } if (!a[i]) break; } RET(0); }

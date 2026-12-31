@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "Strife"
+year = 2015
+maker = "S2 Games"
+publisher = "S2 Games"
+blurb = "A 2015 five-against-five arena game. Its practice match against bots builds from your own copy."
+about = """
+A multiplayer online battle arena of 2015, in the 32-bit Windows version that Steam installs. Two teams of five heroes
+fight over three lanes. This is its practice match: you and nine bots, with no server and no account.
+
+We may not give it to you. If you own it on Steam, PISCO builds it from the folder Steam installed, on your computer.
+The files never leave your computer.
+"""
+devices = ["keyboard", "mouse"]
+
+[get.game]
+how = "Your own copy, installed by Steam: the folder steamapps/common/Strife."
+
+[get.redist]
+how = "Three 32-bit Microsoft files in one folder: msvcr120.dll and msvcp120.dll (Visual C++ 2013) and d3dx10_43.dll (DirectX, June 2010)."
+
+# How the launcher draws its title card (docs/spec/catalogue.md#card): a gradient, the title's ink and type, a motif.
+[card]
+colours = ["#1d3550", "#0a121c"]
+ink = "#f0c674"
+motif = "stripes"
+face = "wide"

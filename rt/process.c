@@ -139,10 +139,13 @@ static ImportFn find_import(const char *full) {
   int crt = !strncmp(full, "api-ms-win-crt-", 15) || !strncmp(full, "ucrtbase.dll!", 13) || !strncmp(full, "vcruntime140.dll!", 17) || !strncmp(full, "msvcrt.dll!", 11);
   int core = !strncmp(full, "api-ms-win-core-", 16) || !strncmp(full, "kernelbase.dll!", 15) || !strncmp(full, "ntdll.dll!", 10) || !strncmp(full, "ext-ms-win-", 11);
   if (crt) {
+    if (!strncmp(name, "_o_", 3)) name += 3;   // (api-ms-win-crt-private's names for ucrtbase's functions)
     snprintf(alt, sizeof alt, "ucrtbase.dll!%s", name); if ((f = find_exact(alt))) return f;
     snprintf(alt, sizeof alt, "msvcrt.dll!%s", name); if ((f = find_exact(alt))) return f;
   }
   if (core) { snprintf(alt, sizeof alt, "kernel32.dll!%s", name); if ((f = find_exact(alt))) return f; }
+  if (!strncmp(full, "api-ms-win-core-com-", 20)) { snprintf(alt, sizeof alt, "ole32.dll!%s", name); if ((f = find_exact(alt))) return f; }
+  if (!strncmp(full, "api-ms-win-eventing-", 20)) { snprintf(alt, sizeof alt, "advapi32.dll!%s", name); if ((f = find_exact(alt))) return f; }
   // psapi.dll's functions are kernel32's, named K32...
   if (!strncmp(full, "psapi.dll!", 10)) { snprintf(alt, sizeof alt, "kernel32.dll!K32%s", name); if ((f = find_exact(alt))) return f; }
   // vulkan-1.dll's functions are the runtime's IMP(vulkan_1, ...): a C name has no hyphen
@@ -166,8 +169,11 @@ static ImportFn find_import(const char *full) {
 }
 // An import nothing implements: a stub that logs its first call and returns what the DLL's functions
 // usually return (E_NOTIMPL for the console's HRESULT APIs, an error for Vulkan's, 0 otherwise), as XCL does.
-// SW_STRICT=1 stops instead.
+// SW_STRICT=1 stops instead. A function of Steam's API always stops: for several of them 0 is a yes (SteamAPI_InitFlat:
+// Steam started; UserHasLicenseForApp: the app is owned), and only the player's own Steam gives one (docs/spec/host.md#steam). By the functions' names too:
+// the DLL may have another name
 static int strict = -1;
+static int steams(const char *full) { return !strncmp(full, "steam_api", 9) || strstr(full, "!SteamAPI_") || strstr(full, "!SteamInternal_") || strstr(full, "!SteamGameServer_"); }
 static u32 stub_value(const char *full) {
   if (strstr(full, "X::#")) return 0; // a D3D12.X extension slot no one models: 0, as XCL answers them
   if (!strncmp(full, "vulkan-1.dll!", 13)) // VK_ERROR_INITIALIZATION_FAILED: a Vulkan command not implemented never says VK_SUCCESS;
@@ -289,7 +295,7 @@ static __attribute__((noinline)) void call_other(Cpu *c, u64 t) {   // an import
 #endif
     if (!import_fn[i]) {
       if (strict < 0) { const char *e = getenv("SW_STRICT"); strict = e && *e == '1'; }
-      if (strict) rt_fatal("import not implemented: %s (called from 0x%llx)", import_name_of[i], (u64)MP(R[RSP]));
+      if (strict || steams(import_name_of[i])) rt_fatal("import not implemented: %s (called from 0x%llx)", import_name_of[i], (u64)MP(R[RSP]));
       static u8 told[IMPORT_MAX];
       if (!told[i]) { told[i] = 1; rt_log("stub: %s (called from 0x%llx) returns 0x%x", import_name_of[i], (u64)MP(R[RSP]), stub_value(import_name_of[i])); }
       R[RAX] = stub_value(import_name_of[i]);
@@ -336,8 +342,8 @@ void rt_call(Cpu *c, u64 t) { if (!rt_call_found(c, t)) call_other(c, t); }
 // about to find its flag set, is not taken for an idle one. Reads of the clock by another thread count for nothing
 // (ezEngine's profiling reads it in every scope).
 // If the frame thread waits and nothing changes for a second of the host's time (a thread spins on memory or on
-// the clock, or computes without a wait), the clock moves to the earliest waker anyway: the one case decided by the
-// host's time.
+// the clock, or computes without a wait), the clock moves to the earliest waker anyway, but for waits of an
+// hour or more: the one case decided by the host's time.
 static pthread_mutex_t vc_lock = PTHREAD_MUTEX_INITIALIZER;
 static ClockWait *vc_waiters;              // every armed wait
 static u32 vc_live = 1, vc_waiting;        // the app's threads (the first one included); those counted as waiting
@@ -362,18 +368,31 @@ static void vc_unlink(ClockWait *w) {   // vc_lock held
   w->armed = 0; vc_armed--; vc_epoch++;
 }
 static void vc_arm_node(ClockWait *w, pthread_mutex_t *m, pthread_cond_t *cv, const void *key, u64 wake) {   // vc_lock held
+  // 2: a far wait, of an hour or more, as one of 2^31 - 1 ms. It stands for ever, and is not what a thread that computes or
+  // watches the clock is waiting for. Decided once for each end it has (a timer that is set again gives its waiter another);
+  // some seconds under the hour, since the clock may have moved since the caller added it up
+  int kind = w->armed && w->wake == wake ? w->armed : wake != CLOCK_NEVER && wake >= rt_clock_virtual_us() + 3590000000ull ? 2 : 1;
   w->m = m; w->cv = cv; w->key = key; w->wake = wake;
-  if (!w->armed) { w->armed = 1; w->self = pthread_self(); w->next = vc_waiters; vc_waiters = w; vc_armed++; vc_count(w); }
-  else if (w->released) vc_count(w);
+  if (!w->armed) { w->armed = kind; w->self = pthread_self(); w->next = vc_waiters; vc_waiters = w; vc_armed++; vc_count(w); return; }
+  w->armed = kind;
+  if (w->released) vc_count(w);
 }
 static void vc_arm(ClockWait *w, pthread_mutex_t *m, pthread_cond_t *cv, const void *key, u64 wake) { vc_unlink(&vc_spin); vc_arm_node(w, m, cv, key, wake); }
-// every thread waits: the earliest time one wakes at, or 0 (vc_lock held)
+// every thread waits: the earliest time one wakes at, or 0 (vc_lock held). One that sleeps 0 in a loop may be watching the
+// clock: beside a far wait it gets a millisecond at a time, one for each state of the waits (another thread may look again
+// before the clock's move has changed that)
 static u64 vc_next(void) {
   if (vc_waiting < vc_live || vc_pending) return 0;
-  u64 t = CLOCK_NEVER;
+  static u64 seen = ~0ull, step;
+  u64 t = CLOCK_NEVER; int spins = 0, far = 0;
   for (ClockWait *w = vc_waiters; w; w = w->next) if (!w->released) {
+    spins |= w->spin;
     if (w->spin && !(w->seen == vc_epoch && w->twice)) return 0;   // not twice since the last change: it may be at work
-    if (w->wake < t) t = w->wake;
+    if (w->wake < t) { t = w->wake; far = w->armed == 2; }
+  }
+  if (spins && far) {
+    if (seen != vc_epoch) { seen = vc_epoch; step = rt_clock_virtual_us() + 1000; }
+    return step < t ? step : t;
   }
   return t == CLOCK_NEVER ? 0 : t;
 }
@@ -386,7 +405,7 @@ static u64 vc_fallback(void) {
   if (now - since < 1000000) return 0;
   int frame_waits = !vc_has_frame; u64 t = CLOCK_NEVER;
   for (ClockWait *w = vc_waiters; w; w = w->next) if (!w->released) {
-    if (w->wake < t) t = w->wake;
+    if (w->wake < t && w->armed != 2) t = w->wake;   // (a far wait counts as none: a thread that computes is waited for, one that reads the clock gets its millisecond)
     if (vc_has_frame && !w->spin && pthread_equal(w->self, vc_frame)) frame_waits = 1;
   }
   if (t == CLOCK_NEVER && __atomic_load_n(&vc_readers, __ATOMIC_ACQUIRE)) t = rt_clock_virtual_us() + 1000;
@@ -592,7 +611,8 @@ static int take_ready(Object *const *os, u32 n, int all, Thread *me) {
 typedef struct Waiter {
   struct Waiter *next, **link;      // the list; what points at this one
   Object *const *os; u32 n; int all; Thread *me;
-  int got;                          // what rt_signal took for it (take_ready), or -1
+  int got;                          // what rt_signal took for it (take_ready), or -1; WAIT_CALLS: calls were queued to its thread
+  int alert;                        // an alertable wait: a call queued to its thread ends it (rt_calls_queue)
   pthread_cond_t cv;
 } Waiter;
 static Waiter *wait_first, **wait_end = &wait_first;
@@ -623,11 +643,48 @@ void rt_timer_set(Object *o, int arm, u64 in, u64 period) {
   if (virt) { rt_clock_release(&rt_wait_cond); pthread_cond_broadcast(&rt_wait_cond); }
   pthread_mutex_unlock(&rt_wait_lock);
 }
+// The calls queued to a thread (QueueUserAPC), which it makes in its next alertable wait, before that wait looks at its
+// objects, and as it starts: all of them, and those they queue. Under rt_wait_lock
+enum { WAIT_CALLS = 0xC0 };         // WAIT_IO_COMPLETION
+typedef struct Queued { struct Queued *next; Thread *t; u64 fn, arg; } Queued;
+static Queued *queued, **queued_end = &queued;
+static int calls_wait(Thread *t) { for (Queued *q = queued; q; q = q->next) if (q->t == t) return 1; return 0; }
+int rt_calls_queue(Object *thread, u64 fn, u64 arg) { // 0: the thread has ended
+  Queued *q = malloc(sizeof *q); *q = (Queued){.fn = fn, .arg = arg, .t = thread->thread};
+  pthread_mutex_lock(&rt_wait_lock);
+  if (thread->signaled) { pthread_mutex_unlock(&rt_wait_lock); free(q); return 0; }
+  *queued_end = q; queued_end = &q->next;
+  int virt = rt_clock_virtual();
+  for (Waiter *w = wait_first; w; w = w->next) if (w->alert && w->me == q->t) { w->got = WAIT_CALLS; wait_leave(w); if (!virt) pthread_cond_signal(&w->cv); break; }
+  if (virt) { rt_clock_release(&rt_wait_cond); pthread_cond_broadcast(&rt_wait_cond); }
+  pthread_mutex_unlock(&rt_wait_lock);
+  return 1;
+}
+static Queued *calls_take(Thread *t) {   // (rt_wait_lock held)
+  for (Queued **p = &queued, *q; (q = *p); p = &q->next) if (q->t == t) { if (!(*p = q->next)) queued_end = p; return q; }
+  return 0;
+}
+int rt_calls_run(Cpu *c) {   // how many it made
+  int n = 0;
+  for (;;) {
+    if (!__atomic_load_n(&queued, __ATOMIC_ACQUIRE)) return n;
+    pthread_mutex_lock(&rt_wait_lock); Queued *q = calls_take(THREAD(c)); pthread_mutex_unlock(&rt_wait_lock);
+    if (!q) return n;
+    u64 fn = q->fn, arg = q->arg; free(q); n++; rt_guest_call(c, fn, arg, 0, 0, 0);
+  }
+}
 // WAIT_OBJECT_0 + i, WAIT_TIMEOUT (0x102) or WAIT_FAILED
 // A virtual clock: the wait counts as one (rt_clock_wait). After the first frame a time-out is the clock's: the
 // wait ends when the clock gets there, on any thread. Before it, the host's, as on the host's clock.
 __attribute__((weak)) u64 rt_wait_device(Object *const *os, u32 n);   // wasapi.c, in the bases that have it
-u32 rt_wait(Cpu *c, u32 n, const u64 *hs, int all, u32 ms) {
+static u32 wait_for(Cpu *c, u32 n, const u64 *hs, int all, u32 ms, int alert);
+u32 rt_wait(Cpu *c, u32 n, const u64 *hs, int all, u32 ms) { return wait_for(c, n, hs, all, ms, 0); }
+u32 rt_wait_alertable(Cpu *c, u32 n, const u64 *hs, int all, u32 ms) {
+  u32 r = wait_for(c, n, hs, all, ms, 1);
+  if (r == WAIT_CALLS) rt_calls_run(c);
+  return r;
+}
+static u32 wait_for(Cpu *c, u32 n, const u64 *hs, int all, u32 ms, int alert) {
   Thread *me = THREAD(c);
   Object *os[64];
   if (n == 0 || n > 64) return 0xFFFFFFFF;
@@ -642,12 +699,13 @@ u32 rt_wait(Cpu *c, u32 n, const u64 *hs, int all, u32 ms) {
     os[i] = hs[i] == PSEUDO_THREAD ? me->handle : rt_handle_get(hs[i]);
     if (!os[i]) { pthread_mutex_unlock(&rt_wait_lock); SET_LAST_ERROR(6); return 0xFFFFFFFF; }
   }
+  if (alert && calls_wait(me)) { pthread_mutex_unlock(&rt_wait_lock); return WAIT_CALLS; }
   int got = take_ready(os, n, all, me);
   if (got >= 0 || !ms) { pthread_mutex_unlock(&rt_wait_lock); return got >= 0 ? (u32)got : 0x102; }
   // the wait lets go of the lock from here on: it holds its objects, as rt_handle_hold does, so that a CloseHandle meanwhile
   // frees none. A completion port has a count of its own for this: the end of its last handle ends the waits on it
   for (u32 i = 0; i < n; i++) if (os[i]->type == OBJ_PORT) rt_port_held(os[i], 1); else os[i]->refs++;
-  Waiter w = {.link = wait_end, .os = os, .n = n, .all = all, .me = me, .got = -1, .cv = PTHREAD_COND_INITIALIZER};
+  Waiter w = {.link = wait_end, .os = os, .n = n, .all = all, .me = me, .got = -1, .alert = alert, .cv = PTHREAD_COND_INITIALIZER};
   if (os[0]->type == OBJ_PORT) { w.link = &wait_first; w.next = wait_first; if (w.next) w.next->link = &w.next; else wait_end = &w.next; wait_first = &w; }
   else { *wait_end = &w; wait_end = &w.next; }
   ClockWait cw = {0}; int slept = 0, timers = 0;
@@ -690,7 +748,7 @@ u32 rt_wait(Cpu *c, u32 n, const u64 *hs, int all, u32 ms) {
     else pthread_cond_wait(&w.cv, &rt_wait_lock);
   }
   if ((got = w.got) < 0) wait_leave(&w);   // it gave up: a signal from now on is another wait's
-  int by_timer = timers && got >= 0 && !all && os[got]->type == OBJ_TIMER;
+  int by_timer = timers && got >= 0 && got < 64 && !all && os[got]->type == OBJ_TIMER;
   for (u32 i = 0; i < n; i++) if (os[i]->type == OBJ_PORT) rt_port_held(os[i], 0); else object_drop(os[i]);
   rt_clock_wait_end(&cw);
   pthread_mutex_unlock(&rt_wait_lock);
@@ -847,6 +905,7 @@ static void run_guest(Thread *t, u64 fn, u64 arg) {
   t->exit_jmp = &jb;
   if (!setjmp(jb)) {
     rt_thread_attach(t, 2); // DLL_THREAD_ATTACH
+    rt_calls_run(&t->cpu);
     t->exit_code = (u32)rt_guest_call(&t->cpu, fn, arg, 0, 0, 0);
   }
   t->exit_jmp = 0;
@@ -880,6 +939,7 @@ static void *thread_main(void *p) {
   if (fls) rt_vfree(fls);
   pthread_mutex_lock(&rt_wait_lock);
   t->handle->signaled = 1;
+  for (Queued *q; queued && (q = calls_take(t));) free(q);   // (nobody makes them now)
   rt_signal();
   pthread_mutex_unlock(&rt_wait_lock);
   vc_thread_end(1);
@@ -1090,11 +1150,23 @@ extern void rt_crt_init(void);
 extern const char *rt_command_line;
 int main(int argc, char **argv) {
   // the app's command line: the program name, then the arguments the host was given
-  { size_t n = 16; for (int i = 1; i < argc; i++) n += strlen(argv[i]) + 3;
+  { size_t n = 16; for (int i = 1; i < argc; i++) n += 2 * strlen(argv[i]) + 3;
     // (the program's path: where the image put it, SW_EXE, or the title's folder)
     const char *exe = getenv("SW_EXE"); char *cl = malloc(n + 600);
     if (exe && exe[0] && exe[1] == ':' && strlen(exe) < 500) snprintf(cl, 600, "\"%s\"", exe); else snprintf(cl, 300, "\"C:\\title\\%s\"", rt_modules[0].name);
-    for (int i = 1; i < argc; i++) { strcat(cl, strchr(argv[i], ' ') ? " \"" : " "); strcat(cl, argv[i]); if (strchr(argv[i], ' ')) strcat(cl, "\""); }
+    // (as Windows programs read it back, CommandLineToArgvW's rules: an argument with a space or none at all between
+    // quotes; a quote of its own as \", the backslashes before it, or before the closing quote, doubled)
+    char *o = cl + strlen(cl);
+    for (int i = 1; i < argc; i++) {
+      int quoted = !argv[i][0] || strpbrk(argv[i], " \t") != 0; size_t back = 0;
+      *o++ = ' '; if (quoted) *o++ = '"';
+      for (const char *a = argv[i]; *a; a++) {
+        if (*a == '"') { for (size_t k = 0; k < back + 1; k++) *o++ = '\\'; }
+        back = *a == '\\' ? back + 1 : 0; *o++ = *a;
+      }
+      if (quoted) { while (back--) *o++ = '\\'; *o++ = '"'; }
+    }
+    *o = 0;
     rt_command_line = cl; }
   const char *tr = getenv("SW_TRACE");
   rt_trace = tr ? atoi(tr) : 0;

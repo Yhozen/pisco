@@ -21,6 +21,9 @@
 //          &without=<feature>,... (WebGPU features the page does not ask the device for though the adapter has them:
 //          what a device without them draws)
 //          &stats=1 (the GPU back end's counters every 3 s, and the WebGPU errors by kind when there are new ones)
+//          &hitches=<ms> (each frame that took at least so long, in a line of the console with what it waited for: the
+//          app, pipelines, shaders, what the GPU gives back, the page itself, and the app's threads that waited for a file
+//          meanwhile; window.swStops(): the same as objects; web/gpu/stops.js, docs/rendering.md#a-long-frame-named)
 //          &passprobe=<s>@<u>,<v>;... (log the full-screen passes of the first frame begun <s> seconds in: each
 //          draw's targets, textures and constant buffers at those points; web/gpu/probe.js)
 //          &floatscan=<s>[,<limit>[,<frames>[,<all>]]] (after each draw of 2 frames begun <s> seconds in, count its float
@@ -44,23 +47,28 @@
 //          rather than the frame waiting for it), &pipelines=<ms> (a frame waits until <ms> after the last, then skips),
 //          &pipelines=wait (the default, or the image's: its recipe's [shaders] pipeline_wait); &warmup=0 (a run as the first: the pipelines of earlier runs, kept in OPFS,
 //          not made at the start, and the shaders translated in earlier runs, in the Cache API, not read; none kept);
-//          &foresight=0 (no pipeline guessed for a pixel shader as the app makes it, to compile it ahead)
+//          &foresight=0 (no pipeline guessed for a pixel shader as the app makes it, to compile it ahead);
+//          &storage=made (a render target has the usage for a shader's writes from the start, not from the first one: web/gpu/storage.js);
+//          &pieces=<n> (the work of a list sent in pieces of n passes; 0: in one; by default 20 on Apple's GPUs while the app asks for occlusion counts, else 0: web/gpu/pieces.js);
+//          window.swPipelines(): the record of pipelines, window.swSavePipelines(): the same as a download, pipelines.txt
 import { startBackend } from '../gpu/backend.js';
 import { startCapture } from '../gpu/capture.js';
 import { openDevice } from './gpu-device.js';
 import { statsLine } from '../gpu/pipelines.js';
-import { readImage, httpSource, opfsSource, fileUrl, Drive, driveName, rootedApp } from '../image.mjs';
+import { readImage, httpSource, opfsSource, fileUrl, Drive, driveName, rootedApp, words, asText } from '../image.mjs';
 import { createKernel } from '../kernel.mjs';
 import { memoryImport, appMemory, checkMemory } from '../memory64.mjs';
 import { fetchAhead } from './ahead.js';
 import { zoneRule } from '../zone.mjs';
 import { keeper, noticeLine } from './kept.js';
+import { DIK, eventRing } from './input.js';
 const q = new URLSearchParams(location.search);
 const status = document.getElementById('status'), out = document.getElementById('out'), canvas = document.getElementById('screen');
 const workers = [];   // (held here while they live)
 const pooled = new Map(); let pooledCount = 0;   // the pool's and the guest threads', by a number of their own
 let line = '';
 const POOL = 32; // guest threads come from workers the page starts ahead of time (see worker.js)
+const hitches = Math.max(0, +q.get('hitches') || 0);   // (the log of long frames: from how many ms, 0: none)
 let ctl, boot, memory, device, dir, drive = null, folder = null, wide = false;   // wide: a 64-bit memory (wasm64)
 // ---- the app's text: a terminal. Lines of cells, a cursor that moves (CR, LF as CR LF, BS, TAB, and the CSI
 // sequences for the cursor, erasing and the SGR colours: 16, 256 and 24-bit, bold, dim, italic, underline, reverse).
@@ -261,7 +269,7 @@ async function startAudio(addr) {
     }, 100);
   }
 }
-// ---- input: keys held and the first gamepad, into the app's input block (rt/gdk/gameinput.c) ----
+// ---- input: keys held and the first gamepad, into the app's input block (rt/pad.c) ----
 function startInput(addr) {
   const u32 = new Uint32Array(memory.buffer, addr, 32), f32 = new Float32Array(memory.buffer, addr, 32);
   // word 0 is odd while the page writes (a reader that sees it change, or odd, takes its copy again)
@@ -301,51 +309,31 @@ function startInput(addr) {
 // ---- input for a Windows desktop title (rt/windows-x86/input.c): the keyboard as DirectInput scan codes, the mouse as
 // relative motion under Pointer Lock (a click on the canvas takes the pointer; Escape gives it back, as browsers
 // do, and is passed on to the app as its Escape key) ----
-const DIK = { Escape: 0x01, Minus: 0x0C, Equal: 0x0D, Backspace: 0x0E, Tab: 0x0F, BracketLeft: 0x1A, BracketRight: 0x1B, Enter: 0x1C, ControlLeft: 0x1D,
-  Semicolon: 0x27, Quote: 0x28, Backquote: 0x29, ShiftLeft: 0x2A, Backslash: 0x2B, Comma: 0x33, Period: 0x34, Slash: 0x35, ShiftRight: 0x36,
-  NumpadMultiply: 0x37, AltLeft: 0x38, Space: 0x39, CapsLock: 0x3A, NumLock: 0x45, ScrollLock: 0x46, Numpad7: 0x47, Numpad8: 0x48, Numpad9: 0x49,
-  NumpadSubtract: 0x4A, Numpad4: 0x4B, Numpad5: 0x4C, Numpad6: 0x4D, NumpadAdd: 0x4E, Numpad1: 0x4F, Numpad2: 0x50, Numpad3: 0x51, Numpad0: 0x52,
-  NumpadDecimal: 0x53, IntlBackslash: 0x56, F11: 0x57, F12: 0x58, NumpadEnter: 0x9C, ControlRight: 0x9D, NumpadDivide: 0xB5, PrintScreen: 0xB7,
-  AltRight: 0xB8, Pause: 0xC5, Home: 0xC7, ArrowUp: 0xC8, PageUp: 0xC9, ArrowLeft: 0xCB, ArrowRight: 0xCD, End: 0xCF, ArrowDown: 0xD0,
-  PageDown: 0xD1, Insert: 0xD2, Delete: 0xD3, MetaLeft: 0xDB, MetaRight: 0xDC, ContextMenu: 0xDD };
-'1234567890'.split('').forEach((d, i) => { DIK[`Digit${d}`] = 0x02 + i; });
-for (const [row, first] of [['QWERTYUIOP', 0x10], ['ASDFGHJKL', 0x1E], ['ZXCVBNM', 0x2C]]) row.split('').forEach((k, i) => { DIK[`Key${k}`] = first + i; });
-for (let i = 1; i <= 10; i++) DIK[`F${i}`] = 0x3A + i;
 function startWin32Input(addr) {
-  const i32 = new Int32Array(memory.buffer, addr, 4 + 4 * 512), cap = i32[2], held = new Set();
-  const push = (kind, a, b) => {
-    const w = Atomics.load(i32, 0); if (w - Atomics.load(i32, 1) >= cap) return;   // the app has not read for a while: dropped
-    const at = 4 + 4 * (w % cap); i32[at] = kind; i32[at + 1] = a; i32[at + 2] = b; Atomics.store(i32, 0, w + 1);
-  };
-  const key = (code, down) => { const scan = DIK[code]; if (!scan || held.has(code) === down) return false; if (down) held.add(code); else held.delete(code); push(1, scan, down ? 1 : 0); return true; };
-  // the buttons held, so that each is released once: by its mouseup, or when the page loses the focus or the pointer
-  const buttons = new Set();
-  const press = (b, down) => { if (buttons.has(b) === down) return; if (down) buttons.add(b); else buttons.delete(b); push(3, b, down ? 1 : 0); };
-  const releaseAll = () => { for (const code of [...held]) key(code, false); for (const b of [...buttons]) press(b, false); };
-  addEventListener('keydown', (e) => { if (DIK[e.code]) e.preventDefault(); if (!e.repeat) key(e.code, true); });
-  addEventListener('keyup', (e) => { key(e.code, false); });
-  addEventListener('blur', releaseAll);
+  const ring = eventRing(memory, addr);
+  addEventListener('keydown', (e) => { if (DIK[e.code]) e.preventDefault(); if (!e.repeat) ring.key(e.code, true); });
+  addEventListener('keyup', (e) => { ring.key(e.code, false); });
+  addEventListener('blur', ring.releaseAll);
   const locked = () => document.pointerLockElement === canvas;
   // (a phone's browser may have no Pointer Lock.) Chrome refuses the lock for about a second after Escape let it go,
   // and says so by rejecting the promise: the next click takes it, so the refusal is not an error of the page
   canvas.addEventListener('click', () => { if (!locked()) canvas.requestPointerLock?.()?.catch?.(() => {}); });
   let wasLocked = false;
-  document.addEventListener('pointerlockchange', () => { if (wasLocked && !locked()) { for (const b of [...buttons]) press(b, false); push(1, 0x01, 1); push(1, 0x01, 0); } wasLocked = locked(); });
-  addEventListener('mousemove', (e) => { if (locked() && (e.movementX || e.movementY)) push(2, e.movementX, e.movementY); });
-  const button = { 0: 0, 1: 2, 2: 1, 3: 3, 4: 4 };   // the browser's left, middle, right, back, forward -> DirectInput's 0 left, 1 right, 2 middle
-  canvas.addEventListener('mousedown', (e) => { if (locked()) { press(button[e.button] ?? 0, true); e.preventDefault(); } });
-  addEventListener('mouseup', (e) => { press(button[e.button] ?? 0, false); });
-  canvas.addEventListener('wheel', (e) => { if (locked()) { push(4, e.deltaY < 0 ? 120 : -120, 0); e.preventDefault(); } }, { passive: false });
+  document.addEventListener('pointerlockchange', () => { if (wasLocked && !locked()) { ring.releaseButtons(); if (ring.key('Escape', true)) ring.key('Escape', false); } wasLocked = locked(); });
+  addEventListener('mousemove', (e) => { if (locked()) ring.move(e.movementX, e.movementY); });
+  canvas.addEventListener('mousedown', (e) => { if (locked()) { ring.button(e.button, true); e.preventDefault(); } });
+  addEventListener('mouseup', (e) => { ring.button(e.button, false); });
+  canvas.addEventListener('wheel', (e) => { if (locked()) { ring.wheel(e.deltaY < 0 ? 1 : -1); e.preventDefault(); } }, { passive: false });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   // the system's pointer, which the runtime says in word 3 (0: none; else y and x in 16384ths of the picture): the
   // browser hides its own under Pointer Lock, so an arrow is drawn here, over the picture as it is fitted in its box
   const arrow = document.createElement('div'); arrow.id = 'pointer'; arrow.hidden = true; canvas.after(arrow);
   arrow.innerHTML = '<svg width="19" height="28" viewBox="0 0 19 28"><path d="M1 1v22l5-5 4 9 4-2-4-8h7z" fill="#fff" stroke="#000" stroke-width="1.5"/></svg>';
   const point = () => {
-    const p = locked() ? Atomics.load(i32, 3) >>> 0 : 0; arrow.hidden = !p;
+    const p = locked() ? ring.pointer() : null; arrow.hidden = !p;
     if (p) {
       const [fw, fh] = (canvas.dataset.frame || `${canvas.width}x${canvas.height}`).split('x').map(Number), scale = Math.min(canvas.clientWidth / fw, canvas.clientHeight / fh);
-      const x = canvas.offsetLeft + (canvas.clientWidth - fw * scale) / 2 + (p & 16383) / 16384 * fw * scale, y = canvas.offsetTop + (canvas.clientHeight - fh * scale) / 2 + (p >>> 14 & 16383) / 16384 * fh * scale;
+      const x = canvas.offsetLeft + (canvas.clientWidth - fw * scale) / 2 + p[0] * fw * scale, y = canvas.offsetTop + (canvas.clientHeight - fh * scale) / 2 + p[1] * fh * scale;
       arrow.style.transform = `translate(${x}px,${y}px)`;
     }
     requestAnimationFrame(point);
@@ -353,7 +341,7 @@ function startWin32Input(addr) {
   point();
   // scripted input (window.swKeys) for a title that reads only this ring (a DOS game, rt/dos/irq.c): the same list, as scan codes
   playWin32 = (list) => { for (const [ms, code, , down, label] of list) setTimeout(() => {
-    key(code, !!down);
+    ring.key(code, !!down);
     if (label && capture) post('/capture/mark', JSON.stringify({ label, time: performance.timeOrigin + performance.now() }));
   }, ms); };
   if (scripted) playWin32(scripted);
@@ -436,6 +424,13 @@ const savePipelines = async (text) => {
   const w = await pipelinesFile.createWritable(); await w.write(gz); await w.close();
 };
 addEventListener('pagehide', () => window.swGpu?.saveRecord?.());
+// the record as a file the player can hand on (shader digests and pipeline state only): a longer play than a run of
+// tools/run-chrome.mjs, for tools/pipelines-record.mjs. Nothing is sent anywhere
+window.swSavePipelines = () => {
+  const text = window.swPipelines?.() ?? '', a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' })); a.download = 'pipelines.txt'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  return Math.max(0, text.split('\n').length - 2);   // (how many pipelines)
+};
 // The shaders the back end translates itself (a Direct3D app's shaders that the image has no translation of), kept in
 // this origin's Cache API by their digest, so that the next run neither fetches nor translates them again: under the
 // translator's own digest (a new translator, a new store; the old ones are deleted), at most 32768 (more, and the
@@ -536,7 +531,7 @@ addEventListener('message', (e) => {
   const m = e.data;
   if (e.source !== window.parent || e.origin !== location.origin || !m || m.player === undefined) return;
   if (!(m.player >= 1 && m.player <= PLAYER)) { console.log(`player: a message of version ${m.player}; this player speaks ${PLAYER}`); return; }
-  const args = m.args === undefined ? undefined : Array.isArray(m.args) ? m.args.join(' ') : String(m.args);
+  const args = m.args === undefined ? undefined : Array.isArray(m.args) ? asText(m.args) : String(m.args);
   if (m.type === 'args') nextArgs = args;
   else if (m.type === 'start') { if (args !== undefined) nextArgs = args; start(); }
   else if (m.type === 'stop') again(false, nextArgs ?? undefined);
@@ -554,6 +549,7 @@ addEventListener('message', (e) => {
 // it. (It was a BroadcastChannel: every other worker got each message too, a stored file's bytes with it, and one that
 // waits or runs in the app's code never takes them: they stayed in memory until it ended)
 function heard(m) {
+  if (m.waited) { window.swGpu?.fileCall(m.waited); return; }
   if (m.ahead) { readAhead(m.ahead); return; }
   if (m.out !== undefined) {
     print(m.out); line += m.out;
@@ -571,9 +567,9 @@ function heard(m) {
     if (q.get('SW_GPU_CAPTURE')) gpuCapture = startGpuCapture();
     startBackend({ memory, ring: m.gpu, wide, device, canvas, dir, log, capture: gpuCapture, passProbe: q.get('passprobe'), floatScan: q.get('floatscan'), onFrame: capture || hashFrames || probe !== null ? onFrame : null, keepAll: hashFrames || probe !== null, onShot,
       scale: q.get('scale') || 1, aniso: q.get('aniso') || 0, displaySize: (q.get('present') || (+q.get('scale') > 1 ? 'display' : 'frame')) === 'display' ? displaySize : null, before: q.get('SW_GPU_DRAWS') === 'before',
-      pipelines: q.get('pipelines') || imagePipelines || 'wait', records: pipelinesText.then((t) => [t]), warm: q.get('warmup') !== '0', foresight: q.get('foresight') !== '0', savePipelines: q.get('warmup') === '0' ? null : savePipelines, shaderStore,
+      pipelines: q.get('pipelines') || imagePipelines || 'wait', records: pipelinesText.then((t) => [t]), warm: q.get('warmup') !== '0', foresight: q.get('foresight') !== '0', savePipelines: q.get('warmup') === '0' ? null : savePipelines, shaderStore, hitches, pieces: q.get('pieces'), storage: q.get('storage') === 'made' ? 'made' : 'written',
       verify: !!q.get('SW_GPU_VERIFY') && q.get('SW_GPU_VERIFY') !== '0', fetchFile, onPresent: (f) => { const size = `${f.width}x${f.height}`; if (canvas.dataset.frame !== size) canvas.dataset.frame = size; screenSize(f.width, f.height); firstFrame({}); } }).then((s) => {
-      window.swGpu = s; window.swPipelines = s.pipelineRecord;
+      window.swGpu = s; window.swPipelines = s.pipelineRecord; window.swStops = s.stops;
       // (and the WebGPU errors by kind, when there are new ones)
       let errorsSaid = 0;
       if (q.get('stats') === '1') setInterval(() => {
@@ -605,6 +601,10 @@ function heard(m) {
     if (window.swGpu?.timesLine?.()) console.log(window.swGpu.timesLine());
     if (window.swGpu?.copiesLine?.()) console.log(window.swGpu.copiesLine());
     if (window.swGpu?.computeLine?.()) console.log(window.swGpu.computeLine());
+    if (window.swGpu?.uploadsLine?.()) console.log(window.swGpu.uploadsLine());   // (web/gpu/uploads.js)
+    if (window.swGpu?.piecesLine?.()) console.log(window.swGpu.piecesLine());   // (web/gpu/pieces.js)
+    if (window.swGpu?.storageLine?.()) console.log(window.swGpu.storageLine());   // (web/gpu/storage.js)
+    if (window.swGpu?.viewFormatsLine?.()) console.log(window.swGpu.viewFormatsLine());   // (web/gpu/view-formats.js)
     if (window.swGpu?.layersLine?.()) console.log(window.swGpu.layersLine());
     if (window.swGpu?.geometryLine?.()) console.log(window.swGpu.geometryLine());
     if (window.swGpu?.bareLine?.()) console.log(window.swGpu.bareLine());
@@ -728,7 +728,7 @@ async function run(image) {
   memory = sharedMemory(Math.max(1024, Number(memInfo?.initial ?? 0n)), memInfo); wide = !!memInfo?.memory64;
   const tids = new Int32Array(new SharedArrayBuffer(4)); tids[0] = 1;
   const argText = nextArgs ?? q.get('args') ?? '';
-  const given = argText.split(' ').filter(Boolean), args = given.length || !image ? given : image.settings.args;   // (arguments given replace the image's)
+  const given = words(argText), args = given.length || !image ? given : image.settings.args;   // (arguments given replace the image's)
   status.textContent = 'running';
   ctl = new Int32Array(new SharedArrayBuffer(16 * POOL + 4));   // (four words a worker; the last: 1 when none came, worker.js, spawn)
   const env = { ...(image ? image.settings.env : rooted ? rooted.env : {}) }; for (const [k, v] of q) if (k.startsWith('SW_')) env[k] = k === 'SW_REGISTRY' && env[k] ? `${env[k]}\n${v}` : v;
@@ -754,7 +754,7 @@ async function run(image) {
   const here = ['127.0.0.1', 'localhost'].includes(location.hostname) && q.get('app') && !q.get('image');
   const steam = here && image?.settings.steamApp ? { app: image.settings.steamApp, name: q.get('app') } : null;
   boot = { module, memory, dir: typeof dir === 'function' ? null : dir, drive, driveIndex: image?.driveIndex || null, files: image?.files || null, folder, rooted, steam, tids, args, env, store,
-    t0: performance.timeOrigin, kernel, programs, wide: !!memInfo?.memory64 };
+    t0: performance.timeOrigin, kernel, programs, hitches, wide: !!memInfo?.memory64 };
   for (let i = 0; i < (image?.settings.pool ?? POOL); i++) startPooled(i);
   const compiled = new Map();
   const moduleOf = (digest) => { if (!compiled.has(digest)) compiled.set(digest, image.blob(digest).then((b) => WebAssembly.compile(b))); return compiled.get(digest); };
