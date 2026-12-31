@@ -96,6 +96,10 @@ player and the finished level were there at the next start.</p>
 <p>The levels after the first were not tried, and nobody has played it by hand yet. The details are in
 <a href="https://github.com/Yhozen/pisco/blob/main/docs/world-of-goo.md">docs/world-of-goo.md</a>.</p>
 
+<h3>the native host builds on a Mac again <span class="d">2026-12-30</span><span class="tag">PR #673</span></h3>
+<p>What came with Gothic 1 Remake uses Vulkan by name, which wgpu leaves out on a Mac unless it is asked for: the add-on did not compile there. It does
+now, and draws with Metal as before.</p>
+
 <h3>Steam says yes on Windows <span class="d">2026-12-30</span><span class="tag">PR #692</span></h3>
 <p>A game that asks Steam whether it may start can now be answered on Windows. <code>pisco-steam</code> puts the question to the Steam
 the person is signed in to there, with the same calls and the same rules as on Linux: only its yes is a yes. Before, the
