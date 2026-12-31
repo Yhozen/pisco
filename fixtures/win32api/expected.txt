@@ -227,3 +227,8 @@ a sign-in with no listener left: failures still 2
 after Shutdown: User 0
 code written over: 6 f, and again H A
 what it pushes written over: -1001, and again 122
+240 threads, eight at a time: 240 ended with their code; a new stack not zero: 0; at most 96 places for their stacks 1
+a file of 80 MiB mapped, both handles closed: views of its parts right 4, the last one's page ends in zeros 1, less than 8 MiB more memory 1
+the views unmapped 4, their memory back 1
+written in a view's own copy: 'M' there, 'm' in another view
+a view from 4096 on: 0 error 1132; one that goes past the end: 0 error 5

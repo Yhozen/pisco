@@ -185,7 +185,7 @@ typedef struct Thread {
   u32 id;
   struct Object *handle;   // the thread's waitable object
   u64 start, param;
-  void *exit_jmp;          // jmp_buf* while the guest runs
+  void *exit_jmp;          // jmp_buf* while the guest runs; a 32-bit app's that has ended: the next that did (process.c ended_first)
   u32 exit_code;
   char *name;              // SetThreadName / SetThreadDescription
   void (*native)(Cpu *, void *); void *native_arg; // a runtime thread that calls guest code (task queue workers)
@@ -242,7 +242,7 @@ typedef struct Object {
   // among a 32-bit app's, so a larger one moves the app's (Tag's recorded trace differed, docs/speed.md)
   union { s64 count; u64 due; };    // semaphores, completion ports (packets) | timers, while `armed`: when it is signalled next (process.c: timer_now_us)
   union { s64 max; u64 period; };   // semaphores | timers: and again every period (us, or 0)
-  Thread *owner;           // mutexes
+  union { Thread *owner; struct Object *file; };   // mutexes | mappings of a large file, whose views read their own part: the file (kernel32.c)
   union { int recursion; int armed; };   // mutexes | timers
   int fd;                  // files: a host descriptor (standard handles), or
   struct VFile *vf;        // a file of the app's file system (vfs.c)
@@ -263,6 +263,7 @@ void rt_handle_close(u64 h);
 Object *rt_handle_hold(u64 h);        // the object, which a CloseHandle meanwhile leaves alone until
 void rt_object_release(Object *o);    // this
 void rt_mapping_free(Object *o);   // kernel32.c: a mapping no handle or view holds, and its bytes (rt_wait_lock held)
+void rt_object_drop(Object *o);    // process.c: one hold less, and the object goes with the last (rt_wait_lock held)
 #if GUEST_BITS == 32
 #define PSEUDO_PROCESS 0xFFFFFFFFull
 #define PSEUDO_THREAD 0xFFFFFFFEull

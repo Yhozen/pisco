@@ -79,6 +79,7 @@ W32(u32) GetMessagePos(void); W32(int) GetCursorPos(s32 *); W32(u32) GetDoubleCl
 W32(void *) CreateBitmap(int, int, u32, u32, const void *); W32(void *) CreateIconIndirect(void *); W32(int) K32GetProcessMemoryInfo(void *, void *, u32);
 // whole path names, a version resource, modules by name
 W32(u32) GetFullPathNameA(const char *, u32, char *, char **); W32(u32) GetFullPathNameW(const u16 *, u32, u16 *, u16 **);
+W32(void *) CreateFileMappingA(void *, void *, u32, u32, u32, const char *); W32(void *) MapViewOfFile(void *, u32, u32, u32, u32); W32(int) UnmapViewOfFile(const void *); W32(int) GetExitCodeThread(void *, u32 *);
 W32(void *) CreateFileA(const char *, u32, u32, void *, u32, u32, void *); W32(int) DeleteFileA(const char *);
 W32(u32) GetFileVersionInfoSizeA(const char *, u32 *); W32(int) GetFileVersionInfoA(const char *, u32, u32, void *); W32(int) VerQueryValueA(const void *, const char *, void **, u32 *);
 W32(u32) GetModuleFileNameA(void *, char *, u32); W32(void *) LoadLibraryA(const char *); W32(void *) GetProcAddress(void *, const char *);
@@ -657,6 +658,42 @@ static void screen(void) {
   SetLastError(0); ok = K32GetProcessMemoryInfo(GetCurrentProcess(), pmc, 39); P("GetProcessMemoryInfo in 39 bytes: %d error %u\n", ok, GetLastError());
 }
 
+// 240 threads, eight at a time, that end: their stacks are used again (each kept, they would take 240 MiB of a memory that has 4,096
+// at most), zeroed, and a handle still says how its thread ended (Strife starts one for each name it looks up,
+// docs/strife.md). The places: the 32 that ended last are left alone, and the 70 of threads() take their turn as well
+static u32 stack_of[240]; static volatile s32 not_zero;
+static u32 __stdcall ends(void *p) {
+  volatile u8 room[3000]; int used = 0; for (int i = 0; i < 3000; i++) { used |= room[i]; room[i] = 0xA5; }
+  if (used) InterlockedExchangeAdd((s32 *)&not_zero, 1); stack_of[(u32)p] = (u32)room; return 1000 + (u32)p;
+}
+static void ended_threads(void) {
+  int codes = 0, places = 0; void *h[8];
+  for (u32 n = 0; n < 240; n += 8) {
+    for (u32 i = 0; i < 8; i++) h[i] = CreateThread(0, 0, ends, (void *)(n + i), 0, 0);
+    for (u32 i = 0; i < 8; i++) { u32 code = 0; WaitForSingleObject(h[i], 10000); codes += GetExitCodeThread(h[i], &code) && code == 1000 + n + i; CloseHandle(h[i]); }
+  }
+  for (int i = 0; i < 240; i++) { int j = 0; while (stack_of[j] != stack_of[i]) j++; places += j == i; }
+  P("240 threads, eight at a time: %d ended with their code; a new stack not zero: %d; at most 96 places for their stacks %d\n", codes, not_zero, places <= 96);
+}
+
+// ---- a large file mapped to be read, and looked at a part at a time: only the parts take memory (Strife's archive is 1.8 GB) ----
+static u32 memory_now(void) { u32 m[11]; zero(m, sizeof m); K32GetProcessMemoryInfo(GetCurrentProcess(), m, 44); return m[8]; }   // PagefileUsage
+static void large_mapping(void) {
+  enum { MB = 1 << 20 }; static const u32 marks[4] = {0, 5 * MB + 100, 64 * MB, 80 * MB + 10}; u32 n; char t[4][9];
+  void *f = CreateFileA("large.bin", 0xC0000000, 0, 0, 2, 0, 0);
+  for (int i = 0; i < 4; i++) { sprintf(t[0], "mark-%d.", i); SetFilePointerEx(f, marks[i], 0, 0); WriteFile(f, t[0], 8, &n, 0); }
+  CloseHandle(f); f = CreateFileA("large.bin", 0x80000000, 1, 0, 3, 0, 0); u32 before = memory_now();
+  void *m = CreateFileMappingA(f, 0, 2, 0, 0, 0); CloseHandle(f);   // PAGE_READONLY; the mapping keeps the file
+  const char *a = MapViewOfFile(m, 4, 0, 0, 65536), *b = MapViewOfFile(m, 4, 0, 5 * MB, 65536), *c = MapViewOfFile(m, 4, 0, 64 * MB, 100), *d = MapViewOfFile(m, 4, 0, 80 * MB, 0); CloseHandle(m);
+  const char *at[4] = {a, b + 100, c, d + 10}; int right = 0; for (int i = 0; i < 4; i++) { sprintf(t[i], "mark-%d.", i); int same = 1; for (int k = 0; k < 8; k++) same &= at[i][k] == t[i][k]; right += same; }
+  P("a file of 80 MiB mapped, both handles closed: views of its parts right %d, the last one's page ends in zeros %d, less than 8 MiB more memory %d\n", right, !d[18] && !d[4095], memory_now() - before < 8 * MB);
+  int gone = UnmapViewOfFile(a) + UnmapViewOfFile(b) + UnmapViewOfFile(c) + UnmapViewOfFile(d); P("the views unmapped %d, their memory back %d\n", gone, memory_now() == before);
+  f = CreateFileA("large.bin", 0x80000000, 1, 0, 3, 0, 0); m = CreateFileMappingA(f, 0, 8, 0, 0, 0);   // PAGE_WRITECOPY: what is written is the view's own
+  char *w = MapViewOfFile(m, 1, 0, 0, 4096), *r = MapViewOfFile(m, 4, 0, 0, 4096); w[0] = 'M'; P("written in a view's own copy: '%c' there, '%c' in another view\n", w[0], r[0]); UnmapViewOfFile(w); UnmapViewOfFile(r);
+  SetLastError(0); void *no = MapViewOfFile(m, 4, 0, 4096, 4096); u32 e = GetLastError(); SetLastError(0); void *past = MapViewOfFile(m, 4, 0, 80 * MB, 65536);
+  P("a view from 4096 on: %d error %u; one that goes past the end: %d error %u\n", no != 0, e, past != 0, GetLastError()); CloseHandle(m); CloseHandle(f); DeleteFileA("large.bin");
+}
+
 // Code that writes over its own instructions: a displacement, an immediate and a shift's count are placeholders until
 // written, by an instruction with a fixed address (Thief Gold's texture mappers do this for each surface)
 __asm__(".intel_syntax noprefix\n.text\n.p2align 4\n"
@@ -675,6 +712,6 @@ static void own_code(void) {
 }
 
 void start(void) {
-  version(); strings(); times_and_names(); paths(); resource(); windows(); bitmaps(); screen(); station(); video_memory(); display(); input(); heaps(); files(); regions(); threads(); registered(); providers(); ucrt(); galaxy(); own_code();
+  version(); strings(); times_and_names(); paths(); resource(); windows(); bitmaps(); screen(); station(); video_memory(); display(); input(); heaps(); files(); regions(); threads(); registered(); providers(); ucrt(); galaxy(); own_code(); ended_threads(); large_mapping();
   ExitProcess(0);
 }
