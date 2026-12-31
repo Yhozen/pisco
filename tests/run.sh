@@ -301,7 +301,12 @@
 #            _sprintf_p, _strlwr, swscanf, _beginthread, _access, _rmdir of a folder that holds a file, wcstok_s, _mbspbrk, _wcsnicmp, _wcsupr, _fdtest, _fdsign, strtold, set_terminate and terminate; its lines must be
 #            fixtures/ucrt/start.txt (the documentation's answers, checked by hand; not run under Wine). And
 #            text.c, text-mode streams in both widths, against Wine (fixtures/ucrt/expected-text.txt)
-#   dos      two small LE programs in Node: a jump and fall-through into a separate lifted entry preserve the flags
+#   dos      small LE programs in Node: a jump and fall-through into a separate lifted entry preserve the flags; a
+#            program that writes over its own code (a count, a ModRM byte, a field through a register) runs what it
+#            wrote, jumps to evenly spaced cases, keeps the interrupt flag through popfd, has a stack with a base and
+#            calls a copy it made of a routine; four that make an instruction that was not lifted stop there
+#   dos16    tests/dos16.sh: a 16-bit real-mode program of our own in Node: dropped return addresses, an operand and a
+#            routine it writes as it runs, the clock's interrupt, the retrace, expanded memory, the recipe's environment
 #   atari2600  tests/atari2600.sh: an Atari 2600 cartridge of our own (8 KB, E0 bank switching), made by the test,
 #            lifted and run in Node: its RAM holds the values its code works out (decimal arithmetic, a table of
 #            return addresses, an indirect indexed load, PHP's flags, a switched slice)
@@ -446,6 +451,14 @@
 #   daggerfall  Daggerfall from its recipe (recipes/daggerfall), when Steam's DAGGER folder is there (DAGGER, default
 #            ~/games/daggerfall/DAGGER) and its FALL.EXE is Steam's 1.07.213: built by pisco build, its config the
 #            spec's, and 900 frames (its logos and intro) run by pisco run on the virtual clock without a fault
+#   arena    The Elder Scrolls: Arena from its recipe (recipes/arena), when Steam's ARENA folder is there (ARENA, default
+#            ~/games/arena/ARENA) and its ACD.EXE is Steam's 1.07: built by pisco build, its config the spec's, and the
+#            session first-dungeon (a new game, the first cell, its gate, a fight) played twice, strict, on the virtual
+#            clock: every checkpoint, music notes, and two logs that are the same
+#   nam      NAM from its recipe (recipes/nam), when Steam's NAM folder is there (NAM, default ~/games/nam/NAM): built
+#            by pisco build, its config the spec's, and its session (the intro, a new game, the first level: walking,
+#            firing, the mouse, saving, loading, quitting) played twice by pisco run on the virtual clock: the program
+#            ends with code 0, its checkpoints at the frames recorded in recipes/nam/traces/base-camp.txt, both logs the same
 #   postal   POSTAL from its recipe (recipes/postal), when Steam's folder of the game is there (POSTAL, default
 #            ~/games/postal): its program built by tools/build-postal.sh, the image by pisco build, its config the
 #            spec's, and its three sessions run by pisco run, strict, in Node: each checkpoint at its frame
@@ -544,6 +557,11 @@
 #            in Node, strict: Galaxy's sign-in fails as without a client, Tobii finds no tracker, the Direct3D 11
 #            device and its swap chain are made, and ROTTR_FRAMES frames are shown (default 900): the first function
 #            nothing answers fails it (5 minutes)
+#   luftrausers  tests/gfx/luftrausers.sh: LUFTRAUSERS (Windows x86, OpenGL 2.1) from the user's installed game
+#            (LUFTRAUSERS_DIR) and Microsoft's C++ redistributable of 2010 (VC2010): its code, seven images, lifted and
+#            compiled with its recipe's choices, then its session played in Node, strict, on the virtual clock: the
+#            notices, the opening scene, the title and a flight that hits an enemy, Steam not found (6 to 13
+#            minutes, 22 beside other work)
 #   crimsonland  tests/gfx/crimsonland.sh: Crimsonland (Windows x64, Direct3D 11) from the user's installed game
 #            (CRIMSONLAND_DIR): its code, four images, lifted and compiled with its recipe's choices, then its session
 #            played in Node, strict: the title, the menu, the quests and the first quest, Steam not found, the profile
@@ -1033,7 +1051,7 @@
 #   without `build` first makes what `build` makes (its unit tests aside). tests/run.sh parts: each part's steps, a line each
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps gates build layout gen pagebuild spec store steam steam64 bigapp bigfile servecache pagereads stops debugrun node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 pointer win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi sdl64 xaudio2 winaudio dsound3d ring soundreturn rawinput smallcalls codepages steer chromeends clockthreads threadsend waits apcs slots heaps loopback streams regions ioport polls dos atari2600 atari800xl linux dotnet avx ffp glffp glarb glglsl32 opengl glglsl64 opengl64 fna3d sm dxbcdiff gdi d3dreflect changelog spirv spirvinline copied dxil shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws viewformats refresh uploads badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx devicelostgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx uploadsgfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps gates build layout gen pagebuild spec store steam steam64 bigapp bigfile servecache pagereads stops debugrun node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 pointer win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi sdl64 xaudio2 winaudio dsound3d ring soundreturn rawinput smallcalls codepages steer chromeends clockthreads threadsend waits apcs slots heaps loopback streams regions ioport polls dos dos16 atari2600 atari800xl linux dotnet avx ffp glffp glarb glglsl32 opengl glglsl64 opengl64 fna3d sm dxbcdiff gdi d3dreflect changelog spirv spirvinline copied dxil shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws viewformats refresh uploads badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx devicelostgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx uploadsgfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
 # where CI's parts 2, 3 and 4 begin: 14 to 18 minutes each, by the steps' medians of eight runs (2026-12-27). A step may stand behind a cut from
 # the one that made its fixture, or from a `...gfx` step's twin in Node: each makes what is missing
 cuts="insnseq waits d3d11queries"
@@ -1649,6 +1667,34 @@ daggerfall() {
   grep -q 'dos: 900 frames presented' $d/run.log || { echo "it stopped before 900 frames ($d/run.log)"; tail -3 $d/run.log; return 1; }
   echo "900 frames presented"
 }
+arena() {
+  local d=out/arena-image sha n pids=()
+  sha=$(sha256sum "$ARENA/ACD.EXE" | cut -c1-64)
+  [ "$sha" = 40dfed48a66154feeda2dc33b9549570b4392874750101f264e7de25ece98a7d ] || { echo "$ARENA/ACD.EXE is not Steam's 1.07 (sha256 $sha)"; return 1; }
+  image_of arena $d --input folder="$ARENA" || return 1
+  for n in 1 2; do
+    SW_STRICT=1 SW_TRACE=1 SW_CLOCK=16667 SW_SESSION=recipes/arena/sessions/first-dungeon.json timeout 600 target/release/pisco run $d/image > $d/run$n.log 2>&1 & pids+=($!)
+  done
+  for n in "${pids[@]}"; do wait $n || { echo "the session ended with exit code $? ($d/run1.log, $d/run2.log)"; tail -3 $d/run1.log | cut -c1-300; return 1; }; done
+  [ "$(grep -o 'checkpoint [a-z]*' $d/run1.log | cut -d' ' -f2 | tr '\n' ' ')" = "menu cell key gate rat end " ] && grep -q 'session done' $d/run1.log || { echo "the session did not reach its end ($d/run1.log)"; tail -3 $d/run1.log | cut -c1-300; return 1; }
+  # (the rat's sound is looked for when it is met: past the gate)
+  grep -q 'open rats.voc' $d/run1.log || { echo "the gate was not passed: no rat ($d/run1.log)"; return 1; }
+  grep -q 'OPL3 note on' $d/run1.log || { echo "no music ($d/run1.log)"; return 1; }
+  cmp -s $d/run1.log $d/run2.log || { echo "two runs of the session differ: $d/run1.log, $d/run2.log"; return 1; }
+  echo "a new game to the first rat: $(grep -o 'session done: .*' $d/run1.log), twice the same"
+}
+nam() {
+  local d=out/nam-image want=recipes/nam/traces/base-camp.txt k
+  image_of nam $d --input folder="$NAM" || return 1
+  rm -rf $d/saves.1 $d/saves.2
+  for k in 1 2; do SW_CLOCK=16667 timeout 900 target/release/pisco run $d/image --session recipes/nam/sessions/base-camp.json --saves $d/saves.$k > $d/run.$k.log 2>&1 & done; wait
+  grep -q 'the program ends (int 21h 4Ch, code 0)' $d/run.1.log || { echo "the game did not reach its own end ($d/run.1.log)"; tail -3 $d/run.1.log | cut -c1-300; return 1; }
+  grep '^pisco: checkpoint ' $d/run.1.log | sed 's/^pisco: //' > $d/checkpoints.txt
+  diff <(grep -v '^#' $want) $d/checkpoints.txt > $d/checkpoints.diff || { echo "the session's checkpoints are not the recorded ones (< $want, > this run):"; head -6 $d/checkpoints.diff; return 1; }
+  cmp -s $d/run.1.log $d/run.2.log || { echo "two runs of the session differ: $d/run.1.log, $d/run.2.log"; return 1; }
+  [ -s $d/saves.1/game0.sav ] || [ -n "$(find $d/saves.1 -name game0.sav -size +0)" ] || { echo "no saved game in $d/saves.1"; return 1; }
+  echo "session: $(wc -l < $d/checkpoints.txt) checkpoints as recorded, a game saved and loaded, the game's own end; two runs give the same log"
+}
 postal() {
   local d=out/postal-image s want got rc run=()
   tools/build-postal.sh > out/postal.build.log 2>&1 || { echo "its program does not build (out/postal.build.log)"; return 1; }
@@ -1737,6 +1783,8 @@ SF_ZIP=${SF_ZIP:-$HOME/untrusted/stockfish19/stockfish-windows-x86-64-universal.
 PS5_ZIP=${PS5_ZIP:-out/ps5-raymarch/raymarch-techdemo-1.4.zip}
 POSTAL=${POSTAL:-$HOME/games/postal}
 DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
+ARENA=${ARENA:-$HOME/games/arena/ARENA}
+NAM=${NAM:-$HOME/games/nam/NAM}
 # (Microsoft's 32-bit DLLs, never in the repository: a folder of the tester's, else, in WSL, Windows' own: SysWOW64)
 SYSWOW64=${SYSWOW64:-/mnt/c/Windows/SysWOW64}
 VC110=${VC110:-$HOME/games/vc110}; [ -f "$VC110/msvcr110.dll" ] || [ ! -f "$SYSWOW64/msvcr110.dll" ] || VC110=$SYSWOW64
@@ -1806,6 +1854,7 @@ for s in ${*:-$default}; do case $s in
   win64libs) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step win64libs win64libs; else echo "skip  win64libs: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   ucrt)   if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then LINES_SHOWN=5 step ucrt ucrt; else echo "skip  ucrt: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   dos)    step dos bash tests/dos.sh ;;
+  dos16)  step dos16 bash tests/dos16.sh ;;
   atari2600) step atari2600 bash tests/atari2600.sh ;;
   atari800xl) step atari800xl bash tests/atari800xl.sh ;;
   montezuma800xl) if [ -f "${MONTEZUMA_800XL_ROM:-}" ]; then LINES_SHOWN=2 step montezuma800xl bash tests/gfx/montezuma800xl.sh; else echo "skip  montezuma800xl: no cartridge at MONTEZUMA_800XL_ROM"; fi ;;
@@ -1834,6 +1883,8 @@ for s in ${*:-$default}; do case $s in
           elif [ ! -x "$MINGW/bin/i686-w64-mingw32-clang++" ]; then echo "skip  postal: no llvm-mingw (tools/setup-toolchain.sh mingw)"
           else step postal postal; fi ;;
   daggerfall) if [ -f "$DAGGER/FALL.EXE" ]; then step daggerfall daggerfall; else echo "skip  daggerfall: no FALL.EXE in DAGGER=$DAGGER (Steam's DAGGER folder)"; fi ;;
+  arena) if [ -f "$ARENA/ACD.EXE" ]; then step arena arena; else echo "skip  arena: no ACD.EXE in ARENA=$ARENA (Steam's ARENA folder)"; fi ;;
+  nam)    if [ -f "$NAM/NAM.EXE" ]; then step nam nam; else echo "skip  nam: no NAM.EXE in NAM=$NAM (Steam's NAM folder)"; fi ;;
   nd)     if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=3 step nd nd; else echo "skip  nd: the game is not installed (ND=$ND)"; fi ;;
   ffp)    if command -v naga > /dev/null; then step ffp tests/gfx/d3d9-ffp.sh; else echo "skip  ffp: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;
   dxbc)   if [ ! -f "${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}" ]; then echo "skip  dxbc: no ezEngine release at EZ_ZIP=${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}"
@@ -1885,6 +1936,7 @@ for s in ${*:-$default}; do case $s in
           else LINES_SHOWN=3 step pbr tests/gfx/pbr.sh; fi ;;
   images) LINES_SHOWN=9 step images tests/images.sh ;;
   bioshock) if [ -f "${BIOSHOCK_DIR:-$HOME/games/bioshock-remastered}/Build/Final/BioshockHD.exe" ]; then LINES_SHOWN=3 step bioshock tests/gfx/bioshock.sh; else echo "skip  bioshock: no installed game at BIOSHOCK_DIR=${BIOSHOCK_DIR:-$HOME/games/bioshock-remastered}"; fi ;;
+  luftrausers) if can luftrausers tests/gfx/luftrausers.sh; then step luftrausers tests/gfx/luftrausers.sh; fi ;;
   crimsonland) if [ -f "${CRIMSONLAND_DIR:-$HOME/games/crimsonland}/Crimsonland.exe" ]; then step crimsonland tests/gfx/crimsonland.sh; else echo "skip  crimsonland: no installed game at CRIMSONLAND_DIR=${CRIMSONLAND_DIR:-$HOME/games/crimsonland}"; fi ;;
   strife) if [ -f "${STRIFE_DIR:-$HOME/games/strife}/bin/strife.exe" ]; then step strife tests/gfx/strife.sh; else echo "skip  strife: no installed game at STRIFE_DIR=${STRIFE_DIR:-$HOME/games/strife}"; fi ;;
   rottr) if [ -f "${ROTTR_DIR:-$HOME/games/rise-of-the-tomb-raider}/ROTTR.exe" ]; then step rottr tests/gfx/rottr.sh; else echo "skip  rottr: no installed game at ROTTR_DIR=${ROTTR_DIR:-$HOME/games/rise-of-the-tomb-raider}"; fi ;;

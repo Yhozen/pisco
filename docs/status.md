@@ -7,10 +7,10 @@ apps, its own next steps and its own goal:
 |---|---|---|---|
 | [Xbox Series](#xbox-series) | Doom as a console app, XCL's console test app (50/50) | D3D12.X shaders from RDNA2 code | Minecraft, the Xbox Series build |
 | [Windows x64](#windows-x64) | Stockfish 19, SimpleTriangleDesktop, SimplePBR; Desire, logo to ending; ezEngine's samples; vkQuake (Vulkan); Crimsonland's first quest; on Direct3D 11 Rise of the Tomb Raider, played by hand to London, Shadow of the Tomb Raider, to the flood after its first temple, and Gothic 1 Remake's demo, its first quest | the images of the two Tomb Raiders made by `pisco build`; their pictures beside Windows' | desktop D3D12 titles |
-| [Windows x86](#windows-x86) | Narbacular Drop, playable; Tag: The Power of Paint, played through level 3; Prey (2006), played by hand from its first level into the Sphere; Grand Theft Auto: San Andreas, played by hand in its first streets; [VVVVVV](vvvvvv.md), its first rooms, a save and a load as under Wine; Thief Gold (1999), into its first mission by scripted keys; POSTAL, into its first level ([postal.md](postal.md)) | Tag's later levels; MOHAA played by hand on a real GPU; Prey's later levels against Wine's; Thief Gold played by hand | 32-bit Direct3D 9 games of the 2000s |
+| [Windows x86](#windows-x86) | Narbacular Drop, playable; Tag: The Power of Paint, played through level 3; Prey (2006), played by hand from its first level into the Sphere; Grand Theft Auto: San Andreas, played by hand in its first streets; [VVVVVV](vvvvvv.md), its first rooms, a save and a load as under Wine; Thief Gold (1999), into its first mission by scripted keys; [LUFTRAUSERS](luftrausers.md), its fights, missions and hangar by scripted keys; POSTAL, into its first level ([postal.md](postal.md)) | Tag's later levels; MOHAA played by hand on a real GPU; Prey's later levels against Wine's; Thief Gold played by hand | 32-bit Direct3D 9 games of the 2000s |
 | [Linux x64](#linux-x64) | fastfetch 2.71.0; neofetch 7.1.0 (bash, busybox); cowsay 3.8.4 (perl) | threads, signals, writes | statically linked command-line programs |
 | [PS5](ps5.md) | the raymarching tech demo (CPU-drawn, AVX2): its three scenes, pad and music in the browser | more system functions, a GPU (AGC) app | PS5 homebrew |
-| [DOS](daggerfall.md) | Daggerfall through character creation and into Privateer's Hold in Node and headless Chrome, with digital effects and FM music | saving and loading in the page | 32-bit DOS extender apps |
+| [DOS](daggerfall.md) | Daggerfall through character creation and into Privateer's Hold in Node and headless Chrome, saved and loaded in Chrome, with digital effects and FM music; [NAM](nam.md), its intro, menus and levels, saving and loading, in both; [Arena](arena.md), in real mode, from its intro into its first dungeon, saved and loaded again in the page | NAM played by hand; Arena against DOSBox, and past its first dungeon; Daggerfall's inventory, and its steps backwards and sideways | DOS games, with a 32-bit extender or in real mode |
 | [Atari 2600](montezumas-revenge.md) (experimental) | Montezuma's Revenge, playable in the page: its RAM and picture Stella's at every frame through two games to their end | its sound against Stella's | 2600 cartridges of the bank-switching schemes |
 | [Atari 800XL](montezumas-revenge.md) (experimental) | Montezuma's Revenge's cartridge starts, draws and plays in the page, with no OS ROM; its recipe's session against atari800: 19 of 595 pictures equal | ANTIC's DMA, then pictures equal to atari800's | 8-bit cartridges |
 | [React Native](react-native.md) (experimental) | the Expo counter, in Node and headless Chrome: its frames recorded, a touch to a frame in about 9 ms | images, `ScrollView`, `TextInput` | React Native apps without native code of their own |
@@ -38,6 +38,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | bioshock-remastered | windows-x86 | builds (its code, from an installed folder; its image not yet made by `pisco build`; played in Chrome on a real GPU from a new game into its second level, its beginning by hand; nothing compared with Windows) | none yet | `bioshock` |
 | strife | windows-x86 | starts (its practice match against bots; the first view beside Wine's, the hero walked by scripted mouse in headless Chrome, by eye only) | Wine | `strife` |
 | shadow-warrior-classic-redux | windows-x86 | builds (its image; its menu and the first levels of both episodes run in headless Chrome on its owner's computer, past its question to Steam; its first level played by scripted keys in Chrome on an RTX 5080 Laptop; not played by hand, nothing compared with Windows) | none yet | `win32sdl`, `steam` (programs of our own) |
+| luftrausers | windows-x86 | starts (the tutorial, fights, missions, the hangar and flights with new parts, by scripted keys in Node and headless Chrome; its first flight on a graphics card, 30 frames a second, the game's own rate; its pictures and sound beside Wine's) | Wine | `luftrausers` |
 | duke-nukem-3d-megaton | windows-x86 | plays, by script, in Chrome on a graphics card: its first level, a game saved and loaded (locked; from the owner's Steam copy, after their Steam's yes) | none yet | none yet |
 | hello64 | windows-x64 | starts | Wine | `images` |
 | simple-triangle-desktop | windows-x64 | starts | Wine | `st` |
@@ -61,16 +62,18 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | cowsay | linux-x64 | starts | this Linux | `cowsay` |
 | ps5-raymarch | ps5 (experimental) | starts (its smoke test: 180 frames, 3 scenes) | the project's screenshots | `ps5raymarch` |
 | daggerfall | dos (experimental) | builds | DOSBox | `daggerfall` |
+| nam | dos (experimental) | starts (locked; its session through the first level, a save and its own end, at recorded frames; the first view's pixels DOSBox's, compared by hand) | DOSBox | `nam` |
+| arena | dos (experimental) | builds (its session runs to its end in Node and Chrome, through a new game to the first dungeon's rat; nothing is compared with DOSBox's yet) | none yet | `arena` |
 | montezumas-revenge-2600 | atari-2600 (experimental) | plays (its session and two games, RAM and picture at every frame) | Stella (ale-py) | `montezuma2600` |
 | montezumas-revenge-800xl | atari-800xl (experimental) | starts (its session to its end; 19 of its 595 pictures atari800's) | atari800 (libatari800, AltirraOS) | `montezuma800xl` |
 | expo-counter | react-native (experimental) | plays (0, then 1 and 2 after two taps; the same frames in Node and Chrome) | none yet (its frames as first recorded, not against Android's) | `expocounter` |
 | hammerwatch | dotnet (experimental) | builds (locked; a session through its menus and the first floor, the draws at its checkpoints as first recorded; the first floor in Chrome on an RTX 5080 Laptop, by scripted keys) | none yet | `hammerwatch`; the runtime alone, `dotnet` |
 
-duke-nukem-3d-megaton, hammerwatch, montezumas-revenge-2600, montezumas-revenge-800xl, narbacular-drop, prey, prey-demo,
+duke-nukem-3d-megaton, hammerwatch, montezumas-revenge-2600, montezumas-revenge-800xl, nam, narbacular-drop, prey, prey-demo,
 ps5-raymarch, stockfish, tag, vkquake and vvvvvv are locked (narbacular-drop and tag from DigiPen's own download, ps5-raymarch
 and stockfish from their projects' GitHub releases, which their recipes name as `url`; vkquake from its GitHub release and
 LibreQuake's data; duke-nukem-3d-megaton,
-hammerwatch, prey, prey-demo and vvvvvv from a user's own copies). daggerfall's and postal's inputs, Steam's folders, are
+hammerwatch, nam, prey, prey-demo and vvvvvv from a user's own copies). daggerfall's, arena's and postal's inputs, Steam's folders, are
 not pinned: the player's saves are written into them. The two others whose inputs are pinned (mohaa, desire's download)
 are locked with `pisco build --lock` from the user's own copies; desire's C++ runtime input is not pinned.
 
@@ -480,6 +483,15 @@ of both episodes ran. A game saved in a level was there after the page was loade
 its music are in the sound Node records. No stand-in's yes is used with the game. What it imports was checked with
 programs of our own (`tests/run.sh win32sdl`, `rawinput`, `opengl`). Still to do: played by hand; game controllers.
 
+### LUFTRAUSERS (2014), GLSL 1.20 on OpenGL 2.1
+
+An engine of its maker's own on SDL 2, OpenAL Soft and OpenGL 2.1, from the folder Steam installs
+([luftrausers.md](luftrausers.md)). Its seven images build into a module of 27.9 MB, with Microsoft's C++ runtime of 2010
+out of Microsoft's own setup program. In headless Chrome with no graphics card scripted keys played its tutorial, fights,
+missions, the hangar and flights with new parts, and the save is kept. The still screens and the sound agree with
+Wine's. Steam's library runs as shipped and finds no Steam. `tests/run.sh luftrausers` plays its session in Node. On an
+RTX 5080 Laptop its first flight drew 30 frames a second, the game's own rate. Still to do: a gamepad, played by hand.
+
 ### BioShock Remastered (2016), the first Direct3D 11 game
 
 A 32-bit Unreal Engine 2.5 game on Direct3D 11, GOG's build: 22 GB installed, with Havok, FMOD Ex, Bink and a Flash
@@ -654,6 +666,9 @@ What it brought to the runtime so far:
 - AVX, AVX2, FMA and BMI are lifted (`avx.rs`, `rt/avx.h`; `tests/avx.sh` checks 162 results against the CPU),
   masked moves, non-temporal moves, gathers and `vfmaddsub` / `vfmsubadd` among them. A VEX instruction `avx.rs` does
   not handle still traps, and so do FMA4 and XOP (AMD's), AVX-512 (EVEX) and AES-NI. CPUID still does not report AVX, so apps that check it take their SSE paths; a PS5 app does not ask.
+- A 32-bit Windows app that writes over a byte the lifted code does not read (a jump's target, an instruction's first
+  byte) runs the old instruction; the lifter says so when it lifts, where it sees the store. A DOS app is stopped there
+  ([Daggerfall](daggerfall.md)). The same stop for Windows apps would change the C of Thief Gold, so it needs its session run.
 - A 64-bit `jmp reg` the lifter finds no table for is a call through the runtime: right for a tail call through a
   pointer, a stop (`no lifted function`) for a switch it did not recognise. `LIFTER_LIST_JMP=1` lists them; in
   MeshRenderSample's 18 modules none of the 64 left is a switch, nor of the 5 left in `d3dcompiler_47.dll`
