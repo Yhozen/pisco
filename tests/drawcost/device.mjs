@@ -2,7 +2,8 @@
 // tests/drawcost/device.mjs: a WebGPU device that does nothing but count and note what it is asked, for the page's back
 // end (web/gpu/backend.js) run in Node (tests/drawcost/replay.mjs). With `noted` every call goes into a running hash, its
 // arguments by value and the objects among them by the order they were made: two runs that ask the same, in the same
-// order, have the same hash.
+// order, have the same hash. Of a typed array or a buffer only its kind and length are noted: the bytes written are not
+// in the hash.
 const ASYNC = new Set(['onSubmittedWorkDone', 'mapAsync']);
 const MADE = /^(create|finish|get|import)/, CALLED = /^(set|draw|dispatch|begin|end|finish|create|copy|clear|write|resolve|push|pop|insert|execute|submit|destroy|configure|unconfigure|get|map|unmap|onSubmitted|import|addEventListener)/;
 export function countingDevice({ noted = false } = {}) {
