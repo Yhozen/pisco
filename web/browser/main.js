@@ -633,7 +633,7 @@ const needsSay = { isolation: 'This page is not cross-origin isolated (COOP and 
   webgpu: 'This app draws with WebGPU, which this browser does not have (or has turned off).' };
 let adapter = null, gpuName = '', starting = false;
 const gpuP = (async () => {
-  try { adapter = navigator.gpu ? await navigator.gpu.requestAdapter() : null; } catch (err) { log(`gpu: ${err.message}`); }
+  try { adapter = navigator.gpu ? await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }) : null; } catch (err) { log(`gpu: ${err.message}`); }
   if (adapter) gpuName = `${adapter.info?.vendor || ''} ${adapter.info?.architecture || ''} ${adapter.info?.description || ''}`.trim();
   return adapter;
 })();

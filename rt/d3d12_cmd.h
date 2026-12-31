@@ -55,7 +55,8 @@
 // 16-bit numbers in shaders and in the buffers they read, floats and integers (WebGPU's shader-f16 has the floats only: the
 // native host has both)
 #define GPU_FEATURE_16BIT 16
-// 64-bit integers in shaders, and atomic operations on them in buffers and in textures (no page has the latter)
+// 64-bit integers in shaders, and atomic operations on them in buffers and in textures. A page whose device has WebGPU's
+// atomic-vec2u-min-max says so too: it has the largest and the smallest, that give nothing back (docs/spec/shaders.md)
 #define GPU_FEATURE_INT64 32
 // operations across a wave of a shader's threads (WebGPU's subgroups). How many threads a wave has at least and at most, as
 // powers of 2: the features' bits 16 to 19 and 20 to 23
