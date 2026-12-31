@@ -69,6 +69,9 @@ void dos_path(const char *in, char *out, size_t cap) {
 }
 
 static char *gstr(u32 linear) { return (char *)GP(linear); }
+// how many of `n` bytes from `linear` are in the memory there is: in real mode a segment and offset reach 0x10FFEF, and a
+// buffer there past the end of the 64 KiB above the first megabyte
+static u32 in_memory(u32 linear, u32 n) { return dos_real && linear + n > 0x110000 ? 0x110000 - linear : n; }
 #define DSX(r) ((u32)(c->sb[3] + OFF(r)))
 #define ESX(r) ((u32)(c->sb[0] + OFF(r)))
 static void ok(Flags *f) { f->cf = 0; }
@@ -186,7 +189,7 @@ void dos_int21(Cpu *c, Flags *f) {
     for (char *q = cwd; *q; q++) if (*q >= 'a' && *q <= 'z') *q -= 32;
     return;
   }
-  case 0x47: { char *b = gstr(DSX(RSI)); snprintf(b, 64, "%s", cwd[0] == '\\' ? cwd + 1 : cwd); return; }
+  case 0x47: { u32 at = DSX(RSI); snprintf(gstr(at), in_memory(at, 64), "%s", cwd[0] == '\\' ? cwd + 1 : cwd); return; }
   case 0x3C: case 0x5B: { u16 e = 0; int h = open_file(gstr(DSX(RDX)), 0xC0000000u, ah == 0x5B ? 1 : 2, &e); if (h < 0) fail(c, f, e); else set_ax(c, (u32)h); return; }
   case 0x3D: { u16 e = 0; u32 acc = (al & 3) == 0 ? 0x80000000u : (al & 3) == 1 ? 0x40000000u : 0xC0000000u;
     int h = open_file(gstr(DSX(RDX)), acc, 3, &e); if (h < 0) fail(c, f, e); else set_ax(c, (u32)h); return; }
@@ -197,13 +200,13 @@ void dos_int21(Cpu *c, Flags *f) {
   case 0x3F: {
     u16 h = (u16)R[RBX]; u32 n = OFF(RCX), dst = DSX(RDX);
     if (h < 5) { set_count(c, 0); return; }   // standard input: nothing
-    if (dos_real && dst + n > 0x110000) n = 0x110000 - dst;   // (past the memory there is)
+    n = in_memory(dst, n);
     if (h >= HANDLES || !files[h]) { fail(c, f, 6); return; }
     s64 got = vfs_read(files[h], gstr(dst), n); if (got < 0) { fail(c, f, 5); return; }
     set_count(c, (u32)got); return;
   }
   case 0x40: {
-    u16 h = (u16)R[RBX]; u32 n = OFF(RCX), src = DSX(RDX);
+    u16 h = (u16)R[RBX]; u32 src = DSX(RDX), n = in_memory(src, OFF(RCX));
     if (h == 1 || h == 2) { if (n) host_log(gstr(src), n); set_count(c, n); return; }
     if (h < 5) { set_count(c, n); return; }
     if (h >= HANDLES || !files[h]) { fail(c, f, 6); return; }

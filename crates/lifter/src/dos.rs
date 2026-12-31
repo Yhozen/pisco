@@ -181,6 +181,7 @@ impl Image {
             let Some((a, d, _)) = self.sections.iter().find(|(a, d, _)| ip >= *a && ip < *a + d.len() as u64) else { continue };
             let i = Decoder::with_ip(32, &d[(ip - a) as usize..], ip, DecoderOptions::NONE).decode();
             if i.op_count() == 0 || i.op0_kind() != OpKind::Memory || i.memory_index() != Register::None { continue; }
+            if matches!(i.memory_base(), Register::EBP | Register::ESP) { continue; }   // a routine's own variable: another's has the same place
             let field = (i.memory_base() as u32, i.memory_displacement32());
             if i.mnemonic() == Mnemonic::Mov && i.op1_kind() == OpKind::Immediate32 {
                 let t = u64::from(i.immediate32());

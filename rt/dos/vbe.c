@@ -63,7 +63,7 @@ void dos_vbe(RealRegs *r, u32 at) {
   case 0x03: lo16(&r->ebx, cur ? cur->n | 0x4000u : dos_vga_mode()); break;
   case 0x06: {   // the length of a line, in pixels or (2) bytes: the same here
     if (!cur) { ret = bad; break; }
-    if (bl == 0 || bl == 2) { u32 n = ((u16)r->ecx + 7u) & ~7u; if (n < cur->w || n * cur->h > LFB_BYTES) { ret = 0x024F; break; } pitch = n; show(); }
+    if (bl == 0 || bl == 2) { u32 n = ((u16)r->ecx + 7u) & ~7u; if (n < cur->w || (start_y + cur->h) * n + start_x > LFB_BYTES) { ret = 0x024F; break; } pitch = n; show(); }
     u32 n = bl == 3 ? (LFB_BYTES / cur->h) & 0xFFF8 : pitch;
     lo16(&r->ebx, n); lo16(&r->ecx, n); lo16(&r->edx, LFB_BYTES / n > 0xFFFF ? 0xFFFF : LFB_BYTES / n);
     break;

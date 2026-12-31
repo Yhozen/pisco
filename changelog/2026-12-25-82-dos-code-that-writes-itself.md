@@ -29,4 +29,5 @@ A store the lifter does not find still runs the old code: one whose address is w
 is a string instruction's. `SW_SMC=1` shows the bytes that changed. Where a selector's limit reaches past its own base,
 an ESP can be an offset or a saved address; it is taken as an offset, and the log says so.
 
-For Windows programs one thing changes: a written count of a `shld` or `shrd` is read too.
+For Windows programs two things change: a written count of a `shld` or `shrd` is read too, and `loop`, `loope`, `loopne`
+and `jcxz` with the prefix 67h count in CX (they counted in ECX).
