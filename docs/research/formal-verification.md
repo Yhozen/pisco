@@ -1293,7 +1293,17 @@ Not covered by the 32-bit sequences:
 - A DOS program's code that it writes over, and its divide-error handler. Both are in `insn32`'s forms.
 - No proof of a sequence.
 
-This work changes no lifted code: tests only (rule 9).
+The December 12 work added tests only (rule 9).
+
+### Backward `rep movsd` with overlapping operands (2026-12-31)
+
+The nightly's seed `20261231`, function `s_662`, differs from the CPU as wasm at `-O2` with `LIFTER_AGAIN=0`.
+It copies two dwords backward with EDI five bytes below ESI. The first store changes three bytes of the next
+source dword. LLVM's loop vectorizer in wasi-sdk 34 combines the two loads before either store, so two bytes
+in the final window differ in the first state. The reorder is already in LLVM IR before instruction selection,
+where the signed SIMD bitmask bug was found. `rep_movs` disables the loop vectorizer for backward wasm copies.
+The same build then loads and stores each dword in order.
+[Nightly issue](https://github.com/Yhozen/pisco/issues/706) · [LLVM bitmask fix](https://github.com/llvm/llvm-project/pull/257260)
 
 ## Triage (2026-12-09)
 
