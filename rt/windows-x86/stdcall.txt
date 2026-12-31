@@ -52,3 +52,8 @@ opengl32.dll!wglSwapIntervalEXT 4
 opengl32.dll!wglGetSwapIntervalEXT 0
 opengl32.dll!wglGetExtensionsStringARB 4
 opengl32.dll!wglGetExtensionsStringEXT 0
+# Winsock 1's blocking hook: wsock32's import library has these, ws2_32's, which answers for it (rt/process.c), does not
+ws2_32.dll!WSASetBlockingHook 4
+ws2_32.dll!WSAUnhookBlockingHook 0
+ws2_32.dll!WSACancelBlockingCall 0
+ws2_32.dll!WSA_DefaultBlockingHook 0

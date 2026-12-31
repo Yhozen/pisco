@@ -1,0 +1,16 @@
+#version 460
+// SPDX-License-Identifier: GPL-2.0-or-later
+// vkrays: positions of 3 floats, 7 floats apart in one buffer, written 3 floats apart into another, `raise` farther away
+// (an animated mesh's vertices, as vkQuake makes them). Both buffers are addresses in the push constants: one as a
+// reference, the other as two words that are made one.
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+layout(local_size_x = 4) in;
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer From { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer To { float v[]; };
+layout(push_constant) uniform Push { float raise; uint count; From from; uvec2 to; } push;
+void main() {
+  uint i = gl_GlobalInvocationID.x; if (i >= push.count) return;
+  To to = To(push.to);
+  to.v[3 * i] = push.from.v[7 * i]; to.v[3 * i + 1] = push.from.v[7 * i + 1]; to.v[3 * i + 2] = push.from.v[7 * i + 2] + push.raise;
+}

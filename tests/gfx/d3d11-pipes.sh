@@ -21,7 +21,7 @@
 #           page's store (none translated again), its 100 pixel shaders passed over by foresight (the record
 #           has pipelines of them), the same picture;
 #         - a third in that profile, the page's store of shaders emptied and the record kept, as after a change of the
-#           translator: the 104 shaders translated again, some of the 100 pixel shaders compiled ahead by foresight
+#           translator: the 104 shaders translated again, each recorded pipeline made once the app has made its shaders, or drawn with before
 #           though the record names them (the warm-up has no translation of most when it comes to them), the same picture;
 #         - as an image `pisco build` made, in a new profile: its recipe ships that record (`[shaders] pipelines`) and
 #           says `pipeline_wait = 5`: the page reads both from the image. The record's pipelines are passed over (the
@@ -108,14 +108,16 @@ if has chrome; then
     o=$d/chrome-emptied.txt; stores=$(find $prof -type d -name CacheStorage -prune | wc -l | tr -d ' '); find $prof -type d -name CacheStorage -prune -exec rm -rf {} +
     run 64 CHROME_PROFILE=$prof PORT=$port > $o 2>&1; rc=$?
     warm=$(sed -n 's/^gpu pipelines: .*warm-up: \([0-9]*\) of \([0-9]*\) recorded made.*, \([0-9]*\) drawn with before.*/\1+\3 of \2/p' $o)
+    late=$(sed -n 's/^gpu pipelines: .* \([0-9]*\) once the app had made their shaders.*/\1/p' $o)
     stored=$(count $o "from the page's store"); translated=$(count $o 'shaders translated here'); fore=$(foresight $o)
     if [ $rc != 0 ]; then result chrome emptied FAIL "exit $rc: $o"
     elif [ -n "$(refused $o)" ]; then result chrome emptied FAIL "WebGPU refused something: $(refused $o)"
     elif ! cmp -s <(lines $o) $want; then result chrome emptied FAIL "prints otherwise than $want: $o"; diff <(lines $o) $want | head -4
     elif [ "$stores" = 0 ] || [ "$stored" != 0 ] || [ "$translated" != 104 ]; then result chrome emptied FAIL "$stores stores emptied; $stored shaders from the page's store, $translated translated again ($o)"
     elif [ "${warm##* of }" != 400 ]; then result chrome emptied FAIL "the record was not kept: the warm-up: ${warm:-not said} ($o)"
-    elif [ -z "$fore" ] || [ "$(f 1)" = 0 ] || [ "$(f 2)" != 100 ] || [ $(($(f 1) + $(f 4))) != 100 ]; then result chrome emptied FAIL "foresight: $(grep -o 'foresight: .*' $o | tail -1); the warm-up: $warm ($o)"
-    else result chrome emptied PASS "the picture; the record's 400 pipelines without their translations: 104 shaders translated again, $(f 1) of the 100 pixel shaders compiled ahead by foresight, the warm-up ${warm% of *} made or drawn with first"; fi
+    elif [ "$fore" != "0 100 0 100" ]; then result chrome emptied FAIL "foresight: $(grep -o 'foresight: .*' $o | tail -1), not all 100 pixel shaders passed over for the record's pipelines ($o)"
+    elif [ $((${warm% of *})) != 400 ] || [ "${late:-0}" = 0 ]; then result chrome emptied FAIL "the warm-up: $warm, ${late:-none} once the app had made their shaders: not all 400 made or drawn with first ($o)"
+    else result chrome emptied PASS "the picture; the record's 400 pipelines without their translations: 104 shaders translated again, the warm-up ${warm% of *} made or drawn with first, $late of them once the app had made their shaders"; fi
     o=$d/chrome-apart.txt
     env CHROME="$chrome" SW_STRICT=1 SW_CLOCK=16667 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $d/app64/app.wasm $d/pipes64.exe --pipelines 1200 --new 60 --apart > $o 2>&1; rc=$?
     made=$(count $o made); again=$(count $o 'once more'); skipped=$(count $o 'draws skipped')

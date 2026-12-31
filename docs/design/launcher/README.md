@@ -1,20 +1,12 @@
 <!-- SPDX-License-Identifier: GPL-2.0-or-later -->
 # PISCO Play's mocks: three directions
 
-The launcher today ([cloud/apps/launcher](../../../cloud/apps/launcher)) uses the store's look: a list of games, dark.
-These mocks are three directions for a look of its own, after the two references the owner gave
-(RecompLauncher's site and SteamOS's gaming mode), and one of ours. They are clickable: an Effect UI app styled with
-Tailwind, in [cloud/apps/launcher-mocks](../../../cloud/apps/launcher-mocks), with the kit's Tabs, Dialog, Drawer,
-Progress and ListNavigation. A chosen direction moves into the launcher as it is written.
+These were three directions for a look of the launcher's own ([cloud/apps/launcher](../../../cloud/apps/launcher)),
+after the two references the owner gave (RecompLauncher's site and SteamOS's gaming mode), and one of ours. What was
+chosen is [below](#decided-2026-12-08). The mocks were a clickable Effect UI app, `cloud/apps/launcher-mocks`, removed
+once the launcher had the chosen look; commit `772f5acb` is the last that changed it.
 
-```sh
-cd cloud && pnpm --filter @pisco-cloud/launcher-mocks dev     # then http://localhost:5173/
-```
-
-The games are the catalogue's ten, with the store's kinds and levels and the times we measured. The one-click chain
-runs on a clock instead of PISCO: consent, then the steps of a build, then starting and the player. A build that took
-minutes plays in about six seconds. Arrows, Enter and Esc work in each direction; B also takes Y (details) and M
-(the menu), as a pad's buttons.
+The games are the catalogue's ten, with the store's kinds and levels and the times we measured.
 
 ## The directions
 
@@ -36,9 +28,6 @@ minutes plays in about six seconds. Arrows, Enter and Esc work in each direction
 ![C: a build](shots/c-building.webp)
 
 Every screen is in [shots/](shots): `<direction>-<state>.webp`, at 1440×900 (B at 1280×800), and `overview.webp`.
-A mock opens on a state from its address, as the shots were taken: `/couch?game=tag&show=building&p=0.4`
-(`show` is `consent`, `building`, `running`, `detail` or `menu`); `node scripts/shoot.mjs` in the package takes them
-again.
 
 ## What all three keep
 

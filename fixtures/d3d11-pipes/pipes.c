@@ -22,6 +22,12 @@
 // --apart: the four pipelines of a pixel shader come N / 4 pipelines after each other, not one after the other: a
 // shader met long before gets a new pipeline (a back end that let go of its module makes it again). Then each cell of
 // the last frame is compared with its pipeline's colour, and how many are right is said.
+// --compute C: frame 2 begins with C dispatches (64 at most) of C new compute shaders. Shader c stores a colour of its own
+// in texture c, which it declares as four floats and which is bound with a view of R8G8B8A8_UNORM. How many textures
+// have their shader's colour at the end is said.
+// --read F: frame 3 begins with a read of 4 KiB at 2 MiB of the file F, in this thread, as a game that waits for its data.
+// --back: frame 5 begins with the frame before it read back (a staging texture, mapped to be read), as a game does that
+// looks at its own picture. The middle of the last cell is said: with fewer than 300 pipelines, the colour of the clear.
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -95,6 +101,21 @@ static unsigned make_ps(unsigned char *out, int i) {
   return dxbc_build(out, ps_in, 3, ps_out, 1, &s);
 }
 
+// compute shader c (5.0, groups of 8 x 8): u0[thread] = its colour
+static void compute_colour(int c, int rgb[3]) { rgb[0] = 3 + 4 * c; rgb[1] = 250 - 3 * c; rgb[2] = 7 * c % 251; }
+static unsigned make_cs(unsigned char *out, int c) {
+  enum { T_UAV = 30, T_THREAD = 32, DCL_GLOBAL = 106, DCL_GROUP = 155, DCL_UAV_TYPED = 156, OP_STORE_UAV = 164 };
+  Sm4 s; int rgb[3]; compute_colour(c, rgb);
+  sm4_begin(&s, 0); s.w[0] = 0x00050050;
+  sm4_op(&s, DCL_GLOBAL | 1 << 11);
+  sm4_op(&s, DCL_UAV_TYPED | 3 << 11); sm4_reg(&s, T_UAV, 0); sm4_word(&s, 0x5555);
+  sm4_op(&s, DCL_INPUT); sm4_word(&s, 0x00020032);   // (vThreadID.xy)
+  sm4_op(&s, DCL_GROUP); sm4_word(&s, 8); sm4_word(&s, 8); sm4_word(&s, 1);
+  sm4_op(&s, OP_STORE_UAV); sm4_dst(&s, T_UAV, 0, 15); sm4_word(&s, 0x00020546); sm4_imm4(&s, rgb[0] / 255.0f, rgb[1] / 255.0f, rgb[2] / 255.0f, 1);   // (at vThreadID.xyyy)
+  sm4_op(&s, OP_RET); sm4_end(&s);
+  return dxbc_build(out, 0, 0, 0, 0, &s);
+}
+
 static ID3D11Device *dev; static ID3D11DeviceContext *ctx;
 static ID3D11Buffer *buffer(UINT bytes, UINT bind, int dynamic, const void *data) {
   D3D11_BUFFER_DESC d = {0}; d.ByteWidth = bytes; d.BindFlags = bind; d.Usage = dynamic ? D3D11_USAGE_DYNAMIC : D3D11_USAGE_DEFAULT; d.CPUAccessFlags = dynamic ? D3D11_CPU_ACCESS_WRITE : 0;
@@ -104,12 +125,14 @@ static ID3D11Buffer *buffer(UINT bytes, UINT bind, int dynamic, const void *data
 }
 
 int main(int argc, char **argv) {
-  int n = 3000, per = 30, tail = 10, vsync = 0, queries = 0, apart = 0;
-  for (int i = 1; i < argc; i++) { if (!strcmp(argv[i], "--vsync")) vsync = 1; if (!strcmp(argv[i], "--queries")) queries = 1; if (!strcmp(argv[i], "--apart")) apart = 1; }
+  int n = 3000, per = 30, tail = 10, vsync = 0, queries = 0, apart = 0, n_cs = 0, look = 0; const char *late = 0;
+  for (int i = 1; i < argc; i++) { if (!strcmp(argv[i], "--vsync")) vsync = 1; if (!strcmp(argv[i], "--queries")) queries = 1; if (!strcmp(argv[i], "--apart")) apart = 1; if (!strcmp(argv[i], "--back")) look = 1; }
   for (int i = 1; i + 1 < argc; i++) {
     if (!strcmp(argv[i], "--pipelines")) n = atoi(argv[i + 1]);
     if (!strcmp(argv[i], "--new")) per = atoi(argv[i + 1]);
     if (!strcmp(argv[i], "--tail")) tail = atoi(argv[i + 1]);
+    if (!strcmp(argv[i], "--compute")) n_cs = atoi(argv[i + 1]);
+    if (!strcmp(argv[i], "--read")) late = argv[i + 1];
     if (!strcmp(argv[i], "--seed")) seed = (unsigned)strtoul(argv[i + 1], 0, 10);
   }
   if (n < 4) n = 4;
@@ -176,6 +199,16 @@ int main(int argc, char **argv) {
   printf("pipes: a state made again is the one there is: depth %s, blend %s, rasterizer %s, sampler %s; one of another description: %s\n", ds2 == ds ? "yes" : "no", bs2 == bs[1] ? "yes" : "no", rs2 == rs ? "yes" : "no", ss2 == ss ? "yes" : "no", ds3 == ds ? "yes" : "no");
   ID3D11DepthStencilState_Release(ds2); ID3D11DepthStencilState_Release(ds3); ID3D11BlendState_Release(bs2); ID3D11RasterizerState_Release(rs2); ID3D11SamplerState_Release(ss2); ID3D11SamplerState_Release(ss);
 
+  // ---- the compute shaders' textures, 8 x 8 ----
+  if (n_cs > 64) n_cs = 64;
+  static ID3D11ComputeShader *cs[64]; static ID3D11Texture2D *cs_tex[64]; static ID3D11UnorderedAccessView *cs_uav[64];
+  D3D11_TEXTURE2D_DESC cd = {8, 8, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_UNORDERED_ACCESS, 0, 0};
+  for (int c = 0; c < n_cs; c++) {
+    size = make_cs(code, c); check(ID3D11Device_CreateComputeShader(dev, code, size, 0, &cs[c]), "CreateComputeShader");
+    check(ID3D11Device_CreateTexture2D(dev, &cd, 0, &cs_tex[c]), "CreateTexture2D (a compute shader's)");
+    check(ID3D11Device_CreateUnorderedAccessView(dev, (ID3D11Resource *)cs_tex[c], 0, &cs_uav[c]), "CreateUnorderedAccessView");
+  }
+
   // ---- the frames ----
   static const float clear[4] = {16 / 255.0f, 32 / 255.0f, 48 / 255.0f, 1};
   UINT zero = 0, s16 = 16, s32 = 32; int draws = 0;
@@ -183,6 +216,25 @@ int main(int argc, char **argv) {
   if (queries) for (int f = 0; f < frames; f++) check(ID3D11Device_CreateQuery(dev, &qd, &seen[f]), "CreateQuery");
   for (int f = 0; f < frames; f++) {
     pump();
+    if (f == 2) for (int c = 0; c < n_cs; c++) {
+      ID3D11DeviceContext_CSSetShader(ctx, cs[c], 0, 0); ID3D11DeviceContext_CSSetUnorderedAccessViews(ctx, 0, 1, &cs_uav[c], 0);
+      ID3D11DeviceContext_Dispatch(ctx, 1, 1, 1);
+    }
+    if (f == 3 && late) {
+      static char part[4096]; DWORD got = 0; HANDLE h = CreateFileA(late, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+      SetFilePointer(h, 2 << 20, 0, FILE_BEGIN); if (!ReadFile(h, part, sizeof part, &got, 0)) got = 0;
+      printf("pipes: %lu bytes read of %s in frame 3\n", (unsigned long)got, late); CloseHandle(h);
+    }
+    if (f == 5 && look) {
+      ID3D11Texture2D *t; D3D11_TEXTURE2D_DESC sd2; D3D11_MAPPED_SUBRESOURCE m;
+      ID3D11Texture2D_GetDesc(bb, &sd2); sd2.Usage = D3D11_USAGE_STAGING; sd2.BindFlags = 0; sd2.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+      check(ID3D11Device_CreateTexture2D(dev, &sd2, 0, &t), "CreateTexture2D (staging, in frame 5)");
+      ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)t, (ID3D11Resource *)bb);
+      check(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)t, 0, D3D11_MAP_READ, 0, &m), "Map (in frame 5)");
+      const unsigned char *q = (const unsigned char *)m.pData + (H - CELL / 2) * m.RowPitch + 4 * (W - CELL / 2);
+      printf("pipes: gpu the last cell, read back in frame 5: %u,%u,%u,%u\n", q[0], q[1], q[2], q[3]);
+      ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)t, 0); ID3D11Texture2D_Release(t);
+    }
     int hi = (f + 1) * per; if (hi > n) hi = n;
     int lo = hi - CELLS; if (lo < 0) lo = 0;
     ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &back, 0);
@@ -224,6 +276,18 @@ int main(int argc, char **argv) {
 
   // ---- the last frame, read back ----
   ID3D11Texture2D *staging; D3D11_TEXTURE2D_DESC td; D3D11_MAPPED_SUBRESOURCE m;
+  if (n_cs) {
+    int right = 0; cd.Usage = D3D11_USAGE_STAGING; cd.BindFlags = 0; cd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    check(ID3D11Device_CreateTexture2D(dev, &cd, 0, &staging), "CreateTexture2D (staging, a compute shader's)");
+    for (int c = 0; c < n_cs; c++) {
+      int want[3], ok = 1; compute_colour(c, want);
+      ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)staging, (ID3D11Resource *)cs_tex[c]);
+      check(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0, &m), "Map (a compute shader's)");
+      for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) { const unsigned char *q = (const unsigned char *)m.pData + y * m.RowPitch + 4 * x; ok &= q[0] == want[0] && q[1] == want[1] && q[2] == want[2] && q[3] == 255; }
+      ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)staging, 0); right += ok;
+    }
+    printf("pipes: gpu %d of %d compute shaders' textures have their colour\n", right, n_cs); ID3D11Texture2D_Release(staging);
+  }
   ID3D11Texture2D_GetDesc(bb, &td); td.Usage = D3D11_USAGE_STAGING; td.BindFlags = 0; td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
   check(ID3D11Device_CreateTexture2D(dev, &td, 0, &staging), "CreateTexture2D (staging)");
   ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)staging, (ID3D11Resource *)bb);

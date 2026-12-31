@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "Horizon"
+subtitle = "for Minecraft: Java Edition"
+maker = "Horizon's contributors"
+blurb = "Minecraft: Java Edition written again in Rust, playing with your own copy's data."
+about = """
+Horizon is a free and open program that plays Minecraft: Java Edition's game. It is not made by Mojang or Microsoft.
+It has none of their files: its data is made from the Minecraft you own.
+
+You build Horizon's Windows program from its source and make its data with your own Minecraft. PISCO then builds the
+two on your computer. Nothing of either is kept or given out by us.
+"""
+devices = ["keyboard", "mouse"]
+controls = [
+  ["Click", "take the mouse"],
+  ["W A S D", "move"],
+  ["Mouse", "look"],
+  ["Left button", "break, hit"],
+  ["Right button", "place, use"],
+  ["Space", "jump"],
+  ["E", "inventory"],
+  ["Esc", "menu"],
+]
+saves = "Its worlds and settings are kept in this browser; with pisco, on your computer."
+
+[get.game]
+how = "Build it from Horizon's source, with data made from your own Minecraft"
+
+[card]
+colours = ["#5d8a3c", "#4a3322"]
+ink = "#f1f5e4"
+motif = "rocks"
+face = "wide"

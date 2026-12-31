@@ -21,3 +21,21 @@ IMP(ole32, ReleaseStgMedium) {
   else if (held && !owner && kind == 16) { R[RCX] = held; imp_gdi32_DeleteObject(c); }
   if (owner) rt_guest_call(c, MP(MP(owner) + 16), owner, 0, 0, 0);
 }
+
+// CoCreateFreeThreadedMarshaler(outer or 0, &IUnknown): the object an app gives its own objects so that any thread may use
+// their pointers as they are, which is so for every pointer here (no apartments). Its IMarshal's methods are what COM itself
+// calls, so nothing calls them; one that does stops the run by its name
+static u32 *marshaler_refs(u64 o) { return (u32 *)GP(o + 8); }
+IMP(ole32, FreeMarshaler_QueryInterface) { // IUnknown, IMarshal
+  u64 iid = ARG(1), out = ARG(2); if (!iid || !out) { RET(0x80004003u); return; }
+  int known = (M32(iid) == 0 || M32(iid) == 3) && M32(iid + 4) == 0 && M32(iid + 8) == 0xC0 && M32(iid + 12) == 0x46000000u;
+  M64(out) = known ? ARG(0) : 0; if (known) __atomic_add_fetch(marshaler_refs(ARG(0)), 1, __ATOMIC_SEQ_CST); RET(known ? 0 : 0x80004002u);
+}
+IMP(ole32, FreeMarshaler_AddRef) { RET(__atomic_add_fetch(marshaler_refs(ARG(0)), 1, __ATOMIC_SEQ_CST)); }
+IMP(ole32, FreeMarshaler_Release) { u32 n = __atomic_sub_fetch(marshaler_refs(ARG(0)), 1, __ATOMIC_SEQ_CST); if (!n) free((void *)GP(ARG(0))); RET(n); }
+IMP(ole32, CoCreateFreeThreadedMarshaler) {
+  static u64 vt; static const char *const names[] = {"QueryInterface", "AddRef", "Release", "GetUnmarshalClass", "GetMarshalSizeMax", "MarshalInterface", "UnmarshalInterface", "ReleaseMarshalData", "DisconnectObject"};
+  if (!ARG(1)) { RET(E_INVALIDARG); return; }
+  if (!vt) vt = rt_com_vtable("ole32", "FreeMarshaler_", names, 9);
+  u64 *o = calloc(2, 8); o[0] = vt; *(u32 *)&o[1] = 1; M64(ARG(1)) = (uptr)o; RET(0);
+}

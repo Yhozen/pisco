@@ -363,20 +363,28 @@ void rt_crt_init(void) {
   memset((void *)GP(lconv_g + 80), 127, 8);
 }
 
+// the next argument of a command line, as the C runtime splits one: spaces and tabs end it but between
+// quotes; of the backslashes before a quote each two are one, and an odd one makes the quote a character of the
+// argument. Written over the line itself; 0 at its end
+static char *next_argument(char **line) {
+  char *p = *line; while (*p == ' ' || *p == '\t') p++;
+  if (!*p) return 0;
+  char *start = p, *o = p; int q = 0;
+  while (*p && (q || (*p != ' ' && *p != '\t'))) {
+    size_t back = strspn(p, "\\");
+    if (back && p[back] == '"') { p += back; for (size_t k = 0; k < back / 2; k++) *o++ = '\\'; if (back & 1) *o++ = *p++; continue; }
+    if (*p == '"') q = !q; else *o++ = *p;
+    p++;
+  }
+  if (*p) p++;
+  *o = 0; *line = p; return start;
+}
 static u64 argv_g; static int argc_n;
 u64 rt_msvcrt_argv(int *out_argc) {
-  // argv from the command line, split on spaces (quotes keep spaces)
   int argc = 0;
   if (!argv_g) {
     char *cl = strdup(rt_command_line), *p = cl; u64 v = (uptr)calloc(64, 8);   // (an array of the guest's pointers: 4 bytes each for a 32-bit one)
-    while (*p && argc < 63) {
-      while (*p == ' ') p++;
-      if (!*p) break;
-      char *start = p, *o = p; int q = 0;
-      while (*p && (q || *p != ' ')) { if (*p == '"') q = !q; else *o++ = *p; p++; }
-      if (*p) p++;
-      *o = 0; MP(v + (u64)PTR_SIZE * (u64)argc++) = (uptr)strdup(start);
-    }
+    for (char *w; argc < 63 && (w = next_argument(&p));) MP(v + (u64)PTR_SIZE * (u64)argc++) = (uptr)strdup(w);
     argv_g = v; free(cl); argc_n = argc;
   }
   *out_argc = argc_n;
@@ -707,6 +715,13 @@ IMP(msvcrt, _open) { RET(fd_open(c, GSTR(ARG(0)), (u32)ARG(1))); }   // (name, f
 // (int *descriptor, name, flags, sharing, permission): errno's value, 0 when it opened. Files are never shared out
 IMP(msvcrt, _sopen_s) { if (!ARG(0)) { set_errno(c, 22); RET(22); return; } s64 fd = fd_open(c, GSTR(ARG(1)), (u32)ARG(2)); M32(ARG(0)) = (u32)fd; RET(fd < 0 ? M32(THREAD(c)->teb + TEB_ERRNO) : 0); }
 IMP(msvcrt, _wopen) { char *n = rt_narrow(GWSTR(ARG(0))); RET(fd_open(c, n, (u32)ARG(1))); free(n); }
+// (name, flags, sharing, mode, int *fd, secure): what the UCRT's _wsopen and _wsopen_s call; 0 or the error, which is errno too
+IMP(ucrtbase, _wsopen_dispatch) {
+  if (!ARG(4)) { set_errno(c, 22); RET(22); return; }
+  M32(ARG(4)) = 0xFFFFFFFFu; if (!ARG(0)) { set_errno(c, 22); RET(22); return; }
+  char *n = rt_narrow(GWSTR(ARG(0))); s64 fd = fd_open(c, n, (u32)ARG(1)); free(n);
+  M32(ARG(4)) = (u32)fd; RET(fd < 0 ? M32(THREAD(c)->teb + TEB_ERRNO) : 0);
+}
 IMP(msvcrt, _creat) { RET(fd_open(c, GSTR(ARG(0)), 0x302)); }        // (name, permission): _O_CREAT | _O_TRUNC | _O_RDWR
 // (descriptor): another one for its file, with the same position. As for _dup2, a host's standard descriptor is not
 // duplicated: -1 and EBADF
@@ -778,6 +793,7 @@ IMP(msvcrt, _popen) { rt_log("msvcrt: _popen \"%s\": other programs are not star
 IMP(msvcrt, _pclose) { set_errno(c, 22); RET(-1); }   // EINVAL: no stream _popen made
 IMP(msvcrt, fflush) { RET(0); }
 IMP(msvcrt, setvbuf) { RET(0); }
+IMP(msvcrt, setbuf) { }
 IMP(msvcrt, _fileno) { Stream *s = FILEARG(0); RET(s ? (u64)s->fd : (u64)-1); }
 // (descriptor, descriptor 2): descriptor 2 names the first one's file, after what it named is closed. 0, or -1 and
 // EBADF: the first is not open on a file (a host's standard descriptor is not duplicated here), or the second is
@@ -805,12 +821,21 @@ IMP(msvcrt, _open_osfhandle) {
   rt_log("_open_osfhandle: a descriptor for a file's handle is not made"); set_errno(c, 9); RET(-1);
 }
 IMP(msvcrt, _get_osfhandle) { s32 fd = (s32)ARG(0); RET(fd >= 0 && fd <= 2 ? rt_std_handle(fd) : 0xFFFFFFFFFFFFFFFFull); }
-// from 3 up, the descriptor's file (a regular file, 0x8000, of its size); 0 to 2, a character device
-IMP(msvcrt, _fstat64) {
-  VFile *f = fd_file((s32)ARG(0)); memset((void *)GP(ARG(1)), 0, 56);
-  M16(ARG(1) + 6) = f ? 0x8000 : 0x2000; if (f) { M16(ARG(1) + 8) = 1; M64(ARG(1) + 24) = vfs_size(f); }
-  RET(0);
+// _fstat64 and _fstat64i32 (descriptor, buffer): a file's descriptor, a regular file (0x8000) of its size and its time,
+// the one _stat64 gives for its name; 0 to 2 that are no file, a character device; any other, -1 and EBADF. The two
+// buffers are _stat64's and _stat64i32's (below)
+static int fstat_into(Cpu *c, s32 fd, u64 st, int i32) {
+  VFile *f = fd_file(fd); memset((void *)GP(st), 0, i32 ? 48 : 56);   // (all 0 with an error too)
+  if (!f && (fd < 0 || fd > 2)) { set_errno(c, 9); return -1; }   // EBADF
+  M16(st + 6) = f ? 0x8000 : 0x2000;
+  if (!f) return 0;
+  u64 t = (vfs_mtime(f) - 116444736000000000ull) / 10000000; M16(st + 8) = 1;
+  if (i32) { M32(st + 20) = (u32)vfs_size(f); M64(st + 24) = M64(st + 32) = M64(st + 40) = t; }
+  else { M64(st + 24) = vfs_size(f); M64(st + 32) = M64(st + 40) = M64(st + 48) = t; }
+  return 0;
 }
+IMP(msvcrt, _fstat64) { RET((s64)fstat_into(c, (s32)ARG(0), ARG(1), 0)); }
+IMP(msvcrt, _fstat64i32) { RET((s64)fstat_into(c, (s32)ARG(0), ARG(1), 1)); }
 IMP(msvcrt, _filelengthi64) { VFile *f = fd_file((s32)ARG(0)); if (!f) { set_errno(c, 9); RET64(-1); return; } RET64(vfs_size(f)); }
 // (descriptor, offset, SEEK_SET 0 / SEEK_CUR 1 / SEEK_END 2): the new position, or -1 and EBADF or EINVAL
 IMP(msvcrt, _lseeki64) {
@@ -829,6 +854,7 @@ IMP(msvcrt, _lseek) {
   *vfs_pos(f) = (u64)(base + off); RET(base + off);
 }
 IMP(msvcrt, _filelength) { VFile *f = fd_file((s32)ARG(0)); if (!f) { set_errno(c, 9); RET(-1); return; } RET(vfs_size(f)); }
+IMP(ucrtbase, _tell) { VFile *f = fd_file((s32)ARG(0)); if (!f) { set_errno(c, 9); RET(-1); return; } RET((u32)*vfs_pos(f)); }
 IMP(msvcrt, _write) {
   s32 fd = (s32)ARG(0);
   if (!fd_file(fd) && (fd < 0 || fd > 2)) { set_errno(c, 9); RET(-1); return; }   // EBADF
@@ -1140,9 +1166,14 @@ IMP(msvcrt, _mktime64) { // (tm *, a local time): its fields put right, and the 
 }
 IMP(msvcrt, _difftime64) { DRET((double)((s64)ARG64(0) - (s64)ARG64(PTR_SIZE == 4 ? 2 : 1))); }
 IMP(msvcrt, clock) { RET((s32)(rt_uptime_us() / 1000)); }   // CLOCKS_PER_SEC 1000: since the process started
-IMP(msvcrt, asctime) { // (tm *): "Sun Dec  6 21:00:00 2026\n" in the thread's buffer
+static u64 asctime_of(const struct tm *t) { // "Sun Dec  6 21:00:00 2026\n" in the thread's buffer
   static __thread u64 b; if (!b) b = (uptr)calloc(1, 32);
-  struct tm t; tm_from_guest(&t, ARG(0)); strftime(GSTR(b), 26, "%a %b %e %H:%M:%S %Y\n", &t); RET(b);
+  strftime(GSTR(b), 26, "%a %b %e %H:%M:%S %Y\n", t); return b;
+}
+IMP(msvcrt, asctime) { struct tm t; tm_from_guest(&t, ARG(0)); RET(asctime_of(&t)); }   // (tm *)
+IMP(msvcrt, _ctime64) { // (&time): asctime of the local time, or 0
+  if (!ARG(0) || (s64)M64(ARG(0)) < 0) { M32(THREAD(c)->teb + TEB_ERRNO) = 22; RET(0); return; }
+  struct tm t = local_tm((s64)M64(ARG(0))); RET(asctime_of(&t));
 }
 IMP(msvcrt, _utime64) { RET(0); }   // (path, times): the times are not kept
 
@@ -1162,11 +1193,6 @@ IMP(msvcrt, _stat64) { RET((s64)stat_into(c, GSTR(ARG(0)), ARG(1), 0)); }
 IMP(msvcrt, _stat64i32) { RET((s64)stat_into(c, GSTR(ARG(0)), ARG(1), 1)); }
 IMP(msvcrt, _wstat64) { char *p = rt_narrow(GWSTR(ARG(0))); RET((s64)stat_into(c, p, ARG(1), 0)); free(p); }
 IMP(msvcrt, _wstat64i32) { char *p = rt_narrow(GWSTR(ARG(0))); RET((s64)stat_into(c, p, ARG(1), 1)); free(p); }
-IMP(msvcrt, _fstat64i32) { // as _fstat64, the size in 32 bits at +20
-  VFile *f = fd_file((s32)ARG(0)); memset((void *)GP(ARG(1)), 0, 48);
-  M16(ARG(1) + 6) = f ? 0x8000 : 0x2000; if (f) { M16(ARG(1) + 8) = 1; M32(ARG(1) + 20) = (u32)vfs_size(f); }
-  RET(0);
-}
 // ---- streams ----
 IMP(msvcrt, fgets) { // (buffer, size, stream): a line with its '\n', or what is left; 0 at the end
   Stream *s = FILEARG(2); s32 n = (s32)ARG(1); u64 b = ARG(0); s32 k = 0;

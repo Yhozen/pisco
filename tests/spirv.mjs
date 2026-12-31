@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // tests/spirv.mjs: web/gpu/spirv-prep.js's rewrite on small SPIR-V modules written here word by word (no glslang,
 // spirv-opt or naga needed), for what it changes in a module's instructions:
+//   - extsign: an unsigned minimum of an int gets a bitcast of it (naga takes the function's own sign only); a signed one stays
+//   - logical: a logical and or or of two bvec2 is a select (naga refuses it), so is the and an OpIsInf of a vec2 becomes; of
+//     two bools it stays
 //   - pointsize: a write of gl_PointSize goes (WebGPU has none); a write of another member of gl_PerVertex stays,
 //     gl_ClipDistance[1] and gl_CullDistance[1] included (an access chain whose last index is the point size's member
 //     number is not always the point size's), in gl_PerVertex and in an array of them (gl_out[])
@@ -20,7 +23,8 @@
 // A case listed in tests/spirv-known.txt (`name reason`) is expected to fail and is said as known; one that passes
 // while listed fails the step, so the list is kept to what still differs (docs/plan.md, rule 9).
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'; import { execFileSync } from 'node:child_process'; import { tmpdir } from 'node:os'; import path from 'node:path';
-import { rewrite, finish } from '../web/gpu/spirv-prep.js';
+import { rewrite, finish, parse as parseModule, builder, signs, emit } from '../web/gpu/spirv-prep.js';
+import { keepForContinuing } from '../web/gpu/native-wgsl.js';
 import { leave } from '../web/leave.mjs';
 
 const known = new Map(readFileSync(new URL('./spirv-known.txt', import.meta.url), 'utf8').split('\n')
@@ -153,7 +157,7 @@ for (const [name, line] of Object.entries({ 'table-inline': (v) => `let a = (1f 
   return wgsl.includes(text) && json.notes.includes('1 tables left as variables') ? '' : `the WGSL: ${wgsl}`;
 }]);
 
-// ---- structs whose first member is past offset 0 (leadingOffsets) ----
+// ---- structs with holes: before the first member, between two, at an array element's end (structHoles) ----
 // A shader's push constants are written as a tree: F and V2 to V4 are a float and vectors, { name: [offset, type], ... } a
 // struct, [type, count, stride] an array. A read of them is { path, at, load, insert }: the members' names and the
 // arrays' indices ('i': one the shader computes, 1), the byte it must end at, how many of its steps the OpAccessChain
@@ -272,8 +276,81 @@ cases.push(['offset-id-32', offsetsOf(FOG, [chain(64, 'fog_color'), extract(0, 7
 for (const [name, pc, ...reads] of [
   ['offset-0', { tint: [0, V4], fog_color: [16, V3], fog_density: [28, F] }, chain(0, 'tint'), chain(16, 'fog_color'), extract(0, 28, 'fog_density'), insert(0, 28, 'fog_density')],
   ['offset-hole', { a: [0, F], ...FOG }, chain(0, 'a'), chain(64, 'fog_color'), chain(76, 'fog_density')],
+  ['offset-hole-vkquake', { mvp: [0, [V4, 4, 16]], instance_base: [84, F] }, chain(48, 'mvp', 3), chain(84, 'instance_base'), extract(0, 84, 'instance_base'), insert(0, 84, 'instance_base')],
+  ['offset-hole-small', { a: [0, F], b: [12, F], c: [32, V2], d: [44, F] }, chain(0, 'a'), chain(12, 'b'), chain(36, 'c', 1), extract(0, 44, 'd')],
+  ['offset-hole-inside', { fogs: [0, [{ a: [0, V4], b: [40, F] }, 3, 64]], last: [208, F] }, chain(2 * 64 + 40, 'fogs', 2, 'b'), extract(2, 64 + 40, 'fogs', 'i', 'b'), insert(0, 208, 'last')],
+  ['offset-stride-odd', { rows: [0, [{ a: [0, F] }, 3, 36]], last: [108, F] }, chain(72, 'rows', 2, 'a'), chain(108, 'last')],
+  ['offset-stride-scalar', { rows: [0, [F, 3, 16]], last: [48, F] }, chain(32, 'rows', 2), chain(48, 'last')],
   ['offset-stride', { rows: [0, [{ a: [0, F] }, 3, 16]], last: [48, F] }, chain(32, 'rows', 2, 'a'), chain(48, 'last')],
 ]) cases.push([name, offsetsOf(pc, reads, { past0: false })]);
+
+// signed-*: a signed operation on unsigned types, as dxil-spirv writes them all: naga goes by the type (int(-9.5) was 0), so what
+// goes in and what comes out is of the signed type and cast; a float stays as it is. signed-types: with the signed types nothing changes
+const SIGNED = { 'float-to-int': [110, 7, [10]], 'int-to-float': [111, 3, [11]], 'negate': [126, 7, [11]], 'extract': [202, 7, [11, 12, 12]], 'abs': [12, 7, [1, 5, 11]], 'sign': [12, 7, [1, 7, 11]], 'min': [12, 7, [1, 39, 11, 12]], 'max': [12, 7, [1, 42, 11, 12]], 'clamp': [12, 7, [1, 45, 11, 12, 12]], 'msb': [12, 7, [1, 74, 11]], 'shift': [195, 7, [11, 12]] };
+const signedOnly = (bytes) => { const m = parseModule(bytes); return signs(m, builder(m)) ? { bytes: emit(m) } : null; };
+const signedOf = (name, sign) => () => {
+  const [code, type, args] = SIGNED[name], ops = [op(17, 1), op(11, 1, ...str('GLSL.std.450')), op(14, 0, 1), op(15, 5, 30, ...str('main')), op(16, 30, 17, 1, 1, 1), op(19, 4), op(33, 5, 4), op(22, 3, 32), op(21, 7, 32, sign), op(43, 3, 10, 0xC1180000), op(43, 7, 11, 0xFFFFFFFF), op(43, 7, 12, 3),
+    op(54, 4, 30, 0, 5), op(248, 31), op(code, type, 40, ...args), op(253), op(56)];
+  const r = signedOnly(module(41, ops)); if (sign) return r ? 'changed, with the signed types' : null; if (!r) return 'not changed';
+  const l = parse(r.bytes), of = (i) => i[0] & 0xFFFF, ints = new Set(l.filter((i) => of(i) === 21 && i[3] === 1).map((i) => i[1])), cast = new Map(l.filter((i) => of(i) === 124).map((i) => [i[2], i]));
+  const done = l.find((i) => of(i) === code && (code !== 12 || i[4] === args[1])), out = [...cast.values()].find((i) => i[3] === done[2]), given = code === 12 ? done.slice(5) : code === 202 || code === 195 ? [done[3]] : done.slice(3), was = code === 12 ? args.slice(2) : args;
+  if (type === 7 && !(ints.has(done[1]) && out?.[2] === 40 && out[1] === 7)) return 'its result is not the signed one, cast';
+  for (let k = 0; k < given.length; k++) if (was[k] !== 10 && !(ints.has(cast.get(given[k])?.[1]) && cast.get(given[k])[3] === was[k])) return `operand ${k} is not cast`;
+  return type === 3 && (out || done[2] !== 40) ? 'a float result is cast' : null;
+};
+for (const name of Object.keys(SIGNED)) cases.push([`signed-${name}`, signedOf(name, 0)]);
+// signed-chain: the result of one goes into the next: that is cast too (it was taken for signed, as the first one's had just become)
+cases.push(['signed-chain', () => {
+  const r = signedOnly(module(43, [op(17, 1), op(11, 1, ...str('GLSL.std.450')), op(14, 0, 1), op(15, 5, 30, ...str('main')), op(16, 30, 17, 1, 1, 1), op(19, 4), op(33, 5, 4), op(21, 7, 32, 0), op(43, 7, 11, 0xFFFFFFFF), op(43, 7, 12, 3),
+    op(54, 4, 30, 0, 5), op(248, 31), op(12, 7, 40, 1, 42, 11, 12), op(12, 7, 41, 1, 39, 40, 12), op(253), op(56)]));
+  const l = parse(r.bytes), of = (i) => i[0] & 0xFFFF, type = new Map(l.filter((i) => [12, 124, 43].includes(of(i))).map((i) => [i[2], i[1]])), signed = l.find((i) => of(i) === 21 && i[3] === 1)[1];
+  return l.filter((i) => of(i) === 12).some((i) => i.slice(5).some((x) => type.get(x) !== signed)) ? 'an operand is not of the signed type' : null;
+}]);
+// shift-unsigned: the other way round, OpShiftRightLogical of an int is one of its bits (naga goes by the type there too)
+cases.push(['shift-unsigned', () => {
+  const b = module(41, [op(17, 1), op(14, 0, 1), op(15, 5, 30, ...str('main')), op(16, 30, 17, 1, 1, 1), op(19, 4), op(33, 5, 4), op(21, 7, 32, 1), op(43, 7, 11, 0xFFFFFFFF), op(43, 7, 12, 3), op(54, 4, 30, 0, 5), op(248, 31), op(194, 7, 40, 11, 12), op(253), op(56)]);
+  const r = signedOnly(b); if (!r) return 'not changed'; const l = parse(r.bytes), of = (i) => i[0] & 0xFFFF, uint = l.find((i) => of(i) === 21 && i[3] === 0)?.[1], s = l.find((i) => of(i) === 194), casts = l.filter((i) => of(i) === 124);
+  return s[1] !== uint ? 'the shift is not of the unsigned type' : !casts.some((i) => i[2] === s[3] && i[1] === uint && i[3] === 11) ? 'what it moves is not cast' : !casts.some((i) => i[2] === 40 && i[1] === 7 && i[3] === s[2]) ? 'what comes out is not cast back' : null;
+}]);
+cases.push(['signed-types', () => Object.keys(SIGNED).map((n) => signedOf(n, 1)()).find((x) => x) ?? null]);
+
+// continuing-*: what a loop's `continuing` names of its body is kept in a variable for the native host's DirectX 12 (native-wgsl.js):
+// of the loop it is in only, and nothing else changes
+const LOOPS = { 'counter': ['loop { let _e1 = i; let _e2 = _e1 + 1u; continue; continuing { i = _e2; break if (_e2 == 4u); } }', 'loop { let _e1 = i; let _e2 = _e1 + 1u; var pisco_kept_0 = _e2; continue; continuing { i = pisco_kept_0; break if (pisco_kept_0 == 4u); } }'],
+  'nested': ['let _e0 = n; loop { let _e1 = i; loop { let _e2 = j + _e0; continuing { j = _e2 + _e1; } } if (_e1 > 3u) { let _e3 = 1u; break; } continuing { i = _e1 + v._e3; } }', 'let _e0 = n; loop { let _e1 = i; var pisco_kept_1 = _e1; loop { let _e2 = j + _e0; var pisco_kept_0 = _e2; continuing { j = pisco_kept_0 + _e1; } } if (_e1 > 3u) { let _e3 = 1u; break; } continuing { i = pisco_kept_1 + v._e3; } }'],
+  'none': ['loop { if (i > 3u) { break; } continuing { i = i + 1u; } }', null] };
+for (const [name, [code, want]] of Object.entries(LOOPS)) cases.push([`continuing-${name}`, () => { const got = keepForContinuing(code); return got === (want ?? code) ? null : got; }]);
+
+// OpExtInst UMin %int (its operands' sign set aside, as SPIR-V has it) of an int and a uint; and SMin %int of two ints, left alone
+cases.push(['extsign', () => {
+  const b = module(20, [op(17, 1), op(11, 1, ...str('GLSL.std.450')), op(14, 0, 1), op(15, 5, 2, ...str('main')), op(16, 2, 17, 1, 1, 1),
+    op(19, 3), op(33, 4, 3), op(21, 5, 32, 0), op(21, 6, 32, 1), op(43, 5, 7, 9), op(43, 6, 8, 4),
+    op(54, 3, 2, 0, 4), op(248, 9), op(12, 6, 10, 1, 39, 8, 8), op(12, 5, 11, 1, 38, 7, 8), op(253), op(56)]);
+  const r = rewrite(b, { stage: 'cs' }), out = parse(r.bytes), casts = out.filter((i) => (i[0] & 0xffff) === 124), min = out.filter((i) => (i[0] & 0xffff) === 12);
+  if (casts.length !== 1 || casts[0][1] !== 5 || casts[0][3] !== 8) return `${casts.length} bitcasts, not one of the int to uint`;
+  if (min[1][5] !== 7 || min[1][6] !== casts[0][2]) return 'the unsigned minimum does not take the cast operand';
+  return min[0][5] === 8 && min[0][6] === 8 ? '' : 'the minimum of two ints changed';
+}]);
+
+// OpLogicalAnd and OpLogicalOr of two bvec2 and of two bools, and OpIsInf of a vec2
+cases.push(['logical', () => {
+  const b = module(40, [op(17, 1), op(14, 0, 1), op(15, 5, 2, ...str('main')), op(16, 2, 17, 1, 1, 1),
+    op(19, 3), op(33, 4, 3), op(20, 5), op(23, 6, 5, 2), op(22, 7, 32), op(23, 8, 7, 2), op(41, 5, 9), op(42, 5, 10), op(44, 6, 11, 9, 10), op(44, 6, 12, 9, 9), op(43, 7, 13, 0), op(44, 8, 14, 13, 13),
+    op(54, 3, 2, 0, 4), op(248, 15), op(167, 6, 20, 11, 12), op(166, 6, 21, 11, 12), op(167, 5, 22, 9, 10), op(166, 5, 23, 9, 10), op(157, 6, 24, 14), op(253), op(56)]);
+  const out = parse(rewrite(b, { stage: 'cs' }).bytes), by = (id) => out.find((i) => [166, 167, 169].includes(i[0] & 0xffff) && i[2] === id)?.map((w, k) => (k ? w : w & 0xffff)).join(' ');
+  const want = { 20: '169 6 20 11 12 11', 21: '169 6 21 11 11 12', 22: '167 5 22 9 10', 23: '166 5 23 9 10' };
+  for (const [id, w] of Object.entries(want)) if (by(+id) !== w) return `%${id} is ${by(+id)}, not ${w}`;
+  return by(24)?.startsWith('169 6 24 ') ? '' : `the and of an OpIsInf of a vec2 is ${by(24)}`;
+}]);
+
+// the check of where a derivative is taken: off for a pixel shader that takes one, after its `enable`; not for another
+cases.push(['derivative', () => {
+  const info = (stage) => ({ entries: [{ name: 'main', stage, uses: [] }], inputs: [], resources: new Map(), specs: [], fixes: [] }), off = 'diagnostic(off, derivative_uniformity);\n';
+  const of = (body, stage = 'pixel') => { const r = finish(`enable f16;\n\n@${stage === 'pixel' ? 'fragment' : 'compute @workgroup_size(1)'} \nfn main() {\n${body}\n}\n`, info(stage)); return r.wgsl; };
+  for (const c of ['let a = textureSample(t, s, u);', 'let a = dpdxCoarse(u);', 'let a = fwidth(u);']) if (!of(c).startsWith(`enable f16;\n\n${off}@fragment`)) return `${c}: ${of(c).slice(0, 60)}`;
+  for (const c of ['let a = textureSampleLevel(t, s, u, 0f);', 'let a = textureSampleCompareLevel(t, s, u, 0f);']) if (of(c).includes(off)) return `${c}: off without need`;
+  return of('let a = 1;', 'compute').includes(off) ? 'off in a compute shader' : '';
+}]);
 
 let fail = 0, passed = 0, listed = 0;
 for (const [name, run] of cases) {

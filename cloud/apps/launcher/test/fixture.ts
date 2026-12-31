@@ -81,7 +81,18 @@ export const castle: CatalogueApp = { ...pyramid, name: "castle", title: "Castle
 
 export const kernel: CatalogueApp = { ...blank, name: "kernel", title: "Kernel", needs: "checkout", install: null };
 
-export const installedMaze: Game = { app: maze, installed: { play: "/play/0.3.0/?app=maze" }, inSteam: false };
+export const installedMaze: Game = {
+  app: maze,
+  installed: { play: "/play/0.3.0/?app=maze", window: false },
+  inSteam: false,
+};
+
+// Installed, and played by PISCO's native host in a window of its own.
+export const windowed: Game = {
+  app: { ...maze, name: "rays", title: "Rays" },
+  installed: { play: "/play/0.3.0/?app=rays", window: true },
+  inSteam: false,
+};
 
 export const shelf: ReadonlyArray<Game> = [
   installedMaze,

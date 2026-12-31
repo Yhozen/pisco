@@ -583,7 +583,40 @@ and then played as under Wine. Its sound was compared by loudness, as each game'
 music. On the host's clock it was, to a tenth of a dB. The virtual clock's step was longer than SDL's piece of sound.
 Loudness over a second says that something plays, not that it is right.
 
-### 3.46 NAM, a second DOS game (2026-12-25)
+### 3.46 Megaton, and a DLL read for one word (2026-12-26)
+
+The second game that asks Steam ([duke-nukem-3d-megaton.md](duke-nukem-3d-megaton.md)) was built with an SDK of 2014.
+There a program calls `SteamUser()` and gets an object whose methods' places depend on the SDK's version, and nothing in
+the call says which. Only the game's own `steam_api.dll` knows, and it is the one file that is not run. So it is read, for
+the name of the version and no more. The person's Steam still gives the only yes.
+
+### 3.47 POSTAL, whose program we build (2026-12-25)
+
+POSTAL (1997) is free on Steam, but the program Steam ships ends when Steam's client is not there, and PISCO never
+answers in its place. Its publisher had released the source under the GPL, with a configuration that has no Steam in it.
+So the recipe takes the data from the person's copy and the program from that source ([postal.md](postal.md)).
+
+The game found none of its files at first. The paths in its settings file ended in a CR: the runtime had never
+translated a text file's line ends, and no app had shown it. Then a virtual function was missing. The lifter had read
+another function's jump table as code, past a call that does not return, and the table's last bytes swallowed the
+function's first. Both have a fixture now. The first one also corrected an expected answer of ours, written by hand
+from the documentation: Wine prints the CR we had left out.
+
+### 3.48 Super Hexagon, as far as Steam's question (2026-12-27)
+
+A 32-bit game on SDL2 and FNA3D ([super-hexagon.md](super-hexagon.md)). Its first act is to ask Steam, and
+no signed-in Steam has been asked about it yet, so nothing past that question has run. What it stands on was tested in its place: a program
+of our own on the same `SDL2.dll` and on FNA3D, whose shaders Microsoft's HLSL compiler, lifted, compiles while it runs. Its
+pixels in Chrome are Wine's.
+
+- **A number is not a pointer.** `SDL2.dll` is moved to a low address, where numbers in its tables look like addresses of its
+  code. The lifter believed them, and five real functions were lost behind false ones. The DLL's own relocations say which
+  words are pointers.
+- **Ask Wine before believing a memory.** Some answers of `DrawText`, `SetLayeredWindowAttributes` and `_vsnwprintf` were
+  written from what we thought Windows does. A review doubted them, Wine was asked, and it answers otherwise.
+- **A clean merge is not a right one.** Two ports had written `DrawTextW` at the same time. Git put both in without a word.
+
+### 3.49 NAM, a second DOS game (2026-12-25)
 
 NAM (1998) is on the Build engine, whose drawing loops are assembly that writes over its own instructions, in the code
 itself. Two faults looked alike from outside. A jump to `base + 16 * n` stopped the game with an address, and was found

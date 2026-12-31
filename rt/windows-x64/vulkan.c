@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // vulkan-1.dll: the Vulkan loader and its one driver, on the GPU ring as Direct3D 12's records (rt/d3d12_cmd.h).
-// This file: the instance, the physical device and what it reports, the device and its queue, memory, buffers,
+// vulkan_rays.c: acceleration structures. This file: the instance, the physical device and what it reports, the device and its queue, memory, buffers,
 // images and their views, fences, semaphores and events. vulkan_cmd.c: command pools and buffers, the commands they
 // record, and submission.
 //
@@ -63,16 +63,16 @@ static s32 list_out(u64 pcount, u64 items, u32 have, u32 elem, void (*put)(u64 a
 typedef struct { u32 vk, dxgi, caps; } Fmt;
 #define SFRB (F_S | F_F | F_R | F_B)
 static const Fmt formats[] = {
-  {VK_FORMAT_R8_UNORM, 61, SFRB}, {VK_FORMAT_R8_SNORM, 63, F_S | F_F}, {VK_FORMAT_R8_UINT, 62, F_S | F_R | F_INT}, {VK_FORMAT_R8_SINT, 64, F_S | F_R | F_INT | F_SIGNED},
-  {VK_FORMAT_R8G8_UNORM, 49, SFRB}, {VK_FORMAT_R8G8_SNORM, 51, F_S | F_F}, {VK_FORMAT_R8G8_UINT, 50, F_S | F_R | F_INT}, {VK_FORMAT_R8G8_SINT, 52, F_S | F_R | F_INT | F_SIGNED},
+  {VK_FORMAT_R8_UNORM, 61, SFRB | F_V}, {VK_FORMAT_R8_SNORM, 63, F_S | F_F | F_V}, {VK_FORMAT_R8_UINT, 62, F_S | F_R | F_INT | F_V}, {VK_FORMAT_R8_SINT, 64, F_S | F_R | F_INT | F_SIGNED | F_V},
+  {VK_FORMAT_R8G8_UNORM, 49, SFRB | F_V}, {VK_FORMAT_R8G8_SNORM, 51, F_S | F_F | F_V}, {VK_FORMAT_R8G8_UINT, 50, F_S | F_R | F_INT | F_V}, {VK_FORMAT_R8G8_SINT, 52, F_S | F_R | F_INT | F_SIGNED | F_V},
   {VK_FORMAT_R8G8B8A8_UNORM, 28, SFRB | F_U | F_V}, {VK_FORMAT_R8G8B8A8_SNORM, 31, F_S | F_F | F_U | F_V}, {VK_FORMAT_R8G8B8A8_UINT, 30, F_S | F_R | F_U | F_V | F_INT},
   {VK_FORMAT_R8G8B8A8_SINT, 32, F_S | F_R | F_U | F_V | F_INT | F_SIGNED}, {VK_FORMAT_R8G8B8A8_SRGB, 29, SFRB},
   {VK_FORMAT_A8B8G8R8_UNORM_PACK32, 28, SFRB | F_U | F_V}, {VK_FORMAT_A8B8G8R8_SNORM_PACK32, 31, F_S | F_F | F_U | F_V}, {VK_FORMAT_A8B8G8R8_UINT_PACK32, 30, F_S | F_R | F_U | F_V | F_INT},
   {VK_FORMAT_A8B8G8R8_SINT_PACK32, 32, F_S | F_R | F_U | F_V | F_INT | F_SIGNED}, {VK_FORMAT_A8B8G8R8_SRGB_PACK32, 29, SFRB},
   {VK_FORMAT_B8G8R8A8_UNORM, 87, SFRB}, {VK_FORMAT_B8G8R8A8_SRGB, 91, SFRB},
   {VK_FORMAT_A2B10G10R10_UNORM_PACK32, 24, SFRB | F_V}, {VK_FORMAT_A2B10G10R10_UINT_PACK32, 25, F_S | F_R | F_INT},
-  {VK_FORMAT_R16_UNORM, 56, F_V}, {VK_FORMAT_R16_SNORM, 58, F_V}, {VK_FORMAT_R16_UINT, 57, F_S | F_R | F_INT}, {VK_FORMAT_R16_SINT, 59, F_S | F_R | F_INT | F_SIGNED},
-  {VK_FORMAT_R16_SFLOAT, 54, SFRB},
+  {VK_FORMAT_R16_UNORM, 56, F_V}, {VK_FORMAT_R16_SNORM, 58, F_V}, {VK_FORMAT_R16_UINT, 57, F_S | F_R | F_INT | F_V}, {VK_FORMAT_R16_SINT, 59, F_S | F_R | F_INT | F_SIGNED | F_V},
+  {VK_FORMAT_R16_SFLOAT, 54, SFRB | F_V},
   {VK_FORMAT_R16G16_UNORM, 35, F_V}, {VK_FORMAT_R16G16_SNORM, 37, F_V}, {VK_FORMAT_R16G16_UINT, 36, F_S | F_R | F_V | F_INT}, {VK_FORMAT_R16G16_SINT, 38, F_S | F_R | F_V | F_INT | F_SIGNED},
   {VK_FORMAT_R16G16_SFLOAT, 34, SFRB | F_V},
   {VK_FORMAT_R16G16B16A16_UNORM, 11, F_V}, {VK_FORMAT_R16G16B16A16_SNORM, 13, F_V}, {VK_FORMAT_R16G16B16A16_UINT, 12, F_S | F_R | F_U | F_V | F_INT},
@@ -103,7 +103,21 @@ u32 vk_dxgi(u32 vk, u32 *block, u32 *bytes) {
   if (block) *block = b; if (bytes) *bytes = n;
   return f ? f->dxgi : 0;
 }
-u32 vk_format_caps(u32 vk) { const Fmt *f = fmt_of(vk); return f ? f->caps : 0; }
+// the formats of shaderStorageImageExtendedFormats: written by shaders too with a back end that has them (GPU_FEATURE_FORMATS),
+// and the 16-bit normalized ones, otherwise of vertices only, are textures then
+static int extended(u32 vk) {
+  switch (vk) {
+  case VK_FORMAT_R16_UNORM: case VK_FORMAT_R16_SNORM: case VK_FORMAT_R16G16_UNORM: case VK_FORMAT_R16G16_SNORM: case VK_FORMAT_R16G16B16A16_UNORM: case VK_FORMAT_R16G16B16A16_SNORM: return 2;
+  case VK_FORMAT_R8_UNORM: case VK_FORMAT_R8_SNORM: case VK_FORMAT_R8_UINT: case VK_FORMAT_R8_SINT: case VK_FORMAT_R8G8_UNORM: case VK_FORMAT_R8G8_SNORM: case VK_FORMAT_R8G8_UINT:
+  case VK_FORMAT_R8G8_SINT: case VK_FORMAT_R16_UINT: case VK_FORMAT_R16_SINT: case VK_FORMAT_R16_SFLOAT: case VK_FORMAT_R16G16_UINT: case VK_FORMAT_R16G16_SINT: case VK_FORMAT_R16G16_SFLOAT:
+  case VK_FORMAT_A2B10G10R10_UNORM_PACK32: case VK_FORMAT_A2B10G10R10_UINT_PACK32: case VK_FORMAT_B10G11R11_UFLOAT_PACK32: return 1;
+  }
+  return 0;
+}
+u32 vk_format_caps(u32 vk) {
+  const Fmt *f = fmt_of(vk); if (!f) return 0;
+  int e = extended(vk); return f->caps | (e && rt_gpu_can(GPU_FEATURE_FORMATS) ? F_U | (e == 2 ? SFRB : 0) : 0);
+}
 static u32 optimal_features(u32 caps) {
   u32 r = 0;
   if (caps & F_S) r |= VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
@@ -118,16 +132,21 @@ static void put_format(u64 p, u32 vk) {
   u32 caps = vk_format_caps(vk);
   M32(p + VKO_VkFormatProperties_linearTilingFeatures) = 0;   // no linear images: an app copies through buffers
   M32(p + VKO_VkFormatProperties_optimalTilingFeatures) = optimal_features(caps);
-  M32(p + VKO_VkFormatProperties_bufferFeatures) = caps & F_V ? VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT : 0;
+  M32(p + VKO_VkFormatProperties_bufferFeatures) = (caps & F_V ? VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT : 0) | (vk == VK_FORMAT_R32G32B32_SFLOAT && rt_gpu_can(GPU_FEATURE_RAYS) ? VK_FORMAT_FEATURE_ACCELERATION_STRUCTURE_VERTEX_BUFFER_BIT_KHR : 0);
 }
 
 // ---- the instance ----
 static const char *const instance_extensions[][2] = {{"VK_KHR_get_physical_device_properties2", "2"}, {"VK_KHR_surface", "25"}, {"VK_KHR_win32_surface", "6"},
   {"VK_KHR_get_surface_capabilities2", "1"}, {"VK_EXT_debug_utils", "2"}};   // (the last four: vulkan_wsi.c)
 static const char *const device_extensions[][2] = {{"VK_KHR_bind_memory2", "1"}, {"VK_KHR_dedicated_allocation", "3"}, {"VK_KHR_get_memory_requirements2", "1"},
-  {"VK_KHR_maintenance1", "2"}, {"VK_KHR_timeline_semaphore", "2"}, {"VK_KHR_create_renderpass2", "1"}, {"VK_KHR_swapchain", "70"}};
+  {"VK_KHR_maintenance1", "2"}, {"VK_KHR_timeline_semaphore", "2"}, {"VK_KHR_create_renderpass2", "1"}, {"VK_KHR_swapchain", "70"},
+  // (from here on only with a back end that has ray queries: vk_rays. Those that ray queries need, and push descriptors, which
+  // vkQuake wants with them)
+  {"VK_KHR_ray_query", "1"}, {"VK_KHR_acceleration_structure", "13"}, {"VK_KHR_buffer_device_address", "1"}, {"VK_KHR_deferred_host_operations", "4"}, {"VK_EXT_descriptor_indexing", "2"},
+  {"VK_KHR_spirv_1_4", "1"}, {"VK_KHR_shader_float_controls", "4"}, {"VK_KHR_push_descriptor", "2"}};
+#define N_RAYS_EXT 8
 #define N_INSTANCE_EXT (sizeof instance_extensions / sizeof instance_extensions[0])
-#define N_DEVICE_EXT (sizeof device_extensions / sizeof device_extensions[0])
+#define N_DEVICE_EXT (sizeof device_extensions / sizeof device_extensions[0] - (rt_gpu_can(GPU_FEATURE_RAYS) ? 0 : N_RAYS_EXT))
 static void put_instance_ext(u64 at, u32 i) { put_name(at, VKS_VkExtensionProperties - 4, instance_extensions[i][0]); M32(at + VKO_VkExtensionProperties_specVersion) = (u32)atoi(instance_extensions[i][1]); }
 static void put_device_ext(u64 at, u32 i) { put_name(at, VKS_VkExtensionProperties - 4, device_extensions[i][0]); M32(at + VKO_VkExtensionProperties_specVersion) = (u32)atoi(device_extensions[i][1]); }
 // every name of the list (count, char **) is one of ours
@@ -180,7 +199,7 @@ static void put_properties(u64 p) {
 #define LF(n, v) MF32(l + VKO_VkPhysicalDeviceLimits_##n) = (v)
 #define L3(n, a, b, c) do { M32(l + VKO_VkPhysicalDeviceLimits_##n) = (a); M32(l + VKO_VkPhysicalDeviceLimits_##n + 4) = (b); M32(l + VKO_VkPhysicalDeviceLimits_##n + 8) = (c); } while (0)
   L32(maxImageDimension1D, 8192); L32(maxImageDimension2D, 8192); L32(maxImageDimension3D, 2048); L32(maxImageDimensionCube, 8192);
-  L32(maxImageArrayLayers, 256); L32(maxTexelBufferElements, 65536); L32(maxUniformBufferRange, 65536); L32(maxStorageBufferRange, 134217728);
+  L32(maxImageArrayLayers, 2048); L32(maxTexelBufferElements, 65536); L32(maxUniformBufferRange, 65536); L32(maxStorageBufferRange, 134217728);
   L32(maxPushConstantsSize, 128); L32(maxMemoryAllocationCount, 4096); L32(maxSamplerAllocationCount, 4000); L64(bufferImageGranularity, 1);
   L32(maxBoundDescriptorSets, VSETS_MAX); L32(maxPerStageDescriptorSamplers, 16); L32(maxPerStageDescriptorUniformBuffers, 12);
   L32(maxPerStageDescriptorStorageBuffers, 8); L32(maxPerStageDescriptorSampledImages, 16); L32(maxPerStageDescriptorStorageImages, 4);
@@ -189,7 +208,8 @@ static void put_properties(u64 p) {
   L32(maxDescriptorSetStorageBuffers, 24); L32(maxDescriptorSetStorageBuffersDynamic, 4); L32(maxDescriptorSetSampledImages, 96);
   L32(maxDescriptorSetStorageImages, 24); L32(maxDescriptorSetInputAttachments, 4);
   L32(maxVertexInputAttributes, 16); L32(maxVertexInputBindings, 16); L32(maxVertexInputAttributeOffset, 2047); L32(maxVertexInputBindingStride, 2048);
-  L32(maxVertexOutputComponents, 64); L32(maxFragmentInputComponents, 64); L32(maxFragmentOutputAttachments, 8); L32(maxFragmentCombinedOutputResources, 8);
+  L32(maxVertexOutputComponents, 64); L32(maxFragmentInputComponents, 64); L32(maxFragmentOutputAttachments, 8);
+  L32(maxFragmentCombinedOutputResources, 8 + 8 + 4);   // (color targets, storage buffers and storage images, which WebGPU counts apart)
   L32(maxComputeSharedMemorySize, 16384); L3(maxComputeWorkGroupCount, 65535, 65535, 65535); L32(maxComputeWorkGroupInvocations, 256);
   L3(maxComputeWorkGroupSize, 256, 256, 64);
   L32(subPixelPrecisionBits, 4); L32(subTexelPrecisionBits, 4); L32(mipmapPrecisionBits, 4);
@@ -223,7 +243,7 @@ static void put_features(u64 p) {
   memset((void *)GP(p), 0, VKS_VkPhysicalDeviceFeatures);
 #define F(n) M32(p + VKO_VkPhysicalDeviceFeatures_##n) = 1
   F(robustBufferAccess); F(fullDrawIndexUint32); F(imageCubeArray); F(independentBlend); F(depthBiasClamp); F(samplerAnisotropy);
-  F(textureCompressionBC); F(fragmentStoresAndAtomics);
+  F(textureCompressionBC); F(fragmentStoresAndAtomics); if (rt_gpu_can(GPU_FEATURE_FORMATS)) F(shaderStorageImageExtendedFormats);
 #undef F
 }
 static void put_memory(u64 p) {
@@ -269,17 +289,35 @@ IMP(vulkan_1, vkGetPhysicalDeviceProperties2) { // the structures of the chain t
   if ((s = chain(p, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_PROPERTIES))) { M32(s + VKO_VkPhysicalDeviceMultiviewProperties_maxMultiviewViewCount) = 0; M32(s + VKO_VkPhysicalDeviceMultiviewProperties_maxMultiviewInstanceIndex) = 0; }
   if ((s = chain(p, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROTECTED_MEMORY_PROPERTIES))) M32(s + VKO_VkPhysicalDeviceProtectedMemoryProperties_protectedNoFault) = 0;
   if ((s = chain(p, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_PROPERTIES))) M64(s + VKO_VkPhysicalDeviceTimelineSemaphoreProperties_maxTimelineSemaphoreValueDifference) = 0x7FFFFFFFull;
+  if (!rt_gpu_can(GPU_FEATURE_RAYS)) return;
+  if ((s = chain(p, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR))) {   // Vulkan's least
+#define A(n) (s + VKO_VkPhysicalDeviceAccelerationStructurePropertiesKHR_##n)
+    M64(A(maxGeometryCount)) = (1u << 24) - 1; M64(A(maxInstanceCount)) = (1u << 24) - 1; M64(A(maxPrimitiveCount)) = (1u << 29) - 1;
+    M32(A(maxPerStageDescriptorAccelerationStructures)) = 16; M32(A(maxPerStageDescriptorUpdateAfterBindAccelerationStructures)) = 0;
+    M32(A(maxDescriptorSetAccelerationStructures)) = 16; M32(A(maxDescriptorSetUpdateAfterBindAccelerationStructures)) = 0;
+    M32(A(minAccelerationStructureScratchOffsetAlignment)) = 256;
+#undef A
+  }
+  if ((s = chain(p, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PUSH_DESCRIPTOR_PROPERTIES_KHR))) M32(s + VKO_VkPhysicalDevicePushDescriptorPropertiesKHR_maxPushDescriptors) = 32;
 }
 IMP(vulkan_1, vkGetPhysicalDeviceFeatures) { put_features(ARG(1)); }
 IMP(vulkan_1, vkGetPhysicalDeviceFeatures2) {
   u64 p = ARG(1), s;
   put_features(p + VKO_VkPhysicalDeviceFeatures2_features);
   if ((s = chain(p, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES))) M32(s + VKO_VkPhysicalDeviceTimelineSemaphoreFeatures_timelineSemaphore) = 1;
-  // Vulkan 1.1's features this device does not have
+  if ((s = chain(p, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR))) {   // (not from the host, not indirect)
+    memset((void *)GP(s + 16), 0, VKS_VkPhysicalDeviceAccelerationStructureFeaturesKHR - 16); M32(s + VKO_VkPhysicalDeviceAccelerationStructureFeaturesKHR_accelerationStructure) = (u32)rt_gpu_can(GPU_FEATURE_RAYS);
+  }
+  if ((s = chain(p, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR))) M32(s + VKO_VkPhysicalDeviceRayQueryFeaturesKHR_rayQuery) = (u32)rt_gpu_can(GPU_FEATURE_RAYS);
+  if ((s = chain(p, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES))) {   // (an address in push constants: web/gpu/spirv-rays.js)
+    memset((void *)GP(s + 16), 0, VKS_VkPhysicalDeviceBufferDeviceAddressFeatures - 16); M32(s + VKO_VkPhysicalDeviceBufferDeviceAddressFeatures_bufferDeviceAddress) = (u32)rt_gpu_can(GPU_FEATURE_RAYS);
+  }
+  // the features of the extensions above, and Vulkan 1.1's, that this device does not have
   static const u32 none[][2] = {{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES, VKS_VkPhysicalDevice16BitStorageFeatures},
     {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_FEATURES, VKS_VkPhysicalDeviceMultiviewFeatures}, {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VARIABLE_POINTERS_FEATURES, VKS_VkPhysicalDeviceVariablePointersFeatures},
     {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROTECTED_MEMORY_FEATURES, VKS_VkPhysicalDeviceProtectedMemoryFeatures}, {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES, VKS_VkPhysicalDeviceSamplerYcbcrConversionFeatures},
-    {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES, VKS_VkPhysicalDeviceShaderDrawParametersFeatures}};
+    {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES, VKS_VkPhysicalDeviceShaderDrawParametersFeatures},
+    {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES, VKS_VkPhysicalDeviceDescriptorIndexingFeatures}};
   for (unsigned i = 0; i < sizeof none / sizeof none[0]; i++) if ((s = chain(p, none[i][0]))) memset((void *)GP(s + 16), 0, none[i][1] - 16);
 }
 IMP(vulkan_1, vkGetPhysicalDeviceMemoryProperties) { put_memory(ARG(1)); }
@@ -304,7 +342,7 @@ static s32 image_format(u32 vk, u32 type, u32 tiling, u32 usage, u32 flags, u64 
   u64 e = out + VKO_VkImageFormatProperties_maxExtent;
   M32(e + VKO_VkExtent3D_width) = side; M32(e + VKO_VkExtent3D_height) = type == VK_IMAGE_TYPE_1D ? 1 : side; M32(e + VKO_VkExtent3D_depth) = type == VK_IMAGE_TYPE_3D ? side : 1;
   M32(out + VKO_VkImageFormatProperties_maxMipLevels) = mips;
-  M32(out + VKO_VkImageFormatProperties_maxArrayLayers) = type == VK_IMAGE_TYPE_3D ? 1 : 256;
+  M32(out + VKO_VkImageFormatProperties_maxArrayLayers) = type == VK_IMAGE_TYPE_3D ? 1 : 2048;
   M32(out + VKO_VkImageFormatProperties_sampleCounts) = VK_SAMPLE_COUNT_1_BIT | (type == VK_IMAGE_TYPE_2D && (caps & (F_R | F_D)) && !(flags & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT) && !(usage & VK_IMAGE_USAGE_STORAGE_BIT) ? VK_SAMPLE_COUNT_4_BIT : 0);
   M64(out + VKO_VkImageFormatProperties_maxResourceSize) = 1ull << 31;
   return VK_SUCCESS;
@@ -359,6 +397,8 @@ IMP(vulkan_1, vkGetDeviceQueue2) { // (device, info, &queue)
 static u64 done_of(VSync *s) { return __atomic_load_n(&s->completed, __ATOMIC_ACQUIRE); }
 static void epoch_bump(void) { rt_gpu_open(); __atomic_fetch_add(&rt_gpu_ring[GPU_H_EPOCH], 1, __ATOMIC_ACQ_REL); __builtin_wasm_memory_atomic_notify((int *)&rt_gpu_ring[GPU_H_EPOCH], 0x7FFFFFFF); }
 void vk_signal_rec(u32 op, VSync *s, u64 value) { u64 f = (uptr)s; u32 w[4] = {(u32)f, (u32)value, (u32)(value >> 32), (u32)(f >> 32)}; rt_gpu_rec_words(op, w, 4); }
+// a fence signalled at once, by the host: nothing of the queue's is waited for
+void vk_signal_now(VSync *f) { f->want = f->next++; __atomic_store_n(&f->completed, f->want, __ATOMIC_RELEASE); epoch_bump(); }
 // waits until ready(arg) holds or `timeout` nanoseconds have passed (~0: none): 1 if it holds
 static int wait_for(int (*ready)(void *), void *arg, u64 timeout) {
   rt_gpu_open();
@@ -462,6 +502,7 @@ IMP(vulkan_1, vkCreateBuffer) { // (device, info, allocator, &buffer)
   VBuffer *b = vnew(VO_BUFFER, sizeof *b); b->size = M64(i + VKO_VkBufferCreateInfo_size); b->usage = M32(i + VKO_VkBufferCreateInfo_usage);
   M64(ARG(3)) = (uptr)b; RES(VK_SUCCESS);
 }
+IMP(vulkan_1, vkGetBufferDeviceAddress) { VBuffer *b = VOBJ(VBuffer, VO_BUFFER, M64(ARG(1) + VKO_VkBufferDeviceAddressInfo_buffer)); RET(b && b->id ? b->addr : 0); } // (device, info)
 IMP(vulkan_1, vkDestroyBuffer) {
   VBuffer *b = VOBJ(VBuffer, VO_BUFFER, ARG(1)); if (!b) return;
   if (b->id) { u32 w = b->id; rt_gpu_rec_words(GPU_R_DESTROY, &w, 1); }
@@ -492,6 +533,10 @@ static s32 bind_buffer(VBuffer *b, VMemory *m, u64 offset) {
   // the frame's draws waited for them to come back (held, twice the frames a second on the Mac's GPU: docs/vkquake.md).
   // The commands that take such a buffer's bytes through guest memory have them read back first (vulkan_cmd.c home()).
   if (!b->host) flags |= GPU_RESOURCE_WRITE_ONLY;
+  // Memory the app maps, of a buffer that copies only write: one the app reads, once a fence says so. Its bytes may come
+  // after the records that follow the copy were read, but before the fence. (The page waited for the GPU at the end of
+  // each frame's last list, which copies 16 bytes of timestamps, and presented the frame after that: docs/horizon.md)
+  else if (b->usage == VK_BUFFER_USAGE_TRANSFER_DST_BIT) flags |= GPU_RESOURCE_READ_LATE;
   u32 w[15] = {b->id, 0, 0, (u32)b->size, (u32)(b->size >> 32), 1, 1, 1, 1, flags, 1, (u32)a, (u32)a, (u32)(a >> 32), (u32)(a >> 32)};
   rt_gpu_rec_words(GPU_R_RESOURCE, w, 15);
   if (traced()) rt_log("vulkan: buffer %u, %llu bytes at 0x%llx", b->id, (unsigned long long)b->size, (unsigned long long)a);
@@ -700,7 +745,7 @@ static int range_type(u32 t) {
   case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER: case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC: return 2;
   case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER: case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC: case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE: case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER: return 1;
   case VK_DESCRIPTOR_TYPE_SAMPLER: return -1;
-  default: return 0;   // sampled and combined images, uniform texel buffers, input attachments
+  default: return 0;   // sampled and combined images, uniform texel buffers, input attachments, acceleration structures
   }
 }
 static int has_sampler(u32 t) { return t == VK_DESCRIPTOR_TYPE_SAMPLER || t == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; }
@@ -721,7 +766,7 @@ IMP(vulkan_1, vkCreateDescriptorSetLayout) { // (device, {flags, count, bindings
       v->immutable = calloc(v->count, sizeof *v->immutable);
       for (u32 e = 0; e < v->count; e++) { VSampler *s = VOBJ(VSampler, VO_SAMPLER, M64(im + 8ull * e)); if (s) memcpy(v->immutable[e], s->w, 32); }
     }
-    if (v->type > VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT) rt_log("vulkan: a descriptor set layout with descriptors of type %u, which the device does not have", v->type);
+    if (v->type > VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT && v->type != VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR) rt_log("vulkan: a descriptor set layout with descriptors of type %u, which the device does not have", v->type);
   }
   qsort(l->b, l->n, sizeof *l->b, by_binding);   // (dynamic offsets and writes past a binding's end go by binding number)
   for (u32 k = 0; k < l->n; k++) {
@@ -789,6 +834,12 @@ static void write_one(VSet *set, u32 k, u32 elem, u32 type, u64 info) {
     memcpy(r, v->w, 32); if (type == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER) r[0] = GPU_D_UAV;
     break;
   }
+  case VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR: {
+    VAccel *a = VOBJ(VAccel, VO_ACCEL, info);   // (info: the VkAccelerationStructureKHR itself)
+    if (!r) break;
+    memset(r, 0, 32); if (a) { r[0] = GPU_D_RAYS; r[2] = (u32)a->addr; r[3] = (u32)(a->addr >> 32); }
+    break;
+  }
   default: {   // buffers: a constant buffer view (its guest address and size), or a raw buffer view of 4-byte elements
     VBuffer *buf = VOBJ(VBuffer, VO_BUFFER, M64(info + VKO_VkDescriptorBufferInfo_buffer));
     if (!r) break;
@@ -808,8 +859,8 @@ static int next_slot(VSetLayout *l, u32 *k, u32 *elem) {
   return *k < l->n;
 }
 // A descriptor update template (Vulkan 1.1): writes whose infos are in a structure of the app's, each entry at an offset
-// of it with a stride. Only the kind that updates a set (VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_DESCRIPTOR_SET); push
-// descriptors are not offered.
+// of it with a stride. Only the kind that updates a set (VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_DESCRIPTOR_SET), not the one that
+// pushes descriptors.
 typedef struct { u32 binding, elem, count, type; u64 offset, stride; } VTemplateEntry;
 typedef struct { VHdr h; u32 n; VTemplateEntry e[]; } VTemplate;
 IMP(vulkan_1, vkCreateDescriptorUpdateTemplate) { // (device, info, allocator, &template)
@@ -833,23 +884,29 @@ IMP(vulkan_1, vkUpdateDescriptorSetWithTemplate) { // (device, set, template, da
     for (u32 j = 0; j < e->count; j++, elem++) {
       if (!next_slot(s->layout, &k, &elem)) break;
       u64 info = ARG(3) + e->offset + e->stride * j;   // (a texel buffer's: the VkBufferView itself)
-      write_one(s, k, elem, e->type, e->type == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER || e->type == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER ? M64(info) : info);
+      write_one(s, k, elem, e->type, e->type == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER || e->type == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER || e->type == VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR ? M64(info) : info);
     }
+  }
+}
+void vk_write_set(VSet *s, u64 x) {
+  u32 type = M32(x + VKO_VkWriteDescriptorSet_descriptorType), k = vk_binding_at(s->layout, M32(x + VKO_VkWriteDescriptorSet_dstBinding)), elem = M32(x + VKO_VkWriteDescriptorSet_dstArrayElement);
+  u64 images = M64(x + VKO_VkWriteDescriptorSet_pImageInfo), buffers = M64(x + VKO_VkWriteDescriptorSet_pBufferInfo), texels = M64(x + VKO_VkWriteDescriptorSet_pTexelBufferView), handles = 0;
+  if (type == VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR) {
+    u64 a = chain(x, VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR); if (!a) return;
+    handles = M64(a + VKO_VkWriteDescriptorSetAccelerationStructureKHR_pAccelerationStructures);
+  } else if (type == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER || type == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER) handles = texels;
+  for (u32 j = 0; j < M32(x + VKO_VkWriteDescriptorSet_descriptorCount); j++, elem++) {
+    if (!next_slot(s->layout, &k, &elem)) break;
+    u64 info = handles ? M64(handles + 8ull * j)
+             : range_type(type) == 2 || type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER || type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC ? buffers + (u64)VKS_VkDescriptorBufferInfo * j
+             : images + (u64)VKS_VkDescriptorImageInfo * j;
+    write_one(s, k, elem, type, info);
   }
 }
 IMP(vulkan_1, vkUpdateDescriptorSets) { // (device, write count, writes, copy count, copies)
   for (u32 w = 0; w < (u32)ARG(1); w++) {
     u64 x = ARG(2) + (u64)VKS_VkWriteDescriptorSet * w;
-    VSet *s = VOBJ(VSet, VO_SET, M64(x + VKO_VkWriteDescriptorSet_dstSet)); if (!s) continue;
-    u32 type = M32(x + VKO_VkWriteDescriptorSet_descriptorType), k = vk_binding_at(s->layout, M32(x + VKO_VkWriteDescriptorSet_dstBinding)), elem = M32(x + VKO_VkWriteDescriptorSet_dstArrayElement);
-    u64 images = M64(x + VKO_VkWriteDescriptorSet_pImageInfo), buffers = M64(x + VKO_VkWriteDescriptorSet_pBufferInfo), texels = M64(x + VKO_VkWriteDescriptorSet_pTexelBufferView);
-    for (u32 j = 0; j < M32(x + VKO_VkWriteDescriptorSet_descriptorCount); j++, elem++) {
-      if (!next_slot(s->layout, &k, &elem)) break;
-      u64 info = type == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER || type == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER ? M64(texels + 8ull * j)
-               : range_type(type) == 2 || type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER || type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC ? buffers + (u64)VKS_VkDescriptorBufferInfo * j
-               : images + (u64)VKS_VkDescriptorImageInfo * j;
-      write_one(s, k, elem, type, info);
-    }
+    VSet *s = VOBJ(VSet, VO_SET, M64(x + VKO_VkWriteDescriptorSet_dstSet)); if (s) vk_write_set(s, x);
   }
   for (u32 k = 0; k < (u32)ARG(3); k++) {
     u64 x = ARG(4) + (u64)VKS_VkCopyDescriptorSet * k;
@@ -905,10 +962,11 @@ IMP(vulkan_1, vkCreatePipelineLayout) { // (device, {flags, set count, sets, pus
     u32 end = M32(r + VKO_VkPushConstantRange_offset) + M32(r + VKO_VkPushConstantRange_size); if (end > push) push = end;
   }
   VPipeLayout *l = vnew(VO_PIPE_LAYOUT, sizeof *l);
+  for (u32 s = 0; s < n; s++) if ((l->sets[s] = sets[s])) sets[s]->refs++;   // (vkCmdPushDescriptorSetKHR's)
   l->n_sets = n; l->push_words = (push + 3) / 4; l->root = root_signature(sets, n, l->push_words);
   M64(ARG(3)) = (uptr)l; RES(VK_SUCCESS);
 }
-IMP(vulkan_1, vkDestroyPipelineLayout) { vfree(VOBJ(VPipeLayout, VO_PIPE_LAYOUT, ARG(1))); }
+IMP(vulkan_1, vkDestroyPipelineLayout) { VPipeLayout *l = VOBJ(VPipeLayout, VO_PIPE_LAYOUT, ARG(1)); if (!l) return; for (u32 s = 0; s < l->n_sets; s++) layout_unref(l->sets[s]); vfree(l); }
 
 // ---- pipeline caches: nothing is kept (the back end's pipelines are made from the records); the data is a header ----
 // Vulkan 1.1's commands for what this device does not have: one device in its group, no external handles, no Y'CbCr
@@ -1221,7 +1279,7 @@ IMP(vulkan_1, vkCreateQueryPool) { // (device, {flags, type, count, statistics},
   u64 i = ARG(1);
   VQueryPool *q = vnew(VO_QUERY_POOL, sizeof *q);
   q->type = M32(i + VKO_VkQueryPoolCreateInfo_queryType); q->count = M32(i + VKO_VkQueryPoolCreateInfo_queryCount);
-  if (q->type != VK_QUERY_TYPE_OCCLUSION && q->type != VK_QUERY_TYPE_TIMESTAMP) rt_log("vulkan: queries of type %u, which the device does not have: never available", q->type);
+  if (q->type != VK_QUERY_TYPE_OCCLUSION && q->type != VK_QUERY_TYPE_TIMESTAMP && q->type != VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR) rt_log("vulkan: queries of type %u, which the device does not have: never available", q->type);
   u64 bytes = 16ull * (q->count ? q->count : 1);
   void *w = aligned_alloc(256, (bytes + 255) & ~255ull); memset(w, 0, bytes); q->words = (uptr)w;
   if (q->type == VK_QUERY_TYPE_OCCLUSION) {

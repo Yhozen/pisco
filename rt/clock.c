@@ -115,6 +115,14 @@ void rt_clock_polled(void) {
   if (n >= CLOCK_POLLS && !(n & 63)) { __atomic_add_fetch(&clock_virtual, 1000, __ATOMIC_SEQ_CST); clock_moved(); }
 }
 u64 rt_clock_virtual_us(void) { return __atomic_load_n(&clock_virtual, __ATOMIC_SEQ_CST); }   // the virtual clock since it started
+// The display the app is shown on, when the host has one and says so (SW_DISPLAY: the native host's window sets it);
+// what it does not say is left as it was
+int rt_host_display(s32 *w, s32 *h, u32 *hz) {
+  const char *e = getenv("SW_DISPLAY"); int a, b, c = 0;
+  if (!e || sscanf(e, "%dx%d@%d", &a, &b, &c) < 2 || a < 1 || b < 1) return 0;
+  *w = a; *h = b; if (c > 0) *hz = (u32)c;
+  return 1;
+}
 // A present that waits for the display's vertical blank (Direct3D 9's presentation interval, a recipe's [quirks]
 // vsync = "forced", DXGI's WaitForVBlank): the blanks are every 1/hz s of the host's clock from the first wait, and a
 // present of `blanks` of them comes that many after the one before. A frame that comes later than its blank is shown

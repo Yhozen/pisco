@@ -42,8 +42,8 @@ keeps no other from its files.
 
 ## Steam
 
-A game made for Steam asks Steam's API at its start whether it may run, and ends when it may not. An older one may first
-ask whether Steam has to start it again (`SteamAPI_RestartAppIfNecessary`): that is a question too. `steam_app` passes
+A game made for Steam asks Steam's API at its start whether it may run, and ends when it may not. Some first ask
+whether Steam has to start them again (`SteamAPI_RestartAppIfNecessary`): that is a question too. `steam_app` passes
 that question to the one who can answer it: the Steam client running on the same computer. A host:
 
 - asks about the app the image's config names (`run.steam_app`, [image.md](image.md#the-config)), never one the app or its
@@ -56,6 +56,9 @@ that question to the one who can answer it: the Steam client running on the same
 - asks only on the player's own computer. A page of a web site has nobody to ask, and answers 0; so does a run from a
   folder, which has no config;
 - says in its log what the answer was, and nothing of the account.
+
+On the Windows bases a function of Steam's API that the runtime does not answer stops the run, with or without `SW_STRICT`: a stub's 0 can be a yes
+(`SteamAPI_InitFlat`: Steam started; `BeginAuthSession`: the ticket is valid).
 
 A host that knows no Steam answers 0. `pisco run`'s hosts start `pisco-steam` ([web/steam-node.mjs](../../web/steam-node.mjs));
 `pisco open`'s page asks the local server, which starts it ([local.md](local.md#steams-answer)). A host tells the app
@@ -97,14 +100,14 @@ what Steam said, so `pisco` runs and serves such an image with the hosts and pag
 | `proc_wait` | `s32 host_proc_wait(s32 pid, u32 nohang, u32 *code)` | linux-x64 | the child that ended (0: none yet with nohang; -ECHILD) |
 | `read_file` | `u32 host_read_file(const char *name, u32 name_len, u64 offset, u64 len, u64 dst)` | core | from the app's folder |
 | `stat` | `s64 host_stat(const char *name, u32 len)` | linux-x64, react-native, core | size, -1 missing, -2 directory |
-| `steam_app` | `u32 host_steam_app(void)` | windows-x86 | the image's Steam app when the Steam client on this computer accepts it, else 0 ([Steam](#steam)) |
+| `steam_app` | `u32 host_steam_app(void)` | windows-x64, windows-x86 | the image's Steam app when the Steam client on this computer accepts it, else 0 ([Steam](#steam)) |
 | `store_info` | `s64 host_store_info(u32 index, char *name, u32 cap)` | core | size of stored file `index` and its path, -1 after the last |
 | `store_read` | `void host_store_read(u32 index, void *dst)` | core | the bytes of stored file `index` |
 | `store_read_at` | `u32 host_store_read_at(u32 index, u64 offset, u32 len, void *dst)` | core | `len` bytes of stored file `index` from `offset`; how many there were |
 | `store_remove` | `void host_store_remove(const char *name, u32 len)` | core | what the app wrote at a path is gone |
 | `store_save` | `void host_store_save(const char *name, u32 len, const void *data, u32 n)` | core | what the app wrote at a path: kept by the host, apart from the image |
 | `store_time` | `s64 host_store_time(u32 index)` | core | when the host stored file `index`, milliseconds since 1970; 0 when it does not know |
-| `win32_input_open` | `void host_win32_input_open(uptr ring)` | core | the ring the page writes its keyboard and mouse to: words [0] events written (by the page), [1] events read (by the app), [2] how many it holds, [3] the pointer the page draws over the picture while it has the mouse (written by the app: 0 for none, else bit 31, y in bits 14 to 27 and x in bits 0 to 13, each in 16384ths of the picture); from word 4, four words an event: kind, a, b, 0. Kinds: 1 key (a: DirectInput scan code, b: down), 2 motion (a: dx, b: dy, in pixels), 3 button (a: 0 left, 1 right, 2 middle, 3 / 4 the side buttons; b: down), 4 wheel (a: 120 a notch, positive away from the user). Node has no page: its ring stays empty |
+| `win32_input_open` | `void host_win32_input_open(uptr ring)` | core | the ring the page writes its keyboard and mouse to: words [0] events written (by the page), [1] events read (by the app), [2] how many it holds, [3] the pointer the page draws over the picture while it has the mouse (written by the app: 0 for none, else bit 31, y in bits 14 to 27 and x in bits 0 to 13, each in 16384ths of the picture); from word 4, four words an event: kind, a, b, 0. Kinds: 1 key (a: DirectInput scan code, b: down), 2 motion (a: dx, b: dy, in pixels), 3 button (a: 0 left, 1 right, 2 middle, 3 / 4 the side buttons; b: down), 4 wheel (a: 120 a notch, positive away from the user), 5 the person closed the window (the native host's: the app's window gets a WM_CLOSE). Node without a window has nothing to say: its ring stays empty |
 
 ## WASI functions
 
@@ -140,7 +143,7 @@ ring is free, and what they ask of guest memory is written, but for one case: an
 are still on the GPU, and what the list writes to buffers whose record carries `GPU_RESOURCE_READ_LATE` (Direct3D 11's
 staging buffers that the CPU reads). `GPU_H_SETTLED` is how far those are written too. A host that does this sets `GPU_H_SETTLES` to 1
 before it reads the first record and then keeps `GPU_H_SETTLED`: never past the record at the tail, at most `GPU_RING_BYTES` behind the tail,
-with at most `GPU_ANSWERS_DUE` (16) segments of lists owed at once; at either bound it waits before it reads on. Counts and
+with at most `GPU_ANSWERS_DUE` (16; 96 in the native host) segments of lists owed at once; at either bound it waits before it reads on. Counts and
 bytes are written in the order they were asked for; the bytes of a buffer destroyed since are not, and a host whose
 device is lost moves the word on without them. The runtime answers every Direct3D 11 query, every Map of such a buffer,
 and every wait for the ring to be empty, by that word. So it does a Map that reads a texture: its texels are
@@ -170,6 +173,20 @@ move, before the bytes and the counts the list writes there are in guest memory,
 the list names is written until they are, nor one of a later signal. A `GPU_R_WAIT` for a value that a signal before it
 in the ring writes has nothing to wait for. A host that has written the bytes when the tail moves is right as well.
 
+A buffer of a PC app's Direct3D 12 upload heap has `GPU_RESOURCE_UPLOAD` (since 2026-12-29). Only the CPU writes it, and no
+record says when. What a list reads of it is there before the list's record is published, or, where a `GPU_R_WAIT` ahead
+of the list is for a value that no `GPU_R_SIGNAL` writes, before the CPU writes that value. Bytes a list may still read are not
+written. A host that sends the bytes before each list that reads them is right. One that keeps a copy may look for what
+changed once for all the lists whose records are in the ring when it begins, up to such a wait.
+
+A present that waits for the display may go by the host's refreshes: `GPU_H_REFRESHES` is 0 until the host counts them, then
+grows by one, never to 0, and wakes who waits on it, each time the display shows a frame: about 60 times a second at most,
+as the runtime tells an app of a display of 60 Hz. A host that does not know the word leaves it 0, and one that stops (a
+page that is not seen) is waited for once, 50 ms past the refresh; the runtime then goes by its clock.
+
+A 64-bit Windows app's Vulkan buffer that copies only write, in memory the app maps, has `GPU_RESOURCE_READ_LATE` as
+Direct3D 12's read back heaps do (since 2026-12-29), by the same rule.
+
 The host also says in the header what its device can do: `GPU_H_FEATURES`, set before it reads the first record.
 `GPU_FEATURE_BC` says that textures of the block-compressed formats can be made; OpenGL's S3TC textures are sent as
 their blocks where it is set, and decoded by the runtime where it is not (as with a host that does not know the word).
@@ -178,6 +195,8 @@ before it in the ring is done, in nanoseconds, on one line that never goes back,
 written as a query's count is, by `GPU_H_SETTLED`. A timestamp with no work since the last one has the last one's time or a
 later one. Without the bit, and on a virtual clock (`SW_CLOCK`), the runtime sends none, and a Direct3D 11 timestamp is
 the CPU's time.
+`GPU_FEATURE_16BIT` says that shaders can have 16-bit floats and integers, in what they count with and in the buffers
+they read and write. Direct3D 12 then says it has 16-bit shader operations.
 
 The ids in the GPU ring's records (resources, root signatures, pipeline states) are given by the front end that makes
 them, and say which one it is: Direct3D 12's and Direct3D 9's begin at 1, Direct3D 11's at `GPU_ID_D3D11` (0x40000000),
@@ -190,7 +209,8 @@ million with Direct3D 11) to reach it.
 A pipeline state record (`GPU_R_PSO`) carries each of its shaders' whole containers, at offsets in the record. A host
 finds a shader's WGSL in the image by the container's digest ([recipe.md](recipe.md#shaders)); when the image has none
 and the container is DXBC (an `SHDR` or `SHEX` part), the host translates it from those bytes, as `pisco` does when it
-builds (`web/gpu/dxbc2wgsl.js` in the page and in Node). What a translation is, and what a host does with a vertex
+builds (`web/gpu/dxbc2wgsl.js` in the page and in Node). It may do so at once, without asking the image: the page does,
+as a file is a trip to a server while the frame waits, and takes the image's for a container it cannot translate. What a translation is, and what a host does with a vertex
 shader's clip distances when its device has no `clip-distances`: [shaders.md](shaders.md).
 
 A shader record (`GPU_R_SHADER_MADE`) says that the app made a vertex or a pixel shader, with its container, before
@@ -325,21 +345,34 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_D3D9_SHADERS` | debug | each Direct3D 9 shader bytecode's length and hash |
 | `SW_D3D9_STATS` | debug | Direct3D 9's calls between checkpoints |
 | `SW_DEBUG_READ` | debug | Node: every file read that finds nothing or less than asked |
+| `SW_DEBUG_RUN` | debug | with `SW_GPU=native`: a new folder that how the run went is written to, each frame's time and the host's counters ([debug-runs.md](../debug-runs.md)) |
+| `SW_DEBUG_TAGS` | debug | with `SW_DEBUG_RUN`: `<name>=<value>` separated by commas, kept with the run to tell it from another |
+| `SW_DISPLAY` | run | the screen a 64-bit Windows app is told of, `<w>x<h>@<Hz>` (1920x1080@60 when it is not there); `SW_WINDOW` sets it to the real one |
+| `SW_DLLS` | run | Node: the folder of the DLLs lifted with an app that a PC has in its system folder (Visual C++'s libraries), where the app's own folder has none |
 | `SW_DOS_DRIVER_LOG` | debug | a DOS app: each call into the HMI music driver (not volume changes), its arguments and what it returned (rt/dos/blob.c) |
 | `SW_DUMP_RAW` | debug | Node: every presented frame as packed RGBA, to this file |
-| `SW_ENVIRON` | process | the environment of the program an execve starts, its values separated by 0x1e |
+| `SW_ENVIRON` | process | the environment of the program an execve starts, or of a 64-bit Windows app (GetEnvironmentVariable), its values separated by 0x1e |
 | `SW_EXE` | config | a Linux app: the path of its program from the drive's root (`run.exe`), which says the root is the image's drive; then each execve's. A Windows app: its exe's path on C: (`run.exe`), whose folder is the title's folder by its own name, and its command line's and modules' paths. A DOS app: its program's path on C: (`run.exe`), whose folder is the app's folder (`C:\DAGGER` when not said) |
 | `SW_EXIT_FRAMES` | run | end the run after this many presents |
 | `SW_FDS` | process | the open descriptors an execve passes on |
 | `SW_FILES` | debug | every file the app opens |
 | `SW_FMOD_TRACE` | debug | every FMOD call, to set against Wine's +snoop |
 | `SW_GL_STATS` | debug | OpenGL's calls between checkpoints, and each frame that took longer than 100 ms with what it did |
+| `SW_GPU` | run | Node: `native` draws on this machine's GPU ([native-host.md](../native-host.md)); without it nothing is drawn |
+| `SW_GPU_APART` | debug | with `SW_GPU=native`: `<folder>[,<shot>[,<width>[,<targets>[,<shader>]]]]`, the frame after that shot of the session taken apart: a picture of what each pass wrote, and all that the first dispatch of the shader (the start of its digest) is bound to |
+| `SW_GPU_BACKEND` | run | with `SW_GPU=native`: `vulkan`, `dx12` or `metal` |
 | `SW_GPU_CAPTURE` | debug | a folder under `out/`: the GPU ring's records of some frames and the guest bytes they read are written there, for `tools/gpu-replay.mjs` (`web/gpu/capture.js`), in Node and in the page (`tools/run-chrome.mjs`). It holds the app's data: never committed |
 | `SW_GPU_CAPTURE_AT` | debug | with `SW_GPU_CAPTURE`: the frames after a session's `shot` of this name are captured, in place of `SW_GPU_CAPTURE_FROM`: a moment of a run whose count of presents is not the same twice (the host's clock) |
 | `SW_GPU_CAPTURE_FRAMES` | debug | with `SW_GPU_CAPTURE`: the frames captured (default 1) |
 | `SW_GPU_CAPTURE_FROM` | debug | with `SW_GPU_CAPTURE`: the presents before them (default 0); what makes and fills objects before is kept |
 | `SW_GPU_COUNTS` | debug | the null GPU back end answers occlusion queries, with one sample a draw inside them, this many milliseconds after their list ran (every third answer three times as many; a `GPU_EXECUTE_LATE` list is answered in parts, where its targets change after 200 draws, each part that long after the part before), and writes what a `GPU_EXECUTE_LATE` list copies into a `GPU_RESOURCE_READ_LATE` buffer then too (another list's, Direct3D 12's into a read back heap, at once); without it they answer 0 |
 | `SW_GPU_DRAWS` | debug | `before`: Direct3D 9's and OpenGL's draws and the GPU ring's reader as they were before their rework, in the page and in Node ([rendering.md](../rendering.md#the-switch)) |
+| `SW_GPU_HITCHES` | debug | with `SW_GPU=native`: say what each frame longer than this many milliseconds waited for |
+| `SW_GPU_LOAD` | debug | with `SW_GPU=native`: at each shot, how long a frame since the one before kept the ring's reader, the add-on's thread and the GPU busy; `2`: and the pipelines the GPU spent most of it on |
+| `SW_GPU_MEMORY` | run | the GPU's own memory a 64-bit Windows app is told of, in MiB (4096 when it is not there); `SW_WINDOW` sets it to the real one, on Vulkan |
+| `SW_GPU_NAME` | run | with `SW_GPU=native`: the GPU whose name has this in it |
+| `SW_GPU_PIPELINES` | run | with `SW_GPU=native`: a file that keeps the pipelines drawn with, for the next run to make while the app starts |
+| `SW_GPU_RAYS` | debug | with `SW_GPU=native`: `0`, as on a GPU without ray queries |
 | `SW_GPU_TRACE` | debug | the null GPU back end: every record |
 | `SW_GPU_TRACE_FRAME` | debug | the null GPU back end: the records of this frame |
 | `SW_GPU_VERIFY` | debug | `1`: what a GPU back end keeps of a buffer on the GPU is compared with guest memory at each use, and a write no record reported is said (`web/gpu/sent.js`), in the page and in Node |
@@ -359,14 +392,19 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_SEED` | run | the seed of the random source after SW_RANDOM's values (default 1) |
 | `SW_SESSION` | run | a session to play ([sessions.md](sessions.md)): the host turns it into SW_SESSION_STEPS |
 | `SW_SESSION_STEPS` | run | the steps of a session as the runtime's player reads them, separated by `;` |
+| `SW_SHADER_DUMP` | debug | with `SW_GPU=native`: the folder the shaders without a translation are written to as the app makes them, for tools/shader-prep.mjs (a raytracing pipeline as `<digest>.rays`) |
+| `SW_SHADER_STORE` | run | with `SW_GPU=native`: the folder where shaders translated while the app runs are kept for the next run (default: `shaders-made` beside the file of `SW_GPU_PIPELINES`; without either they are translated again) |
+| `SW_SHADERS` | run | Node, without an image: the folder of the shaders translated ahead (tools/shader-prep.mjs), when it is not `shaders/` beside the app |
 | `SW_SHOT` | test | a React Native app in Node: the last frame presented, as a PNG file |
 | `SW_SHOT_EVERY` | debug | the page saves every nth flip |
+| `SW_SHOTS` | run | with `SW_GPU=native`: the folder a session's shots go to (default: `shots/` beside the module) |
 | `SW_SMC` | debug | a DOS app: the code objects compared with what was loaded, to find code the program writes over (rt/dos) |
 | `SW_SPIRV_CAPTURE` | debug | vkCreateShaderModule logs each SPIR-V module once (pisco's warm-up uses it) |
 | `SW_STATE` | run | Node: the app's state file, an AgentFS database (web/state-node.mjs): what the app writes is kept there, in `/saves/<app>/` |
-| `SW_STRICT` | run | stop at the first call the runtime does not answer, instead of going on |
+| `SW_STRICT` | run | stop at the first call the runtime does not answer, instead of going on (one to Steam's API always stops) |
 | `SW_TRACE` | debug | trace system calls |
 | `SW_TRACE_DLL` | debug | trace the calls into these DLLs |
 | `SW_TTY` | run | a Linux app: the standard streams are a terminal (`1`, or `<columns>x<rows>`) |
 | `SW_TZ` | run | a Windows app: its local time, as the TZ rule of POSIX (`STD-1DST-2,M3.5.0/2,M10.5.0/3`); empty or absent, UTC. A host gives its computer's when there is no `SW_CLOCK` ([windows.md](platforms/windows.md#local-time)) |
 | `SW_WATCH` | debug | with a lift traced by pc: a guest byte checked as each block is entered; a change is logged with the blocks before it |
+| `SW_WINDOW` | run | with `SW_GPU=native`: a window with the picture, the keyboard, the mouse and the sound; `full`, or `<width>x<height>` in the screen's pixels ([native-host.md](../native-host.md)) |

@@ -1,0 +1,5 @@
+uploads as the page has it: 150 segments, 600 buffers compared, 0 differ
+uploads as the page has it: ways taken: mapped, settled; no more parts than allowed
+uploads small parts, few: 150 segments, 600 buffers compared, 0 differ
+uploads small parts, few: ways taken: mapped, settled, no part free, larger than a part; no more parts than allowed
+uploads: 0 WebGPU errors
