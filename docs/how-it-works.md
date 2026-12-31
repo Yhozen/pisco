@@ -138,7 +138,7 @@ Imports of a Windows or console app that nothing implements become stubs that lo
   ([neofetch.md](neofetch.md)).
 - **Exceptions**: a lifted function with landing pads registers a `setjmp` landing; restoring a context
   longjmps to the frame's landing and jumps to the pad's label. A 64-bit exe with its C runtime inside has a `setjmp` of its own:
-  the lifter knows it by the registers it stores through `rcx`, and makes each place it returns to a pad. The runtime's `longjmp`
+  the lifter knows it by the registers it stores through `rcx`, and makes each place it returns to a pad. Its `longjmp`
   is an unwind with STATUS_LONGJUMP, which takes the registers from the jump buffer. A chained unwind record is undone at the
   same address, and the handler is the whole function's (`rt/seh.c`).
 - **Exceptions in 32-bit code** (`rt/windows-x86/seh32.c`, `crates/lifter/src/eh32.rs`). A 32-bit image has no
