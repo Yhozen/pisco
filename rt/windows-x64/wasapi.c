@@ -38,6 +38,7 @@
 #define AUDCLNT_E_EVENTHANDLE_NOT_SET 0x88890014u
 #define FLAG_EVENTCALLBACK 0x40000u
 #define FLAG_AUTOCONVERTPCM 0x80000000u
+#define FLAG_RATEADJUST 0x00100000u   // the stream has a sample rate of its own (SDL2 plays 44.1 kHz so), its channels are the mixer's
 #define PERIOD 100000   // 100 ns: the engine's period, Wine's default (10 ms)
 #define MIN_PERIOD 26666   // Wine's minimum
 #define PERIOD_FRAMES (MIXER_RATE / 100)
@@ -401,7 +402,7 @@ static u32 init(Stream *s, u32 mode, u32 flags, s64 duration, u64 f) {
   if (!s || !f) return E_POINTER;
   if (s->initialized) return AUDCLNT_E_ALREADY_INITIALIZED;
   if (mode != 0) return AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED;   // no exclusive mode
-  Stream t; if (!format(f, &t) || ((t.rate != MIXER_RATE || t.channels != 2) && !(flags & FLAG_AUTOCONVERTPCM))) return AUDCLNT_E_UNSUPPORTED_FORMAT;
+  Stream t; if (!format(f, &t) || (t.rate != MIXER_RATE && !(flags & (FLAG_AUTOCONVERTPCM | FLAG_RATEADJUST))) || (t.channels != 2 && !(flags & FLAG_AUTOCONVERTPCM))) return AUDCLNT_E_UNSUPPORTED_FORMAT;
   if (duration < 3 * PERIOD) duration = 3 * PERIOD;   // as Wine: at least three periods
   pthread_mutex_lock(&mixer_lock);
   s->channels = t.channels; s->rate = t.rate; s->bits = t.bits; s->is_float = t.is_float; s->block = t.block; s->flags = flags;

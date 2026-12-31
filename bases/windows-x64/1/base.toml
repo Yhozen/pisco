@@ -80,3 +80,10 @@ provides = ["gfesdk.dll"]
 
 [impl.libraries.geforce]
 sources = ["rt/windows-x64/geforce.c"]
+
+[libraries.opengl32]
+description = "OpenGL 2.1 as a program that draws with GLSL shaders uses it (GLSL 1.10 and 1.20 translated to WGSL when a program is linked, vertices from memory or buffer objects, 2D textures with mipmaps, framebuffer objects), on the GPU ring's explicit records (WebGPU); no fixed-function pipeline or stencil test"
+provides = ["opengl32.dll"]
+
+[impl.libraries.opengl32]
+sources = ["rt/windows-x64/opengl32.c", "rt/windows-x64/gl_glsl.c"]
