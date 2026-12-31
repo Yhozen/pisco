@@ -14,12 +14,12 @@ typedef struct {
   // a bitmap: a DIB section's pixels, or the 1x1 one a new memory DC holds
   s32 width, height; u32 bits_per_pixel, pitch, compression, masks[3]; u8 *bits; int top_down;
   u32 words;      // a bitmap that is no DIB: the bytes of a row as GetObject tells them, in whole 16-bit words. A DIB section: 0
-  // a font: LOGFONTA, and the face and size it gets
-  u8 logfont[60]; FontSize fs;
+  // a font: LOGFONTA, and the face and size it gets. Or a region: rectangles, none over another (left, top, right, bottom).
+  // (In the font's place, so that an object is no longer than before: these are malloc's blocks, which lie among a 32-bit
+  // app's, and Tag draws its paint in the order of its objects' addresses: docs/speed.md#the-speed-gate)
+  union { u8 logfont[60]; struct { s32 (*boxes)[4]; u32 box_count; }; }; FontSize fs;
   // a brush or a pen
   u32 color, style;
-  // a region: rectangles, none over another (left, top, right, bottom)
-  s32 (*boxes)[4]; u32 box_count;
   // a device context
   u32 bitmap, font, brush, pen, text_color, bk_color, bk_mode, text_align, map_mode; s32 x, y;
 } Gdi;
@@ -63,7 +63,7 @@ u32 gdi_system_brush(u32 color) {
   return o->handle;
 }
 IMP(gdi32, CreateSolidBrush) { Gdi *o = make(T_BRUSH); o->color = (u32)ARG(0) & 0xFFFFFF; RET(o->handle); }
-static void drop(Gdi *o) { free(o->boxes); free(o->bits); objects[(o->handle - FIRST) / 4] = 0; free(o); }
+static void drop(Gdi *o) { if (o->type == T_REGION) free(o->boxes); free(o->bits); objects[(o->handle - FIRST) / 4] = 0; free(o); }
 IMP(gdi32, DeleteObject) {
   Gdi *o = get(ARG(0), 0);
   if (!o || o->type == T_DC) { RET(0); return; }
