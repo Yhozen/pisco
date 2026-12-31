@@ -1000,6 +1000,8 @@ IMP(kernel32, GetThreadTimes) { cpu_times(ARG(1), ARG(2), ARG(3), ARG(4)); RET(1
 // modules: lifted images are real modules (their base); system DLLs are pseudo handles whose functions
 // GetProcAddress finds in the runtime's import table
 #define GALAXY64 0x7FE30000ull
+#define OPENGL32 0x7FD50000ull
+#define HID 0x7FCC0000ull
 __attribute__((weak)) void rt_galaxy64_loaded(const char *path);   // galaxy64.c: where the app has its Galaxy64.dll
 static const struct { const char *name; u64 h; } system_modules[] = {
   {"kernel32", 0x7FF00000ull}, {"kernelbase", 0x7FF10000ull}, {"ntdll", 0x7FF20000ull}, {"kernelx", 0x7FF30000ull},
@@ -1023,6 +1025,7 @@ static const struct { const char *name; u64 h; } system_modules[] = {
   {"shell32", 0x7FDA0000ull}, {"dwmapi", 0x7FDB0000ull}, {"d3d11", 0x7FDC0000ull}, {"vulkan-1", 0x7FDD0000ull}, {"version", 0x7FDE0000ull},
   {"libxess", 0x7FDF0000ull}, {"galaxy64", GALAXY64},   // (libraries: module_handle)
   {"xinput1_4", 0x7FCF0000ull}, {"xinput9_1_0", 0x7FCE0000ull}, {"secur32", 0x7FCD0000ull},
+  {"opengl32", OPENGL32}, {"hid", HID},   // (module_handle)
 #endif
   // API sets and console variants: the DLL behind them
   {"ntuser", 0x7FF70000ull}, {"minuser", 0x7FF70000ull}, {"advapi32legacy", 0x7FF80000ull}, {"api-ms-win-core", 0x7FF00000ull},
@@ -1040,6 +1043,9 @@ static u64 module_handle(const char *n) {
   // same way, with the library `galaxy`: a wrapper over several stores loads it by its path, or imports it at the first call
   const char *file = n; for (const char *s = n; *s; s++) if (*s == '\\' || *s == '/') file = s + 1;
   if (!strncasecmp(file, "libxess", 7)) return (!file[7] || !strcasecmp(file + 7, ".dll")) && rt_method_import("libxess", "xessGetVersion") ? 0x7FDF0000ull : 0;
+  // OpenGL (rt/windows-x64/opengl32.c) the same way, with the library `opengl32`; and "hidapi.dll" is no hid.dll (rt/windows/hid.c)
+  if (!strncasecmp(file, "opengl32", 8)) return (!file[8] || !strcasecmp(file + 8, ".dll")) && rt_method_import("opengl32", "wglCreateContext") ? OPENGL32 : 0;
+  if (!strncasecmp(file, "hid", 3)) return (!file[3] || !strcasecmp(file + 3, ".dll")) && rt_method_import("hid", "HidD_GetHidGuid") ? HID : 0;
   if (!strncasecmp(file, "galaxy64", 8)) return (!file[8] || !strcasecmp(file + 8, ".dll")) && rt_method_import("galaxy64", "Init") ? GALAXY64 : 0;
 #endif
 #if GUEST_BITS == 32
@@ -1208,20 +1214,33 @@ IMP(kernel32, GetCPInfo) { u64 p = ARG(1); memset((void *)GP(p), 0, 20); M32(p) 
 IMP(kernel32, SetConsoleCP) { RET(1); }
 IMP(kernel32, SetConsoleOutputCP) { RET(1); }
 IMP(kernel32, GetConsoleMode) { RET(0); }
+// (rt_utf8_next, but for half a surrogate pair: rt_narrow writes each half of one as three bytes, so the A functions' text has them,
+// and a 64-bit app may well name 65001 for that text, as GetACP does. Two halves that make a pair are read as one there)
+static u32 utf8_or_pair(const u8 *s, s64 n, s64 *at, int *broken) {
+  s64 i = *at; u32 cp = rt_utf8_next(s, n, at);
+  if (cp != 0xFFFD || (s[i] == 0xEF && *at == i + 3)) return cp;   // (EF BF BD is U+FFFD itself)
+  if (GUEST_BITS == 64 && s[i] == 0xED && n - i >= 6) {
+    s64 k = i; u32 high = rt_text_next(s, n, &k), low = rt_text_next(s, n, &k);
+    if (k == i + 6 && (high & 0xFC00) == 0xD800 && (low & 0xFC00) == 0xDC00) { *at = k; return 0x10000 + ((high & 0x3FF) << 10 | (low & 0x3FF)); }
+  }
+  *broken = 1; return cp;
+}
+// In a 32-bit app every page but UTF-8 is Latin-1, one byte a character, as its A functions read text (GetACP says 1252)
+static int single_byte(u32 page) { return GUEST_BITS == 32 && page != 65001; }
 // UTF-8 or ASCII <-> UTF-16
 IMP(kernel32, MultiByteToWideChar) {
   const u8 *s = (const u8 *)GP(ARG(2)); s32 n = (s32)ARG(3); wchar16 *out = GWSTR(ARG(4)); s32 cap = (s32)ARG(5);
   if (n < 0) n = (s32)strlen((const char *)s) + 1;
-#if GUEST_BITS == 32
-  if ((u32)ARG(0) != 65001) { // a single-byte code page (1252, read as Latin-1): one character a byte
-    if (cap) { if (n > cap) { SET_LAST_ERROR(122); RET(0); return; } for (s32 i = 0; i < n; i++) out[i] = s[i]; }
+  if (single_byte((u32)ARG(0))) { // one character a byte; a buffer that is too short is filled first
+    if (cap) for (s32 i = 0; i < n && i < cap; i++) out[i] = s[i];
+    if (cap && n > cap) { SET_LAST_ERROR(122); RET(0); return; }
     RET(n); return;
   }
-#endif
-  s32 o = 0;
-  for (s32 i = 0; i < n;) {
-    u32 cp = s[i++];
-    if (cp >= 0xC0 && i < n) { int extra = cp >= 0xF0 ? 3 : cp >= 0xE0 ? 2 : 1; cp &= 0x3F >> extra; while (extra-- && i < n) cp = (cp << 6) | (s[i++] & 0x3F); }
+  // UTF-8. In a 64-bit app any other page is UTF-8 too, as its A functions read and write it, and a byte that is none is a letter by itself
+  s32 o = 0; int utf8 = (u32)ARG(0) == 65001, broken = 0;
+  for (s64 i = 0; i < n;) {
+    u32 cp = utf8 ? utf8_or_pair(s, n, &i, &broken) : rt_text_next(s, n, &i);
+    if (broken && (ARG(1) & 8)) { SET_LAST_ERROR(1113); RET(0); return; }   // MB_ERR_INVALID_CHARS
     if (cp >= 0x10000) { if (cap) { if (o + 2 > cap) { SET_LAST_ERROR(122); RET(0); return; } out[o] = 0xD800 | ((cp - 0x10000) >> 10); out[o + 1] = 0xDC00 | (cp & 0x3FF); } o += 2; }
     else { if (cap) { if (o + 1 > cap) { SET_LAST_ERROR(122); RET(0); return; } out[o] = cp; } o++; }
   }
@@ -1230,16 +1249,21 @@ IMP(kernel32, MultiByteToWideChar) {
 IMP(kernel32, WideCharToMultiByte) {
   const wchar16 *s = GWSTR(ARG(2)); s32 n = (s32)ARG(3); u8 *out = (u8 *)GP(ARG(4)); s32 cap = (s32)ARG(5);
   if (n < 0) n = (s32)rt_wcslen(s) + 1;
-#if GUEST_BITS == 32
-  if ((u32)ARG(0) != 65001) { // a single-byte code page: one byte a character, '?' for what it lacks
-    if (cap) { if (n > cap) { SET_LAST_ERROR(122); RET(0); return; } for (s32 i = 0; i < n; i++) out[i] = s[i] < 0x100 ? (u8)s[i] : '?'; }
+  if (single_byte((u32)ARG(0))) { // one byte a character; for one the page lacks the caller's own or '?', and the caller is told
+    u8 lacks = ARG(6) ? M8(ARG(6)) : '?'; u32 lost = 0;
+    for (s32 i = 0; i < n && (!cap || i < cap); i++) { int has = s[i] < 0x100; if (!has) lost = 1; if (cap) out[i] = has ? (u8)s[i] : lacks; }
+    if (ARG(7)) M32(ARG(7)) = lost;
+    if (cap && n > cap) { SET_LAST_ERROR(122); RET(0); return; }
     RET(n); return;
   }
-#endif
   s32 o = 0;
   for (s32 i = 0; i < n; i++) {
     u32 cp = s[i];
-    if (cp >= 0xD800 && cp < 0xDC00 && i + 1 < n) cp = 0x10000 + ((cp - 0xD800) << 10) + (s[++i] - 0xDC00);
+    if (cp >= 0xD800 && cp < 0xDC00 && i + 1 < n && (s[i + 1] & 0xFC00) == 0xDC00) cp = 0x10000 + ((cp - 0xD800) << 10) + (s[++i] - 0xDC00);
+    else if (cp >= 0xD800 && cp < 0xE000 && (u32)ARG(0) == 65001) { // half of a pair alone (in the A functions' text, any other page, it stays what it is)
+      if (ARG(1) & 0x80) { SET_LAST_ERROR(1113); RET(0); return; }   // WC_ERR_INVALID_CHARS
+      cp = 0xFFFD;
+    }
     u8 b[4]; int k = 0;
     if (cp < 0x80) b[k++] = cp;
     else if (cp < 0x800) { b[k++] = 0xC0 | cp >> 6; b[k++] = 0x80 | (cp & 0x3F); }

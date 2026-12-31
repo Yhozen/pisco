@@ -279,6 +279,7 @@ IMP(d3d9, IDirect3D9_CreateDevice) {
   Object9 *d3d = SELF; u32 flags = (u32)ARG(4); Present9 *pp = (Present9 *)GP(ARG(5)); u64 out = ARG(6);
   if (ARG(5)) { ARGV("CreateDevice interval", pp->interval); ARGV("CreateDevice refresh", pp->refresh); ARGV("CreateDevice swap_effect", pp->swap_effect); ARGV("CreateDevice windowed", pp->windowed); }
   if (out) M32(out) = 0;
+  if (rt_gpu_lost()) { RET(D3DERR_DEVICELOST); return; }
   if (ARG(1) >= oracle_adapters || !ARG(5) || !out || !(flags & 0xE0)) { RET(D3DERR_INVALIDCALL); return; }
   if (ARG(2) != 1) { com_unsure("Direct3D 9: CreateDevice of device type %u: only the HAL device (1) exists", (u32)ARG(2)); RET(D3DERR_NOTAVAILABLE); return; }
   u32 window = pp->window ? pp->window : (u32)ARG(3); s32 cw = 0, ch = 0;
@@ -322,7 +323,7 @@ static void device_destroy(Device9 *d) {
 IMP(d3d9, IDirect3DDevice9_QueryInterface) { STAT(device_QueryInterface); RET(query(c, SELF, IDirect3DDevice9_interface.iid, 0, 0)); }
 IMP(d3d9, IDirect3DDevice9_AddRef) { STAT(device_AddRef); RET(++SELF->refs); }
 IMP(d3d9, IDirect3DDevice9_Release) { STAT(device_Release); Device9 *d = DEV; u32 n = (u32)d->o.refs - 1; device_unref(d); RET(n); }
-IMP(d3d9, IDirect3DDevice9_TestCooperativeLevel) { STAT(device_TestCooperativeLevel); RET(D3D_OK); }   // never lost
+IMP(d3d9, IDirect3DDevice9_TestCooperativeLevel) { STAT(device_TestCooperativeLevel); RET(rt_gpu_lost() ? D3DERR_DRIVERINTERNALERROR : D3D_OK); }   // (lost for good. D3DERR_DEVICELOST has a program wait for D3DERR_DEVICENOTRESET, which would never come)
 IMP(d3d9, IDirect3DDevice9_GetAvailableTextureMem) { STAT(device_GetAvailableTextureMem); RET(oracle_texture_mem); }
 IMP(d3d9, IDirect3DDevice9_EvictManagedResources) { STAT(device_EvictManagedResources); RET(D3D_OK); }
 IMP(d3d9, IDirect3DDevice9_GetDirect3D) {
@@ -386,6 +387,7 @@ IMP(d3d9, IDirect3DDevice9_GetBackBuffer) { // (swap chain, back buffer, type, I
 IMP(d3d9, IDirect3DDevice9_Reset) {
   STAT(device_Reset); Device9 *d = DEV; Present9 *pp = (Present9 *)GP(ARG(1)); s32 cw = 0, ch = 0;
   if (!ARG(1)) { RET(D3DERR_INVALIDCALL); return; }
+  if (rt_gpu_lost()) { RET(D3DERR_DEVICELOST); return; }
   ARGV("device_Reset interval", pp->interval); ARGV("device_Reset refresh", pp->refresh); ARGV("device_Reset swap_effect", pp->swap_effect); ARGV("device_Reset windowed", pp->windowed);
   if (!pp->windowed ? !pp->width || !pp->height || !pp->format : !win32_client_size(d->pp.window, &cw, &ch)) { RET(D3DERR_INVALIDCALL); return; }
   // (refused before the display is given back: the device stays as it is, and so do its window and the mode)

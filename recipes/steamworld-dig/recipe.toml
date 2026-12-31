@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The recipe for SteamWorld Dig (2013, Image & Form; the PC version 1.10b as Steam ships it, 32-bit, SDL 2, OpenGL 2
+# with GLSL, OpenAL Soft): `pisco build recipes/steamworld-dig --input game=<folder>` makes its image
+# (docs/images.md). What is known of the game on PISCO: docs/steamworld-dig.md.
+schema = 1
+name = "steamworld-dig"
+from = "base/windows-x86:1"
+# loaded at run time, so the census does not see them: dsound by OpenAL Soft (LoadLibrary), dinput8 by SDL (COM)
+libraries = ["opengl32", "dsound", "dinput8"]
+
+[about]
+display_name = "SteamWorld Dig"
+version = "1.10b"
+revision = 1
+notes = "It runs as on a PC without Steam: nobody is signed in, no achievements, no leaderboards."
+
+[[input]]
+# the person's own installed game: never stored in the repository, nor in any image that leaves the machine
+id = "game"
+kind = "folder"
+file = "SteamWorld Dig"
+sha256 = "8f879bf9ee374c3fa4011bf93a769c0878f2cfe3cf593a3f864dcde69a9da8bc"
+where = "Steam: the installed game's folder, steamapps/common/SteamWorld Dig (Windows, version 1.10b)"
+# Steam's app and its Windows depot (252412 is the Mac's, 252413 Linux's), with the public manifest on 2026-12-27:
+# api.steamcmd.net. That our copy is this manifest's is told from its size only: 79,779,834 bytes, as that list has it
+steam = { app = 252410, depot = 252411, manifest = "826112832252820148" }
+
+[[input]]
+# Microsoft's C and C++ runtime the exe and OpenAL32.dll are built against (Visual C++ 2010), which Steam installs
+# apart from the game: lifted with it
+id = "vc2010"
+file = "vcredist_x86.exe"
+sha256 = "99dce3c841cc6028560830f7866c9ce2928c98cf3256892ef8e6cf755147b0d8"
+size = 8993744
+url = "https://download.microsoft.com/download/1/6/5/165255E7-1014-4D0A-B094-B6A430A6BFFC/vcredist_x86.exe"
+where = "Microsoft's Visual C++ 2010 SP1 redistributable, x86 (10.0.40219.325)"
+
+[[extract]]
+kind = "folder"
+input = "game"
+app = 'C:\Program Files\SteamWorld Dig'
+
+[[extract]]
+kind = "cab"
+input = "vc2010"
+files = ["msvcp100.dll", "msvcr100.dll"]
+to = 'C:\WINDOWS\system32'
+
+[run]
+exe = 'C:\Program Files\SteamWorld Dig\SteamWorldDig.exe'
+display = "1280x720@60"
+
+[files]
+# the game's own setting: full screen at run.display's size. Its default is the desktop's, which is 4:3 here
+'C:\Documents and Settings\player\My Documents\My Games\SteamWorld Dig\settings.xml' = """
+<?xml version="1.0"?>
+<Settings>
+	<Setting Key="Screen.FullscreenSize" Value="1280,720" />
+</Settings>
+"""
+
+[quirks]
+opengl = "2.1"   # it asks for OpenGL 2.1 (GLEW) and draws with GLSL programs into framebuffer objects
+
+[hints.pisco]
+split = 16
