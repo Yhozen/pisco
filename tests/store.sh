@@ -41,6 +41,8 @@
 #   9. the toolchain (packaging/toolchain.lock): with no WASI_SDK and an empty toolchain folder, the kit's build of
 #      section 8 fetches wasi-sdk (the publisher's archive, served from this machine: tests/files.mjs) into
 #      $PISCO_HOME/toolchain, checked by its sha256; the same archive with one byte changed is refused and not kept
+#      the server fails twice first (a 503, a reset): tried again each time. A dead link (404) is asked once. A module
+#      and its licence come from a server that fails once for each
 #  10. install pulls or builds: with no checkout and an empty PISCO_HOME, `pisco install hello32` pulls the official
 #      image (<images>/hello32:<version>: here the test registry) and fetches no toolchain; the official recipes are
 #      a git repository at the tag v<version> (here one made by the test: PISCO_OFFICIAL_SOURCE), which `pisco
