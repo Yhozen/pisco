@@ -5,8 +5,10 @@
 # draws a frame; many64, 365) run in Node and captured (SW_GPU_CAPTURE), then each capture drawn again by the page's back
 # end over a device that only counts and notes (tests/drawcost/replay.mjs). Each said as PASS or FAIL:
 #   same      drawn twice, in two processes: the same calls to the device, in the same order, with the same arguments
-#             (a hash of all of them), every frame's draws, no WebGPU error. A change to the back end that is to change
-#             none of its calls (one that makes it faster) is checked by this hash: compare it with the base's
+#             (a hash of all of them), every frame's draws, no WebGPU error. A capture is made new each time, and two are
+#             not the same (a program's threads), so two runs of this step have other hashes. A change to the back end
+#             that is to change none of its calls is checked on one capture: node tests/drawcost/replay.mjs
+#             out/drawcost/record --noted before it and after it
 # And the back end's time a frame and a draw, the median of the last 20 frames of three rounds, with how many of the
 # bindings were found as a draw before found them (not checked: a machine's load moves the times).
 # Environment: MINGW (see fixtures/d3d11-many/build.sh), JOBS (compiles, default 2).
