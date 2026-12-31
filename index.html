@@ -21,6 +21,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 destination. LLVM moved both loads ahead of the stores. The backward Wasm copy now runs in order, so the
 second load sees the bytes already written by the first store. <a href="https://github.com/Yhozen/pisco/issues/706">Nightly issue</a></p>
 
+<h3>a kit for Windows, to play <span class="d">2026-12-31</span><span class="tag">PR #714</span></h3>
+<p>The next release has <code>pisco</code> for Windows on x86-64. It plays apps and builds none. In PowerShell:
+<code>irm https://github.com/Yhozen/pisco/releases/latest/download/install.ps1 | iex</code>. PISCO Play is then in the Start menu,
+and <code>pisco upgrade</code> works there too.</p>
+<ul>
+<li><b>What it can get by itself</b> is what we build and publish: of the games, Doom.</li>
+<li><b>A game built from your own copy</b> is built by <code>pisco</code> on Linux, in WSL or on a Mac, and then installed on Windows from its folder. PISCO Play lists those apart and says what to run.</li>
+<li>The programs are not signed, so Windows may ask before it starts them.</li>
+</ul>
+
 <h3>The native host is as fast on a Mac as it was <span class="d">2026-12-31</span><span class="tag">PR #711</span></h3>
 <p>Since Gothic's Direct3D 12 work the native host holds small lists of commands back while the GPU has work, and sends them together. That
 is for games with a hundred of them a frame. On a Mac it cost a game with few a fifth of its speed.</p>
