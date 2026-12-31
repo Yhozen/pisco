@@ -650,6 +650,20 @@ key taken out of its session it passed too. The shots are taken by the clock, an
 written before any key. The next version passed with a plane that never took off. The game's own log settled it: it says
 when the plane first hits something.
 
+### 3.50 SteamWorld Dig, and OpenGL 2.1 (2026-12-27)
+
+SteamWorld Dig (2013) is a small game in its files and asks for a lot: SDL 2, OpenAL Soft, and OpenGL 2.1 with GLSL
+into framebuffer objects ([steamworld-dig.md](steamworld-dig.md)). The runtime told every app OpenGL 1.1, and an app
+that is told more takes another path, so 2.1 is a recipe's option and the earlier games are told what they were.
+
+Its first mine stopped at a function the lifter had turned down: it ends in a call that does not return, and the bytes
+behind the call are a table. The log of what was turned down, read against the disassembly, gave three more like it
+before the game met them. The recipe named the four until the lifter ended such a function where its table starts.
+
+The test program of our own found what the game did not show. A uniform that a shader declares and never reads was
+said to be there; by OpenGL's rules it is not. The expected line had been written by hand from the rules, before the
+first run.
+
 ## 4. Roadblocks
 
 ### Resolved

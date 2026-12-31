@@ -377,3 +377,6 @@ IMP(kernel32, K32EnumProcesses) {   // (process ids, bytes, &bytes used): this o
   u32 n = (u32)ARG(1) >= 4 ? 4 : 0; if (n) M32(ARG(0)) = 4; M32(ARG(2)) = n; RET(1);
 }
 IMP(kernel32, FatalAppExitA) { rt_fatal("FatalAppExit: %s", ARG(1) ? GSTR(ARG(1)) : ""); }
+// ---- named pipes: there is no other process to talk to, so none is made ----
+// (name, open mode, pipe mode, instances, out size, in size, timeout, security): INVALID_HANDLE_VALUE, ERROR_NOT_SUPPORTED
+IMP(kernel32, CreateNamedPipeA) { SET_LAST_ERROR(50); RET(0xFFFFFFFFu); }

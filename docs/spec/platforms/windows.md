@@ -244,7 +244,8 @@ connection: an app may take one that fails for "connected".
   other: it is said in the log, `SW_STRICT` stops there, and else its 0 can read as a success.
 - `base/windows-x86` is Windows XP, which has no Network List Manager: the class is not registered.
 
-A COM class a base does not have is `REGDB_E_CLASSNOTREG`. `base/windows-x64` says it in the log once for each class,
+`base/windows-x86` has the classes of DirectSound (with its library `dsound`), DirectInput 8 (with `dinput8`) and WMI's
+locator. A COM class a base does not have is `REGDB_E_CLASSNOTREG`. `base/windows-x64` says it in the log once for each class,
 by its whole id; `SW_TRACE` shows each later time with the count.
 
 ## Services
@@ -409,7 +410,8 @@ prints the same on Windows (`.github/workflows/waits-windows.yml`).
   has its low bit set. After `SetFileCompletionNotificationModes` with `FILE_SKIP_COMPLETION_PORT_ON_SUCCESS` a file
   posts none at all, since every call that succeeds has ended when it returns.
 - **What can be given to a port:** a file or a named pipe opened with `FILE_FLAG_OVERLAPPED`, once, and a socket. Pipes
-  and sockets post nothing: no one is at the other end.
+  and sockets post nothing: no one is at the other end. A 32-bit app gets no pipe: `CreateNamedPipeA` fails with
+  `ERROR_NOT_SUPPORTED`.
 - **Cancelling.** `CancelIoEx` finds nothing to cancel of a file (`ERROR_NOT_FOUND`): it has ended. A pipe's pending
   `ConnectNamedPipe` ends when its `OVERLAPPED` is named: its event is set, and `GetOverlappedResult` says
   `ERROR_OPERATION_ABORTED`.
