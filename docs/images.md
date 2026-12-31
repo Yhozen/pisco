@@ -177,9 +177,19 @@ export PATH="$HOME/.pisco/bin:$PATH"
 pisco --version
 ```
 
-`packaging/install.sh` fetches the archive for this machine and the release's `SHA256SUMS`, refuses the archive if
-its sha256 is not the one listed, unpacks it into `$PISCO_HOME/kit/<version>` and links `$PISCO_HOME/bin/pisco` to
-its program. What the machine needs besides:
+`packaging/install.sh` checks the archive for this machine against the release's `SHA256SUMS`, unpacks it into
+`$PISCO_HOME/kit/<version>` and links `$PISCO_HOME/bin/pisco` to its program. `PISCO_HOME` defaults to `~/.pisco`.
+
+Run **`pisco upgrade`** to get the latest stable release. If your copy predates this command, run the install line
+above again. The command uses the copy of `install.sh` built into `pisco`. When the checksum matches the one kept at
+installation, it skips the archive download. Otherwise it checks and unpacks the archive. It switches the link only
+for a newer version. The previous kit, installed apps and saves stay in place. To get the new version's image of an
+app, install it again with `pisco install <app>`.
+
+The command works on the active installation made by `install.sh`. For Homebrew use `brew upgrade pisco`. In a
+checkout, pull the changes and rebuild with Cargo.
+
+These commands use other tools on the machine.
 
 | To | Needs |
 |---|---|
@@ -232,8 +242,6 @@ is checked, and the command. Nothing is built for an app that is pulled. An app 
 toolchain, which `pisco` fetches the first time ([below](#the-toolchain)), and takes minutes the first time
 (Narbacular Drop: about 4 minutes on 4 cores; the cache makes a second install take seconds). Everything `pisco`
 keeps is in `~/.pisco` ([the store](#the-store)): removing that folder removes it all, the user's saves included.
-A new release is installed beside the old one (`kit/<version>`). Apps installed by the old one stay. Installing one
-again takes the new version's image, because an image and its host change together.
 
 **Games you have on Steam.** A recipe whose input a Steam app ships says which (`[input.steam]`,
 [spec/recipe.md](spec/recipe.md#steam)), and `pisco` looks for it in your Steam libraries before it asks you for a
