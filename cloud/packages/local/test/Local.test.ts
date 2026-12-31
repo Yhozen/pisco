@@ -56,7 +56,18 @@ const pisco = (seen: Ref.Ref<ReadonlyArray<Seen>>, options: { readonly steam: bo
                         : route === "GET /v1/steam" && options.steam
                           ? json(200, {
                               libraries: [],
-                              apps: [{ app: "daggerfall", input: "game", found: { path: "/s" } }],
+                              apps: [
+                                { app: "daggerfall", input: "game", found: { path: "/s" } },
+                                {
+                                  app: "temple",
+                                  input: "engine",
+                                  steam: 7,
+                                  found: null,
+                                  install: "steam://install/7",
+                                  depot_line: "download_depot 7 72 5",
+                                  other: { path: "/s/Temple", depots: [71] },
+                                },
+                              ],
                             })
                           : route === "POST /v1/apps/rays/run" && authorized
                             ? new Response(
@@ -179,6 +190,9 @@ describe("Local", () => {
     Effect.gen(function* () {
       const found = yield* run(true, (local) => local.steam);
       assert.deepStrictEqual(found.apps[0]?.found, { path: "/s" });
+      // Not there, but the game is, without this part: the line that downloads it.
+      assert.strictEqual(found.apps[1]?.depot_line, "download_depot 7 72 5");
+      assert.deepStrictEqual(found.apps[1]?.other, { path: "/s/Temple" });
 
       const none = yield* run(false, (local) => local.steam);
       assert.deepStrictEqual(none, { libraries: [], apps: [] });
