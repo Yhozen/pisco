@@ -20,6 +20,11 @@ finds it in a program's code too, and reads each written field from memory where
   its fields there. A routine elsewhere that it calls, and an interrupt that comes meanwhile, read their own. (The copy
   calling its own original is not told apart, and a part of less than 8 bytes is not seen.)
 
+- **A routine behind a table**, in a program's data, whose address is only stored in a field and called there. Four of
+  Daggerfall's texture mappers were missing, and the game stopped in its first dungeon when it needed one ("no lifted
+  function").
+- **`loop` and `jcxz` that count in CX**: Daggerfall's questions for a character's class stopped at one.
+
 A store the lifter does not find still runs the old code: one whose address is worked out further away, has an index, or
 is a string instruction's. `SW_SMC=1` shows the bytes that changed. Where a selector's limit reaches past its own base,
 an ESP can be an offset or a saved address; it is taken as an offset, and the log says so.
