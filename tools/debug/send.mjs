@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// A debug run's files to the places that take them (docs/debug-runs.md): the Worker, a developer's own computer. A place is asked
+// for each file once it is whole, start.json first and end.json last, and what it answered is written down beside the run
+// (<run>/sent/<place>.txt), so that a file is sent once though the sending is begun again: by the launcher while the app runs, by
+// `node tools/debug.mjs send` for a run made by hand or one that could not be sent, by a collector that passes its runs on.
+import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto'; import os from 'node:os';
+import { FIRST, KINDS, LAST, MOST, RUN, runName } from '../../web/debug/names.js'; import { put } from '../../web/debug/put.js';
+
+const first = ['start.json', 'gpu.json'];   // (what a reader needs before the rest)
+// A run's whole files as { kind, name, file, size }, in the order they are sent (one being written ends in .part)
+export function filesOf(folder) {
+  const of = (kind) => { let names = []; try { names = fs.readdirSync(path.join(folder, kind)); } catch {} return names.filter((n) => KINDS[kind].test(n) && !n.endsWith('.part')).sort().flatMap((name) => { const file = path.join(folder, kind, name); try { return [{ kind, name, file, size: fs.statSync(file).size }]; } catch { return []; } }); };
+  const files = of('files'), rank = (f) => (f.name === LAST ? 2 : first.includes(f.name) ? 0 : 1);
+  return [...files.filter((f) => rank(f) === 0).sort((a, b) => first.indexOf(a.name) - first.indexOf(b.name)), ...files.filter((f) => rank(f) === 1), ...of('samples'), ...files.filter((f) => rank(f) === 2)];
+}
+// The name a run is sent under: its folder's when that is one (the launcher's), else one made from when it began, and kept
+export function nameOf(folder) {
+  const base = path.basename(path.resolve(folder)), kept = path.join(folder, 'sent', 'name.txt'); if (RUN.test(base)) return base;
+  try { const n = fs.readFileSync(kept, 'utf8').trim(); if (RUN.test(n)) return n; } catch {}
+  const began = Date.parse(JSON.parse(fs.readFileSync(path.join(folder, 'files', FIRST), 'utf8')).began), name = runName(new Date(Number.isFinite(began) ? began : Date.now()));
+  fs.mkdirSync(path.dirname(kept), { recursive: true }); fs.writeFileSync(kept, `${name}\n`); return name;
+}
+
+// What a place answered for each file of a run: `kept <kind>/<name>` or `refused <status> <kind>/<name>`, a line each
+function ledger(folder, place) {
+  const file = path.join(folder, 'sent', `${crypto.createHash('sha256').update(place.url).digest('hex').slice(0, 12)}.txt`), settled = new Set();
+  try { for (const l of fs.readFileSync(file, 'utf8').split('\n')) { const key = l.split(' ').at(-1); if (key) settled.add(key); } } catch {}
+  return { has: (f) => settled.has(`${f.kind}/${f.name}`), note(f, how) { settled.add(`${f.kind}/${f.name}`); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.appendFileSync(file, `${how} ${f.kind}/${f.name}\n`); } };
+}
+
+// The places of a file: { "to": [{ "url": "https://...", "key": "<a file with the key>" }] }. A key is read here and goes
+// nowhere but into its place's requests, and only over https (or to this computer)
+export function placesOf(file) {
+  const { to = [] } = JSON.parse(fs.readFileSync(file, 'utf8'));
+  return to.map(({ url, key }) => placeAt(url, key ? path.resolve(path.dirname(file), key.replace(/^~(?=$|[\\/])/, os.homedir())) : null));
+}
+export function placeAt(url, keyFile = null) {
+  const u = new URL(url), here = ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname); if (u.protocol !== 'https:' && !(u.protocol === 'http:' && here)) throw new Error(`${url}: a place is https (or http on this computer)`);
+  const key = keyFile ? fs.readFileSync(keyFile, 'utf8').trim() : null; if (keyFile && !key) throw new Error(`${keyFile}: no key in it`);
+  return { url: url.replace(/\/+$/, ''), name: u.host, key };
+}
+
+// Sends what is whole of the run in `folder` to each place, and goes on as more of it comes until over() says the run has ended
+// and `patience` ms have passed since, or all of it is settled. The answer, by place: how many files it kept, refused, and has not.
+export async function sendRun({ folder, places, over = () => true, patience = 0, poll = 500, say = () => {}, send = put, sleep = (ms) => new Promise((go) => setTimeout(go, ms)), now = () => Date.now() }) {
+  const run = nameOf(folder); let ended = null;
+  const until = () => { if (ended === null && over()) ended = now(); return ended === null ? Infinity : ended + patience; };
+  const one = async (place) => {
+    const book = ledger(folder, place), tally = { place: place.name, kept: 0, refused: 0, left: 0 }; let wait = 1000;
+    for (;;) {
+      const done = over(), todo = filesOf(folder).filter((f) => !book.has(f)), next = todo.find((f) => f.name !== LAST || f.kind !== 'files' || (done && todo.length === 1));
+      if (!next) { if (done && !todo.length) return tally; if (now() >= until()) { tally.left = todo.length; return tally; } await sleep(poll); continue; }
+      if (next.size > MOST[next.kind]) { book.note(next, 'refused 413'); tally.refused++; say(`debug: ${next.kind}/${next.name} is ${next.size} bytes, more than a place takes (${MOST[next.kind]}): not sent`); continue; }
+      const r = await send(place, { run, kind: next.kind, name: next.name }, fs.readFileSync(next.file));
+      if (r.kept) { book.note(next, 'kept'); tally.kept++; wait = 1000; continue; }
+      if (r.refused === 401) { say(`debug: ${place.name} does not know this key: nothing is sent there`); tally.left = todo.length; return tally; }   // (not written down: with a key it knows, all of it goes)
+      if (r.refused) { book.note(next, `refused ${r.refused}`); tally.refused++; say(`debug: ${place.name} refused ${next.kind}/${next.name} (${r.refused}): not sent`); continue; }
+      const pause = 1000 * (r.wait ?? wait / 1000); wait = Math.min(wait * 2, 60_000);
+      if (now() + pause >= until()) { tally.left = todo.length; tally.why = r.why; return tally; }
+      await sleep(pause);
+    }
+  };
+  return Promise.all(places.map(one));
+}
+// The runs of a folder: each folder in it with a files/start.json
+export const runsIn = (runs) => { let names = []; try { names = fs.readdirSync(runs); } catch {} return names.map((n) => path.join(runs, n)).filter((d) => fs.existsSync(path.join(d, 'files', FIRST))).sort(); };

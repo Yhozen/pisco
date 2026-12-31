@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+import { fileURLToPath } from "node:url";
 import { NodeServices } from "@effect/platform-node";
 import { assert, describe, it, layer } from "@effect/vitest";
-import { Effect, FileSystem, Layer, Path } from "effect";
+import { Effect, FileSystem, Layer, Path, Schema } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import { addTester, listTesters, revokeTester } from "../scripts/enrolment.ts";
 import { LocalDebug, localAccount } from "../scripts/local-debug.ts";
@@ -20,6 +21,25 @@ const fingerprints = {
 };
 
 const text = (value: string) => new TextEncoder().encode(value);
+
+// Requests and the status each is answered with, by every place that takes runs: a developer's collector is sent the same
+// table (tests/debug-send.mjs).
+const Table = Schema.fromJsonString(
+  Schema.Struct({
+    requests: Schema.Array(
+      Schema.Struct({
+        what: Schema.String,
+        method: Schema.optionalKey(Schema.String),
+        path: Schema.String,
+        bytes: Schema.Int,
+        says: Schema.optionalKey(Schema.NullOr(Schema.Int)),
+        status: Schema.Int,
+      }),
+    ),
+  }),
+);
+
+const tableFile = fileURLToPath(new URL("../../../../tests/debug-addresses.json", import.meta.url));
 
 const put = (file: string, bytes: number) => send(file, { key: mine, body: new Uint8Array(bytes) });
 
@@ -105,6 +125,26 @@ layer(Layer.merge(debug({ samples: 1000, files: 1000 }), NodeServices.layer))("t
       assert.strictEqual(unsaid.status, 411);
       assert.isNull(yield* stored("runs/20261230/mine/20261230-141502-size/files/b.png"));
       assert.isNull(yield* stored("runs/20261230/mine/20261230-141502-size/files/c.png"));
+    }),
+  );
+
+  it.effect("answers the table of requests as a developer's collector does", () =>
+    Effect.gen(function* () {
+      const { url } = yield* LocalDebug;
+      const fs = yield* FileSystem.FileSystem;
+      const { requests } = yield* fs.readFileString(tableFile).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Table)));
+      assert.isAbove(requests.length, 20);
+
+      for (const { what, method, path, bytes, says, status } of requests) {
+        const answer = yield* send(url + path, {
+          key: mine,
+          body: new Uint8Array(bytes),
+          ...(method === undefined ? null : { method }),
+          ...(says === undefined ? null : { says }),
+        });
+
+        assert.strictEqual(answer.status, status, what);
+      }
     }),
   );
 

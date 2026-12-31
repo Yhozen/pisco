@@ -22,7 +22,7 @@ export function tagsOf(text = '') {
 }
 // Text without who the person is: a home folder's name, on any system
 export const masked = (text) => text.replace(/([\\/](?:Users|home)[\\/]+)[^\\/\s"';:,\x1e]+/gi, '$1~');
-const maskedAll = (x) => (typeof x === 'string' ? masked(x) : Array.isArray(x) ? x.map(maskedAll) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [masked(k), maskedAll(v)])) : x);
+export const maskedAll = (x) => (typeof x === 'string' ? masked(x) : Array.isArray(x) ? x.map(maskedAll) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [masked(k), maskedAll(v)])) : x);
 
 // Moments (ms), each kept as how long after the one before it. `from` is the moment the first is counted from: the last of the
 // sample before. Whole hundredths of a millisecond, whose sums are right: what one was rounded by, the next makes good
@@ -41,6 +41,9 @@ const totals = (s) => ({
   pipelines: { made: s.pipes?.made ?? 0, waits: s.pipes?.waits ?? 0, waited: tenths(s.pipes?.waited ?? 0), longest: tenths(s.pipes?.longest ?? 0) },
   ...(s.rays ? { rays: { built: s.rays.built, updated: s.rays.updated, triangles: Math.round(s.rays.triangles), tops: s.rays.tops, instances: s.rays.instances } } : {}),
 });
+
+// The computer, as a run says it: no name of it, and nobody's
+export const computer = () => ({ system: process.platform, release: os.release(), arch: process.arch, processor: os.cpus()[0]?.model ?? null, threads: os.cpus().length, memory: os.totalmem(), load: os.loadavg()[0], node: process.version });
 
 // `about`: what is started ({ app, args }); `env`: the runtime's variables. Throws for a folder with a run in it, and for tags that are none
 export function openRun({ folder, about, env = {}, say, now = () => performance.now(), every = EVERY, most = MOST }) {
@@ -68,7 +71,7 @@ export function openRun({ folder, about, env = {}, say, now = () => performance.
 
   json('start.json', {
     format: 'pisco-debug-run', version: 1, began: new Date().toISOString(), tags, ...about, settings: Object.fromEntries(SETTINGS.filter((k) => env[k] !== undefined).map((k) => [k, env[k]])),
-    computer: { system: process.platform, release: os.release(), arch: process.arch, processor: os.cpus()[0]?.model ?? null, threads: os.cpus().length, memory: os.totalmem(), load: os.loadavg()[0], node: process.version },
+    computer: computer(),
   });
   return {
     long: LONG,
