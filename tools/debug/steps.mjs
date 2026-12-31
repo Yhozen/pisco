@@ -15,6 +15,7 @@
 //   "env": { name: value }                       the environment of the host or of the program (SW_WINDOW, SW_GPU_BACKEND)
 //   "environ": { name: value }                   the app's own environment (SW_ENVIRON)
 //   "most": <seconds>                            it is ended when it takes longer (of a check: each time)
+//   "level": "run" | "gpu"                       how much a "run" records, as --level of tools/debug.mjs run
 //   "part": { "from-mark", "to-mark", "last" }   the part of a run its figures are read of: between two of its marks, or the
 //                                                seconds before one (a benchmark's flight, without the loading before it)
 //   "cwd": <folder>                              where an outside program runs (made when it is not there)
@@ -26,7 +27,12 @@ import { tagsOf } from '../../web/gpu/debug-run.mjs'; import { runName } from '.
 import { added, launch, marked } from './launch.mjs'; import { answered } from './send.mjs';
 
 const WORD = /^[a-z][a-z0-9-]{0,31}$/, NAME = /^[a-z0-9][a-z0-9-]{0,31}$/, SYSTEMS = ['darwin', 'win32', 'linux'], KINDS = ['run', 'check', 'outside'], OURS = ['kit', 'session', 'step', 'temp'];
-const MAY = ['name', ...KINDS, 'times', 'expect', 'lines', 'each', 'on', 'tags', 'marks', 'add', 'env', 'environ', 'most', 'cwd', 'copies', 'part'];
+// What a run records (docs/debug-runs.md, "Levels"): "run", each frame's time and the counters; "gpu", how busy the GPU and
+// the host's threads were too, which the native host measures with SW_GPU_LOAD. `env` with the level's own variables
+// (a level adds and takes nothing away: SW_GPU_LOAD=2 stays, and "run" with the variable set records the load too. What is
+// set to less than the level needs, 0 or a word, is the level's 1)
+export const LEVELS = ['run', 'gpu'], levelEnv = (level, env = {}) => (level === 'gpu' && !(+env.SW_GPU_LOAD >= 1) ? { ...env, SW_GPU_LOAD: '1' } : env);
+const MAY = ['name', ...KINDS, 'times', 'expect', 'lines', 'each', 'on', 'tags', 'marks', 'add', 'env', 'environ', 'most', 'cwd', 'copies', 'part', 'level'];
 const checker = fileURLToPath(new URL('./check.mjs', import.meta.url)), runNode = fileURLToPath(new URL('../../web/run-node.mjs', import.meta.url));
 const isMap = (x) => !!x && typeof x === 'object' && !Array.isArray(x), texts = (x) => Array.isArray(x) && x.length > 0 && x.every((s) => typeof s === 'string');
 const textMap = (x) => isMap(x) && Object.values(x).every((s) => typeof s === 'string');
@@ -60,6 +66,7 @@ export function planOf(file) {
     for (const to of Object.keys(s.copies ?? {})) if (!to || path.isAbsolute(to) || /^[A-Za-z]:/.test(to) || to.split(/[\\/]/).includes('..')) wrong(`"copies": "${to}" is no place in {temp}`);
     if (s.environ && s.env?.SW_ENVIRON !== undefined) wrong('"environ" or "env": { "SW_ENVIRON" }, not both');
     if ('most' in s && !(typeof s.most === 'number' && s.most > 0)) wrong('"most": seconds');
+    if ('level' in s && (kind !== 'run' || !LEVELS.includes(s.level))) wrong(`"level": ${LEVELS.map((l) => `"${l}"`).join(' or ')}, of a "run"`);
     if ('part' in s) {
       const p = s.part, mark = (k) => p[k] === undefined || (typeof p[k] === 'string' && Object.hasOwn(s.marks ?? {}, p[k]));
       if (kind !== 'run' || !isMap(p) || !Object.keys(p).length || Object.keys(p).some((k) => !['from-mark', 'to-mark', 'last'].includes(k)) || !mark('from-mark') || !mark('to-mark') || !(p.last === undefined || (typeof p.last === 'number' && p.last > 0))) wrong('"part": { "from-mark", "to-mark": one of its "marks"; "last": seconds }, of a "run"');
@@ -80,7 +87,7 @@ export function launchesOf(plan, system = process.platform, temp = '{temp}') {
     return turns.map((each) => {
       const values = { ...plan.holds, ...each, temp }, f = (x) => filled(x, values), pairs = (x) => Object.entries(f(x ?? {})).map(([k, v]) => `${k}=${v}`);
       return {
-        step: s.name, kind, each, command: f(s[kind]), tags: { step: s.name, ...f(s.tags ?? {}), ...each }, env: f(s.env ?? {}), environ: f(s.environ ?? {}), marks: pairs(s.marks), add: pairs(s.add),
+        step: s.name, kind, each, command: f(s[kind]), tags: { step: s.name, ...f(s.tags ?? {}), ...each }, env: f(s.env ?? {}), level: s.level ?? 'run', environ: f(s.environ ?? {}), marks: pairs(s.marks), add: pairs(s.add),
         most: s.most ?? 0, ...(s.cwd ? { cwd: f(s.cwd) } : {}), ...(s.copies ? { copies: f(s.copies) } : {}), ...(s.part ? { part: { fromMark: s.part['from-mark'] ?? null, toMark: s.part['to-mark'] ?? null, last: s.part.last ?? null } } : {}), ...(kind === 'check' ? { times: s.times ?? 1, expect: f(s.expect), lines: s.lines ?? null } : {}),
       };
     });
@@ -111,7 +118,9 @@ export async function runSteps({ plan, runs, places = [], only = [], system = pr
     try {
       fs.mkdirSync(temps, { recursive: true }); temp = fs.mkdtempSync(path.join(temps, 'step-'));
       const l = pick(launchesOf(plan, system, temp))[i], tags = tagText({ kit: plan.name, session, ...l.tags });
-      const its = { ...env, ...l.env, ...(Object.keys(l.environ).length ? { SW_ENVIRON: Object.entries(l.environ).map(([k, v]) => `${k}=${v}`).join('\x1e') } : {}) };
+      // (the level is of the environment the app gets: this computer's with the step's own over it, so SW_GPU_LOAD=2 of
+      // either stays)
+      const its = levelEnv(l.level, { ...env, ...l.env, ...(Object.keys(l.environ).length ? { SW_ENVIRON: Object.entries(l.environ).map(([k, v]) => `${k}=${v}`).join('\x1e') } : {}) });
       const command = l.kind === 'check' ? [process.execPath, checker, '--expect', l.expect, '--times', String(l.times), ...(l.lines ? ['--lines', l.lines] : []), ...(l.most ? ['--most', String(l.most)] : []), process.execPath, runNode, ...l.command] : l.command;
       // (what is copied keeps its times: a report of last month is no report of this run, tools/debug/launch.mjs's newest)
       for (const [to, from] of Object.entries(l.copies ?? {})) { fs.mkdirSync(path.dirname(path.join(temp, to)), { recursive: true }); fs.cpSync(from, path.join(temp, to), { recursive: true, preserveTimestamps: true }); }

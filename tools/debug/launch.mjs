@@ -4,7 +4,7 @@
 // sends the run's files as they come (send.mjs). The app is a process of its own: a driver that takes it down leaves this one to
 // send the last of it, and a key never enters the app's process.
 import { execFileSync, spawn } from 'node:child_process'; import fs from 'node:fs'; import path from 'node:path'; import zlib from 'node:zlib'; import { StringDecoder } from 'node:string_decoder'; import { fileURLToPath } from 'node:url';
-import { computer, masked, maskedIn, tagsOf } from '../../web/gpu/debug-run.mjs'; import { FIRST, KINDS, LAST, MOST } from '../../web/debug/names.js';
+import { computer, masked, maskedIn, settingsOf, tagsOf } from '../../web/gpu/debug-run.mjs'; import { FIRST, KINDS, LAST, MOST } from '../../web/debug/names.js';
 import { machine, power } from './machine.mjs'; import { meantFor, sendRun } from './send.mjs';
 
 const HEAD = 4 << 20, TAIL = 12 << 20;   // of a log longer than both, the lines between are left out: its start and its end say most
@@ -68,7 +68,7 @@ export function marked(spec) { const m = /^([a-z][a-z0-9-]{0,31})=(.+)$/.exec(sp
 export async function launch({ command, folder, outside = false, tags = '', note = null, marks = [], add = [], places = [], skip = [], patience = 120_000, reach = 10_000, most = 0, cwd = undefined, part = null, written = () => {}, terminal = [process.stdin, process.stdout, process.stderr].some((s) => s.isTTY), env = process.env, say = (s) => process.stderr.write(`${s}\n`), out = process.stdout, err = process.stderr, now = () => Date.now(), host = runNode, facts = machine, powered = power }) {
   // (`free`: the fields that hold what the computer or the app wrote, which are masked; the rest are the run's own words)
   const files = path.join(folder, 'files'), write = (name, what) => { fs.writeFileSync(path.join(files, `${name}.part`), what); fs.renameSync(path.join(files, `${name}.part`), path.join(files, name)); }, json = (name, what, free = []) => write(name, JSON.stringify(maskedIn(what, free), null, 1));
-  const ownStart = (t) => json(FIRST, { format: 'pisco-debug-run', version: 1, began: new Date(t).toISOString(), tags: tagsOf(tags), app: { name: path.basename(command[0], path.extname(command[0])) }, args: command.slice(1), launcher: true, ...(outside ? { outside: true } : {}), settings: {}, computer: computer() }, ['args', 'settings']);
+  const ownStart = (t) => json(FIRST, { format: 'pisco-debug-run', version: 1, began: new Date(t).toISOString(), tags: tagsOf(tags), app: { name: path.basename(command[0], path.extname(command[0])) }, args: command.slice(1), launcher: true, ...(outside ? { outside: true } : {}), settings: outside ? {} : settingsOf(env), computer: computer() }, ['args', 'settings']);
   if (new Set(add.map((a) => a.name)).size !== add.length) throw new Error('--add: two files of one name');
   for (const k of ['fromMark', 'toMark']) if (part?.[k] != null && !marks.some((m) => m.name === part[k])) throw new Error(`the part is ${k === 'fromMark' ? 'from' : 'to'} "${part[k]}", and no --mark has that name`);
   tagsOf(tags); fs.mkdirSync(files, { recursive: true }); const t0 = now(); if (outside) ownStart(t0);

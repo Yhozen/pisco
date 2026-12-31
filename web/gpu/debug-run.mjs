@@ -9,13 +9,15 @@ import { maskAll, maskFor, maskIn, recorder, tagsOf, tenths } from '../debug/rec
 export { maskFor, tagsOf };
 
 const gzip = promisify(zlib.gzip);
-const SETTINGS = ['SW_GPU_BACKEND', 'SW_GPU_NAME', 'SW_GPU_RAYS', 'SW_GPU_HITCHES', 'SW_WINDOW', 'SW_DISPLAY', 'SW_CLOCK', 'SW_PACE', 'SW_ENVIRON'];
+// (the runtime's variables a run keeps as its settings)
+const SETTINGS = ['SW_GPU_BACKEND', 'SW_GPU_NAME', 'SW_GPU_RAYS', 'SW_GPU_HITCHES', 'SW_GPU_LOAD', 'SW_WINDOW', 'SW_DISPLAY', 'SW_CLOCK', 'SW_PACE', 'SW_ENVIRON'];
 
 // Text without who the person is (record.js), with the names of this computer: its user, the user's home folder, the computer
 const mine = () => { try { return { home: os.homedir(), user: os.userInfo().username, host: os.hostname() }; } catch { return {}; } };
 export const masked = maskFor(mine());
 export const maskedAll = maskAll(masked), maskedIn = maskIn(maskedAll);
 
+export const settingsOf = (env) => Object.fromEntries(SETTINGS.filter((k) => env[k] !== undefined).map((k) => [k, env[k]]));
 // The computer, as a run says it: no name of it, and nobody's
 export const computer = () => ({ system: process.platform, release: os.release(), arch: process.arch, processor: os.cpus()[0]?.model ?? null, threads: os.cpus().length, memory: os.totalmem(), load: os.loadavg()[0], node: process.version });
 
@@ -33,8 +35,10 @@ export function openRun({ folder, about, env = {}, say, now = () => performance.
     host() { const loop = performance.eventLoopUtilization(), used = process.cpuUsage(cpu), page = loop.active - busy.active; busy = loop; cpu = process.cpuUsage(); return { page: tenths(page), cpu: tenths((used.user + used.system) / 1000), memory: { process: process.memoryUsage.rss() } }; },
   });
   run.json('start.json', maskedIn({
-    format: 'pisco-debug-run', version: 1, began: new Date().toISOString(), tags, ...about, settings: Object.fromEntries(SETTINGS.filter((k) => env[k] !== undefined).map((k) => [k, env[k]])),
+    format: 'pisco-debug-run', version: 1, began: new Date().toISOString(), tags, ...about, settings: settingsOf(env),
     computer: computer(),
   }, ['args', 'settings']));
-  return { long: run.long, drawn: run.drawn, frame: run.frame, async end() { run.end(); await writing; } };
+  // (a pipeline's name is its shaders', which are the app's to name: masked as what the app printed is)
+  const drawn = (by) => run.drawn(by.named ? { ...by, named: { get: (k) => { const name = by.named.get(k); return name === undefined ? undefined : masked(name); } } } : by);
+  return { long: run.long, drawn, frame: run.frame, async end() { run.end(); await writing; } };
 }

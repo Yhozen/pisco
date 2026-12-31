@@ -17,6 +17,9 @@
 //   --mark <name>=<pattern>     each line the app prints that the pattern finds is a moment of that name (tools/debug-run.mjs --from-mark)
 //   --add <name>=<path>         after the app ended, that file (of a folder, its newest) is kept in the run as files/<name>
 //   --most <seconds>            the app is ended when it takes longer
+//   --level run | gpu           how much is recorded. run (the default): each frame's time, the counters, the log, the end.
+//                               gpu: how busy the GPU and the host's threads were too (SW_GPU_LOAD=1; with SW_GPU_LOAD=2 in the
+//                               environment, by pipeline). Not of a program --outside
 //   --from-mark <name>, --to-mark <name>, --last <seconds>   the part of the run its figures are read of, kept with it: between
 //                               two of its marks, or the seconds before one (tools/debug-run.mjs reads that part unless told another)
 // collect:  --kits <folder>     the kits it hands out at /kits/<archive> (default: out/debug-kits)
@@ -36,16 +39,16 @@
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import { FIRST, LAST, runName } from '../web/debug/names.js'; import { tagsOf } from '../web/gpu/debug-run.mjs'; import { plain, said } from './debug-run.mjs';
 import { beside, collector } from './debug/collect.mjs'; import { added, launch, marked } from './debug/launch.mjs'; import { answered, away, meantOf, placeAt, placesOf, runsIn, sendRun } from './debug/send.mjs';
-import { planOf, runSteps } from './debug/steps.mjs';
+import { LEVELS, levelEnv, planOf, runSteps } from './debug/steps.mjs';
 
 for (const o of [process.stdout, process.stderr]) o.on('error', () => {});   // (whoever reads this may go away: the work goes on)
 // (what is said may quote a run, a file or an answer of somebody else's: each line goes to the terminal as plain text)
 const say = (s) => process.stderr.write(`${String(s).split('\n').map(plain).join('\n')}\n`), stop = (line, code = 2) => { say(line); process.exit(code); };
 const home = process.env.PISCO_HOME || path.join(os.homedir(), '.pisco'), mine = (p) => p.replace(/^~(?=$|[\\/])/, os.homedir());
 const [verb, ...argv] = process.argv.slice(2), o = { to: [], tag: [], mark: [], add: [], host: [], rest: [] };
-const takes = { '--to': 1, '--key': 1, '--places': 1, '--runs': 1, '--tag': 1, '--note': 1, '--mark': 1, '--add': 1, '--most': 1, '--from-mark': 1, '--to-mark': 1, '--last': 1, '--port': 1, '--host': 1, '--kits': 1, '--for': 1, '--out': 1, '--node': 1, '--addon': 1, '--outside': 0 };
+const takes = { '--to': 1, '--key': 1, '--places': 1, '--runs': 1, '--tag': 1, '--note': 1, '--mark': 1, '--add': 1, '--most': 1, '--from-mark': 1, '--to-mark': 1, '--last': 1, '--level': 1, '--port': 1, '--host': 1, '--kits': 1, '--for': 1, '--out': 1, '--node': 1, '--addon': 1, '--outside': 0 };
 // (what each takes: an option of another is said, not passed over)
-const FOR = { run: ['to', 'key', 'places', 'runs', 'tag', 'note', 'mark', 'add', 'most', 'from-mark', 'to-mark', 'last', 'outside'], send: ['to', 'key', 'places', 'runs'], collect: ['to', 'key', 'places', 'runs', 'port', 'host', 'kits'], steps: ['to', 'key', 'places', 'runs'], kit: ['to', 'for', 'out', 'node', 'addon'] };
+const FOR = { run: ['to', 'key', 'places', 'runs', 'tag', 'note', 'mark', 'add', 'most', 'from-mark', 'to-mark', 'last', 'level', 'outside'], send: ['to', 'key', 'places', 'runs'], collect: ['to', 'key', 'places', 'runs', 'port', 'host', 'kits'], steps: ['to', 'key', 'places', 'runs'], kit: ['to', 'for', 'out', 'node', 'addon'] };
 const usage = 'node tools/debug.mjs run [options] <image> [arguments] | run --outside [options] <program> [arguments] | send [options] [<folder>...] | collect [--port <n>] [options]\n  | steps [options] <steps.json> [a step\'s name...] | kit [--for <system>-<arch>] [--to <url>] <steps.json>\n(the options: the head of tools/debug.mjs)';
 if (!['run', 'send', 'collect', 'steps', 'kit'].includes(verb)) stop(usage);
 // (options come before the app: what follows it is the app's)
@@ -79,12 +82,15 @@ if (verb === 'run' && o.rest.length) {
   const runs = path.resolve(o.runs ?? path.join(home, 'debug-runs')), folder = path.join(runs, runName()); let marks, add;
   try { marks = o.mark.map(marked); add = o.add.map((a) => added(a.replace(/=~(?=$|[\\/])/, `=${os.homedir()}`))); } catch (e) { stop(`debug: ${e.message}`); }
   try { tagsOf(o.tag.join(',')); } catch (e) { stop(`debug: ${e.message.replace('SW_DEBUG_TAGS', '--tag')}`); }
+  // (a level that is none stops here, before anything is said of a run or sent)
+  const level = o.level ?? 'run'; if (!LEVELS.includes(level)) stop(['trace', 'capture'].includes(level) ? `debug: --level ${level} is not there yet (docs/debug-runs.md, "Not there yet"): ${LEVELS.join(', ')}` : `debug: --level ${level}: ${LEVELS.join(', ')}`);
+  if (level !== 'run' && o.outside) stop(`debug: --level ${level} is of an app on the native host: a program of this computer is not measured from the inside`);
   // what earlier runs could not send goes now, behind the app's start: each to the places it was started for, and to no other
   if (places.length) sendAll(runsIn(runs), (d) => meantOf(d, places) ?? [], {}, (d, s) => { if (s && (s.kept || s.refused)) say(`${sentLine(s)}  ${path.basename(d)}, an earlier run`); }).catch(() => {});
   if (!places.length) say(`debug: no place to send to (--to, or ${path.join(home, 'debug.json')}): the run is kept in ${folder}`);
   // (what the run says of itself comes once it has its end, before the places have all of it)
   const written = () => { try { for (const line of said(folder)) say(line); } catch (e) { say(`debug: ${e.message}`); } say(`debug: the run is in ${folder}`); };
-  let r; try { r = await launch({ command: o.rest, folder, outside: !!o.outside, tags: o.tag.join(','), note: o.note ?? null, marks, add, places, most: seconds(o.most), part: part(), say, written }); } catch (e) { stop(`debug: ${e.message}`); }
+  let r; try { r = await launch({ command: o.rest, folder, outside: !!o.outside, tags: o.tag.join(','), note: o.note ?? null, marks, add, places, most: seconds(o.most), part: part(), env: levelEnv(level, process.env), say, written }); } catch (e) { stop(`debug: ${e.message}`); }
   // (a program the app left behind still prints into this one: it stays for it, so that the other is not ended for printing to nobody)
   if (r.lingering) { say('debug: a program the app started still has its output open: this stays until that one ends (the run is whole; a Ctrl-C leaves)'); await r.lingering; }
   process.exit(r.signal || r.late ? 1 : r.code ?? 1);

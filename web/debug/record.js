@@ -53,6 +53,13 @@ const totals = (s) => ({
   pipelines: { made: s.pipes?.made ?? 0, waits: s.pipes?.waits ?? 0, waited: tenths(s.pipes?.waited ?? 0), longest: tenths(s.pipes?.longest ?? 0) },
   ...(s.rays ? { rays: { built: s.rays.built, updated: s.rays.updated, triangles: Math.round(s.rays.triangles), tops: s.rays.tops, instances: s.rays.instances } } : {}),
 });
+// How busy the GPU and the host's threads were, as a sample keeps it: ms since the app opened its GPU, to the hundredth
+const hundredth = (ms) => Math.round(ms * 100) / 100;
+const loadSince = (is, was) => ({ thread: Object.fromEntries(Object.entries(is.thread).map(([k, v]) => [k, hundredth(v - (was.thread[k] ?? 0))])), gpu: is.gpu ? { busy: hundredth(is.gpu.busy - (was.gpu?.busy ?? 0)), submissions: is.gpu.submissions - (was.gpu?.submissions ?? 0) } : null });
+// (the pipelines the GPU spent most of its time on, the longest first: [name, times, ms]; `named`: the names by their numbers.
+// A meter that has no time inside a pass counts all of it as "between passes": that is no answer, and is not kept. A number
+// is given again when the app lets a pipeline go, and its time is then under the later one's name)
+const BY = 40, byPipeline = (is, was, named) => { const before = new Map((was.gpu?.by ?? []).map(([k, n, t]) => [k, [n, t]])); return is.gpu.by.map(([k, n, t]) => [k ? named.get(k) ?? `pipeline ${k}` : 'between passes', n - (before.get(k)?.[0] ?? 0), hundredth(t - (before.get(k)?.[1] ?? 0))]).filter((x) => x[2] > 0).sort((x, y) => y[2] - x[2]).slice(0, BY); };
 const tidy = (waits = {}) => Object.fromEntries(Object.entries(waits).filter(([, t]) => t >= 0.05).map(([k, t]) => [k, tenths(t)]));
 
 // `keep(kind, name, text)`: a file of the run is made; its host keeps it (a sample's text is packed by the host: its name ends
@@ -62,26 +69,35 @@ const tidy = (waits = {}) => Object.fromEntries(Object.entries(waits).filter(([,
 // The clock is the host's: now(), in ms
 export function recorder({ keep, host = () => ({}), now = () => performance.now(), every = EVERY, most = MOST }) {
   const began = now(), since = (t) => t - began, frames = new Moments(most); let n = 0, stopped = false, ended = false;
-  let backend = null, memory = null, window = null, timer = null, told = 0, sampled = 0, shown = null, shownFrom = 0;
+  let backend = null, memory = null, window = null, timer = null, told = 0, sampled = 0, shown = null, shownFrom = 0, load = null, loadFrom = null, named = null;
   const json = (name, what) => { if (!stopped) keep('files', name, JSON.stringify(what, null, 1)); };
   const sample = (last = false) => {
     if (stopped || ended || !backend) return;
-    const to = now(), { memory: held = {}, ...busy } = host() ?? {};
+    const to = now(), { memory: held = {}, ...busy } = host() ?? {}; let loaded = null;
+    if (load) { try { loaded = load(); } catch { load = null; } }   // (a meter that breaks is left, with what it said before: never the app's sample, nor the app)
     if (shown) for (const t of window.times()) shown.add(since(shownFrom + t));
     const long = (backend.stops?.() ?? []).filter((f) => f.n >= told).map((f) => ({ frame: f.n, at: tenths(since(f.to)), ms: tenths(f.ms), waits: tidy(f.waits), own: tidy(f.own), counts: f.counts, meanwhile: tidy(f.meanwhile) }));
     if (long.length) told = long.at(-1).frame + 1;
     const s = {
       n: ++n, from: tenths(sampled), to: tenths(since(to)), frames: frames.take(), ...(shown ? { shown: shown.take() } : {}),
       ...busy, memory: { process: null, ...held, app: memory.buffer.byteLength },
-      long, total: { ...totals(backend), ...(window ? { shown: window.shown, sound: window.sound() } : {}) }, ...(last ? { last: true } : {}),
+      long, total: { ...totals(backend), ...(window ? { shown: window.shown, sound: window.sound() } : {}), ...(loaded ? { load: { ...loadSince(loaded, loadFrom), ...(last && named && loaded.gpu?.by?.some(([k]) => k) ? { by: byPipeline(loaded, loadFrom, named) } : {}) } } : {}) }, ...(last ? { last: true } : {}),
     };
     sampled = since(to); keep('samples', `${String(n).padStart(6, '0')}.json.gz`, JSON.stringify(s));
   };
   return {
     long: LONG, since, json,
-    // the app opened its GPU: samples begin. `window`: { times(), shown, sound() }, or null
+    // the app opened its GPU: samples begin. `window`: { times(), shown, sound() }, or null. `load()`: how busy the GPU and the
+    // host's threads were so far, in ms ({ thread: { <what>: ms }, gpu: { busy, submissions, by } or null }), where the host
+    // measures it; `named`: its pipelines' names by their numbers, where it measures by pipeline
+    // The first sample is of the time since this moment, as its `from` says: what the host knows of itself (host()) and the
+    // meter are read here once, so that the app's loading before it is in no sample. An app opens its GPU once: a second
+    // call is left (it would begin the meter and the timer again)
     drawn(by) {
-      ({ backend, memory, window = null } = by); json('gpu.json', { at: tenths(since(now())), ...by.gpu });
+      if (backend) return;
+      ({ backend, memory, window = null, load = null, named = null } = by); const at = since(now()); json('gpu.json', { at: tenths(at), ...by.gpu });
+      sampled = at; try { host(); } catch { /* (its figures are its own to give) */ }
+      if (load) { try { loadFrom = load(); } catch { load = null; } }
       if (window) { shown = new Moments(most); shownFrom = now(); window.times(); }
       timer = setInterval(sample, every); timer.unref?.();
     },
