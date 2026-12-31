@@ -80,8 +80,8 @@ typedef struct { void **at; u32 cap; } Table;
 // most: GL_TEXTURE_MAX_LEVEL; most_lod: GL_TEXTURE_MAX_LOD; own: GL_GENERATE_MIPMAP; keep: what its format keeps (kept)
 typedef struct { u32 gpu, w, h, flags, levels, defined, pixels, min, mag, wrap_s, wrap_t, most, samp; float most_lod; int own, keep; } Tex;
 typedef struct { u8 *data; u64 size; u32 usage; int mapped; } Buf;
-typedef struct { u32 gpu, w, h; } Rbuf;
-typedef struct { u32 tex, rb; } Fbo;   // names of a texture (its colour) and a renderbuffer (its depth)
+typedef struct { u32 gpu, w, h; u8 bound; } Rbuf;   // bound: it was once. A name only generated is no object yet (glIsRenderbuffer)
+typedef struct { u32 tex, rb; u8 bound; } Fbo;   // names of a texture (its colour) and a renderbuffer (its depth)
 typedef struct { u8 kind, compiled, gone; int refs; char *text, *log, *taken; } Shader;    // kind: 1; gone: deleted while a program has it; taken: the text of its last compilation, which a link takes
 typedef struct { GlslProgram info; u32 vs, fs; float slots[GL_GLSL_SLOTS][4]; } Exe;   // what a link made
 typedef struct {
@@ -498,7 +498,7 @@ IMP(opengl32, glGetBooleanv) { CURRENT; double v[4]; int n = get((u32)ARG(0), v)
 IMP(opengl32, glGenTextures) { CURRENT; generate(c, &gl->textures, sizeof(Tex)); }
 IMP(opengl32, glBindTexture) { CURRENT; if ((u32)ARG(0) != GL_TEXTURE_2D) { if (ARG(1)) UNSURE_ONCE("OpenGL: texture target 0x%x", (u32)ARG(0)); return; } gl->bound[gl->active] = (u32)ARG(1); if (ARG(1)) tex_make((u32)ARG(1)); }
 IMP(opengl32, glActiveTexture) { CURRENT; u32 u = (u32)ARG(0) - 0x84C0; if (u >= UNITS) { error_is(GL_INVALID_ENUM); return; } gl->active = u; }
-IMP(opengl32, glIsTexture) { CURRENT_OR(0); RET(named(&gl->textures, (u32)ARG(0)) != 0); }
+IMP(opengl32, glIsTexture) { CURRENT_OR(0); Tex *t = named(&gl->textures, (u32)ARG(0)); RET(t && t->min); }   // (its filter is set when it is first bound: tex_make)
 IMP(opengl32, glDeleteTextures) {
   CURRENT;
   for (s32 i = 0; i < (s32)ARG(0); i++) {
@@ -817,8 +817,8 @@ IMP(opengl32, glUniformMatrix4fv) { uniform_matrix(c, 4); }
 // ---- framebuffer objects ----
 IMP(opengl32, glGenFramebuffers) { CURRENT; generate(c, &gl->fbos, sizeof(Fbo)); }
 IMP(opengl32, glGenRenderbuffers) { CURRENT; generate(c, &gl->rbufs, sizeof(Rbuf)); }
-IMP(opengl32, glBindFramebuffer) { CURRENT; if ((u32)ARG(0) != GL_FRAMEBUFFER) UNSURE_ONCE("OpenGL: framebuffer target 0x%x (drawn into and read from)", (u32)ARG(0)); gl->fbo = (u32)ARG(1); if (gl->fbo) object(&gl->fbos, gl->fbo, sizeof(Fbo)); }
-IMP(opengl32, glBindRenderbuffer) { CURRENT; gl->rbuf = (u32)ARG(1); if (gl->rbuf) object(&gl->rbufs, gl->rbuf, sizeof(Rbuf)); }
+IMP(opengl32, glBindFramebuffer) { CURRENT; if ((u32)ARG(0) != GL_FRAMEBUFFER) UNSURE_ONCE("OpenGL: framebuffer target 0x%x (drawn into and read from)", (u32)ARG(0)); gl->fbo = (u32)ARG(1); if (gl->fbo) { Fbo *f = object(&gl->fbos, gl->fbo, sizeof *f); if (f) f->bound = 1; } }
+IMP(opengl32, glBindRenderbuffer) { CURRENT; gl->rbuf = (u32)ARG(1); if (gl->rbuf) { Rbuf *r = object(&gl->rbufs, gl->rbuf, sizeof *r); if (r) r->bound = 1; } }
 IMP(opengl32, glRenderbufferStorage) {   // (target, format, width, height)
   CURRENT; Rbuf *r = named(&gl->rbufs, gl->rbuf); u32 f = (u32)ARG(1); s32 w = (s32)ARG(2), h = (s32)ARG(3); if (!r) { error_is(GL_INVALID_OPERATION); return; }
   if (w < 0 || h < 0 || w > TEXTURE_MOST || h > TEXTURE_MOST) { error_is(GL_INVALID_VALUE); return; }
@@ -826,10 +826,16 @@ IMP(opengl32, glRenderbufferStorage) {   // (target, format, width, height)
   if (r->gpu && gl->pass_depth == r->gpu) gl->pass_color = gl->pass_depth = 0;
   destroy(&r->gpu); r->w = (u32)w; r->h = (u32)h; if (w && h) r->gpu = resource(2, DXGI_D24S8, (u32)w, (u32)h, 1, IS_DEPTH | GPU_RESOURCE_SCALABLE);
 }
+// Texture 0: what is attached there, a texture or a renderbuffer, is no more
+static void detach(Fbo *f, u32 at) {
+  if (at == GL_COLOR_ATTACHMENT0) f->tex = 0;
+  else if (at == GL_DEPTH_ATTACHMENT || at == GL_DEPTH_STENCIL_ATTACHMENT) f->rb = 0;
+  else if (at != GL_STENCIL_ATTACHMENT && (at < GL_COLOR_ATTACHMENT0 || at > GL_COLOR_ATTACHMENT0 + 15)) error_is(GL_INVALID_ENUM);   // (the depth buffer has the stencil's bits; other colours have nothing)
+}
 IMP(opengl32, glFramebufferTexture2D) {   // (target, attachment, texture target, texture, level)
-  CURRENT; Fbo *f = named(&gl->fbos, gl->fbo); if (!f) { error_is(GL_INVALID_OPERATION); return; }
-  if ((u32)ARG(1) != GL_COLOR_ATTACHMENT0 || (ARG(3) && ((u32)ARG(2) != GL_TEXTURE_2D || (u32)ARG(4)))) { UNSURE_ONCE("OpenGL: a framebuffer's texture as attachment 0x%x, target 0x%x, level %u", (u32)ARG(1), (u32)ARG(2), (u32)ARG(4)); return; }
-  if (ARG(3) && !named(&gl->textures, (u32)ARG(3))) { error_is(GL_INVALID_OPERATION); return; } f->tex = (u32)ARG(3);
+  CURRENT; Fbo *f = named(&gl->fbos, gl->fbo); if (!f) { error_is(GL_INVALID_OPERATION); return; } if (!ARG(3)) { detach(f, (u32)ARG(1)); return; }
+  if ((u32)ARG(1) != GL_COLOR_ATTACHMENT0 || (u32)ARG(2) != GL_TEXTURE_2D || (u32)ARG(4)) { UNSURE_ONCE("OpenGL: a framebuffer's texture as attachment 0x%x, target 0x%x, level %u", (u32)ARG(1), (u32)ARG(2), (u32)ARG(4)); return; }
+  if (!named(&gl->textures, (u32)ARG(3))) { error_is(GL_INVALID_OPERATION); return; } f->tex = (u32)ARG(3);
 }
 IMP(opengl32, glFramebufferRenderbuffer) {   // (target, attachment, GL_RENDERBUFFER, renderbuffer)
   CURRENT; Fbo *f = named(&gl->fbos, gl->fbo); u32 at = (u32)ARG(1); if (!f) { error_is(GL_INVALID_OPERATION); return; }
@@ -851,8 +857,8 @@ IMP(opengl32, glDeleteRenderbuffers) {
 IMP(opengl32, glBlitFramebuffer) { CURRENT; UNSURE_ONCE("OpenGL: glBlitFramebuffer is not done"); }
 IMP(opengl32, glRenderbufferStorageMultisample) { CURRENT; UNSURE_ONCE("OpenGL: a renderbuffer with samples is not done"); }
 
-IMP(opengl32, glIsRenderbuffer) { CURRENT_OR(0); RET(named(&gl->rbufs, (u32)ARG(0)) != 0); }
-IMP(opengl32, glIsFramebuffer) { CURRENT_OR(0); RET(named(&gl->fbos, (u32)ARG(0)) != 0); }
+IMP(opengl32, glIsRenderbuffer) { CURRENT_OR(0); Rbuf *r = named(&gl->rbufs, (u32)ARG(0)); RET(r && r->bound); }
+IMP(opengl32, glIsFramebuffer) { CURRENT_OR(0); Fbo *f = named(&gl->fbos, (u32)ARG(0)); RET(f && f->bound); }
 IMP(opengl32, glGetRenderbufferParameteriv) {   // (GL_RENDERBUFFER, what, value)
   CURRENT; Rbuf *r = named(&gl->rbufs, gl->rbuf); u32 v; if ((u32)ARG(0) != GL_RENDERBUFFER) { error_is(GL_INVALID_ENUM); return; } if (!r) { error_is(GL_INVALID_OPERATION); return; }
   switch ((u32)ARG(1)) {
@@ -876,7 +882,10 @@ IMP(opengl32, glGetFramebufferAttachmentParameteriv) {   // (target, attachment,
   }
   M32(ARG(3)) = v;
 }
-static void no_such_texture(Cpu *c, u32 texture, const char *what) { CURRENT; (void)c; if (!texture) { Fbo *f = named(&gl->fbos, gl->fbo); if (f) f->tex = 0; else error_is(GL_INVALID_OPERATION); return; } UNSURE_ONCE("OpenGL: a framebuffer's texture by %s: only 2D ones are done", what); error_is(GL_INVALID_OPERATION); }
+static void no_such_texture(Cpu *c, u32 texture, const char *what) {
+  CURRENT; Fbo *f = named(&gl->fbos, gl->fbo); if (!f) { error_is(GL_INVALID_OPERATION); return; } if (!texture) { detach(f, (u32)ARG(1)); return; }
+  UNSURE_ONCE("OpenGL: a framebuffer's texture by %s: only 2D ones are done", what); error_is(GL_INVALID_OPERATION);
+}
 IMP(opengl32, glFramebufferTexture1D) { no_such_texture(c, (u32)ARG(3), "glFramebufferTexture1D"); }
 IMP(opengl32, glFramebufferTexture3D) { no_such_texture(c, (u32)ARG(3), "glFramebufferTexture3D"); }
 IMP(opengl32, glFramebufferTextureLayer) { no_such_texture(c, (u32)ARG(2), "glFramebufferTextureLayer"); }
@@ -884,7 +893,7 @@ IMP(opengl32, glFramebufferTextureLayer) { no_such_texture(c, (u32)ARG(2), "glFr
 // ---- wgl ----
 static struct { Gl *at[64]; } contexts; static pthread_mutex_t contexts_lock = PTHREAD_MUTEX_INITIALIZER;
 enum { HANDLE = 0x00020000 };
-static int interval = 1; static u64 presents;
+static int interval = 1; static u64 presents;   // (presents: two threads may show two windows)
 void gl_window_gone(u64 window) {   // DestroyWindow's (gdi32.c). A context that is still on it draws into no window's buffers, which are shown nowhere
   pthread_mutex_lock(&contexts_lock); for (int i = 0; i < 64; i++) if (contexts.at[i] && contexts.at[i]->window == window) contexts.at[i]->window = 0; pthread_mutex_unlock(&contexts_lock);
   pthread_mutex_lock(&surfaces_lock); Surface **at = &surfaces; while (*at && (*at)->window != window) at = &(*at)->next;
@@ -912,7 +921,7 @@ IMP(opengl32, wglDeleteContext) {
     for (u32 i = 0; i < g->shaders.cap; i++) { Program *p = g->shaders.at[i]; if (p && p->kind == 2) program_free(i); }
   }
   for (u32 i = 0; i < g->buffers.cap; i++) if (g->buffers.at[i]) free(((Buf *)g->buffers.at[i])->data);
-  for (u32 i = 0; i < g->shaders.cap; i++) { Shader *s = g->shaders.at[i]; if (s && s->kind == 1) { free(s->text); free(s->log); } }
+  for (u32 i = 0; i < g->shaders.cap; i++) { Shader *s = g->shaders.at[i]; if (s && s->kind == 1) { free(s->text); free(s->log); free(s->taken); } }
   table_free(&g->textures); table_free(&g->buffers); table_free(&g->rbufs); table_free(&g->fbos); table_free(&g->shaders); free(g->pipelines); free(g->samplers);
   pthread_mutex_lock(&contexts_lock); contexts.at[g->handle - HANDLE - 1] = 0; pthread_mutex_unlock(&contexts_lock);
   pthread_mutex_lock(&ring_turn); if (ring_owner == g) ring_owner = 0; pthread_mutex_unlock(&ring_turn);
@@ -941,18 +950,20 @@ IMP(opengl32, wglSwapIntervalEXT) { interval = (s32)ARG(0); RET(1); }
 IMP(opengl32, wglGetSwapIntervalEXT) { RET((u64)(s64)interval); }
 IMP(opengl32, wglGetExtensionsStringARB) { RET((uptr)"WGL_ARB_extensions_string WGL_EXT_extensions_string WGL_EXT_swap_control WGL_EXT_swap_control_tear"); }
 IMP(opengl32, wglGetExtensionsStringEXT) { RET((uptr)"WGL_ARB_extensions_string WGL_EXT_extensions_string WGL_EXT_swap_control WGL_EXT_swap_control_tear"); }
+static void show(u32 color) { rt_desktop_present(color, __atomic_add_fetch(&presents, 1, __ATOMIC_RELAXED), (u32)(interval < 0 ? -interval : interval)); }
 // gdi32's SwapBuffers: the window's picture is shown, whichever thread asks (it goes by the DC). 0: no context ever drew into this window
 int gl_swap_buffers(u64 dc) {
   if (!gl || !gl->window || gdi_dc_window(dc) != gl->window) {
     u64 window = gdi_dc_window(dc); if (!window) return 0;
     turn_taken(0); pthread_mutex_lock(&surfaces_lock); Surface *s = surfaces; while (s && s->window != window) s = s->next;
     u32 color = s ? s->color : 0;
-    if (color) { u32 w[10] = {color, 0, s->depth}; rec(GPU_R_PASS, w, 10); rt_desktop_present(color, ++presents, (u32)(interval < 0 ? -interval : interval)); }
-    pthread_mutex_unlock(&surfaces_lock); turn_over(); return color != 0;
+    if (color) { u32 w[10] = {color, 0, s->depth}; rec(GPU_R_PASS, w, 10); }
+    pthread_mutex_unlock(&surfaces_lock); turn_over();   // (before the present, which waits for the display: other threads draw on)
+    if (color) show(color); return color != 0;
   }
   window_buffers(); Target t = {gl->color, gl->depth, DXGI_BGRA8, gl->width, gl->height, 0, 0, 15};
   turn(); pass_on(&t, 0); turn_over();   // (a texture that was never drawn into is given its first pixels)
-  gl->frames++; rt_desktop_present(gl->color, ++presents, (u32)(interval < 0 ? -interval : interval));
+  gl->frames++; show(gl->color);
   if (gl_stats && gl->frames % 100 == 0) rt_log("OpenGL frame %llu: %llu draws (%llu left out), %llu vertices, %u pipelines, %llu texture bytes", gl->frames, gl->draws, gl->skipped, gl->vertices, gl->pipeline_count, gl->texture_bytes);
   return 1;
 }

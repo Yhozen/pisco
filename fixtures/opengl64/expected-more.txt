@@ -20,7 +20,7 @@ opengl64: made of others: 336699 003366 003366
 opengl64: many: 00ff00 ff0000
 opengl64: linked again: 0 ff00ff, 1 ffff00, gone 0501
 opengl64: compiled, then given another text: linked 1, 00ffff
-opengl64: a framebuffer's: are 1, are not 0, 8x4 of depth 24; colour 1702 1, depth 8d41 1; without its texture complete 0
+opengl64: a framebuffer's: are 1, are not 0, named but never bound 0, 8x4 of depth 24; colour 1702 1, depth 8d41 1; without its depth 0, complete 1; without its texture 0
 opengl64: a program's: longest 7, uTurn 5 1 8b5c, uImage 6 1 8b5e, uTint 5 1 8b52; aPl 3 8b51
 opengl64: mapped: 1 ff00ff
 opengl64: windows: 0 without a DC; samples 0, lines 1 to 1 wide
