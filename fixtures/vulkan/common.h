@@ -38,6 +38,7 @@ typedef struct {
   VkPhysicalDeviceMemoryProperties mem;
   int v11;   // the loader and the device have Vulkan 1.1
   int rp2;   // the device has VK_KHR_create_renderpass2, enabled
+  int rays;  // ray queries and what they need, enabled (only a program that defines FIXTURE_RAYS asks)
   int windowed;
 #ifdef _WIN32
   HWND hwnd; VkSurfaceKHR surface;
@@ -68,6 +69,16 @@ static int has_extension(const VkExtensionProperties *e, uint32_t n, const char 
   return 0;
 }
 
+#ifdef FIXTURE_RAYS
+static const char *const ray_extensions[] = {"VK_KHR_ray_query", "VK_KHR_acceleration_structure", "VK_KHR_buffer_device_address", "VK_KHR_deferred_host_operations", "VK_EXT_descriptor_indexing", "VK_KHR_spirv_1_4", "VK_KHR_shader_float_controls", "VK_KHR_push_descriptor"};
+#define N_RAY_EXTENSIONS 8
+static int has_rays(VkPhysicalDevice pd) {
+  uint32_t n = 0, got = 0; vkEnumerateDeviceExtensionProperties(pd, 0, &n, 0); VkExtensionProperties *e = calloc(n + 1, sizeof *e); vkEnumerateDeviceExtensionProperties(pd, 0, &n, e);
+  for (int i = 0; i < N_RAY_EXTENSIONS; i++) got += has_extension(e, n, ray_extensions[i]);
+  free(e); return got == N_RAY_EXTENSIONS;
+}
+#endif
+
 // the instance (Vulkan 1.1 when the loader has it), the first physical device, a queue of the first family that
 // does graphics and compute, a command pool; with `window` (Windows only) a window and its surface too
 static void vk_init(const char *name, int window) {
@@ -95,6 +106,9 @@ static void vk_init(const char *name, int window) {
   VkPhysicalDevice pds[8]; if (n > 8) n = 8;
   VkResult r = vkEnumeratePhysicalDevices(vk.inst, &n, pds); if (r != VK_INCOMPLETE) check(r, "vkEnumeratePhysicalDevices");
   vk.pd = pds[0];
+#ifdef FIXTURE_RAYS
+  for (uint32_t i = n; i--;) if (has_rays(pds[i])) { vk.pd = pds[i]; vk.rays = vk.v11; }   // (the first that has ray queries)
+#endif
   VkPhysicalDeviceProperties pp; vkGetPhysicalDeviceProperties(vk.pd, &pp);
   fprintf(stderr, "[%s] device %s, Vulkan %u.%u\n", name, pp.deviceName, VK_API_VERSION_MAJOR(pp.apiVersion), VK_API_VERSION_MINOR(pp.apiVersion));
   if (pp.apiVersion < VK_API_VERSION_1_1) vk.v11 = 0;
@@ -118,14 +132,23 @@ static void vk_init(const char *name, int window) {
   uint32_t ne = 0; check(vkEnumerateDeviceExtensionProperties(vk.pd, 0, &ne, 0), "vkEnumerateDeviceExtensionProperties");
   VkExtensionProperties *de = calloc(ne + 1, sizeof *de);
   r = vkEnumerateDeviceExtensionProperties(vk.pd, 0, &ne, de); if (r != VK_INCOMPLETE) check(r, "vkEnumerateDeviceExtensionProperties");
-  const char *dext[4]; uint32_t nd = 0;
+  const char *dext[12]; uint32_t nd = 0; void *features = 0;
   if (has_extension(de, ne, "VK_KHR_portability_subset")) dext[nd++] = "VK_KHR_portability_subset";
   if (vk.windowed) dext[nd++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
   if ((vk.rp2 = vk.v11 && has_extension(de, ne, VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME))) dext[nd++] = VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME;
   free(de);
+#ifdef FIXTURE_RAYS
+  VkPhysicalDeviceBufferDeviceAddressFeatures fa = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES}; VkPhysicalDeviceRayQueryFeaturesKHR fq = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR, &fa}; VkPhysicalDeviceAccelerationStructureFeaturesKHR fs = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR, &fq};
+  if (vk.rays) {
+    VkPhysicalDeviceFeatures2 f2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &fs}; vkGetPhysicalDeviceFeatures2(vk.pd, &f2);
+    if (!fs.accelerationStructure || !fq.rayQuery || !fa.bufferDeviceAddress) stop("the device lists the ray query extensions without their features");
+    fs.accelerationStructureCaptureReplay = fs.accelerationStructureIndirectBuild = fs.accelerationStructureHostCommands = fs.descriptorBindingAccelerationStructureUpdateAfterBind = 0; fa.bufferDeviceAddressCaptureReplay = fa.bufferDeviceAddressMultiDevice = 0;
+    features = &fs; for (int i = 0; i < N_RAY_EXTENSIONS; i++) dext[nd++] = ray_extensions[i];
+  }
+#endif
   float priority = 1;
   VkDeviceQueueCreateInfo qc = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, 0, 0, vk.family, 1, &priority};
-  VkDeviceCreateInfo dc = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, 0, 0, 1, &qc, 0, 0, nd, dext, 0};
+  VkDeviceCreateInfo dc = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, features, 0, 1, &qc, 0, 0, nd, dext, 0};
   check(vkCreateDevice(vk.pd, &dc, 0, &vk.dev), "vkCreateDevice");
   vkGetDeviceQueue(vk.dev, vk.family, 0, &vk.q);
   VkCommandPoolCreateInfo pc = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, 0, VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, vk.family};
@@ -147,6 +170,7 @@ static Buf make_buffer(VkDeviceSize size, VkBufferUsageFlags usage, int host) {
   VkMemoryRequirements mr; vkGetBufferMemoryRequirements(vk.dev, b.buf, &mr);
   VkMemoryAllocateInfo ma = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, 0, mr.size,
     memory_type(mr.memoryTypeBits, host ? VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)};
+  VkMemoryAllocateFlagsInfo mf = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO, 0, VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT, 0}; if (usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) ma.pNext = &mf;
   check(vkAllocateMemory(vk.dev, &ma, 0, &b.mem), "vkAllocateMemory");
   check(vkBindBufferMemory(vk.dev, b.buf, b.mem, 0), "vkBindBufferMemory");
   if (host) check(vkMapMemory(vk.dev, b.mem, 0, VK_WHOLE_SIZE, 0, (void **)&b.map), "vkMapMemory");

@@ -22,6 +22,7 @@ swprintf_s 2 ab.#####; sprintf_s 2 ab.#####; memcpy_s 0 xyz#####; _memicmp 0 1
 _ftol2: 0:2 ffffffff:fffffffe 1:2a05f200 80000000:0
 MsgWaitForMultipleObjects: nothing 0x102; PostThreadMessageW 1, a message waits 0x1, it is 1 2 3, window 0; the event 0x0
 PostThreadMessageW to no thread: 0, error 1444
+two threads: a message to one that has no queue yet 0, error 1444, once it has 1; it hears its timer 1, a message posted to it 1, a WM_QUIT 0; the first gets WM_QUIT(9), and of the other's 0; ended 1
 RegisterDeviceNotificationW: a handle 1, given up 1
 HidD_GetHidGuid: 4d1e55b2-f16f-11cf
 HidD_GetAttributes of no device: 0

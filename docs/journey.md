@@ -616,7 +616,7 @@ pixels in Chrome are Wine's.
   written from what we thought Windows does. A review doubted them, Wine was asked, and it answers otherwise.
 - **A clean merge is not a right one.** Two ports had written `DrawTextW` at the same time. Git put both in without a word.
 
-### 3.49 SteamWorld Dig, and OpenGL 2.1 (2026-12-27)
+### 3.50 SteamWorld Dig, and OpenGL 2.1 (2026-12-27)
 
 SteamWorld Dig (2013) is a small game in its files and asks for a lot: SDL 2, OpenAL Soft, and OpenGL 2.1 with GLSL
 into framebuffer objects ([steamworld-dig.md](steamworld-dig.md)). The runtime told every app OpenGL 1.1, and an app

@@ -15,7 +15,7 @@
 #define E_OUTOFMEMORY 0x8007000Eu
 #define DXGI_ERROR_UNSUPPORTED 0x887A0004u
 
-enum { C_DEVICE, C_QUEUE, C_ALLOCATOR, C_LIST, C_FENCE, C_RESOURCE, C_HEAP, C_ROOTSIG, C_PSO, C_HEAPOBJ, C_QUERYHEAP, C_CMDSIG, C_COUNT };
+enum { C_DEVICE, C_QUEUE, C_ALLOCATOR, C_LIST, C_FENCE, C_RESOURCE, C_HEAP, C_ROOTSIG, C_PSO, C_HEAPOBJ, C_QUERYHEAP, C_CMDSIG, C_STATEOBJ, C_STATEPROPS, C_COUNT };
 #define OMAGIC 0x44334432u
 
 typedef struct Obj { u64 vtbl; u32 magic, cls, id; s32 refs; u32 console; u32 pad; } Obj;
@@ -27,10 +27,13 @@ typedef struct { Obj o; u64 completed; } Fence; // `completed` is 8-aligned: the
 _Static_assert(__builtin_offsetof(Fence, completed) == GPU_FENCE_VALUE, "fence layout");
 typedef struct Resource { Obj o; u32 dim, format, height, depth, mips, samples, flags, heap; u64 width, backing, va; u8 desc[56]; struct Resource *next; } Resource; // next: in by_id's list (d3d12.c)
 typedef struct { Obj o; u32 type, count, flags; u64 storage; } DescHeap;
-typedef struct { Obj o; u32 type, cpu_page; u64 size, va; } HeapObj; // va: its memory (console: every heap has some)
+typedef struct { Obj o; u32 type, cpu_page; u64 size, va; u8 desc[48]; } HeapObj; // va: its memory (console: every heap has some)
 typedef struct { Obj o; u32 type, count; } QueryHeap;
 typedef struct { Obj o; u32 kind, stride; } CmdSig; // kind: D3D12_INDIRECT_ARGUMENT_TYPE (0 draw, 1 indexed draw, 2 dispatch)
 typedef struct { Obj o; } Simple;
+// a raytracing pipeline: its properties are an interface of their own on the same object; the names of its shaders and hit
+// groups, in the order of their identifiers (d3d12_rays.c)
+typedef struct StateObj { Obj o; struct { Obj o; struct StateObj *of; } props; u32 n, stack_lo, stack_hi; char (*names)[128]; u32 (*ids)[8]; } StateObj;
 
 
 // the ring: its writer is rt/gpu_ring.c, shared with the other front ends
@@ -46,6 +49,10 @@ u32 d3d12_id_of(u64 p);                 // its id on the GPU ring
 u32 d3d12_give(Obj *o, u64 riid, u64 ppv); // hands out o through (riid, ppv) as QueryInterface does
 Device *d3d12_device(int console);      // the device of that flavour
 u32 *d3d12_emit(List *l, u32 op, u32 n); // a command word with n words after it
+void *d3d12_new(int cls, size_t size, int console);   // an object of class cls, its reference counted once
+int d3d12_has_iid(int cls, u64 riid);
+int d3d12_state_other(Obj *o, u64 riid, u64 ppv);   // a raytracing pipeline's other interface
+Obj *d3d12_state_whole(Obj *o);         // the object whose references are counted: a properties interface's pipeline, else itself
 void d3d12_execute_words(u32 queue, List *l);
 u32 d3d12_create_resource(Obj *dev, u32 heap, u32 cpu_page, u64 desc, u64 at, u64 riid, u64 ppv);
 u64 d3d12_alloc_info(const u8 *desc);

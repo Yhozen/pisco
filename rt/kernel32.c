@@ -120,7 +120,22 @@ IMP(kernel32, Sleep) {
   nanosleep(&ts, 0);
   rt_clock_slept(1000ull * ms);   // (a held clock: what the frame thread sleeps passes)
 }
-IMP(kernel32, SleepEx) { imp_kernel32_Sleep(c); RET(0); }
+// (ms, alertable): an alertable sleep makes the calls queued to the thread and ends (WAIT_IO_COMPLETION, 0xC0): those there
+// already, or, on the host's clock or for ever, the ones that come meanwhile
+IMP(kernel32, SleepEx) {
+  if (!(u32)ARG(1)) { imp_kernel32_Sleep(c); RET(0); return; }
+  u32 ms = (u32)ARG(0);
+  if (rt_calls_run(c)) { RET(0xC0); return; }
+  if (!ms || (rt_clock_virtual() && ms != 0xFFFFFFFFu)) { imp_kernel32_Sleep(c); RET(rt_calls_run(c) ? 0xC0 : 0); return; }
+  u64 never = rt_handle_new(rt_object_new(OBJ_EVENT)); u32 r = rt_wait_alertable(c, 1, &never, 0, ms); rt_handle_close(never);
+  RET(r == 0xC0 ? r : 0);
+}
+IMP(kernel32, QueueUserAPC) {   // (function, thread, argument)
+  Object *o = ARG(1) == PSEUDO_THREAD ? THREAD(c)->handle : rt_handle_get(ARG(1));
+  if (!o || o->type != OBJ_THREAD) { SET_LAST_ERROR(6); RET(0); return; }
+  int ok = rt_calls_queue(o, ARG(0), ARG(2)); if (!ok) SET_LAST_ERROR(31);   // ERROR_GEN_FAILURE
+  RET(ok);
+}
 // SYSTEM_INFO: 48 bytes for a 64-bit guest, 36 for a 32-bit one (whose pointers and mask are 4 bytes: writing the
 // 64-bit layout into a 32-bit caller's frame overwrote its saved EBP)
 IMP(kernel32, GetSystemInfo) {
@@ -319,14 +334,17 @@ static void create_mutex(Cpu *c, int owned, const char *name) {
 }
 IMP(kernel32, CreateMutexA) { create_mutex(c, ARG(1) != 0, ARG(2) ? GSTR(ARG(2)) : 0); }
 IMP(kernel32, CreateMutexW) { char *n = ARG(2) ? rt_narrow(GWSTR(ARG(2))) : 0; create_mutex(c, ARG(1) != 0, n); free(n); }
-// (access, inherit, name): a mutex made here by that name; ERROR_FILE_NOT_FOUND for none, ERROR_INVALID_PARAMETER without a name
-static void open_mutex(Cpu *c, const char *name) {
+// (access, inherit, name): a mutex or an event made here by that name; ERROR_FILE_NOT_FOUND for none, as for another program's
+// that does not run, ERROR_INVALID_PARAMETER without a name
+static void open_named(Cpu *c, int type, const char *name) {
   if (!name) { SET_LAST_ERROR(87); RET(0); return; }
-  Object *o = named_find(OBJ_MUTEX, name); if (!o) { SET_LAST_ERROR(2); RET(0); return; }
+  Object *o = named_find(type, name); if (!o) { SET_LAST_ERROR(2); RET(0); return; }
   RET(rt_handle_new(o));
 }
-IMP(kernel32, OpenMutexA) { open_mutex(c, ARG(2) ? GSTR(ARG(2)) : 0); }
-IMP(kernel32, OpenMutexW) { char *n = ARG(2) ? rt_narrow(GWSTR(ARG(2))) : 0; open_mutex(c, n); free(n); }
+IMP(kernel32, OpenMutexA) { open_named(c, OBJ_MUTEX, ARG(2) ? GSTR(ARG(2)) : 0); }
+IMP(kernel32, OpenMutexW) { char *n = ARG(2) ? rt_narrow(GWSTR(ARG(2))) : 0; open_named(c, OBJ_MUTEX, n); free(n); }
+IMP(kernel32, OpenEventA) { open_named(c, OBJ_EVENT, ARG(2) ? GSTR(ARG(2)) : 0); }
+IMP(kernel32, OpenEventW) { char *n = ARG(2) ? rt_narrow(GWSTR(ARG(2))) : 0; open_named(c, OBJ_EVENT, n); free(n); }
 IMP(kernel32, ReleaseMutex) {
   if (rt_handle_never(ARG(0))) { SET_LAST_ERROR(288); RET(0); return; }
   pthread_mutex_lock(&rt_wait_lock); Object *o = rt_handle_get(ARG(0));
@@ -336,15 +354,27 @@ IMP(kernel32, ReleaseMutex) {
   RET(1);
 }
 IMP(kernel32, WaitForSingleObject) { u64 h = ARG(0); RET(rt_wait(c, 1, &h, 0, (u32)ARG(1))); }
-IMP(kernel32, WaitForSingleObjectEx) { u64 h = ARG(0); RET(rt_wait(c, 1, &h, 0, (u32)ARG(1))); }
-// (count, handles, all, ms, alertable): an alertable wait ends early only for an APC or a completion routine queued
-// to the thread, and nothing here queues one, so it is the plain wait (as WaitForSingleObjectEx and SleepEx are)
-void imp_kernel32_WaitForMultipleObjects(Cpu *c);
-IMP(kernel32, WaitForMultipleObjectsEx) { imp_kernel32_WaitForMultipleObjects(c); }
-IMP(kernel32, WaitForMultipleObjects) {
+// An alertable wait ends as calls are queued to its thread, and makes them (rt_wait_alertable)
+static u32 wait_ex(Cpu *c, u32 n, const u64 *hs, int all, u32 ms, int alert) { return (alert ? rt_wait_alertable : rt_wait)(c, n, hs, all, ms); }
+IMP(kernel32, WaitForSingleObjectEx) { u64 h = ARG(0); RET(wait_ex(c, 1, &h, 0, (u32)ARG(1), (u32)ARG(2) != 0)); }
+static void wait_many(Cpu *c, int alert) {   // (count, handles, all, ms)
   u32 n = (u32)ARG(0); u64 hs[64];
   for (u32 i = 0; i < n && i < 64; i++) hs[i] = MP(ARG(1) + PTR_SIZE * i);
-  RET(rt_wait(c, n, hs, ARG(2) != 0, (u32)ARG(3)));
+  RET(wait_ex(c, n, hs, ARG(2) != 0, (u32)ARG(3), alert));
+}
+IMP(kernel32, WaitForMultipleObjectsEx) { wait_many(c, (u32)ARG(4) != 0); }
+IMP(kernel32, WaitForMultipleObjects) { wait_many(c, 0); }
+// (signal: an event, a semaphore or a mutex; wait for; ms, alertable): the first is signalled, let go by one or released, and then
+// the thread waits for the second. WAIT_FAILED when the first cannot be
+IMP(kernel32, SignalObjectAndWait) {
+  pthread_mutex_lock(&rt_wait_lock); Object *o = rt_handle_get(ARG(0)); u32 e = !o || (o->type != OBJ_EVENT && o->type != OBJ_SEMAPHORE && o->type != OBJ_MUTEX) ? 6 : 0;
+  if (!e && o->type == OBJ_SEMAPHORE) { if (o->count >= o->max) e = 298; else o->count++; }
+  if (!e && o->type == OBJ_MUTEX) { if (o->owner != THREAD(c)) e = 288; else if (--o->recursion == 0) o->owner = 0; }
+  if (!e && o->type == OBJ_EVENT) o->signaled = 1;
+  if (!e) rt_signal();
+  pthread_mutex_unlock(&rt_wait_lock);
+  if (e) { SET_LAST_ERROR(e); RET(0xFFFFFFFFu); return; }
+  u64 h = ARG(1); RET(wait_ex(c, 1, &h, 0, (u32)ARG(2), (u32)ARG(3) != 0));
 }
 
 // ---- waitable timers: an object no one signals, its time does (process.c: ready, rt_wait): the host's clock's, on a
@@ -359,13 +389,13 @@ IMP(kernel32, CreateWaitableTimerA) { create_timer(c, ARG(2) ? GSTR(ARG(2)) : 0,
 IMP(kernel32, CreateWaitableTimerW) { char *n = ARG(2) ? rt_narrow(GWSTR(ARG(2))) : 0; create_timer(c, n, ARG(1) != 0); free(n); }
 // (timer, LARGE_INTEGER *due, period in ms, completion routine, its argument, resume): a due time below zero is from
 // now, in units of 100 ns; one of zero or more is a date (a FILETIME, UTC). The timer stops being signalled, and is
-// signalled at that time, then every period if there is one. A completion routine would run as an APC in an alertable
-// wait of this thread, which nothing here makes: it is not called, and said so once. `resume` wakes no computer here.
+// signalled at that time, then every period if there is one. A completion routine would run as a call queued to
+// this thread: it is not called, and said so once. `resume` wakes no computer here.
 IMP(kernel32, SetWaitableTimer) {
   Object *o = rt_handle_get(ARG(0));
   if (!o || o->type != OBJ_TIMER) { SET_LAST_ERROR(6); RET(0); return; }
   if ((s32)ARG(2) < 0) { SET_LAST_ERROR(87); RET(0); return; }
-  if (ARG(3)) { static int told; if (!told++) rt_log("SetWaitableTimer: a completion routine is not called (no APCs here)"); }
+  if (ARG(3)) { static int told; if (!told++) rt_log("SetWaitableTimer: a completion routine is not called"); }
   s64 d = (s64)M64(ARG(1)); u64 in = 0;   // from now, in microseconds
   if (d < 0) in = ((0 - (u64)d) + 9) / 10;
   else { u64 date = (u64)d / 10, now = rt_now_us() + 11644473600000000ull; if (date > now) in = date - now; }
@@ -604,44 +634,128 @@ static void heap_fresh(void *p, u64 from, u64 to) {
 // CRT grows its atexit table when HeapSize says the table is full, so a larger answer changes its calls. Kept
 // beside the heap, by address (open addressing; a freed entry becomes a tombstone), so blocks stay as malloc
 // lays them out.
-static struct { uptr *key; u64 *size; u32 cap, used; } asked;
-static u64 asked_now, asked_most, asked_blocks;   // (rt_memory_census) the bytes asked for of blocks not freed, the most, the blocks
-static pthread_mutex_t asked_lock = PTHREAD_MUTEX_INITIALIZER;
+// A 64-bit app's are in 64 parts by address, each with its lock: with one lock its threads waited for each other at
+// every block (docs/memory.md#small-blocks-of-a-64-bit-app). A 32-bit app's are in one, which holds still for a walk.
+enum { ASKED_PARTS = GUEST_BITS == 32 ? 1 : 64 };
+typedef struct { _Alignas(64) pthread_mutex_t lock; uptr *key; u64 *size; u32 cap, used; } Asked;
+static Asked asked_part[ASKED_PARTS];
+static u64 asked_now, asked_most, asked_blocks;   // (atomic; rt_memory_census) the bytes asked for of blocks not freed, the most, the blocks
 #define ASKED_GONE ((uptr)1)
 #define ASKED_MOVES (1ull << 63)   // in a size: GlobalAlloc's GMEM_MOVEABLE block
-#define ASKED_BYTES(j) (asked.size[j] & ~ASKED_MOVES)
-static u32 asked_slot(uptr p) { u64 h = (u64)p * 0x9E3779B97F4A7C15ull; return (u32)(h >> 32) & (asked.cap - 1); }
-static void asked_put_locked(uptr p, u64 n) {
-  if ((asked.used + 1) * 2 > asked.cap) {   // grow (tombstones dropped)
-    uptr *ok = asked.key; u64 *os = asked.size; u32 oc = asked.cap;
-    asked.cap = oc ? oc * 2 : 4096; asked.key = calloc(asked.cap, sizeof *asked.key); asked.size = malloc(asked.cap * sizeof *asked.size); asked.used = 0;
-    for (u32 i = 0; i < oc; i++) if (ok[i] > ASKED_GONE) { u32 j = asked_slot(ok[i]); while (asked.key[j]) j = (j + 1) & (asked.cap - 1); asked.key[j] = ok[i]; asked.size[j] = os[i]; asked.used++; }
+#define ASKED_BYTES(t, j) ((t)->size[j] & ~ASKED_MOVES)
+#define ASKED_HASH(p) ((u64)(p) * 0x9E3779B97F4A7C15ull)
+static Asked *asked_of(uptr p) { return &asked_part[ASKED_PARTS == 1 ? 0 : ASKED_HASH(p) >> 58]; }
+static u32 asked_slot(const Asked *t, uptr p) { return (u32)(ASKED_HASH(p) >> 32) & (t->cap - 1); }
+static u32 asked_find(const Asked *t, uptr p) {   // (t's lock is held) its place, ~0: none
+  if (t->cap && p) for (u32 j = asked_slot(t, p); t->key[j]; j = (j + 1) & (t->cap - 1)) if (t->key[j] == p) return j;
+  return ~0u;
+}
+static void asked_count(s64 bytes, s64 blocks) {
+  u64 now = __atomic_add_fetch(&asked_now, bytes, __ATOMIC_RELAXED), most = __atomic_load_n(&asked_most, __ATOMIC_RELAXED);
+  if (blocks) __atomic_fetch_add(&asked_blocks, blocks, __ATOMIC_RELAXED);
+  while (bytes > 0 && now > most && !__atomic_compare_exchange_n(&asked_most, &most, now, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+}
+static void asked_put_locked(Asked *t, uptr p, u64 n) {
+  if ((t->used + 1) * 2 > t->cap) {   // grow (tombstones dropped)
+    uptr *ok = t->key; u64 *os = t->size; u32 oc = t->cap;
+    t->cap = oc ? oc * 2 : 4096 / ASKED_PARTS; t->key = calloc(t->cap, sizeof *t->key); t->size = malloc(t->cap * sizeof *t->size); t->used = 0;
+    for (u32 i = 0; i < oc; i++) if (ok[i] > ASKED_GONE) { u32 j = asked_slot(t, ok[i]); while (t->key[j]) j = (j + 1) & (t->cap - 1); t->key[j] = ok[i]; t->size[j] = os[i]; t->used++; }
     free(ok); free(os);
   }
-  u32 j = asked_slot(p), tomb = ~0u;
-  for (; asked.key[j]; j = (j + 1) & (asked.cap - 1)) {
-    if (asked.key[j] == p) { asked_now += (n & ~ASKED_MOVES) - ASKED_BYTES(j); if (asked_now > asked_most) asked_most = asked_now; asked.size[j] = n; return; }
-    if (asked.key[j] == ASKED_GONE && tomb == ~0u) tomb = j;
+  u32 j = asked_slot(t, p), tomb = ~0u;
+  for (; t->key[j]; j = (j + 1) & (t->cap - 1)) {
+    if (t->key[j] == p) { asked_count((s64)(n & ~ASKED_MOVES) - (s64)ASKED_BYTES(t, j), 0); t->size[j] = n; return; }
+    if (t->key[j] == ASKED_GONE && tomb == ~0u) tomb = j;
   }
-  if (tomb != ~0u) j = tomb; else asked.used++;
-  asked.key[j] = p; asked.size[j] = n;
-  asked_now += n & ~ASKED_MOVES; asked_blocks++; if (asked_now > asked_most) asked_most = asked_now;
+  if (tomb != ~0u) j = tomb; else t->used++;
+  t->key[j] = p; t->size[j] = n; asked_count(n & ~ASKED_MOVES, 1);
 }
-static void asked_drop_locked(uptr p) {
-  if (!asked.cap || !p) return;
-  for (u32 j = asked_slot(p); asked.key[j]; j = (j + 1) & (asked.cap - 1)) if (asked.key[j] == p) { asked.key[j] = ASKED_GONE; asked_now -= ASKED_BYTES(j); asked_blocks--; return; }
+static void asked_drop_locked(Asked *t, uptr p) {
+  u32 j = asked_find(t, p); if (j != ~0u) { t->key[j] = ASKED_GONE; asked_count(-(s64)ASKED_BYTES(t, j), -1); }
 }
-static void asked_put(void *p, u64 n) { if (!p) return; pthread_mutex_lock(&asked_lock); asked_put_locked((uptr)p, n); pthread_mutex_unlock(&asked_lock); }
-static void asked_drop(void *p) { pthread_mutex_lock(&asked_lock); asked_drop_locked((uptr)p); pthread_mutex_unlock(&asked_lock); }
+static void asked_put(void *p, u64 n) { if (!p) return; Asked *t = asked_of((uptr)p); pthread_mutex_lock(&t->lock); asked_put_locked(t, (uptr)p, n); pthread_mutex_unlock(&t->lock); }
+static void asked_drop(void *p) { Asked *t = asked_of((uptr)p); pthread_mutex_lock(&t->lock); asked_drop_locked(t, (uptr)p); pthread_mutex_unlock(&t->lock); }
 static u64 asked_note(void *p) {   // a block the heap functions did not hand out: its usable size
-  u64 n = p ? malloc_usable_size(p) : 0;
-  pthread_mutex_lock(&asked_lock);
-  if (asked.cap && p) for (u32 j = asked_slot((uptr)p); asked.key[j]; j = (j + 1) & (asked.cap - 1)) if (asked.key[j] == (uptr)p) { n = asked.size[j]; break; }
-  pthread_mutex_unlock(&asked_lock);
+  u64 n = p ? malloc_usable_size(p) : 0; Asked *t = asked_of((uptr)p);
+  pthread_mutex_lock(&t->lock); u32 j = asked_find(t, (uptr)p); if (j != ~0u) n = t->size[j]; pthread_mutex_unlock(&t->lock);
   return n;
 }
+// realloc, or with `stay` the block where it is, and its note. The lock of the old block's part is held over it: once realloc
+// has given that block back, another thread can be handed its address, and must not note a size there before the old one
+// is forgotten, or it is that thread's that is forgotten. (Not forgotten first, as HeapFree does: a block that grows in its
+// place keeps its note where it is, and a refused one its old size)
+static u8 *asked_realloc(void *old, u64 n, u64 moves, int stay) {
+  Asked *t = asked_of((uptr)old);
+  pthread_mutex_lock(&t->lock);
+  u8 *p = stay ? old : realloc(old, n ? n : 1); int here = p && asked_of((uptr)p) == t;
+  if (p && p != (u8 *)old) asked_drop_locked(t, (uptr)old);
+  if (here) asked_put_locked(t, (uptr)p, n | moves);
+  pthread_mutex_unlock(&t->lock);
+  if (p && !here) asked_put(p, n | moves);   // (the block is this thread's: nobody else notes it)
+  return p;
+}
+#if GUEST_BITS == 64
+// The app's small blocks: malloc's own, but a block that is freed stays with the thread for its next one of that size, and
+// goes on to the other threads 32 at a time. malloc has one lock for the process, and a program whose threads make and
+// free many small blocks waited for it. (Not for a 32-bit app, whose blocks stay where malloc lays them out)
+// A class: the blocks whose chunk (malloc_usable_size and the word before it) is at least 16 times it, up to 1 KiB
+typedef struct SmallBlock { struct SmallBlock *next, *batch; } SmallBlock;   // (in the freed block; batch: the store's next 32)
+enum { SMALL_CLASSES = 65, SMALL_BATCH = 32, SMALL_KEPT = 1 << 20 };   // (kept: a class's bytes in the store at most)
+#define SMALL_LEAST ((sizeof(SmallBlock) + sizeof(size_t) + 15) / 16)
+static __thread struct { SmallBlock *now, *full; u32 n; } small_mine[SMALL_CLASSES];   // now: n of them; full: 32 or none
+static struct { _Alignas(64) pthread_mutex_t lock; SmallBlock *batches; u32 n; } small_store[SMALL_CLASSES];
+static __thread int small_known; static pthread_key_t small_key; static pthread_once_t small_once = PTHREAD_ONCE_INIT;
+static void small_free(SmallBlock *b) { while (b) { SmallBlock *n = b->next; free(b); b = n; } }
+static void small_put(u32 k, SmallBlock *b) {   // 32 blocks to the store, or to malloc when it has enough
+  pthread_mutex_lock(&small_store[k].lock);
+  int room = (small_store[k].n + 1) * SMALL_BATCH * 16 * k <= SMALL_KEPT;
+  if (room) { b->batch = small_store[k].batches; small_store[k].batches = b; small_store[k].n++; }
+  pthread_mutex_unlock(&small_store[k].lock);
+  if (!room) small_free(b);
+}
+static void small_end(void *x) {   // the thread ends: what it kept
+  (void)x; small_known = 0;
+  for (u32 k = 0; k < SMALL_CLASSES; k++) {
+    if (small_mine[k].full) small_put(k, small_mine[k].full);
+    small_free(small_mine[k].now); small_mine[k].now = small_mine[k].full = 0; small_mine[k].n = 0;
+  }
+}
+static void small_start(void) { pthread_key_create(&small_key, small_end); }
+static void *heap_take(u64 n, int zero) {
+  if (!n) n = 1;
+  u64 k = (n + sizeof(size_t) + 15) / 16; if (k < SMALL_LEAST) k = SMALL_LEAST;
+  if (k < SMALL_CLASSES) {
+    SmallBlock *b = small_mine[k].now;
+    if (!b) {
+      if ((b = small_mine[k].full)) small_mine[k].full = 0;
+      else if (__atomic_load_n(&small_store[k].batches, __ATOMIC_RELAXED)) {
+        pthread_mutex_lock(&small_store[k].lock);
+        if ((b = small_store[k].batches)) { small_store[k].batches = b->batch; small_store[k].n--; }
+        pthread_mutex_unlock(&small_store[k].lock);
+      }
+      if (b) small_mine[k].n = SMALL_BATCH;
+    }
+    if (b) { small_mine[k].now = b->next; small_mine[k].n--; if (zero) memset(b, 0, n); return b; }
+  }
+  return zero ? calloc(1, n) : malloc(n);
+}
+static void heap_give(void *p) {
+  if (!p) return;
+  u64 k = (malloc_usable_size(p) + sizeof(size_t)) / 16;
+  if (k < SMALL_LEAST || k >= SMALL_CLASSES) { free(p); return; }
+  if (!small_known) { small_known = 1; pthread_once(&small_once, small_start); pthread_setspecific(small_key, small_mine); }
+  if (small_mine[k].n == SMALL_BATCH) {
+    if (small_mine[k].full) small_put((u32)k, small_mine[k].full);
+    small_mine[k].full = small_mine[k].now; small_mine[k].now = 0; small_mine[k].n = 0;
+  }
+  SmallBlock *b = p; b->next = small_mine[k].now; small_mine[k].now = b; small_mine[k].n++;
+}
+#else
+static void *heap_take(u64 n, int zero) { return zero ? calloc(1, n ? n : 1) : malloc(n ? n : 1); }
+static void heap_give(void *p) { free(p); }
+#endif
 static u64 asked_size(void *p) { return asked_note(p) & ~ASKED_MOVES; }
-IMP(kernel32, HeapAlloc) { u64 n = ARG(2); void *p = (ARG(1) & 8) ? calloc(1, n ? n : 1) : malloc(n ? n : 1);
+IMP(kernel32, HeapAlloc) { u64 n = ARG(2); void *p = heap_take(n, (ARG(1) & 8) != 0);
   if (!p) {   // said: an app's own "out of memory" comes far from its cause
     rt_log("HeapAlloc: %llu bytes refused, with %llu MiB of memory (called from 0x%llx)", (unsigned long long)n, (unsigned long long)(rt_memory_end() >> 20), (unsigned long long)MP(R[RSP]));
     SET_LAST_ERROR(8); RET(0); return;   // ERROR_NOT_ENOUGH_MEMORY
@@ -654,18 +768,17 @@ IMP(kernel32, GlobalLock) { RET(ARG(0)); }
 IMP(kernel32, GlobalUnlock) { SET_LAST_ERROR(0); RET(0); }
 IMP(kernel32, GlobalHandle) { RET(ARG(0)); }
 IMP(kernel32, GlobalSize) { RET(ARG(0) ? asked_size((void *)GP(ARG(0))) : 0); }
-IMP(kernel32, HeapFree) { void *p = (void *)GP(ARG(2)); asked_drop(p); free(p); RET(1); }
+IMP(kernel32, HeapFree) { void *p = (void *)GP(ARG(2)); asked_drop(p); heap_give(p); RET(1); }
 IMP(kernel32, HeapReAlloc) { // (heap, flags, block, size): a grown block's new bytes are zero with HEAP_ZERO_MEMORY (8)
   void *old = (void *)GP(ARG(2)); u64 n = ARG(3), had = asked_size(old), room = old ? malloc_usable_size(old) : 0;
   if (ARG(1) & 0x10) { if (n > room) { RET(0); return; } }   // HEAP_REALLOC_IN_PLACE_ONLY: it fits in the block or fails
-  // The notes' lock is held over realloc. Once that has given the old block back, another thread can be handed its
-  // address, and must not note a size there before the old one is forgotten, or it is that thread's that is forgotten.
-  // (Not forgotten first, as HeapFree does: a block that grows in its place keeps its note where it is, and a refused
-  // one its old size)
-  pthread_mutex_lock(&asked_lock);
-  u8 *p = (ARG(1) & 0x10) ? old : realloc(old, n ? n : 1);
-  if (p) { if (p != (u8 *)old) asked_drop_locked((uptr)old); asked_put_locked((uptr)p, n); }
-  pthread_mutex_unlock(&asked_lock);
+  int stay = (ARG(1) & 0x10) != 0; u8 *p = 0;
+#if GUEST_BITS == 64
+  // (without malloc's lock: a block that has the room and is not left more than half empty stays, a small one is taken as HeapAlloc's)
+  if (old && n <= room && (room <= 64 || n >= room / 2)) stay = 1;
+  else if (old && !stay && n <= 1000 && had <= n) { if ((p = heap_take(n, 0))) { memcpy(p, old, had); asked_drop(old); heap_give(old); asked_put(p, n); } }
+#endif
+  if (!p) p = asked_realloc(old, n, 0, stay);
   if (p && n > had) { if (ARG(1) & 8) memset(p + had, 0, n - had); else heap_fresh(p, had, n); }
   RET((uptr)p);
 }
@@ -680,10 +793,7 @@ IMP(kernel32, GlobalReAlloc) {
   if (flags & 0x80) { RET(ARG(0)); return; }
   u64 note = asked_note(old), moves = note & ASKED_MOVES, had = note & ~ASKED_MOVES;
   if (!(flags & 2) && !moves && n > malloc_usable_size(old)) { SET_LAST_ERROR(8); RET(0); return; }   // ERROR_NOT_ENOUGH_MEMORY: it does not fit where it is
-  pthread_mutex_lock(&asked_lock);   // (over realloc: HeapReAlloc)
-  u8 *p = (flags & 2) || moves ? realloc(old, n ? n : 1) : old;
-  if (p) { if (p != (u8 *)old) asked_drop_locked((uptr)old); asked_put_locked((uptr)p, n | moves); }
-  pthread_mutex_unlock(&asked_lock);
+  u8 *p = asked_realloc(old, n, moves, !((flags & 2) || moves));
   if (!p) { SET_LAST_ERROR(8); RET(0); return; }
   if (n > had) { if (flags & 0x40) memset(p + had, 0, n - had); else heap_fresh(p, had, n); }
   RET((uptr)p);
@@ -746,7 +856,7 @@ static View *views;   // under rt_wait_lock
 void rt_mapping_free(Object *o) { if (o->view) { rt_vfree(o->view); mapped_now -= o->size; mappings_now--; } free(o); }
 void rt_memory_census(RtMemCensus *m) {
   memset(m, 0, sizeof *m);
-  pthread_mutex_lock(&asked_lock); m->heap = asked_now; m->heap_most = asked_most; m->heap_blocks = asked_blocks; pthread_mutex_unlock(&asked_lock);
+  m->heap = __atomic_load_n(&asked_now, __ATOMIC_RELAXED); m->heap_most = __atomic_load_n(&asked_most, __ATOMIC_RELAXED); m->heap_blocks = __atomic_load_n(&asked_blocks, __ATOMIC_RELAXED);
   pthread_mutex_lock(&region_lock);
   for (Region *r = regions; r; r = r->next) {
     m->regions++; m->reserved += r->size;
@@ -776,14 +886,13 @@ static void sizes_text(char *out, u32 room, SizeSum *t, u32 n) {
 enum { WALK_SIZES = 512 };
 static struct { u64 use[2][5], blocks[2][5], free, free_n, free_most; u32 nsum[2], stopped; SizeSum sums[2][WALK_SIZES]; } walk;   // [0]: the app's, [1]: the runtime's; by size (walk_limit)
 static const u32 walk_limit[5] = {256, 4096, 65536, 1048576, ~0u};
-static void walk_chunks(u32 at, u32 end) {   // the chunks from the start of malloc's range `at` (under asked_lock)
+static void walk_chunks(u32 at, u32 end) {   // the chunks from the start of malloc's range `at` (under the notes' lock)
   for (at = ((at + 23) & ~15u) - 8; at < end && end - at >= 16;) {
     u32 head = *(volatile u32 *)(uptr)(at + 4), size = head & ~7u;
     if (!size && (head & 3) == 3) { at += 4; if (!((at + 4) & 0xFFFF)) at += 12; continue; }   // the fence at a segment's end, and the next segment's first chunk
     if (!size || size > end - at) { walk.stopped = 1; return; }
     if (!(head & 2)) { walk.free += size; walk.free_n++; if (size > walk.free_most) walk.free_most = size; at += size; continue; }
-    int own = 1; uptr p = at + 8; u32 k = 0;
-    if (asked.cap) for (u32 j = asked_slot(p); asked.key[j]; j = (j + 1) & (asked.cap - 1)) if (asked.key[j] == p) { own = 0; break; }
+    uptr p = at + 8; u32 k = 0; int own = asked_find(asked_part, p) == ~0u;
     while (size > walk_limit[k]) k++;
     walk.use[own][k] += size; walk.blocks[own][k]++; if (size >= 16384) size_add(walk.sums[own], WALK_SIZES, &walk.nsum[own], size);
     at += size;
@@ -793,12 +902,12 @@ void rt_memory_report(void) {
   extern char __global_base, __stack_high, __heap_base; extern u32 rt_low_heap[3];
   u64 low = ~0ull, high = 0; u32 stack = (u32)(uptr)&__stack_high, data = (u32)(uptr)&__global_base, heap = (u32)(uptr)&__heap_base;
   for (unsigned k = 0; k < rt_module_count; k++) { const ModuleDef *d = &rt_modules[k]; if (d->base < low) low = d->base; if (d->base + d->size > high) high = d->base + d->size; }
-  pthread_mutex_lock(&asked_lock);
+  pthread_mutex_lock(&asked_part[0].lock);
   memset(&walk, 0, sizeof walk);
   u32 end = (u32)((uptr)sbrk(0) - 1) + 1;
   walk_chunks(rt_low_heap[0], rt_low_heap[1]); walk_chunks(heap, end ? end : ~0xFFFFu);
-  u32 cap = asked.cap, taken = asked.used; u64 live = asked_blocks;
-  pthread_mutex_unlock(&asked_lock);
+  u32 cap = asked_part[0].cap, taken = asked_part[0].used; u64 live = asked_blocks;
+  pthread_mutex_unlock(&asked_part[0].lock);
   const double M = 1048576.0; u64 sum[2] = {0}, n[2] = {0}; char text[2][400], sizes[2][400];
   for (int o = 0; o < 2; o++) {
     for (u32 k = 0, j = 0; k < 5; k++) {
@@ -912,7 +1021,7 @@ static const struct { const char *name; u64 h; } system_modules[] = {
   {"gdi32", 0x7FD00000ull}, {"winmm", 0x7FD30000ull}, {"dsound", 0x7FD60000ull}, {"dbghelp", 0x7FD70000ull}, {"ws2_32", 0x7FD80000ull}, {"ole32", 0x7FD90000ull},
   {"shell32", 0x7FDA0000ull}, {"dwmapi", 0x7FDB0000ull}, {"d3d11", 0x7FDC0000ull}, {"vulkan-1", 0x7FDD0000ull}, {"version", 0x7FDE0000ull},
   {"libxess", 0x7FDF0000ull}, {"galaxy64", GALAXY64},   // (libraries: module_handle)
-  {"xinput1_4", 0x7FCF0000ull}, {"xinput9_1_0", 0x7FCE0000ull},
+  {"xinput1_4", 0x7FCF0000ull}, {"xinput9_1_0", 0x7FCE0000ull}, {"secur32", 0x7FCD0000ull},
 #endif
   // API sets and console variants: the DLL behind them
   {"ntuser", 0x7FF70000ull}, {"minuser", 0x7FF70000ull}, {"advapi32legacy", 0x7FF80000ull}, {"api-ms-win-core", 0x7FF00000ull},
@@ -1033,6 +1142,13 @@ IMP(kernel32, QueryFullProcessImageNameW) {
   if (!ARG(2) || !ARG(3)) { SET_LAST_ERROR(87); RET(0); return; }
   n = (u32)rt_widen(module_path_of(0), w, 300); if (M32(ARG(3)) < n + 1) { SET_LAST_ERROR(122); RET(0); return; }
   memcpy(GWSTR(ARG(2)), w, 2ull * (n + 1)); M32(ARG(3)) = n; RET(1);
+}
+IMP(kernel32, QueryFullProcessImageNameA) {
+  Object *o = ARG(0) == PSEUDO_PROCESS ? 0 : rt_handle_get(ARG(0)); const char *p = module_path_of(0); u32 n = (u32)strlen(p);
+  if (ARG(0) != PSEUDO_PROCESS && (!o || o->type != OBJ_PROCESS)) { SET_LAST_ERROR(6); RET(0); return; }
+  if (!ARG(2) || !ARG(3)) { SET_LAST_ERROR(87); RET(0); return; }
+  if (M32(ARG(3)) < n + 1) { SET_LAST_ERROR(122); RET(0); return; }
+  strcpy(GSTR(ARG(2)), p); M32(ARG(3)) = n; RET(1);
 }
 IMP(kernel32, GetModuleFileNameW) {
   u32 n = (u32)ARG(2), i = 0; const char *p = module_path_of(ARG(0));

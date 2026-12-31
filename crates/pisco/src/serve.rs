@@ -8,7 +8,7 @@
 use crate::recipe::R;
 use crate::{kit, oci, store};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -24,7 +24,7 @@ pub const API: u32 = 1;
 /// The API's routes, as docs/spec/local.md lists them (tests/spec.sh checks the two are the same; Server::handle
 /// answers them)
 pub const ROUTES: &[&str] = &["GET /v1/version", "GET /v1/token", "GET /v1/apps", "GET /v1/apps/<name>", "DELETE /v1/apps/<name>", "GET /v1/space", "GET /v1/catalogue", "GET /v1/steam",
-    "POST /v1/apps/<name>/steam", "POST /v1/install", "PUT /v1/inputs", "GET /v1/jobs", "GET /v1/jobs/<id>", "GET /v1/jobs/<id>/events", "POST /v1/jobs/<id>/cancel"];
+    "POST /v1/apps/<name>/run", "POST /v1/apps/<name>/steam", "POST /v1/install", "PUT /v1/inputs", "GET /v1/jobs", "GET /v1/jobs/<id>", "GET /v1/jobs/<id>/events", "POST /v1/jobs/<id>/cancel"];
 
 // ---- HTTP ----
 pub struct Req { pub method: String, pub path: String, pub query: String, pub headers: Vec<(String, String)>, pub length: u64 }
@@ -121,14 +121,25 @@ pub struct Server { root: PathBuf, token: String, port: u16, store_origin: Optio
     files: Mutex<HashMap<String, crate::web::Place>>,
     /// images that are not installed, served by their app's name (`pisco open <image folder>`)
     extra: Mutex<BTreeMap<String, PathBuf>>,
+    /// apps running on the native host in a window of their own (POST /v1/apps/<name>/run)
+    windows: Mutex<HashSet<String>>,
     /// documents sent compressed, by their content's sha256
     gz: Mutex<HashMap<String, Arc<Vec<u8>>>> }
 
 /// A token no other origin can guess: 32 bytes of the system's randomness
 fn new_token() -> R<String> {
     let mut b = [0u8; 32];
-    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).map_err(|e| format!("/dev/urandom: {e}"))?;
+    random(&mut b)?;
     Ok(oci::hex(&b))
+}
+#[cfg(not(windows))]
+fn random(b: &mut [u8]) -> R<()> { std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(b)).map_err(|e| format!("/dev/urandom: {e}")) }
+#[cfg(windows)]
+fn random(b: &mut [u8]) -> R<()> {
+    #[link(name = "bcrypt")] unsafe extern "system" { fn BCryptGenRandom(algorithm: *mut std::ffi::c_void, buffer: *mut u8, length: u32, flags: u32) -> i32; }
+    const SYSTEM_PREFERRED: u32 = 2;
+    let st = unsafe { BCryptGenRandom(std::ptr::null_mut(), b.as_mut_ptr(), b.len() as u32, SYSTEM_PREFERRED) };
+    if st == 0 { Ok(()) } else { Err(format!("BCryptGenRandom: {st:#x}")) }
 }
 /// $PISCO_HOME/serve.json: the running server's port, token and process (0600): how a program of this computer (and
 /// `pisco open`) finds it and may change something through it
@@ -164,7 +175,7 @@ pub fn start_on(root: &Path, port: u16) -> R<Arc<Server>> {
     let token = new_token()?;
     let store_origin = kit::official(root).ok().and_then(|o| o.store);
     let s = Arc::new(Server { root: root.to_path_buf(), token, port, store_origin, jobs: Mutex::new(Vec::new()), queue: Mutex::new(VecDeque::new()), wake: Condvar::new(), catalogue: Mutex::new(None),
-        served: Mutex::new(HashMap::new()), files: Mutex::new(HashMap::new()), extra: Mutex::new(BTreeMap::new()), gz: Mutex::new(HashMap::new()) });
+        served: Mutex::new(HashMap::new()), files: Mutex::new(HashMap::new()), extra: Mutex::new(BTreeMap::new()), windows: Mutex::new(HashSet::new()), gz: Mutex::new(HashMap::new()) });
     let f = info_file();
     if let Some(p) = f.parent() { let _ = std::fs::create_dir_all(p); }
     {
@@ -256,6 +267,7 @@ impl Server {
             },
             ("DELETE", ["apps", name]) => {
                 if self.busy_with(name) { error(w, 409, &format!("{name}: being installed: cancel that first"))?; }
+                else if self.in_window(name) { error(w, 409, &format!("{name}: running in its window: close it first"))?; }
                 else { match store::remove(name) { Ok(()) => send_json(w, 200, &json!({ "removed": name, "saves": "kept: what the app saved is not removed with it" }))?, Err(e) => error(w, 404, &e)? } }
             }
             // the game asks Steam whether it may start: the app is the image's (its config), never the request's
@@ -267,6 +279,11 @@ impl Server {
                     Some(None) => error(w, 404, &format!("{name}: it does not ask Steam (no run.steam_app in its config)"))?,
                     Some(Some(app)) => { let r = kit::only_own_pages(&self.root).and_then(|()| crate::steam::accepted(app)); send_json(w, 200, &json!({ "app": app, "accepted": r.is_ok(), "why": r.err() }))? }
                 }
+            }
+            // the app on the native host, in a window of its own: what is run is the image's, never the request's
+            ("POST", ["apps", name, "run"]) => {
+                if req.length > 0 { error(w, 400, "no body: its arguments are the image's")?; return Ok(false); }
+                match self.window(name) { Ok(child) => { self.watch(name, child, w)?; return Ok(false); } Err((status, e)) => error(w, status, &e)? }
             }
             ("GET", ["space"]) => send_json(w, 200, &space(&self.root))?,
             // the apps whose input Steam ships, and where Steam's libraries on this computer have them
@@ -327,6 +344,7 @@ impl Server {
         // an input with a url is fetched only when the person said so (the page asked them)
         if v["fetch"] == true { args.push("--yes".into()); }
         if self.busy_with(&app) { return Err(format!("{app}: already being installed")); }
+        if self.in_window(&app) { return Err(format!("{app}: running in its window: close it first")); }
         let id = format!("{}-{}", app.trim_start_matches('@').replace('/', "-"), &new_token()?[..8]);
         let j = Arc::new(Job { id, app: app.clone(), args, inner: Mutex::new(JobInner { state: JobState::Queued, events: Vec::new(), pid: None, cancel: false, started: None, ended: None }), cv: Condvar::new() });
         j.push(json!({ "event": "job", "id": j.id, "app": app, "state": "queued" }).to_string());
@@ -416,6 +434,49 @@ impl Server {
             "safe": "stopping is safe: what was cut short is removed, what was finished is kept, and the app stays as it was before the install" })
     }
 
+    fn in_window(&self, app: &str) -> bool { self.windows.lock().unwrap().contains(app) }
+    /// Where the last run of an app in its window printed: <home>/logs/<name>.log
+    fn log_of(name: &str) -> PathBuf { store::home().join("logs").join(format!("{name}.log")) }
+    /// The app started in a window of its own, as `pisco run <name> --window` in a process of its own: it goes on when the
+    /// page that asked, or this server, is gone. Else the status and what to do
+    fn window(&self, name: &str) -> Result<std::process::Child, (u16, String)> {
+        let img = self.image_of(name).and_then(|d| oci::open(&d).ok()).ok_or((404, format!("{name}: not installed")))?;
+        if !img.config["run"]["native"].is_array() { return Err((404, format!("{name}: it is not for the native host (no run.native in its config): its page plays it"))); }
+        if kit::native(&self.root).is_none() { return Err((409, kit::NO_NATIVE.to_string())); }
+        if self.busy_with(name) { return Err((409, format!("{name}: being installed"))); }
+        if !self.windows.lock().unwrap().insert(name.to_string()) { return Err((409, format!("{name} is running already, in a window of its own"))); }
+        let start = || -> R<std::process::Child> {
+            let log = Self::log_of(name);
+            let made = std::fs::create_dir_all(log.parent().unwrap()).and_then(|()| std::fs::File::create(&log)).and_then(|f| Ok((f.try_clone()?, f)));
+            let (out, err) = made.map_err(|e| format!("{}: {e}", log.display()))?;
+            let mut cmd = std::process::Command::new(std::env::current_exe().unwrap_or_else(|_| PathBuf::from("pisco")));
+            cmd.args(["run", name, "--window"]).env("SW_ROOT", &self.root).stdin(std::process::Stdio::null()).stdout(out).stderr(err);
+            #[cfg(unix)] std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+            // (CREATE_NO_WINDOW: no console window beside the game's, and not this one's Ctrl-C)
+            #[cfg(windows)] std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
+            cmd.spawn().map_err(|e| format!("pisco: {e}"))
+        };
+        start().map_err(|e| { self.windows.lock().unwrap().remove(name); (500, e) })
+    }
+    /// Says that the app runs, then waits, with a line every 15 s, and says how it ended. A page that is gone changes nothing
+    fn watch(&self, name: &str, mut child: std::process::Child, w: &mut TcpStream) -> std::io::Result<()> {
+        let (began, mut said) = (Instant::now(), Instant::now());
+        let mut c = Chunked::begin(w);
+        let tell = |v: Value, c: &mut std::io::Result<Chunked>| if let Ok(s) = c { if let Err(e) = s.line(&v.to_string()) { *c = Err(e); } };
+        tell(json!({ "event": "run", "app": name, "state": "running" }), &mut c);
+        let code = loop {
+            match child.try_wait() { Ok(Some(st)) => break st.code(), Ok(None) => {} Err(_) => break None }
+            if said.elapsed() >= Duration::from_secs(15) { said = Instant::now(); tell(json!({ "event": "wait" }), &mut c); }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        self.windows.lock().unwrap().remove(name);
+        // what it said last, for one that did not end well
+        let log = Self::log_of(name);
+        let line = if code == Some(0) { None } else { std::fs::read(&log).ok().and_then(|b| String::from_utf8_lossy(&b).lines().rev().map(str::trim).find(|l| !l.is_empty()).map(|l| l.chars().take(400).collect::<String>())) };
+        tell(json!({ "event": "run", "app": name, "state": "ended", "code": code, "seconds": began.elapsed().as_secs_f64(), "line": line, "log": log }), &mut c);
+        c?.end()
+    }
+
     /// The catalogue's apps, read at most once a minute (none when it cannot be read)
     fn catalogue_apps(&self) -> Vec<Value> { self.catalogue().ok().and_then(|c| c["apps"].as_array().cloned()).unwrap_or_default() }
     fn catalogue(&self) -> R<Value> {
@@ -482,7 +543,10 @@ fn respond_no_corp(w: &mut TcpStream, status: u16, headers: &[(&str, String)], b
 /// The process group `pid` started: stopped (SIGTERM), or with `hard` killed (SIGKILL)
 #[cfg(unix)]
 fn kill_group(pid: u32, hard: bool) { unsafe { libc::kill(-(pid as i32), if hard { libc::SIGKILL } else { libc::SIGTERM }); } }
-#[cfg(not(unix))]
+/// (Windows has no signal that asks: the process and those it started are ended)
+#[cfg(windows)]
+fn kill_group(pid: u32, _: bool) { let _ = std::process::Command::new("taskkill").args(["/T", "/F", "/PID", &pid.to_string()]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status(); }
+#[cfg(not(any(unix, windows)))]
 fn kill_group(_: u32, _: bool) {}
 
 /// A job's events from its first, then as they come, until it has ended
@@ -570,7 +634,8 @@ pub fn sweep_dead(root: &Path) {
 }
 
 /// The installed apps, each with what the catalogue says of it, and the bytes it takes
-pub fn apps(_root: &Path, catalogue: &[Value]) -> R<Vec<Value>> {
+pub fn apps(root: &Path, catalogue: &[Value]) -> R<Vec<Value>> {
+    let native = kit::native(root).is_some();
     let list = store::installed()?;
     let sizes = store::sizes(&list);
     Ok(list.iter().zip(sizes).map(|(a, (all, own))| {
@@ -580,6 +645,7 @@ pub fn apps(_root: &Path, catalogue: &[Value]) -> R<Vec<Value>> {
             "name": a.name, "display_name": c["about"]["display_name"], "version": c["about"]["version"], "platform": c["platform"], "base": c["base"],
             "display": c["run"]["display"], "abi": c["abi"], "manifest": a.image.manifest_digest, "source": a.annotations["org.pisco.source"],
             "play": format!("/play/{}/?app={}", kit::VERSION, a.name), "bytes": all, "own_bytes": own, "saves": store::home().join("saves").join(&a.name).is_dir(),
+            "window": native && c["run"]["native"].is_array(),
             "catalogue": listing,
         })
     }).collect())

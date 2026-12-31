@@ -29,9 +29,27 @@ pisco install shadow-warrior-classic-redux    # finds the game in your Steam lib
 pisco open shadow-warrior-classic-redux       # with Steam running and signed in
 ```
 
-A folder elsewhere: `--input game=<the folder with bin/ and gameroot/>`. Steam does not install the Windows version on a
-Mac, nor on Linux without Steam Play; its console can download it
-([spec/recipe.md](spec/recipe.md#steam): app 225160, depots 225161 and 225162).
+Steam has the game in two depots of app 225160, and the recipe takes each as an input of its own:
+
+| Input | Depot | What it is |
+|---|---|---|
+| `data` | 225161, 555,475,331 bytes | `gameroot/`; Steam's list names no system for it |
+| `engine` | 225162, 21,468,978 bytes | `bin/`, the Windows program. A Mac's is 225163, Linux's 225164 |
+
+On Linux and on a Mac Steam installs the data with that system's own program. `pisco install` takes the data there. The
+Windows program comes from Steam's console (`steam://open/console`), with this line:
+
+```
+download_depot 225160 225162 1469159180937875544
+```
+
+Then `pisco install` finds it in Steam's folders (`.../steamapps/content/app_225160/depot_225162/bin`). `pisco` prints
+the line itself where it finds no Windows program. While Steam installs or updates the game, `pisco` says that it has not
+finished, and stops: wait for Steam, or use the line. This was tried with folders laid out as Steam's, not yet with a
+Steam on Linux or a Mac. With Steam Play on Linux, Steam installs the Windows program itself.
+
+Folders elsewhere: `--input data=<folder> --input engine=<folder>`. `data` is the folder with `gameroot/` in it, `engine`
+is `bin/` itself, with `sw.exe` in it.
 
 ## The files
 

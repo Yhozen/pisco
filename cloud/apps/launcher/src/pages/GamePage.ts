@@ -11,7 +11,7 @@ import { BuildProgress } from "@pisco-cloud/local/BuildProgress";
 import type { BuildSteps } from "@pisco-cloud/local/BuildSteps";
 import { ended, step } from "@pisco-cloud/local/BuildSteps";
 import { InstallEvent } from "@pisco-cloud/local/events";
-import { Local } from "@pisco-cloud/local/Local";
+import { Local, RunEvent } from "@pisco-cloud/local/Local";
 import type { CatalogueApp } from "@pisco-cloud/store/catalogue/app";
 import { mb, sentence, took } from "@pisco-cloud/store/catalogue/words";
 import { CommandLine } from "@pisco-cloud/store/components/CopyButton";
@@ -20,7 +20,7 @@ import { Hint, Level, System } from "../components/marks.ts";
 import { TitleCard } from "../components/TitleCard.ts";
 import { moveOrPress, padSubscription } from "../pad/Pads.ts";
 import { PadAction } from "../pad/pad.ts";
-import { afterYes, FirstStep, firstStep, isPlaying, Play } from "../play/chain.ts";
+import { afterYes, FirstStep, firstStep, hasPad, isPlaying, Play } from "../play/chain.ts";
 import { LauncherRoute } from "../routes.ts";
 import { ReadShelf } from "../shelf/ReadShelf.ts";
 import type { Game } from "../shelf/shelf.ts";
@@ -35,13 +35,16 @@ export const GamePageMessage = UiSchema.TaggedEnum({
   ReceivedInstallEvent: { event: InstallEvent },
   FailedInstall: { message: Schema.String },
   EndedInstall: {},
-  SucceededFindPlay: { play: Schema.String },
+  SucceededFindPlay: { play: Schema.NullOr(Schema.String), window: Schema.Boolean },
   FailedFindPlay: { message: Schema.String },
   StartedPlayer: { firstMs: Schema.Number },
   ExitedPlayer: { code: Schema.Number, ms: Schema.Number },
   CrashedPlayer: { code: Schema.Number, line: Schema.String },
   RefusedPlayer: { what: Schema.Literals(["isolation", "webgpu", "jspi", "absent"]) },
   StoppedPlayer: {},
+  ReceivedRunEvent: { event: RunEvent },
+  FailedRun: { message: Schema.String },
+  EndedRun: {},
   PressedPad: { action: PadAction },
 });
 
@@ -92,18 +95,36 @@ export class FindPlay extends Command.Service<FindPlay>()("launcher/FindPlay", {
           local.apps.pipe(
             Effect.map((apps) =>
               Option.match(
-                Option.flatMapNullishOr(
-                  Arr.findFirst(apps, (app) => app.name === name),
-                  (app) => app.play,
-                ),
+                Arr.findFirst(apps, (app) => app.name === name && (app.window === true || app.play !== undefined)),
                 {
                   onNone: () =>
                     GamePageMessage.FailedFindPlay({ message: `PISCO does not list ${name} as installed.` }),
-                  onSome: (play) => GamePageMessage.SucceededFindPlay({ play }),
+                  onSome: (app) =>
+                    GamePageMessage.SucceededFindPlay({ play: app.play ?? null, window: app.window === true }),
                 },
               ),
             ),
             Effect.catch((error) => Effect.succeed(GamePageMessage.FailedFindPlay({ message: error.message }))),
+          ),
+    ),
+  );
+}
+
+// The game in a window of its own, for as long as it runs.
+export class OpenWindow extends Command.Service<OpenWindow>()("launcher/OpenWindow", {
+  args: { name: Schema.String },
+  success: GamePageMessage,
+  stream: true,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Local,
+      (local) =>
+        ({ name }) =>
+          local.run(name).pipe(
+            Stream.map((event) => GamePageMessage.ReceivedRunEvent({ event })),
+            Stream.concat(Stream.succeed(GamePageMessage.EndedRun())),
+            Stream.catch((error) => Stream.succeed(GamePageMessage.FailedRun({ message: error.message }))),
           ),
     ),
   );
@@ -119,7 +140,7 @@ const refusals = {
 // What Play will do, in a line under it.
 const whatPlayDoes = (game: Game) => {
   if (game.installed !== null) {
-    return "Installed. It starts at once.";
+    return game.installed.window ? "Installed. It opens in a window of its own." : "Installed. It starts at once.";
   }
 
   const sizes = {
@@ -171,6 +192,8 @@ export const GamePageNoDeps = Html.component({
       return $.evolve({ play: Play.Starting({ play, run }), runs: run, notice: null });
     };
 
+    const open = () => $.evolve({ play: Play.Window(), notice: null }).run(OpenWindow.make({ name: props.name }));
+
     const install = (fetch: boolean, build: BuildSteps) =>
       $.evolve({ play: Play.Installing({ build, fetch, stopping: false }), notice: null }).run(
         InstallGame.make({ app: props.name, fetch }),
@@ -183,6 +206,7 @@ export const GamePageNoDeps = Html.component({
 
       return FirstStep.match(firstStep(game), {
         Start: ({ play }) => start(play),
+        Open: open,
         Ask: () => $.evolve({ play: Play.Consent(), notice: null }),
         Install: ({ build, fetch }) => install(fetch, build),
         Tell: ({ play }) => $.evolve({ play, notice: null }),
@@ -265,7 +289,14 @@ export const GamePageNoDeps = Html.component({
         installing === null || ended(installing.build)
           ? $
           : $.evolve({ play: Play.Failed({ message: "The connection to PISCO ended before the install did." }) }),
-      SucceededFindPlay: ({ play }) => (installing === null ? $ : start(play)),
+      SucceededFindPlay: ({ play, window }) =>
+        installing === null
+          ? $
+          : window
+            ? open()
+            : play === null
+              ? $.evolve({ play: Play.Failed({ message: "PISCO gave no address to play it at." }) })
+              : start(play),
       FailedFindPlay: ({ message }) => (installing === null ? $ : $.evolve({ play: Play.Failed({ message }) })),
       StartedPlayer: ({ firstMs }) =>
         Play.is("Starting")(model.play) ? $.evolve({ play: Play.Running({ ...model.play, firstMs }) }) : $,
@@ -280,6 +311,26 @@ export const GamePageNoDeps = Html.component({
       RefusedPlayer: ({ what }) =>
         isPlaying(model.play) ? $.evolve({ play: Play.Failed({ message: refusals[what] }) }) : $,
       StoppedPlayer: () => (isPlaying(model.play) ? $.evolve({ play: Play.Idle() }) : $),
+      // Its window closed: the page is as before. One that did not end well says its last line.
+      ReceivedRunEvent: ({ event }) =>
+        event.state === "running" || !Play.is("Window")(model.play)
+          ? $
+          : event.code === 0
+            ? $.evolve({ play: Play.Idle() })
+            : $.evolve({
+                play: Play.Failed({
+                  message: `It stopped unexpectedly (exit ${event.code ?? "unknown"}): ${event.line ?? "it said nothing."}`,
+                }),
+              }),
+      FailedRun: ({ message }) => (Play.is("Window")(model.play) ? $.evolve({ play: Play.Failed({ message }) }) : $),
+      EndedRun: () =>
+        Play.is("Window")(model.play)
+          ? $.evolve({
+              play: Play.Failed({
+                message: "The connection to PISCO ended. The game may still be open in its window.",
+              }),
+            })
+          : $,
       PressedPad: ({ action }) => {
         if (action === "details" || action === "menu") {
           return $;
@@ -296,7 +347,7 @@ export const GamePageNoDeps = Html.component({
   // The pad moves the focus, except while the game has the window: then it is the game's.
   // In the controller mode, Esc is B.
   subscriptions: ({ model, props }) =>
-    isPlaying(model.play)
+    hasPad(model.play)
       ? []
       : [
           padSubscription((action) => GamePageMessage.PressedPad({ action })),
@@ -462,6 +513,14 @@ export const GamePageNoDeps = Html.component({
             ),
         Starting: () => null,
         Running: () => null,
+        Window: () =>
+          h.p
+            .class("m-0 text-ink-2")
+            .attr("role", "status")
+            .children(
+              h.b.class("text-ink").children(`${game.app.title} is open in a window of its own.`),
+              " Close it to come back here.",
+            ),
         Ended: ({ code, ms }) =>
           h.div.class("grid justify-items-start gap-4").children(
             h.p
@@ -654,6 +713,7 @@ export const GamePageNoDeps = Html.component({
             Installing: () => shown,
             Starting: ({ play, run }) => Stage(game, play, run),
             Running: ({ play, run }) => Stage(game, play, run),
+            Window: () => shown,
             Ended: () => shown,
             Failed: () => shown,
           });
@@ -664,5 +724,7 @@ export const GamePageNoDeps = Html.component({
 });
 
 export const GamePage = GamePageNoDeps.pipe(
-  Component.provide(Layer.mergeAll(ReadShelf.layer, InstallGame.layer, CancelJob.layer, FindPlay.layer)),
+  Component.provide(
+    Layer.mergeAll(ReadShelf.layer, InstallGame.layer, CancelJob.layer, FindPlay.layer, OpenWindow.layer),
+  ),
 );

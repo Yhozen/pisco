@@ -115,6 +115,7 @@ page() { # name, then run-chrome's arguments, for each of bigread's three runs; 
   for args in "${smalls[*]}" "ranges big.bin ${ranges[*]}" "ini"; do
     if [ "$name" = open ]; then
       local port; port=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
+      : > "$T/open.out"   # (else the loop below can read the round before's address, whose server is gone)
       PISCO_SERVE_LOG=1 $P open "$T/image" --no-browser --port "$port" -- $args > "$T/open.out" 2>&1 & local op=$!; pids+=($op)
       local url=""; for _ in $(seq 100); do url=$(grep -o 'http://[^ ]*' "$T/open.out" | head -1); [ -n "$url" ] && break; sleep 0.2; done
       [ -n "$url" ] || fail "pisco open printed no address: $(tail -3 "$T/open.out")"

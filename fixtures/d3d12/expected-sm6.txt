@@ -1,0 +1,8 @@
+sm6: drawn
+sm6: gpu tiles written: 404ec420, the first 80a7c020, the last 1ec6c020, all dispatches' 326f4420
+sm6: gpu tiles changed: 92360c40, the first 14f80440, the last 51360440, all dispatches' 78870c40
+sm6: gpu 16 bits: 1024 of 1024 as written, 0 1000 1001 31031
+sm6: gpu slice 0: 256 texels, 980 558 558
+sm6: gpu slice 1: 225 texels, 1668 1440 960
+sm6: gpu slice 2: 196 texels, 2100 2040 1224
+sm6: gpu slice 3: 169 texels, 2312 2394 1368

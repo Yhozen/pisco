@@ -13,7 +13,8 @@ command -v naga > /dev/null || { echo "naga is not installed (tools/setup-toolch
 # with these, where the compiler has them, memory read before it is written or past its end stops the program
 check="-fsanitize=address,undefined -ftrivial-auto-var-init=pattern"
 { echo 'int main(void) { return 0; }' | ${CC:-cc} -x c $check - -o "$out/check" && "$out/check"; } 2> /dev/null || { check=""; unchecked=" (this compiler checks no memory)"; }
-${CC:-cc} -std=c11 -O1 $check -Wall -Wextra -Werror -I"$root/rt/windows-x86" "$root/tests/gfx/gl-glsl-x86.c" "$root/rt/windows-x86/gl_glsl.c" -o "$out/gl-glsl-x86"
+# the gcc of Ubuntu 26.04 calls the format of a vsnprintf null here (-Wformat-truncation), and every caller gives a text: that warning is off
+${CC:-cc} -std=c11 -O1 $check -Wall -Wextra -Werror -Wno-format-truncation -Wno-unknown-warning-option -I"$root/rt/windows-x86" "$root/tests/gfx/gl-glsl-x86.c" "$root/rt/windows-x86/gl_glsl.c" -o "$out/gl-glsl-x86"
 "$out/gl-glsl-x86" "$out" "$@" > "$out/list.txt" 2> "$out/summary.txt" || { grep FAILED "$out/list.txt" | head -8 || true; head -12 "$out/summary.txt"; exit 1; }
 bad=0
 for f in "$out"/*.wgsl; do
