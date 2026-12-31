@@ -27,6 +27,10 @@ half of a pair, to UTF-8: 5, ef bf bd 41 00
 half of a pair, to UTF-8: 5, ef bf bd 41 00
 half of a pair, to UTF-8: 5, 41 ef bf bd 00
 half of a pair, to UTF-8: 8, ef bf bd f0 9f 98 80 00
+page 65001, a letter it has: lost 0; the size alone: lost 0; into 1 byte: lost 7
+page 0, a letter it has: lost 0; the size alone: lost 0; into 1 byte: lost 0
+page 1252, a letter it has: lost 0; the size alone: lost 0; into 1 byte: lost 0
+page 65001, half of a pair: lost 1
 code page 1252: 10, 00a9 0020 0063 0061 0066 00e9 0020 00c3 00a9 0000; back 10, the same 1
   the first 4 bytes: 4, the last 00e9; a letter it lacks: 4, a?b
   into 3 characters: 0, error 122, there 00a9 0020 0063 0000

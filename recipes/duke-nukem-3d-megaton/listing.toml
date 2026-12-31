@@ -12,15 +12,19 @@ Megaton's own program, with OpenGL and its add-ons. It asks Steam whether it may
 on the same computer, signed in to an account that has the game. On a web site there is no Steam to ask, and it does
 not start.
 
-It builds, and without Steam it says so and ends, as the original does. What comes after Steam's yes has not been tried
-yet. Multiplayer, the Workshop and achievements are off.
+Without Steam it says so and ends, as the original does. Multiplayer, the Workshop and achievements are off.
 """
 devices = ["keyboard", "mouse"]
 controls = [["W A S D", "Move"], ["Mouse", "Look"], ["Left click", "Fire"], ["Escape", "Menu"]]
 saves = "Your saves and settings are kept on your computer with pisco."
 
-[get.game]
-how = "Your own Steam copy (app 225140): the game's folder, with bin and gameroot in it."
+[get.data]
+how = "Your own copy, installed by Steam: the folder steamapps/common/Duke Nukem 3D."
+page = "https://store.steampowered.com/app/225140/"
+
+[get.engine]
+how = "Its Windows program, the folder bin with duke3d.exe. On a Mac or Linux, Steam's console downloads that one."
+page = "https://store.steampowered.com/app/225140/"
 
 [card]
 colours = ["#5a1a10", "#0b0504"]

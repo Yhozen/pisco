@@ -98,7 +98,22 @@ either for the first of two.
 when the program asks for one, and what follows it stays. In a 64-bit base every other page, also one named by its number,
 is what the A functions read and write: UTF-8, where a byte that is none is a Latin-1 letter by itself. Windows gives a named
 page's own bytes there. In `base/windows-x86` every other page is Latin-1, one byte a letter; one it lacks is `?` or the
-caller's own, never a similar one (Windows puts `A` for U+0100).
+caller's own, never a similar one (Windows puts `A` for U+0100). In a 64-bit base a surrogate pair written as two halves of three
+bytes each, as the A functions' text has them, is read as the pair, also as 65001 and with `MB_ERR_INVALID_CHARS`: Windows gives
+U+FFFD there, or the error. `WideCharToMultiByte` tells the caller whether a letter was replaced, in every page.
+
+`wsprintfW` and `wsprintfA` are user32's formatter, not the C runtime's, with its rules: at most 1,024 characters, and converted text
+(`%S`, `%C`) that does not fit in what is left, its width counted, ends the whole text. `%C` of `wsprintfA` writes one byte, as Windows
+does: 1252's, and `?` for a letter 1252 lacks, never a similar one. **Known limit:** a number cut at the 1,024 loses its last digits;
+Windows loses its first.
+
+**Known limit: a file's name with an accent, in a 32-bit program that makes the name's bytes itself.** The A functions of
+files pass a name's bytes on as they are, and names are kept as UTF-8. Measured in `base/windows-x86` with a file
+`CreateFileW` made as `café.dat`: `WideCharToMultiByte(CP_ACP)` gives `63 61 66 e9`, and `CreateFileA` does not find that
+(error 2); `FindFirstFileA`'s own name for it, `63 61 66 c3 a9`, opens. Windows opens the first. No app is known to need it.
+A way to mend it, not tried: in `rt/vfs.c`, where the names of all these functions arrive (a W function's always as UTF-8), look
+again for a name that is not found and is no UTF-8, with each byte as a Latin-1 letter. Until then `wsprintfA` writes wide text (`%S`, `%ls`) as UTF-8 in every
+base, where Windows writes the ANSI code page, so that a name made with it is found.
 
 `base/windows-x64` has one locale, US English, for the user and the system (`GetUserPreferredUILanguages`,
 `LCIDToLocaleName`, `LocaleNameToLCID`), and the invariant one. Any other name or id is one it does not know
