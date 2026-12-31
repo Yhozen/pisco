@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "Metro Exodus"
+year = 2019
+maker = "4A Games"
+publisher = "Deep Silver"
+blurb = "Artyom leaves the Moscow metro. A 64-bit Windows game of 2019; its opening runs in the page."
+about = """
+A first-person game of 2019 on Direct3D 11, 12 and Vulkan. PISCO runs it on Direct3D 11.
+
+A first iteration: its videos, its menu and the opening of its first level run in Chrome on a real graphics card. How far it
+can be played has not been tried.
+
+We may not give it to you. If you own it on GOG, PISCO builds it from your installed game on your computer. The files never
+leave your computer, and PISCO never says you are signed in to GOG Galaxy: the game runs as it does on a PC without the
+Galaxy client.
+"""
+devices = ["keyboard", "mouse"]
+
+[get.game]
+how = "Your own copy from GOG, installed: the folder that holds MetroExodus.exe (version 1.0.8.39)."
+page = "https://www.gog.com/game/metro_exodus"
+
+# How the launcher draws its title card (docs/spec/catalogue.md#card): a gradient, the title's ink and type, a motif.
+[card]
+colours = ["#2b3038", "#0c0d10"]
+ink = "#d9d2c3"
+motif = "stripes"
+face = "wide"

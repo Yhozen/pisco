@@ -10,6 +10,10 @@
 BOOL WINAPI UiaClientsAreListening(void);
 static int enables, clips; static LPARAM enable_last;
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) { if (m == WM_ENABLE) { enables++; enable_last = w; } if (m == WM_CLIPBOARDUPDATE) clips++; return DefWindowProcW(h, m, w, l); }
+static LRESULT CALLBACK born(HWND h, UINT m, WPARAM w, LPARAM l) { static int n; const CREATESTRUCTW *s = (void *)l;   // (what CreateWindowEx sends, and FALSE from WM_NCCREATE)
+  if (m == WM_NCCREATE) { line("WM_NCCREATE: %d, %s, %dx%d", ++n, s->lpCreateParams ? narrow(s->lpCreateParams) : "nothing", s->cx, s->cy); if (n == 2) return FALSE; SetWindowLongPtrW(h, GWLP_USERDATA, 7); }
+  if (m == WM_CREATE) line("WM_CREATE: %d, kept %d", n, (int)GetWindowLongPtrW(h, GWLP_USERDATA));
+  return DefWindowProcW(h, m, w, l); }
 static LRESULT CALLBACK hook(int n, WPARAM w, LPARAM l) { return CallNextHookEx(0, n, w, l); }
 static BOOL CALLBACK each(HWND h, LPARAM p) { if (h == *(HWND *)p) *(HWND *)p = 0; return TRUE; }
 static const char *rect(const RECT *r) { static char b[2][64]; static int k; k ^= 1; wsprintfA(b[k], "%d,%d,%d,%d", r->left, r->top, r->right, r->bottom); return b[k]; }
@@ -32,6 +36,10 @@ void part_window(void) {
   { SetLastError(0); HANDLE none = GetClipboardData(CF_UNICODETEXT); e = GetLastError(); line("the clipboard not open: %d, error %lu", none != 0, e); line("OpenClipboard: %d, EmptyClipboard: %d", OpenClipboard(h), EmptyClipboard()); HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, 12); copy(GlobalLock(g), L"text!"); GlobalUnlock(g);
     line("SetClipboardData: %d, CloseClipboard: %d", SetClipboardData(CF_UNICODETEXT, g) == g, CloseClipboard()); MSG m; while (PeekMessageW(&m, 0, 0, 0, PM_REMOVE)) DispatchMessageW(&m); line("the listener was told: %d", clips);
     OpenClipboard(h); g = GetClipboardData(CF_UNICODETEXT); line("GetClipboardData: %s", narrow(GlobalLock(g))); GlobalUnlock(g); line("another format: %d", GetClipboardData(CF_HDROP) != 0); CloseClipboard(); }
+  // a WM_PAINT asked for comes once, after what is posted; one taken back does not come
+  { MSG m; int k = 0; UINT got[4] = {0}; RedrawWindow(h, 0, 0, RDW_INTERNALPAINT); RedrawWindow(h, 0, 0, RDW_INTERNALPAINT); PostMessageW(h, WM_USER, 0, 0); ok = PeekMessageW(&m, 0, 0, 0, PM_REMOVE); while (ok && k < 4) { got[k++] = m.message; DispatchMessageW(&m); ok = PeekMessageW(&m, 0, 0, 0, PM_REMOVE); }
+    line("RDW_INTERNALPAINT: %d messages, 0x%X 0x%X", k, got[0], got[1]); RedrawWindow(h, 0, 0, RDW_INTERNALPAINT); RedrawWindow(h, 0, 0, RDW_NOINTERNALPAINT); line("taken back: %d", PeekMessageW(&m, 0, 0, 0, PM_REMOVE)); RedrawWindow(h, 0, 0, RDW_INTERNALPAINT); line("MsgWaitForMultipleObjects: %lu, %d", MsgWaitForMultipleObjects(0, 0, 0, 0, QS_PAINT), PeekMessageW(&m, 0, 0, 0, PM_REMOVE)); }
+  { WNDCLASSEXW b = {sizeof b}; b.lpfnWndProc = born; b.hInstance = wc.hInstance; b.lpszClassName = L"born"; RegisterClassExW(&b); HWND x = CreateWindowExW(0, L"born", L"", WS_POPUP, 0, 0, 30, 20, 0, 0, wc.hInstance, L"given"); line("created: %d, its instance %d", x != 0, GetWindowLongPtrW(x, GWLP_HINSTANCE) == (LONG_PTR)wc.hInstance); line("refused: %d", CreateWindowExW(0, L"born", L"", WS_POPUP, 0, 0, 30, 20, 0, 0, wc.hInstance, L"again") != 0); DestroyWindow(x); }
   // input
   { HHOOK k = SetWindowsHookExW(WH_KEYBOARD, hook, 0, GetCurrentThreadId()); line("SetWindowsHookExW: %d, UnhookWindowsHookEx: %d", k != 0, UnhookWindowsHookEx(k)); SetLastError(0); k = SetWindowsHookExW(99, hook, 0, 0); e = GetLastError(); line("of no kind: %d, error %lu", k != 0, e);
     HKL l[4] = {0}; line("GetKeyboardLayoutList: %d", GetKeyboardLayoutList(4, l)); line("which is 0x%p, the thread's %d", l[0], l[0] == GetKeyboardLayout(0)); line("GetMessageExtraInfo: %d", (int)GetMessageExtraInfo()); TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE, h, 0}; line("TrackMouseEvent: %d", TrackMouseEvent(&t)); }
@@ -49,7 +57,7 @@ void part_window(void) {
     line("DeleteObject: %d %d %d %d, DeleteDC: %d %d", DeleteObject(b), DeleteObject(c), DeleteObject(red), DeleteObject(blue), DeleteDC(d), DeleteDC(q)); line("deleted twice: %d, a stock one: %d", DeleteObject(c), DeleteObject(GetStockObject(BLACK_BRUSH))); DeleteObject(f); DeleteObject(p); ReleaseDC(h, s); }
   { HRGN a = CreateRectRgn(0, 0, 10, 10), b = CreateRectRgn(5, 5, 15, 15), r = CreateRectRgn(0, 0, 0, 0); line("CombineRgn: or %d", CombineRgn(r, a, b, RGN_OR)); line("in it: %d %d %d", PtInRegion(r, 2, 2), PtInRegion(r, 12, 12), PtInRegion(r, 12, 2)); line("and %d", CombineRgn(r, a, b, RGN_AND)); line("in it: %d %d", PtInRegion(r, 7, 7), PtInRegion(r, 2, 2)); line("less itself %d", CombineRgn(r, a, a, RGN_DIFF));
     HRGN o = CreateRoundRectRgn(0, 0, 100, 100, 40, 40); line("a round corner: %d %d %d", PtInRegion(o, 0, 0), PtInRegion(o, 50, 0), PtInRegion(o, 50, 50)); DeleteObject(a); DeleteObject(b); DeleteObject(r); DeleteObject(o); }
-  { SetLastError(0); PIXELFORMATDESCRIPTOR p = {sizeof p, 1}; int n = ChoosePixelFormat(GetDC(h), &p); line("ChoosePixelFormat: %d (there is no OpenGL)", n); }
+  { SetLastError(0); PIXELFORMATDESCRIPTOR p = {sizeof p, 1}; int n = ChoosePixelFormat(GetDC(h), &p); line("ChoosePixelFormat: %s", n ? "one of OpenGL's (a test's build has every library of the base)" : "none"); }
   // the window manager
   { BOOL on = 0; HRESULT r = DwmIsCompositionEnabled(&on); line("DwmIsCompositionEnabled: %ld %d", r, on); DWM_TIMING_INFO t = {sizeof t}; r = DwmGetCompositionTimingInfo(0, &t); LARGE_INTEGER f, now; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&now); LONGLONG us = t.qpcRefreshPeriod * 1000000 / f.QuadPart;
     line("DwmGetCompositionTimingInfo: 0x%08lX, %u/%u Hz, a period of %lld us, the last refresh was: %d", r, t.rateRefresh.uiNumerator, t.rateRefresh.uiDenominator, us, (LONGLONG)t.qpcVBlank <= now.QuadPart && now.QuadPart - (LONGLONG)t.qpcVBlank < f.QuadPart); t.cbSize = 8; line("another size: 0x%08lX", DwmGetCompositionTimingInfo(0, &t)); t.cbSize = sizeof t; line("of a window: 0x%08lX", DwmGetCompositionTimingInfo(h, &t));

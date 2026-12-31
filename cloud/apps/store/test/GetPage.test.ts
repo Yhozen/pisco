@@ -90,7 +90,7 @@ describe("the page that installs PISCO", () => {
       yield* play.expect(HtmlLocator.role("tabpanel")).toHaveText(/x86-64 or arm64 \(4\.0 MB\)/);
       yield* play.click(HtmlLocator.role("tab", { name: "Windows" }));
       yield* play.expect(HtmlLocator.role("heading", { name: "Not yet" })).toExist();
-      yield* play.expect(Locator.text("In a terminal")).toBeAbsent();
+      yield* play.expect(Locator.text("In a terminal", { exact: false })).toBeAbsent();
     }).pipe(Effect.provide(Layer.mergeAll(TestHost.layer(), CatalogueFixture))),
   );
 });

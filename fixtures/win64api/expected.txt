@@ -4,6 +4,7 @@ GetVersionExW with a size of 100: 0 (error 122)
 GetVersionExA, OSVERSIONINFOEXA (156 bytes): 1, 10.0.19045, platform 2, service pack "", suites 0x100, product type 1
 GetVersion: 0x4a65000a
 RtlGetVersion, RTL_OSVERSIONINFOEXW: 0x0, 10.0.19045, platform 2, suites 0x100, product type 1
+RtlGetVersion, 156 bytes: 0x0, 10.0.19045, platform 2, name 0x0000 0xaaaa, suites 0xaaaa
 the PEB: 10.0.19045, platform 2
 VerifyVersionInfoW, 10.0 or later: 1
 VerifyVersionInfoW, build 19046 or later: 0 (error 1150)

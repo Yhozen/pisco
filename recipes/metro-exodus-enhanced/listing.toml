@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "Metro Exodus"
+subtitle = "Enhanced Edition"
+year = 2021
+maker = "4A Games"
+publisher = "Deep Silver"
+blurb = "Metro Exodus lit by ray tracing. It needs a graphics card with ray tracing, and a window of its own."
+about = """
+The first-person game of 2019 with its light traced by the graphics card, on Direct3D 12. A browser has no ray tracing, so
+PISCO opens it in a window of its own.
+
+A first iteration: its menu and the opening of its first level run on Windows with an RTX card. How far it can be played has
+not been tried. Its texts are in Ukrainian for now.
+
+We may not give it to you. If you own it on GOG, PISCO builds it from your installed game on your computer. The files never
+leave your computer, and PISCO never says you are signed in to GOG Galaxy: the game runs as it does on a PC without the
+Galaxy client.
+"""
+devices = ["keyboard", "mouse"]
+
+[get.game]
+how = "Your own copy from GOG, installed: the folder that holds the Enhanced Edition's MetroExodus.exe (version 3.0.8.39)."
+page = "https://www.gog.com/game/metro_exodus"
+
+[card]
+colours = ["#24323d", "#07090c"]
+ink = "#cfe0ea"
+motif = "stripes"
+face = "wide"

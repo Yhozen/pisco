@@ -6,11 +6,20 @@ import { readFileSync } from "node:fs";
 import { Component, Router } from "effect/ui";
 import { Story } from "effect/ui/testing";
 import type { InstallEvent } from "@pisco-cloud/local/events";
+import type { CatalogueApp } from "@pisco-cloud/store/catalogue/app";
 import { readEvents } from "@pisco-cloud/local/events";
 import { MoveFocus } from "../src/pad/Pads.ts";
-import { CancelJob, FindPlay, GamePageMessage, GamePageNoDeps, InstallGame } from "../src/pages/GamePage.ts";
+import {
+  CancelJob,
+  FindPlay,
+  GamePageMessage,
+  GamePageNoDeps,
+  InstallGame,
+  LookAgain,
+  OpenWindow,
+} from "../src/pages/GamePage.ts";
 import { Play } from "../src/play/chain.ts";
-import { shelf } from "./fixture.ts";
+import { abbey, inSteam, shelf, temple, windowed } from "./fixture.ts";
 
 // hello32's real install (packages/local/test/fixtures), as the server sends it.
 const recorded = readEvents(
@@ -24,10 +33,23 @@ const job = (state: "queued" | "running" | "done" | "failed" | "cancelled"): Ins
   state,
 });
 
+const run = (event: { state: "running" | "ended"; code?: number; line?: string | null }) =>
+  GamePageMessage.ReceivedRunEvent({ event: { event: "run", app: "rays", ...event } });
+
 const heard = (event: InstallEvent) => GamePageMessage.ReceivedInstallEvent({ event });
 
 const open = (name: string, then?: "play") =>
-  Effect.map(Story.make(GamePageNoDeps, { name, then }), (s) => s.loaded("shelf", shelf));
+  Effect.map(Story.make(GamePageNoDeps, { name, then }), (s) => s.loaded("shelf", [...shelf, windowed]));
+
+// A game of two parts, its data in Steam here, and its program there or not.
+const inParts = (app: CatalogueApp, engine: "found" | "without") => [
+  { app, installed: null, steam: [inSteam(app.name, "data", "found"), inSteam(app.name, "engine", engine)] },
+];
+
+const playInParts = (app: CatalogueApp, engine: "found" | "without") =>
+  Effect.map(Story.make(GamePageNoDeps, { name: app.name }), (s) =>
+    s.loaded("shelf", inParts(app, engine)).send(GamePageMessage.ClickedPlay()),
+  );
 
 const tag = (play: Play) =>
   Play.match(play, {
@@ -37,6 +59,7 @@ const tag = (play: Play) =>
     Installing: () => "Installing",
     Starting: () => "Starting",
     Running: () => "Running",
+    Window: () => "Window",
     Ended: () => "Ended",
     Failed: () => "Failed",
   });
@@ -65,6 +88,45 @@ describe("the chain", () => {
       }),
   );
 
+  it.effect("on the native host: Play opens its window, and the page is as before once it is closed", () =>
+    Effect.gen(function* () {
+      const s = yield* open("rays");
+      s.send(GamePageMessage.ClickedPlay()).expectExact(OpenWindow.make({ name: "rays" }));
+      s.next(OpenWindow, run({ state: "running" }));
+      assert.deepStrictEqual(s.model.play, Play.Window());
+      // The pad is the game's, and a second Play starts no second window.
+      assert.deepStrictEqual(s.subscriptions, []);
+      s.send(GamePageMessage.ClickedPlay());
+      assert.strictEqual(tag(s.model.play), "Window");
+
+      s.next(OpenWindow, run({ state: "ended", code: 0, line: null }))
+        .next(OpenWindow, GamePageMessage.EndedRun())
+        .end(OpenWindow);
+      assert.deepStrictEqual(s.model.play, Play.Idle());
+      assert.deepStrictEqual(s.subscriptions, ["pad"]);
+
+      // One that did not end well says its last line, and Play tries again.
+      s.send(GamePageMessage.ClickedPlay()).next(
+        OpenWindow,
+        run({ state: "ended", code: 1, line: "no window: no GPU" }),
+      );
+      assert.deepStrictEqual(
+        s.model.play,
+        Play.Failed({ message: "It stopped unexpectedly (exit 1): no window: no GPU" }),
+      );
+      s.next(OpenWindow, GamePageMessage.EndedRun()).end(OpenWindow);
+      assert.strictEqual(tag(s.model.play), "Failed");
+
+      // PISCO says no (it runs already), or goes away while the game runs.
+      s.send(GamePageMessage.ClickedPlay())
+        .next(OpenWindow, GamePageMessage.FailedRun({ message: "rays is running already, in a window of its own" }))
+        .end(OpenWindow);
+      assert.strictEqual(tag(s.model.play), "Failed");
+      s.send(GamePageMessage.ClickedPlay()).next(OpenWindow, GamePageMessage.EndedRun()).end(OpenWindow);
+      assert.strictEqual(tag(s.model.play), "Failed");
+    }),
+  );
+
   it.effect("ready to pull: Play installs at once, the steps follow the events, then it starts", () =>
     Effect.gen(function* () {
       const s = yield* open("maze2");
@@ -82,7 +144,7 @@ describe("the chain", () => {
       }
 
       s.expectHas(FindPlay.make({ name: "maze2" }))
-        .resolve(FindPlay, GamePageMessage.SucceededFindPlay({ play: "/play/0.3.0/?app=maze2" }))
+        .resolve(FindPlay, GamePageMessage.SucceededFindPlay({ play: "/play/0.3.0/?app=maze2", window: false }))
         // The stream ends after the job's last event: that changes nothing.
         .next(InstallGame, GamePageMessage.EndedInstall())
         .end(InstallGame);
@@ -121,6 +183,49 @@ describe("the chain", () => {
       yours.send(GamePageMessage.ClickedPlay());
       assert.strictEqual(tag(yours.model.play), "NeedsFile");
       assert.deepStrictEqual(yours.pending, []);
+    }),
+  );
+
+  it.effect("two parts in Steam: both there, it installs; one of them missing, nothing is started", () =>
+    Effect.gen(function* () {
+      const both = yield* playInParts(temple, "found");
+      both.expectExact(InstallGame.make({ app: "temple", fetch: false })).end(InstallGame);
+
+      const half = yield* playInParts(temple, "without");
+      assert.strictEqual(tag(half.model.play), "NeedsFile");
+      assert.deepStrictEqual(half.pending, []);
+    }),
+  );
+
+  it.effect("the missing part arrives in Steam: Back looks again, and the page has nothing more to ask", () =>
+    Effect.gen(function* () {
+      const back = yield* playInParts(temple, "without");
+      back.send(GamePageMessage.ClickedDone()).expectExact(LookAgain).resolve(LookAgain, Component.noop);
+      assert.strictEqual(tag(back.model.play), "Idle");
+
+      // Read again while the page still says what is missing: the same, then all of it.
+      const open = yield* playInParts(temple, "without");
+      open.loaded("shelf", inParts(temple, "without"));
+      assert.strictEqual(tag(open.model.play), "NeedsFile");
+      open.loaded("shelf", inParts(temple, "found"));
+      assert.strictEqual(tag(open.model.play), "Idle");
+      assert.deepStrictEqual(open.pending, []);
+    }),
+  );
+
+  it.effect("in Steam, with a file from its maker to download: it asks first, and Yes goes with the install", () =>
+    Effect.gen(function* () {
+      const s = yield* playInParts(abbey, "found");
+      assert.strictEqual(tag(s.model.play), "Consent");
+      assert.deepStrictEqual(s.pending, []);
+
+      s.send(GamePageMessage.ClickedYes())
+        .expectExact(InstallGame.make({ app: "abbey", fetch: true }))
+        .end(InstallGame);
+
+      // What is missing in Steam comes before the question.
+      const half = yield* playInParts(abbey, "without");
+      assert.strictEqual(tag(half.model.play), "NeedsFile");
     }),
   );
 

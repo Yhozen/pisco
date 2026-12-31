@@ -281,6 +281,9 @@ extern pthread_mutex_t rt_wait_lock;
 extern pthread_cond_t rt_wait_cond;
 void rt_signal(void); // after a change that can satisfy a wait, with rt_wait_lock held
 u32 rt_wait(Cpu *c, u32 n, const u64 *handles, int all, u32 ms);
+u32 rt_wait_alertable(Cpu *c, u32 n, const u64 *handles, int all, u32 ms);   // WAIT_IO_COMPLETION (0xC0) after the calls queued to the thread
+int rt_calls_queue(Object *thread, u64 fn, u64 arg);   // a call queued to a thread; 0: it has ended
+int rt_calls_run(Cpu *c);                              // this thread's queued calls, made now: how many
 void rt_timer_set(Object *o, int arm, u64 in, u64 period);   // a waitable timer: signalled `in` us from now, then every `period` us (0: once); arm 0: cancelled
 // Threads on a virtual clock (process.c; docs/spec/sessions.md, Time). A thread that blocks says so, so that the
 // clock can move to the next sleeper's time when every thread waits. Only with a virtual clock.
@@ -329,6 +332,7 @@ extern const int rt_pool_work_first;   // [quirks] pool_work_first: milliseconds
 extern const int rt_one_processor;     // [quirks] one_processor: 1: the app's code runs in one thread at a time (process.c)
 int rt_turn_enter(void);               // for a caller of the app's code other than rt_guest_call: the turn is this thread's; whether it took it
 void rt_turn_leave(int took);          // and after the code returned
+int rt_host_display(s32 *w, s32 *h, u32 *hz);   // the display the host has (SW_DISPLAY=<w>x<h>@<hz>), 0 when it does not say (clock.c)
 extern const int rt_display_hz, rt_vsync_forced;   // run.display's refresh (60 when not said); [quirks] vsync = "forced": 1
 extern const int rt_processors;                      // cpu.processors: the processors the system reports (1 when not said)
 extern const int rt_display_w, rt_display_h;       // run.display's size: the display's largest mode (0 x 0 when not said)
@@ -338,6 +342,8 @@ extern const RegistryValue rt_registry[]; extern const unsigned rt_registry_coun
 
 // ---- strings ----
 size_t rt_wcslen(const wchar16 *s);
+u32 rt_utf8_next(const u8 *s, s64 n, s64 *at);   // the code point at s[*at] of n bytes, U+FFFD for what is no UTF-8; *at goes past it
+u32 rt_text_next(const u8 *s, s64 n, s64 *at);   // the same as rt_widen reads: a byte that is no UTF-8 is a letter by itself
 char *rt_narrow(const wchar16 *s);          // malloc'd UTF-8
 wchar16 *rt_widen_guest(const char *s);     // guest memory (malloc), UTF-16: a unit for each byte
 size_t rt_widen(const char *s, wchar16 *out, size_t cap);   // UTF-8 as UTF-16 into `out` (cap units with its zero); its length in units

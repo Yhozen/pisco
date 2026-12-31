@@ -35,7 +35,7 @@ anisotropy 16, the frame 640x480 into 539x404 by area (2x2 samples a pixel, as l
 
 ## The passes of a frame
 
-The apps this is for (Direct3D 9: `rt/windows-x86/d3d9_gpu.c`; OpenGL 1.1: `rt/windows-x86/opengl32.c`) send
+The apps this is for (Direct3D 9: `rt/windows-x86/d3d9_gpu.c`; OpenGL: `rt/windows-x86/opengl32.c`, `rt/windows-x64/opengl32.c`) send
 *explicit records* on the GPU ring (`rt/d3d12_cmd.h`): a pass, a viewport, a draw with its pipeline, buffers,
 bindings and uniform block. The back end (`web/gpu/explicit.js`) keeps the objects and the order. It adds no pass
 between the app's and removes none:
@@ -70,8 +70,8 @@ the app's size beside it:
   `scale` texels, in order with the passes (no submit). A read-back is the average of each pixel's texels.
 - **The half-pixel offset** of Direct3D 9 is given in the app's pixels (`1/width`), so the geometry lands where it
   did: a frame at 2, averaged 2x2, is the frame at 1 but for the edges.
-- **Who sets the flag**: Direct3D 9 and OpenGL, whose shaders (ours, from the fixed function, from shader model 2 or
-  from an ARB program) reach a target only by normalised coordinates. The one exception, an ARB fragment program that
+- **Who sets the flag**: Direct3D 9 and OpenGL, whose shaders (ours, from the fixed function, from shader model 2,
+  from an ARB program or from GLSL) reach a target only by normalised coordinates. The one exception, an ARB fragment program that
   reads `fragment.position` (a heat haze looks up the frame's copy there), divides it by the WGSL override
   `pisco_scale`, which the back end sets to the target's scale when it makes the pipeline: the program gets the app's
   pixels, in steps of 1/`scale`. Direct3D 11, Direct3D 12 and Vulkan do not: their shaders read
@@ -257,6 +257,27 @@ runs of the old page differ from each other by 47.
 What is left, by its size: the bindings worked out again (500 a frame), the list's records, and the descriptors copied out
 of guest memory (`slice`).
 
+**What a full collection costs.** What outlives a few frames is freed only by a full collection of the page's heap. In Gothic 1
+Remake's demo on an M1 one took 4 to 13 ms of the page's thread by itself, and then 20 to 26 ms in which V8 walks all
+the compiled functions of the process. That is linear in their number: on a page made for it with 200,000 small functions a
+collection takes 2.7 ms, and 0.5 ms without them. Where the module is held changes little: with the page's own reference
+to it gone too, a stop was 19.7 ms in place of 22.5. So a game with much code pays for each one, and what helps is less
+garbage of that kind. Half of it there came of GPU buffers made and ended in the same frame, their
+bind groups, and a promise each. Small buffers are parts of larger ones now
+([ezengine.md](ezengine.md#small-buffers-are-parts-of-a-slab-from-the-start)), and what ended is asked for once a submit. In
+its mine, by turns, 60 s standing and 70 s turning in each run (1280x720, medium settings, on the charger):
+
+| | full collections, standing and turning | short ones, ms in all | frames a second |
+|---|---|---|---|
+| before | 5, 6 | 925 | 24.6, 25.8 |
+| after | 2, 4 | 363 | 24.3, 26.0 |
+| before | 5, 6 | 915 | 23.9, 25.4 |
+| after | 3, 3 | 362 | 24.7, 26.4 |
+
+Buffers made a frame: 113 before, 4 after; bind groups 141 and 98 standing, 126 and 84 turning. By V8's sampling
+profiler, what only full collections free was 338 MiB a minute before and 133 after. The card is the limit there,
+so the frame rate does not say much.
+
 **The tables behind it.** A draw whose bindings are not its pipeline's last ones looks two things up. What a descriptor
 is (a view, a buffer's range, a sampler) is found by a hash of its eight words, in one table for each kind of binding
 that all pipelines share. The bind group is found by a hash of the layout and of what it holds, then compared thing by
@@ -298,12 +319,104 @@ turning in full circles at the first camp (an M1 on the charger, 1280x720, mediu
 as the graphics card is the limit at these views on that machine. `tests/run.sh uploads` compares 3,000 segments with what
 `writeBuffer` alone gives, on a stand-in for WebGPU, and `uploadsgfx` 300 in Chrome. The page says at the end of a run how much went this way (`gpu uploads:`).
 
+**What the app has ended is asked for once a submit.** A buffer or a texture the app lets go may still be in use by the GPU, so
+the page destroys it once `onSubmittedWorkDone` says that work is done. It asked that for each of them, a promise each, and
+sent the copies that waited first, a submit of its own. Now all that ended before a submit goes with that submit: one
+question, and no copy is sent early for it (`end` in `web/gpu/uploads.js`; 64 of them at most wait for a submit). Gothic 1
+Remake's demo asked 111 times a frame and asks twice.
+
 **Dispatches that follow each other are in one compute pass.** Each had a pass of its own. WebGPU keeps the order of what
 the dispatches of a pass write and read, so the pass ends only where something else is recorded: a draw, a copy, a clear,
 a texture's copy that a shader reads. The page says it at the end of a run: `gpu compute: <n> dispatches in <n> passes;
 <n> pipelines (<n> ahead of their dispatches), <n> waits of <n> ms in all (the longest <n> ms)`.
 A captured frame of Shadow of the Tomb Raider's menu, drawn again both ways, is the same byte for byte. What it gives in
 frames a second is not measured alone.
+
+### A target no shader writes
+
+An app says of a texture what it may be used for, and Unreal Engine 5 says of most of its render targets that a shader
+may write them. The page made each of those with WebGPU's usage for it (`STORAGE_BINDING`). Metal keeps a texture
+compressed, without loss, only when its usage has no writes by shaders, says Apple's
+[documentation](https://developer.apple.com/documentation/metal/optimizing-texture-data) of the A12's family of GPUs;
+of Macs and later families it says nothing, so what counts here is the measurement on an M1 below. In Gothic 1
+Remake's demo, in its mine, 66 textures had it, and 22 of them were never written by a shader. Passes drew into seven
+kinds of those, some 18 times a frame into the ones of the picture's size.
+
+So a render target is made without it (`web/gpu/storage.js`). At the first write by a shader it is made again with it,
+and what it holds is copied, all levels and layers, in the encoder that is open. The clear of an unordered access view
+is a render pass and needs no such usage. An app that makes such a target anew all the time and always writes it would
+pay for a second texture each time: once four or more targets of one size and format were made and every one of them
+was written, the next have the usage at once. A texture that is no render target has it from the start, and so have
+Vulkan's.
+
+Measured on an M1, the page switched between the two ways three times at each view, the run in and around the mine on battery
+(1280x720, medium settings), the one at the first camp on the charger with heavier settings:
+
+| | frames a second, with it | without | the GPU's work, ms a frame |
+|---|---|---|---|
+| the mouth of the mine | 21.7, 24.7, 24.5 | 24.7, 24.2, 24.8 | 39.2, 37.8 |
+| turned there | 23.0, 22.8, 23.2 | 23.3, 22.3, 23.3 | 41.3, 40.7 |
+| further in | 27.8, 28.7, 28.3 | 28.5, 29.3, 28.5 | 33.2, 32.5 |
+| in the tunnel | 27.5, 25.6, 25.3 | 28.5, 29.1, 25.4 | 36.4, 33.6 |
+| the way back | 23.7, 23.2, 23.6 | 24.0, 24.3, 24.6 | 40.6, 38.8 |
+| the first camp | 14.7, 13.8, 14.5 | 15.0, 15.0, 14.8 | 64.7, 62.1 |
+| turned there | 10.8, 11.5, 11.3 | 11.8, 12.0, 11.7 | 85.0, 82.6 |
+
+29 targets were made without it, and 14 of them again. A trial in the mine on the charger before that gave the same: 0 to 4 %
+more frames, and 0.5 to 1.9 ms less work for the GPU at each of the five views. Shadow of the Tomb Raider's menu made 56 without
+it and 47 of them again, and ran at 37.4 to 37.7 frames a second with it, 37.6 to 38.5 without.
+
+`&storage=made` gives every target the usage from the start, as before. The page says at the end of a run how many
+were made without it and how many again (`gpu storage:`). `tests/run.sh uploads` tests the rule on a stand-in for
+WebGPU, and `d3d11viewsgfx` and `d3d12gfx` each draw into a target, write it from a shader and read it.
+
+### A list in pieces
+
+On Apple's GPUs a list's work is sent in pieces of 20 passes, each by a submit of its own (`web/gpu/pieces.js`), while the app
+asks for occlusion counts: when it did within the last 8 frames.
+
+On a Mac, Chrome gives a new picture of a canvas to the screen only once the work submitted last is scheduled, and the main
+thread of its GPU process waits for that. Until then the page is told of no work that is done and gets no bytes it reads
+back. An app that waits for a frame's occlusion counts before it draws the next frame then waits too, and the GPU has nothing
+to do. In a trace of Gothic 1 Remake's demo in its mine (an M1, 1280x720, medium settings) that thread waited so for
+49 % of the time, 34 ms at the longest, and about 22 of 60 answers came more than 10 ms late. With the picture drawn into a
+texture in place of the canvas none did, and the game ran at 24.4 to 25.4 frames a second, not 21.5 to 21.8.
+
+What decides is how many passes a submit has. A small page of our own draws 88 passes and reads a count back early in the
+frame. In one submit, or with 44 passes a submit, the answer came 10 to 11 ms before the frame's end; with 22, 12 or 6 passes
+a submit about 32 ms before it. 8 long passes in one submit were not held back either (23 ms). Drawing the picture earlier in the frame, or laying the canvas under another element of
+the page, did not help the game.
+
+Measured on an M1 on battery (1280x720, medium settings), in one run in and around the mine and one at the first camp, the page
+switched between the two ways two or three times at each view, frames a second:
+
+| | in one submit | in pieces of 20 passes | |
+|---|---|---|---|
+| the mouth of the mine | 21.6, 22.3 | 23.6, 24.3 | +9 % |
+| turned there | 21.0, 20.8 | 22.0, 23.0 | +8 % |
+| further in | 24.7, 24.1 | 28.0, 28.3 | +15 % |
+| in the tunnel | 24.6, 25.8 | 27.5, 28.2 | +10 % |
+| the way back | 23.2, 23.3 | 24.6, 24.8 | +6 % |
+| the first camp | 21.2, 21.5, 21.5 | 21.9, 22.5, 22.2 | +4 % |
+| turned there | 15.7, 16.0, 16.0 | 16.8, 16.7, 17.0 | +6 % |
+
+With heavier settings, at 14 and 10 frames a second, the same two views of the camp gained 2 and 8 %. The GPU was mostly busy a little
+longer in pieces, 1.7 ms a frame at the most.
+
+So it costs where an app does not wait for counts. Shadow of the Tomb Raider's menu has about 108 passes a frame and asks for
+none: 38.0 to 38.3 frames a second in one submit, 37.5 to 37.6 in pieces, four times each by turns. The menu of Gothic 1
+Remake's demo with the heavier settings went from 97 to 95. Such an app is not cut: with this rule Shadow's menu sends no piece, and
+the mine's first two views gained 8 % in one more run.
+
+The number 20 is from a trial at one view, three rounds: 23.5 to 24.1 frames a second in one submit, 24.2 to 24.5 with 40
+passes, 25.4 to 25.8 with 20, 25.5 to 25.8 with 10, and 25.8 to 26.3 with no canvas at all.
+
+A list of up to 20 passes is one submit, as before, and so are Direct3D 9's and OpenGL's draws, which have an encoder of their
+own (`web/gpu/explicit.js`). The pieces are kept until the list's part ends and are sent then one after the other, so the
+bytes that the work reads are there before the first of them, as before. `&pieces=<n>` sets the number for every list, with
+counts or without, and 0 turns it off. On other GPUs it is off, as nothing was measured there. The page says at the end of a
+run how many it sent (`gpu pieces:`). `tests/run.sh uploads` compares the commands and their order with those of one encoder
+and checks the rule, and `d3d11queriesgfx` runs its queries, timestamps among them, with each pass in a piece of its own.
 
 ### Constants
 
@@ -510,7 +623,8 @@ level 1.386 ms a frame before, 1.375 after (-0.8 %), its tutorial +1.4 % (limit 
 - **A real GPU.** No frame rate here is a person's. The render scale's cost on hardware, and the area filter's, are
   to be measured on one (`GPU=host`); until then `present=display` is asked for, not given.
 - **OpenGL with a scale.** Its targets carry the flag, and `tests/run.sh opengl` reads the right pixels back at
-  `scale=2`; no game has been looked at with it.
+  `scale=2`, as `tests/run.sh opengl64` does with GLSL in a 64-bit program (a line is a texel wide there, so half
+  a pixel); no game has been looked at with it.
 - **Tag with a scale.** It needs its installer. It reads targets back and draws into float targets; those paths are
   checked by the fixture only.
 - **Direct3D 11, Direct3D 12, Vulkan**: no render scale (above). Their forced anisotropy is written and not run.
@@ -609,8 +723,15 @@ containers copied, the vertex shader's kept; nothing was ever let go.
   point (a storage texture's format is a part of the pipeline). A dispatch works its own pipeline out from its own state
   when it comes, so a wrong look ahead costs a pipeline, not a result. A dispatch always waits, whatever `&pipelines=`
   says: later work reads what it writes. 12 new compute shaders in one list, each pipeline held back 400 ms by the test:
-  the frame waits for about one of them, not for 12 (`tests/run.sh stops`). They are not in the record, and nothing
-  makes them before their list comes.
+  the frame waits for about one of them, not for 12 (`tests/run.sh stops`).
+- **Compute pipelines are in the record** (2026-12-28), as the draws' are, and the warm-up makes them too. Before,
+  nothing made one before its list came. The same 12, each held back 400 ms, with a record of an earlier run: a dispatch waits
+  1 to 2 ms, about 600 without (`tests/run.sh stops`, part `ahead`). A record from before has none: it is good as it is, and
+  the page's own gets them at the next run. In Gothic 1 Remake 129 of 1,647 recorded pipelines are compute ones; on a first
+  visit the frames longer than a quarter of a second went from 13 and 15 to 1 and 2 ([gothic.md](gothic.md#the-speed)).
+- **A pair's translation can be shipped** (2026-12-28): a vertex shader joined to a geometry shader. Before, the warm-up
+  looked for it in the page's own store alone, so on a first visit its pipelines were made at their draws
+  (`tests/run.sh d3d11geometrygfx`, start 3).
 - **The views bound are read ahead too** (2026-12-25). A pipeline depends on them where a shader reads a typed buffer
   (its format), where a pixel shader writes a texture or has more textures than a stage takes, and in a SPIR-V shader
   with texel buffers. Before, a draw of the last three was left to its own time, and one of the first had a pipeline
@@ -650,9 +771,8 @@ containers copied, the vertex shader's kept; nothing was ever let go.
   depth and primitive most drawn with in the records (a plain target of the output's kind where none fits). In the
   order the shaders were made, two at a time, none while draws have four or more pipelines being made; no draw waits
   for one. A shader made again, one already drawn with, or one a record has a pipeline of (the warm-up makes that
-  one) is passed over. One the warm-up cannot have is not, though a record names it: neither the page's store nor the
-  image had a translation of it when the warm-up asked, and it goes over the record once (2026-12-25; below, the shaders
-  kept). A recorded shader nobody has asked for yet is looked for in those two places first. Metal keeps
+  one) is passed over: also one that neither the page's store nor the image had a translation of when the warm-up asked. Its
+  recorded pipelines are made once the app has made their shaders (2026-12-29; below, the shaders kept). Metal keeps
   what it compiled of the shader, so the first pipeline a draw then asks for costs less (what carries over, and the
   game, below). `&foresight=0` turns it off.
 - **No guess for a vertex shader.** It was tried, with a plain buffer for its inputs and with the first input layout
@@ -708,13 +828,14 @@ containers copied, the vertex shader's kept; nothing was ever let go.
 - **The shaders the page translates are kept**, in the Cache API (`pisco-shaders-<the translator's digest>`, at most
   32,768, the browser may drop them), so a later run does not translate them again, and the warm-up can make their
   pipelines. After a change of the translator the store begins empty, and the record is still there: in that one run,
-  where the image has no translations either, the warm-up passes over most of the record, and foresight compiles the pixel
-  shaders as in a first run. Before 2026-12-25 it passed over them too, as the record names them (`fixtures/d3d11-pipes`:
-  0 of 100 pixel shaders compiled ahead, now 40, as many as in a first run). In that fixture on SwiftShader no draw then
-  used one of the 40: each was ready after the draw had asked for its own pipeline, and the draws waited as long as
-  before (about 13 s). What a game gains was not measured. The same holds for the first run of an image that has a record
-  of pipelines and no translations of its shaders: foresight takes those pixel shaders too (2 of 100 in the fixture's run
-  with a record from its recipe).
+  where the image has no translations either, the warm-up cannot make most of the record at the start. It makes those
+  pipelines later (`LateShaders`, 2026-12-29): when the app makes a vertex or a pixel shader the record names, the page
+  translates it, and makes each recorded pipeline whose shaders are then all there, eight shaders at a time. The same holds
+  for the first run of an image that has a record of pipelines and no translations of its shaders. Before, foresight
+  guessed a pipeline for those pixel shaders. `fixtures/d3d11-pipes` on SwiftShader, the store emptied, one run each: 4 of
+  400 pipelines made at a draw instead of 18, 62 waits instead of 86, 3.1 s of waiting instead of 3.3. Metro Exodus, which
+  makes its shaders about 80 s before its first level: 43 frames a second in the level's first minute instead of 20 to 24
+  ([metro-exodus.md](metro-exodus.md)).
 - **When the store is emptied during a run** (the browser is short of space, or the player clears it), a translation that
   is needed again comes from the image's files, if their JSON says the same of the shader: then the WGSL has the
   same bindings. If it says another thing, or there is no file, the log says `its translation is gone`, and what needs a

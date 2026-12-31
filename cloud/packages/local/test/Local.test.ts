@@ -56,15 +56,30 @@ const pisco = (seen: Ref.Ref<ReadonlyArray<Seen>>, options: { readonly steam: bo
                         : route === "GET /v1/steam" && options.steam
                           ? json(200, {
                               libraries: [],
-                              apps: [{ app: "daggerfall", input: "game", found: { path: "/s" } }],
+                              apps: [
+                                { app: "daggerfall", input: "game", found: { path: "/s" } },
+                                {
+                                  app: "temple",
+                                  input: "engine",
+                                  steam: 7,
+                                  found: null,
+                                  install: "steam://install/7",
+                                  depot_line: "download_depot 7 72 5",
+                                  other: { path: "/s/Temple", depots: [71] },
+                                },
+                              ],
                             })
-                          : route === "POST /v1/install" && request.headers["authorization"] === "Bearer t0ken"
+                          : route === "POST /v1/apps/rays/run" && authorized
                             ? new Response(
-                                `${JSON.stringify({ event: "job", id: "j1", app: "hello32", state: "queued" })}\n${recording}`,
+                                `${JSON.stringify({ event: "run", app: "rays", state: "running" })}\n${JSON.stringify({ event: "wait" })}\n${JSON.stringify({ event: "run", app: "rays", state: "ended", code: 0, seconds: 61.5, line: null, log: "/h/logs/rays.log" })}\n`,
                               )
-                            : route === "POST /v1/install"
-                              ? json(401, { error: "this changes something: it needs the token" })
-                              : json(404, { error: `${route}: not a path of the API` });
+                            : route === "POST /v1/install" && request.headers["authorization"] === "Bearer t0ken"
+                              ? new Response(
+                                  `${JSON.stringify({ event: "job", id: "j1", app: "hello32", state: "queued" })}\n${recording}`,
+                                )
+                              : route === "POST /v1/install"
+                                ? json(401, { error: "this changes something: it needs the token" })
+                                : json(404, { error: `${route}: not a path of the API` });
 
         return HttpClientResponse.fromWeb(request, answer);
       }),
@@ -87,6 +102,23 @@ const run = <A, E>(
   });
 
 describe("Local", () => {
+  it.effect("an app in a window of its own: that it runs, then how it ended, with the token", () =>
+    run(true, (local, seen) =>
+      Effect.gen(function* () {
+        const events = yield* Stream.runCollect(local.run("rays"));
+        assert.deepStrictEqual(
+          [...events].map((event) => [event.state, event.code]),
+          [
+            ["running", undefined],
+            ["ended", 0],
+          ],
+        );
+        const sent = (yield* Ref.get(seen)).find((request) => request.path === "/v1/apps/rays/run");
+        assert.deepStrictEqual([sent?.method, sent?.authorization, sent?.body], ["POST", "Bearer t0ken", ""]);
+      }),
+    ),
+  );
+
   it.effect(
     "the library's calls: space and jobs read; a dropped file kept and an install started, with the token",
     () =>
@@ -158,6 +190,9 @@ describe("Local", () => {
     Effect.gen(function* () {
       const found = yield* run(true, (local) => local.steam);
       assert.deepStrictEqual(found.apps[0]?.found, { path: "/s" });
+      // Not there, but the game is, without this part: the line that downloads it.
+      assert.strictEqual(found.apps[1]?.depot_line, "download_depot 7 72 5");
+      assert.deepStrictEqual(found.apps[1]?.other, { path: "/s/Temple" });
 
       const none = yield* run(false, (local) => local.steam);
       assert.deepStrictEqual(none, { libraries: [], apps: [] });

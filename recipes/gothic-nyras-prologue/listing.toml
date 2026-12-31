@@ -8,11 +8,11 @@ subtitle = "Demo"
 year = 2025
 maker = "Alkimia Interactive"
 publisher = "THQ Nordic"
-blurb = "The demo of the remake of Gothic, on Unreal Engine 5. Its beginning plays on a test build."
+blurb = "The demo of the remake of Gothic, on Unreal Engine 5. It plays past its first fight, and it saves."
 about = """
 The demo of the remake of Gothic, the role-playing game of 2001, with a story of its own: a 64-bit Windows game on Unreal Engine 5.4.
 
-PISCO builds its code from your own installed copy. Its opening films, its menu, the first conversation and the first quest play on a test build, and it saves. How far it can be played is not known. It needs a fast graphics card: an M1 draws about 10 frames a second at medium settings.
+PISCO builds it from your own installed copy. Its opening films, its menu, its first conversations, a hunt and the first fight play, and it saves. It was not played to its end. It needs a fast graphics card and much memory. On its first start the game picks its highest settings, which are too much for a computer with 16 GB of memory: choose medium in its menu. An M1 then draws 19 to 24 frames a second at 1280x720 outside the mine.
 
 We may not give it to you. If you have it on GOG, PISCO reads your installed game on your computer and builds it
 there. The files never leave your computer, and PISCO never says you are signed in to GOG Galaxy: the game runs as

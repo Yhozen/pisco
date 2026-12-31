@@ -10,7 +10,7 @@
 #   buffer once, and a buffer of 1 MiB a square at a time with NO_OVERWRITE (MIB_MAX 128)
 # - fixtures/d3d11-many/offs.c draws with the same constant buffers at other places draw by draw, with up to 13 of them,
 #   one of 8 KiB among them, turned round, left empty, in pieces, across two targets, and with one that is too small (MIB_MAX 24)
-# - fixtures/d3d11-many/moves.c writes default vertex and index buffers of up to 512 bytes 416 times a frame with a draw
+# - fixtures/d3d11-many/moves.c writes default vertex and index buffers of up to 4,608 bytes 416 times a frame with a draw
 #   after each write: they move to the slabs, 6 of them and one of every 4 made in a frame, and nothing waits (MIB_MAX 24)
 # - fixtures/d3d11-many/stays.c, 4 frames: copies with a moved buffer, buffers with another use, which must not move, and
 #   one of 64 KiB written 1,024 times in a batch: 2 or 3 buffers moved, and the slabs stay under MIB_MAX (32). The
@@ -19,6 +19,8 @@
 #   clear, 3 for the slabs' limit, 1 for the large one (at most 20 allowed; with two slots a buffer 70)
 # - fixtures/d3d11-many/clears.c, 4 frames: buffers cleared through a view between draws, writes and copies, and three
 #   copies a frame into a buffer mapped a frame later (MIB_MAX 24). It waits where a part is written after a clear
+# The last three run again with --small: the same with buffers of up to 512 bytes, which have slots of the slabs from the
+# start, also those that shaders read. None moves then but stays' of 64 KiB, and three of stays' get a second slot, not five
 # fixtures/d3d11-many/build.sh builds them for both widths, tools/build-app.sh lifts the 64-bit ones on
 # base/windows-x64 and the 32-bit ones on base/windows-x86. Then, each said as PASS or FAIL:
 # node    each, strict, in Node (the null GPU back end, which counts what the page's would make and send:
@@ -78,10 +80,14 @@ seconds() { stat "$1" ', \([0-9]*\) got a second slot'; }
 mores() { stat "$1" ' got a second slot (more than two \([0-9]*\) times)'; }
 # how many buffers moved ('': as many as should: moves' 6 that last and 16 a frame; of stays' the one copied and the
 # large one, and the copies' target when the GPU is behind)
-moves_wrong() { case $prog in moves) [ "$(moved $1)" = 198 ] || echo "$(moved $1) buffers moved to the slabs, not 198";; stays) [ "$(moved $1)" = 2 ] || [ "$(moved $1)" = 3 ] || echo "$(moved $1) buffers moved to the slabs, not 2 or 3";; clears) [ "$(moved $1)" = 1 ] || echo "$(moved $1) buffers moved to the slabs, not 1";; *) [ "$(moved $1)" = 0 ] || echo "$(moved $1) buffers moved to the slabs, not 0";; esac; }
+moves_wrong() {
+  local n; n=$(moved $1)
+  if [ -n "$small" ]; then local m=0; [ $prog = stays ] && m=1; [ "$n" = $m ] || echo "$n buffers moved to the slabs, not $m"; return; fi
+  case $prog in moves) [ "$(moved $1)" = 198 ] || echo "$(moved $1) buffers moved to the slabs, not 198";; stays) [ "$(moved $1)" = 2 ] || [ "$(moved $1)" = 3 ] || echo "$(moved $1) buffers moved to the slabs, not 2 or 3";; clears) [ "$(moved $1)" = 1 ] || echo "$(moved $1) buffers moved to the slabs, not 1";; *) [ "$(moved $1)" = 0 ] || echo "$(moved $1) buffers moved to the slabs, not 0";; esac
+}
 # how many default buffers got a second slot ('': as many as are written again while the GPU may read them, and have
 # another use, so that they do not move; the others keep one)
-seconds_wrong() { local n=0; case $prog in stays) n=5;; clears) n=2;; esac; [ "$(seconds $1)" = $n ] || echo "$(seconds $1) buffers got a second slot, not $n"; }
+seconds_wrong() { local n=0; case $prog in stays) n=5; [ -z "$small" ] || n=3;; clears) n=2;; esac; [ "$(seconds $1)" = $n ] || echo "$(seconds $1) buffers got a second slot, not $n"; }
 # stays' buffers with another use ('': they have the slots their writes need, so that a write waits only at the limit, and
 # the one of 64 KiB is not past it: 2 MiB, all buffers' own memory 2.1)
 grows_wrong() {
@@ -114,20 +120,20 @@ cuts_wrong() { local n; n=$(sed -n 's/^gpu queries: .*, \([0-9]*\) after a copy 
 gpumib() { sed -n 's/.*GPU buffers: [0-9]*, [0-9.]* MiB (at most \([0-9.]*\)).*/\1/p' "$1" | head -1; }
 
 if has node; then
-  for prog in ${programs//,/ }; do want=fixtures/d3d11-many/expected-$prog.txt; MIB_MAX=$(mib_max $prog); for n in 64 32; do
-    o=$d/node-$prog$n.txt
-    SW_STRICT=1 SW_CLOCK=16667 SW_GPU_VERIFY=1 SW_D3D11_STATS=1 timeout 600 node web/run-node.mjs $d/$prog$n/app.wasm $d/$prog$n.exe --frames $(frames_of $prog) > $o 2>&1; rc=$?
+  for prog in ${programs//,/ }; do want=fixtures/d3d11-many/expected-$prog.txt; MIB_MAX=$(mib_max $prog); case $prog in moves|stays|clears) runs="64 32 64--small 32--small";; *) runs="64 32";; esac; for x in $runs; do
+    n=${x%--small}; small=${x#$n}; o=$d/node-$prog$x.txt
+    SW_STRICT=1 SW_CLOCK=16667 SW_GPU_VERIFY=1 SW_D3D11_STATS=1 timeout 600 node web/run-node.mjs $d/$prog$n/app.wasm $d/$prog$n.exe --frames $(frames_of $prog) $small > $o 2>&1; rc=$?
     m=$(missed $o); a=$(own $o); s=$(slabs $o); ww=$(wwaits $o); fw=$(fwaits $o); g=$(gpumib $o); mm=$(mem $o)
-    if [ $rc != 0 ]; then result node $prog$n FAIL "exit $rc: $(grep -m1 -e 'failed' -e 'out of memory' $o | cut -c1-160) ($o)"
-    elif ! same $o ' gpu '; then result node $prog$n FAIL "prints otherwise than $want: $o"; differ $o ' gpu '
-    elif [ "$m" != 0 ]; then result node $prog$n FAIL "SW_GPU_VERIFY found ${m:-no account of} writes not reported: $(grep -m1 'SW_GPU_VERIFY:' $o | cut -c1-200) ($o)"
-    elif [ -z "$a" ] || [ -z "$s" ] || [ -z "$g" ] || [ -z "$mm" ] || ! awk -v a="$a" -v s="$s" -v g="$g" -v m="$mm" -v x=$MIB_MAX 'BEGIN { exit !(a + s <= x && g <= x && m <= 512) }'; then result node $prog$n FAIL "the buffers took ${a:-?} + ${s:-?} MiB of guest memory (all of it ${mm:-?} MiB) and ${g:-?} MiB on the GPU, more than $MIB_MAX (512) ($o)"
-    elif [ -n "$(moves_wrong $o)" ]; then result node $prog$n FAIL "$(moves_wrong $o) ($o)"
-    elif [ -n "$(seconds_wrong $o)" ]; then result node $prog$n FAIL "$(seconds_wrong $o) ($o)"
-    elif [ -n "$(grows_wrong $o)" ]; then result node $prog$n FAIL "$(grows_wrong $o) ($o)"
-    elif { [ $prog = stays ] || [ $prog = clears ]; } && [ "$ww" -gt 0 ]; then result node $prog$n PASS "guest memory $a MiB of buffers' own and $s MiB of slabs; $(moved $o) buffers moved, $(seconds $o) got a second slot (more than two $(mores $o) times); $ww waits for the GPU"
-    elif [ "$ww" != 0 ] || [ "$fw" != 0 ]; then result node $prog$n FAIL "the runtime waited for the GPU ${ww:-?} times to write a buffer, ${fw:-?} times in a frame ($o)"
-    else result node $prog$n PASS "guest memory $a MiB of buffers' own and $s MiB of slabs ($mm MiB in all), $g MiB of GPU buffers; no wait for the GPU; no write not reported"; fi
+    if [ $rc != 0 ]; then result node $prog$x FAIL "exit $rc: $(grep -m1 -e 'failed' -e 'out of memory' $o | cut -c1-160) ($o)"
+    elif ! same $o ' gpu '; then result node $prog$x FAIL "prints otherwise than $want: $o"; differ $o ' gpu '
+    elif [ "$m" != 0 ]; then result node $prog$x FAIL "SW_GPU_VERIFY found ${m:-no account of} writes not reported: $(grep -m1 'SW_GPU_VERIFY:' $o | cut -c1-200) ($o)"
+    elif [ -z "$a" ] || [ -z "$s" ] || [ -z "$g" ] || [ -z "$mm" ] || ! awk -v a="$a" -v s="$s" -v g="$g" -v m="$mm" -v x=$MIB_MAX 'BEGIN { exit !(a + s <= x && g <= x && m <= 512) }'; then result node $prog$x FAIL "the buffers took ${a:-?} + ${s:-?} MiB of guest memory (all of it ${mm:-?} MiB) and ${g:-?} MiB on the GPU, more than $MIB_MAX (512) ($o)"
+    elif [ -n "$(moves_wrong $o)" ]; then result node $prog$x FAIL "$(moves_wrong $o) ($o)"
+    elif [ -n "$(seconds_wrong $o)" ]; then result node $prog$x FAIL "$(seconds_wrong $o) ($o)"
+    elif [ -n "$(grows_wrong $o)" ]; then result node $prog$x FAIL "$(grows_wrong $o) ($o)"
+    elif { [ $prog = stays ] || [ $prog = clears ]; } && [ "$ww" -gt 0 ]; then result node $prog$x PASS "guest memory $a MiB of buffers' own and $s MiB of slabs; $(moved $o) buffers moved, $(seconds $o) got a second slot (more than two $(mores $o) times); $ww waits for the GPU"
+    elif [ "$ww" != 0 ] || [ "$fw" != 0 ]; then result node $prog$x FAIL "the runtime waited for the GPU ${ww:-?} times to write a buffer, ${fw:-?} times in a frame ($o)"
+    else result node $prog$x PASS "guest memory $a MiB of buffers' own and $s MiB of slabs ($mm MiB in all), $g MiB of GPU buffers; no wait for the GPU; no write not reported"; fi
   done; done
   ran=1
 fi
@@ -138,9 +144,9 @@ if has chrome; then
   else
     # (a page script that holds each read back for 40 ms more: 16 lists are then owed however fast the GPU is)
     hold='const map = GPUBuffer.prototype.mapAsync; GPUBuffer.prototype.mapAsync = function (...a) { return map.apply(this, a).then(() => new Promise((r) => setTimeout(r, 40))); };'
-    for prog in ${programs//,/ }; do case $prog in offs|moves) runs="64 32 64--late 32--late";; *) runs="64 32";; esac; want=fixtures/d3d11-many/expected-$prog.txt; for x in $runs; do
-      n=${x%--late}; late=${x#$n}; o=$d/chrome-$prog$x.txt
-      CHROME="$chrome" INIT_SCRIPT="${late:+$hold}" SW_STRICT=1 SW_CLOCK=16667 SW_GPU_VERIFY=1 TIMEOUT=540 timeout 600 node tools/run-chrome.mjs $d/$prog$n/app.wasm $d/$prog$n.exe --frames $(frames_of $prog) $late > $o 2>&1; rc=$?
+    for prog in ${programs//,/ }; do case $prog in offs) runs="64 32 64--late 32--late";; moves) runs="64 32 64--late 32--late 64--small 64--late--small";; stays|clears) runs="64 32 64--small";; *) runs="64 32";; esac; want=fixtures/d3d11-many/expected-$prog.txt; for x in $runs; do
+      n=${x%%--*}; case $x in *--late*) late=--late;; *) late=;; esac; case $x in *--small) small=--small;; *) small=;; esac; o=$d/chrome-$prog$x.txt
+      CHROME="$chrome" INIT_SCRIPT="${late:+$hold}" SW_STRICT=1 SW_CLOCK=16667 SW_GPU_VERIFY=1 TIMEOUT=540 timeout 600 node tools/run-chrome.mjs $d/$prog$n/app.wasm $d/$prog$n.exe --frames $(frames_of $prog) $late $small > $o 2>&1; rc=$?
       m=$(missed $o)
       if [ $rc != 0 ]; then result chrome $prog$x FAIL "exit $rc: $o"
       elif grep -q -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu: pipeline ' -e '^page exception' $o; then result chrome $prog$x FAIL "WebGPU refused something: $(grep -e '^gpu: WebGPU' -e 'no translation' -e '^gpu: pipeline' -e '^page exception' $o | head -1 | cut -c1-200)"

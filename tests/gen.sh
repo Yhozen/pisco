@@ -50,7 +50,7 @@ for d in recipes/*/; do
   $P gen recipe $j 2>&1 | grep -v -E "$SINCE" > $T/$a.rs.c
   same "recipe.gen.c of $a" $T/$a.py.c $T/$a.rs.c
   python3 -I $T/root/tools/recipe-gen.py --lifter-options $j > $T/$a.py.opt
-  $P gen lifter-options $j > $T/$a.rs.opt
+  $P gen lifter-options $j | sed 's/ *--ordered$//' > $T/$a.rs.opt   # (cpu.ordered, since the scripts: gen.rs's unit test)
   same "lifter options of $a" $T/$a.py.opt $T/$a.rs.opt
 done
 

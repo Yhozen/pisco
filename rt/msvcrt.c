@@ -29,6 +29,28 @@ wchar16 *rt_widen_guest(const char *s) {
   for (size_t i = 0; i <= n; i++) o[i] = (u8)s[i];
   return o;
 }
+// The next code point, as Windows reads UTF-8: a sequence that is broken off is one U+FFFD, for its lead byte and what is
+// right after it; a byte that can start none is one too. Nothing after them is lost
+u32 rt_utf8_next(const u8 *s, s64 n, s64 *at) {
+  s64 i = *at; u32 b = s[i++]; *at = i;
+  if (b < 0x80) return b;
+  if (b < 0xC2 || b > 0xF4) return 0xFFFD;
+  int more = b >= 0xF0 ? 3 : b >= 0xE0 ? 2 : 1; u32 cp = b & (0x3F >> more);
+  u8 lo = b == 0xE0 ? 0xA0 : b == 0xF0 ? 0x90 : 0x80, hi = b == 0xED ? 0x9F : b == 0xF4 ? 0x8F : 0xBF;   // (no longer form, no surrogate, none past U+10FFFF)
+  for (; more; more--, lo = 0x80, hi = 0xBF) {
+    if (i >= n || s[i] < lo || s[i] > hi) { *at = i + (i < n && (s[i] & 0xC0) == 0x80); return 0xFFFD; }   // (a second byte that makes one of these goes with the lead)
+    cp = cp << 6 | (s[i++] & 0x3F);
+  }
+  *at = i; return cp;
+}
+// The next code point of the A functions' text and of names: UTF-8, half of a surrogate pair as rt_narrow writes it, and
+// a byte that starts no sequence (old text, a name an ANSI program gave as bytes) as a letter by itself
+u32 rt_text_next(const u8 *s, s64 n, s64 *at) {
+  s64 i = *at; u32 cp = rt_utf8_next(s, n, at), b = s[i];
+  if (cp != 0xFFFD || (b == 0xEF && *at == i + 3)) return cp;   // (EF BF BD is U+FFFD itself)
+  if (b == 0xED && n - i > 2 && (s[i + 1] & 0xE0) == 0xA0 && (s[i + 2] & 0xC0) == 0x80) { *at = i + 3; return 0xD000 | (s[i + 1] & 0x3F) << 6 | (s[i + 2] & 0x3F); }
+  *at = i + 1; return b;
+}
 // The other way from rt_narrow: UTF-8 as UTF-16 (a name of the file system's, which rt_narrow made of what a W
 // function was given: one unit for each sequence of up to three bytes, a pair for four). A byte that starts no
 // sequence (a name an ANSI program gave as bytes) is a unit by itself. Into `out`, at most `cap` units with the zero
@@ -36,13 +58,9 @@ wchar16 *rt_widen_guest(const char *s) {
 size_t rt_widen(const char *s, wchar16 *out, size_t cap) {
   const u8 *p = (const u8 *)s; size_t n = 0;
 #define UNIT(u) do { if (n + 1 < cap) out[n] = (wchar16)(u); n++; } while (0)
-  while (*p) {
-    u32 b = p[0], cp;
-    if (b >= 0xC2 && b < 0xE0 && (p[1] & 0xC0) == 0x80) { UNIT((b & 0x1F) << 6 | (p[1] & 0x3F)); p += 2; }
-    else if ((b & 0xF0) == 0xE0 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80 && (cp = (b & 0x0F) << 12 | (p[1] & 0x3F) << 6 | (p[2] & 0x3F)) >= 0x800) { UNIT(cp); p += 3; }
-    else if ((b & 0xF8) == 0xF0 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80 && (p[3] & 0xC0) == 0x80
-             && (cp = (b & 0x07) << 18 | (p[1] & 0x3F) << 12 | (p[2] & 0x3F) << 6 | (p[3] & 0x3F)) >= 0x10000 && cp < 0x110000) { UNIT(0xD800 + ((cp - 0x10000) >> 10)); UNIT(0xDC00 + ((cp - 0x10000) & 0x3FF)); p += 4; }
-    else { UNIT(b); p++; }
+  for (s64 i = 0; p[i];) {   // (a zero ends a sequence too)
+    u32 cp = rt_text_next(p, INT64_MAX, &i);
+    if (cp >= 0x10000) { UNIT(0xD800 + ((cp - 0x10000) >> 10)); UNIT(0xDC00 + ((cp - 0x10000) & 0x3FF)); } else UNIT(cp);
   }
 #undef UNIT
   if (cap) out[n < cap ? n : cap - 1] = 0;
@@ -341,6 +359,8 @@ static void run_atexit(Cpu *c) {
 }
 
 static u64 data_initenv, data_commode, lconv_g, locale_c;
+// (the runtime's own data and no block: one more block here moves every block of a 32-bit app after it, and Tag's trace with them: docs/speed.md)
+static u32 data_mb_cur_max = 1;
 // the 32-bit C runtime's tables (rt/windows-x86/msvcrt32.c: _iob, __pioinfo); other bases have none
 __attribute__((weak)) u64 rt_msvcrt32_data(const char *name) { (void)name; return 0; }
 u64 rt_data_import(const char *name) {
@@ -348,6 +368,7 @@ u64 rt_data_import(const char *name) {
   if (!strcmp(name, "msvcrt.dll!__initenv")) return data_initenv;
   if (!strcmp(name, "msvcrt.dll!_commode")) return data_commode;
   if (!strcmp(name, "msvcrt.dll!_fmode")) return data_fmode;
+  if (!strcmp(name, "msvcrt.dll!__mb_cur_max")) return (uptr)&data_mb_cur_max;
   return 0;
 }
 void rt_crt_init(void) {
@@ -715,6 +736,13 @@ IMP(msvcrt, _open) { RET(fd_open(c, GSTR(ARG(0)), (u32)ARG(1))); }   // (name, f
 // (int *descriptor, name, flags, sharing, permission): errno's value, 0 when it opened. Files are never shared out
 IMP(msvcrt, _sopen_s) { if (!ARG(0)) { set_errno(c, 22); RET(22); return; } s64 fd = fd_open(c, GSTR(ARG(1)), (u32)ARG(2)); M32(ARG(0)) = (u32)fd; RET(fd < 0 ? M32(THREAD(c)->teb + TEB_ERRNO) : 0); }
 IMP(msvcrt, _wopen) { char *n = rt_narrow(GWSTR(ARG(0))); RET(fd_open(c, n, (u32)ARG(1))); free(n); }
+// (name, flags, sharing, mode, int *fd, secure): what the UCRT's _wsopen and _wsopen_s call; 0 or the error, which is errno too
+IMP(ucrtbase, _wsopen_dispatch) {
+  if (!ARG(4)) { set_errno(c, 22); RET(22); return; }
+  M32(ARG(4)) = 0xFFFFFFFFu; if (!ARG(0)) { set_errno(c, 22); RET(22); return; }
+  char *n = rt_narrow(GWSTR(ARG(0))); s64 fd = fd_open(c, n, (u32)ARG(1)); free(n);
+  M32(ARG(4)) = (u32)fd; RET(fd < 0 ? M32(THREAD(c)->teb + TEB_ERRNO) : 0);
+}
 IMP(msvcrt, _creat) { RET(fd_open(c, GSTR(ARG(0)), 0x302)); }        // (name, permission): _O_CREAT | _O_TRUNC | _O_RDWR
 // (descriptor): another one for its file, with the same position. As for _dup2, a host's standard descriptor is not
 // duplicated: -1 and EBADF
@@ -847,6 +875,7 @@ IMP(msvcrt, _lseek) {
   *vfs_pos(f) = (u64)(base + off); RET(base + off);
 }
 IMP(msvcrt, _filelength) { VFile *f = fd_file((s32)ARG(0)); if (!f) { set_errno(c, 9); RET(-1); return; } RET(vfs_size(f)); }
+IMP(ucrtbase, _tell) { VFile *f = fd_file((s32)ARG(0)); if (!f) { set_errno(c, 9); RET(-1); return; } RET((u32)*vfs_pos(f)); }
 IMP(msvcrt, _write) {
   s32 fd = (s32)ARG(0);
   if (!fd_file(fd) && (fd < 0 || fd > 2)) { set_errno(c, 9); RET(-1); return; }   // EBADF

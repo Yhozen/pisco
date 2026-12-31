@@ -13,11 +13,12 @@ export const PART_DRAWS = 200;   // a late list is sent in parts of that many dr
 
 export class Counts {
   // ring: the reader (ring.js), which says how far guest memory is written; find(id): a resource; wrote(r, offset, bytes)
-  constructor(ring, find, wrote) {
+  constructor(ring, find, wrote, atMost = GPU.ANSWERS_DUE) {
+    this.atMost = atMost;
     Object.assign(this, { ring, g: ring.g, find, wrote }); this.sums = new Map();   // query -> samples since its begin
     this.last = Promise.resolve();   // the answers are written one after another, as they were asked; never rejected
     this.due = 0; this.late = 0; this.most = 0;   // (owed now; how many came after the page had read on; the most owed at once)
-    this.homes = 0; this.landed = 0;   // (lists that owe a buffer's bytes, now and in all)
+    this.owing = new Set(); this.homes = 0; this.landed = 0;   // (lists that owe a buffer's bytes, now and in all)
     this.ops = [];
   }
   line() { return this.late ? `gpu queries: the answers of ${this.late} lists written after the ring was read on, ${this.most} owed at once at most${this.landed ? `, ${this.landed} of them with bytes of buffers` : ''}` : ''; }
@@ -28,6 +29,8 @@ export class Counts {
   resolve(heap, type, first, count, dst, offset) { this.ops.push([2, heap, type, first, count, dst, this.find(dst), offset]); }
   // mark: the GPU's time there (times.js), written like a count
   time(mark, dst, offset) { this.ops.push([3, mark, dst, this.find(dst), offset]); }
+  // whether bytes are owed to a buffer that has one of these places, [address, bytes]
+  owes(places) { for (const r of this.owing) for (const at of [r.backing, r.va]) if (at && places.some(([a, n]) => a < at + r.size && at < a + n)) return true; return false; }
   // the segment's, which is about to be sent
   take() { const ops = this.ops; this.ops = []; return ops; }
   // seen: the segment's counts (BigUint64Array); null: there are none to be had (the device was lost), each draw counts as seen
@@ -50,7 +53,7 @@ export class Counts {
   }
   // Written when `read` (a promise of the counts, or null) is there and every answer before it is: the ring says meanwhile
   // that guest memory is not written past the part of the record being run that asked (GPU_H_SETTLED; ring.js owe,
-  // mark). At most GPU_ANSWERS_DUE at a time: the promise returned is for the caller to wait for, if there is one. (An answer stops being due when the ring stops
+  // mark). At most `atMost` at a time (a page's: GPU_ANSWERS_DUE): the promise returned is for the caller to wait for, if there is one. (An answer stops being due when the ring stops
   // owing it, not a step before: a reader that came between the two waited on the ring for an answer no longer counted,
   // and asked for a 17th; the null back end's did, once it read Direct3D 9's records with no promise)
   // land: [its buffers, write()]: the bytes the list wrote to buffers, put into guest memory in the same order, before
@@ -60,15 +63,15 @@ export class Counts {
   // it may copy there, or send the buffer's bytes around what it copies
   later(ops, read, land) {
     const owers = land ? [...land[0]] : []; for (const o of ops) if (o[0] === 2 && o[6]?.flags & READ_LATE) owers.push(o[6]);
-    if (land) this.landed++; if (owers.length) this.homes++; for (const r of owers) r.owed = (r.owed ?? 0) + 1;
+    if (land) this.landed++; if (owers.length) this.homes++; for (const r of owers) { r.owed = (r.owed ?? 0) + 1; this.owing.add(r); }
     const put = (seen, there) => {
-      if (owers.length) this.homes--; for (const r of owers) r.owed--;
+      if (owers.length) this.homes--; for (const r of owers) if (!--r.owed) this.owing.delete(r);
       if (land && there) land[1]();
       this.write(ops, seen);
     };
     this.late++; this.due++; if (this.due > this.most) this.most = this.due;
     this.last = Promise.all([read, this.last]).then(([seen]) => put(seen, true), () => put(null, false));
     this.ring.owe(this.last); const paid = () => { this.due--; }; this.last.then(paid, paid);
-    return this.due >= GPU.ANSWERS_DUE ? this.ring.paid() : undefined;
+    return this.due >= this.atMost ? this.ring.paid() : undefined;
   }
 }

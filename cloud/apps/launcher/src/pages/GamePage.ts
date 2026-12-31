@@ -11,7 +11,8 @@ import { BuildProgress } from "@pisco-cloud/local/BuildProgress";
 import type { BuildSteps } from "@pisco-cloud/local/BuildSteps";
 import { ended, step } from "@pisco-cloud/local/BuildSteps";
 import { InstallEvent } from "@pisco-cloud/local/events";
-import { Local } from "@pisco-cloud/local/Local";
+import type { SteamApp } from "@pisco-cloud/local/Local";
+import { Local, RunEvent } from "@pisco-cloud/local/Local";
 import type { CatalogueApp } from "@pisco-cloud/store/catalogue/app";
 import { mb, sentence, took } from "@pisco-cloud/store/catalogue/words";
 import { CommandLine } from "@pisco-cloud/store/components/CopyButton";
@@ -20,10 +21,11 @@ import { Hint, Level, System } from "../components/marks.ts";
 import { TitleCard } from "../components/TitleCard.ts";
 import { moveOrPress, padSubscription } from "../pad/Pads.ts";
 import { PadAction } from "../pad/pad.ts";
-import { afterYes, FirstStep, firstStep, isPlaying, Play } from "../play/chain.ts";
+import { afterYes, FirstStep, firstStep, hasPad, isPlaying, Play } from "../play/chain.ts";
 import { LauncherRoute } from "../routes.ts";
 import { ReadShelf } from "../shelf/ReadShelf.ts";
 import type { Game } from "../shelf/shelf.ts";
+import { fromMakers, hasPart, missing } from "../shelf/shelf.ts";
 
 export const GamePageMessage = UiSchema.TaggedEnum({
   LoadedShelf: {},
@@ -35,13 +37,16 @@ export const GamePageMessage = UiSchema.TaggedEnum({
   ReceivedInstallEvent: { event: InstallEvent },
   FailedInstall: { message: Schema.String },
   EndedInstall: {},
-  SucceededFindPlay: { play: Schema.String },
+  SucceededFindPlay: { play: Schema.NullOr(Schema.String), window: Schema.Boolean },
   FailedFindPlay: { message: Schema.String },
   StartedPlayer: { firstMs: Schema.Number },
   ExitedPlayer: { code: Schema.Number, ms: Schema.Number },
   CrashedPlayer: { code: Schema.Number, line: Schema.String },
   RefusedPlayer: { what: Schema.Literals(["isolation", "webgpu", "jspi", "absent"]) },
   StoppedPlayer: {},
+  ReceivedRunEvent: { event: RunEvent },
+  FailedRun: { message: Schema.String },
+  EndedRun: {},
   PressedPad: { action: PadAction },
 });
 
@@ -79,6 +84,11 @@ export class CancelJob extends Command.Service<CancelJob>()("launcher/CancelJob"
   );
 }
 
+// What Steam has may have changed since the shelf was read: read it again.
+export class LookAgain extends Command.Service<LookAgain>()("launcher/LookAgain", { invalidates: () => [ReadShelf] }) {
+  static readonly layer = this.toLayer(() => Effect.void);
+}
+
 // The player's address for an app just installed.
 export class FindPlay extends Command.Service<FindPlay>()("launcher/FindPlay", {
   args: { name: Schema.String },
@@ -92,18 +102,36 @@ export class FindPlay extends Command.Service<FindPlay>()("launcher/FindPlay", {
           local.apps.pipe(
             Effect.map((apps) =>
               Option.match(
-                Option.flatMapNullishOr(
-                  Arr.findFirst(apps, (app) => app.name === name),
-                  (app) => app.play,
-                ),
+                Arr.findFirst(apps, (app) => app.name === name && (app.window === true || app.play !== undefined)),
                 {
                   onNone: () =>
                     GamePageMessage.FailedFindPlay({ message: `PISCO does not list ${name} as installed.` }),
-                  onSome: (play) => GamePageMessage.SucceededFindPlay({ play }),
+                  onSome: (app) =>
+                    GamePageMessage.SucceededFindPlay({ play: app.play ?? null, window: app.window === true }),
                 },
               ),
             ),
             Effect.catch((error) => Effect.succeed(GamePageMessage.FailedFindPlay({ message: error.message }))),
+          ),
+    ),
+  );
+}
+
+// The game in a window of its own, for as long as it runs.
+export class OpenWindow extends Command.Service<OpenWindow>()("launcher/OpenWindow", {
+  args: { name: Schema.String },
+  success: GamePageMessage,
+  stream: true,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Local,
+      (local) =>
+        ({ name }) =>
+          local.run(name).pipe(
+            Stream.map((event) => GamePageMessage.ReceivedRunEvent({ event })),
+            Stream.concat(Stream.succeed(GamePageMessage.EndedRun())),
+            Stream.catch((error) => Stream.succeed(GamePageMessage.FailedRun({ message: error.message }))),
           ),
     ),
   );
@@ -116,10 +144,22 @@ const refusals = {
   absent: "The player did not answer.",
 } as const;
 
+const whatYouHave = (game: Game) => {
+  if (missing(game).length > 0) {
+    return hasPart(game)
+      ? "Steam has a part of it on this computer. The rest is still to get."
+      : "Built from a copy you have.";
+  }
+
+  return fromMakers(game).length > 0
+    ? "Its files are in your Steam library. PISCO asks before it downloads the rest, then builds it here, once."
+    : "Its files are in your Steam library: PISCO builds it from them, once.";
+};
+
 // What Play will do, in a line under it.
 const whatPlayDoes = (game: Game) => {
   if (game.installed !== null) {
-    return "Installed. It starts at once.";
+    return game.installed.window ? "Installed. It opens in a window of its own." : "Installed. It starts at once.";
   }
 
   const sizes = {
@@ -128,9 +168,7 @@ const whatPlayDoes = (game: Game) => {
         ? "Built by us: a click fetches it."
         : `Built by us: a click fetches ${mb(game.app.download.bytes)}.`,
     publisher: `Free from ${game.app.publisher ?? game.app.maker}: PISCO asks you, downloads it and builds it here, once.`,
-    yours: game.inSteam
-      ? "Its files are in your Steam library: PISCO builds it from them, once."
-      : "Built from a copy you have.",
+    yours: whatYouHave(game),
     checkout: "Built only from PISCO’s source for now.",
   };
 
@@ -171,6 +209,8 @@ export const GamePageNoDeps = Html.component({
       return $.evolve({ play: Play.Starting({ play, run }), runs: run, notice: null });
     };
 
+    const open = () => $.evolve({ play: Play.Window(), notice: null }).run(OpenWindow.make({ name: props.name }));
+
     const install = (fetch: boolean, build: BuildSteps) =>
       $.evolve({ play: Play.Installing({ build, fetch, stopping: false }), notice: null }).run(
         InstallGame.make({ app: props.name, fetch }),
@@ -183,6 +223,7 @@ export const GamePageNoDeps = Html.component({
 
       return FirstStep.match(firstStep(game), {
         Start: ({ play }) => start(play),
+        Open: open,
         Ask: () => $.evolve({ play: Play.Consent(), notice: null }),
         Install: ({ build, fetch }) => install(fetch, build),
         Tell: ({ play }) => $.evolve({ play, notice: null }),
@@ -201,6 +242,11 @@ export const GamePageNoDeps = Html.component({
     return GamePageMessage.match(message, {
       // `then=play`: the click was made elsewhere (a pisco:// link, the store), once the game is known.
       LoadedShelf: () => {
+        // What was missing is here now.
+        if (Play.is("NeedsFile")(model.play) && game !== null && missing(game).length === 0) {
+          return $.evolve({ play: Play.Idle() });
+        }
+
         if (props.then !== "play" || model.asked || game === null || !Play.is("Idle")(model.play)) {
           return $;
         }
@@ -228,7 +274,7 @@ export const GamePageNoDeps = Html.component({
               CancelJob.make({ job: installing.build.job }),
             )
           : $,
-      ClickedDone: () => $.evolve({ play: Play.Idle() }),
+      ClickedDone: () => $.evolve({ play: Play.Idle() }).run(LookAgain.make()),
       ReceivedInstallEvent: ({ event }) => {
         if (installing === null) {
           return $;
@@ -265,7 +311,14 @@ export const GamePageNoDeps = Html.component({
         installing === null || ended(installing.build)
           ? $
           : $.evolve({ play: Play.Failed({ message: "The connection to PISCO ended before the install did." }) }),
-      SucceededFindPlay: ({ play }) => (installing === null ? $ : start(play)),
+      SucceededFindPlay: ({ play, window }) =>
+        installing === null
+          ? $
+          : window
+            ? open()
+            : play === null
+              ? $.evolve({ play: Play.Failed({ message: "PISCO gave no address to play it at." }) })
+              : start(play),
       FailedFindPlay: ({ message }) => (installing === null ? $ : $.evolve({ play: Play.Failed({ message }) })),
       StartedPlayer: ({ firstMs }) =>
         Play.is("Starting")(model.play) ? $.evolve({ play: Play.Running({ ...model.play, firstMs }) }) : $,
@@ -280,6 +333,26 @@ export const GamePageNoDeps = Html.component({
       RefusedPlayer: ({ what }) =>
         isPlaying(model.play) ? $.evolve({ play: Play.Failed({ message: refusals[what] }) }) : $,
       StoppedPlayer: () => (isPlaying(model.play) ? $.evolve({ play: Play.Idle() }) : $),
+      // Its window closed: the page is as before. One that did not end well says its last line.
+      ReceivedRunEvent: ({ event }) =>
+        event.state === "running" || !Play.is("Window")(model.play)
+          ? $
+          : event.code === 0
+            ? $.evolve({ play: Play.Idle() })
+            : $.evolve({
+                play: Play.Failed({
+                  message: `It stopped unexpectedly (exit ${event.code ?? "unknown"}): ${event.line ?? "it said nothing."}`,
+                }),
+              }),
+      FailedRun: ({ message }) => (Play.is("Window")(model.play) ? $.evolve({ play: Play.Failed({ message }) }) : $),
+      EndedRun: () =>
+        Play.is("Window")(model.play)
+          ? $.evolve({
+              play: Play.Failed({
+                message: "The connection to PISCO ended. The game may still be open in its window.",
+              }),
+            })
+          : $,
       PressedPad: ({ action }) => {
         if (action === "details" || action === "menu") {
           return $;
@@ -296,7 +369,7 @@ export const GamePageNoDeps = Html.component({
   // The pad moves the focus, except while the game has the window: then it is the game's.
   // In the controller mode, Esc is B.
   subscriptions: ({ model, props }) =>
-    isPlaying(model.play)
+    hasPad(model.play)
       ? []
       : [
           padSubscription((action) => GamePageMessage.PressedPad({ action })),
@@ -352,27 +425,33 @@ export const GamePageNoDeps = Html.component({
 
     const box = "grid animate-fade gap-4 rounded-2xl bg-black/40 p-6 ring-1 ring-white/8 backdrop-blur-xl";
 
-    const Consent = (app: CatalogueApp) => {
-      const fetched = app.inputs.filter(({ how }) => how === "publisher");
+    const Consent = (game: Game) => {
+      const { app } = game;
+      // The game is the person's copy, and only what it needs beside it is downloaded.
+      const needs = app.needs === "yours";
 
       return h.div
         .class(box)
-        .attrs({ role: "group", "aria-label": "Download it from its maker?" })
+        .attrs({ role: "group", "aria-label": needs ? "Download what it needs?" : "Download it from its maker?" })
         .children(
           h.h2
             .class("m-0 text-xl font-bold tracking-tight")
-            .children(`Download ${app.title} from ${app.publisher ?? app.maker}?`),
+            .children(
+              needs ? `Download what ${app.title} needs?` : `Download ${app.title} from ${app.publisher ?? app.maker}?`,
+            ),
           h.p
             .class("m-0 text-sm leading-relaxed text-ink-2")
             .children(
-              "PISCO downloads these from the maker’s own site, checks each is the file it knows, and builds the game on this computer.",
+              needs
+                ? "PISCO downloads these from their makers’ own sites, checks each is the file it knows, and builds the game on this computer from them and your copy in Steam."
+                : "PISCO downloads these from the maker’s own site, checks each is the file it knows, and builds the game on this computer.",
               app.build !== null && ` It took ${took(app.build.seconds * 1000)} on ${app.build.machine}.`,
             ),
           h.ul
             .class("m-0 grid list-none gap-2 p-0")
             .attr("role", "list")
             .children(
-              fetched.map((input) =>
+              fromMakers(game).map((input) =>
                 h.li.key(input.id).children(
                   h.span.class("font-mono text-sm").children(input.file),
                   input.size !== null && h.span.class("text-sm text-ink-2").children(` (${mb(input.size)})`),
@@ -391,8 +470,31 @@ export const GamePageNoDeps = Html.component({
         );
     };
 
-    const NeedsFile = (app: CatalogueApp) => {
-      const given = app.inputs.filter(({ how }) => how === "yours");
+    // How Steam gets a part it ships, as `pisco` says it. The console's address is text: PISCO Play's own window
+    // opens web pages only.
+    const FromSteam = (row: SteamApp) => {
+      const line = row.depot_line ?? null;
+      const byConsole = "console (steam://open/console) downloads it with this line:";
+      // Steam has the game here without this part: to install it again would give the same.
+      const without = line !== null && (row.other ?? null) !== null;
+
+      return [
+        h.p
+          .class("mt-1 mb-0 text-sm text-ink-2")
+          .children(
+            without
+              ? `Steam’s ${byConsole}`
+              : line === null
+                ? "Install it in Steam."
+                : `Install it in Steam. Where Steam does not (a Windows game on a Mac, or on Linux without Steam Play), its ${byConsole}`,
+          ),
+        line !== null && h.div.class("mt-2").children(CommandLine(h, line, "steam")),
+      ];
+    };
+
+    const NeedsFile = (game: Game) => {
+      const { app } = game;
+      const given = missing(game).map((input) => ({ input, row: game.steam.find((row) => row.input === input.id) }));
 
       return h.div
         .class(box)
@@ -403,8 +505,9 @@ export const GamePageNoDeps = Html.component({
           h.ul
             .class("m-0 grid list-none gap-3 p-0")
             .attr("role", "list")
+            .attr("aria-label", "Still to get")
             .children(
-              given.map((input) => {
+              given.map(({ input, row }) => {
                 const get = app.get?.[input.id];
 
                 return h.li
@@ -421,13 +524,27 @@ export const GamePageNoDeps = Html.component({
                             h.a.class("text-ink").attr("href", get.page).children(new URL(get.page).hostname),
                           ],
                         ),
+                    row !== undefined && FromSteam(row),
                   );
               }),
             ),
-          h.p
-            .class("m-0 text-sm text-ink-2")
-            .children("Then, in a terminal, with the path of your file. It is read on this computer and sent nowhere."),
-          app.install !== null && CommandLine(h, app.install),
+          // (with a file of theirs still to give, Steam alone is not enough: the terminal's line below says the rest)
+          given.every(({ row }) => row !== undefined) &&
+            h.p
+              .class("m-0 text-sm text-ink-2")
+              .children(
+                hasPart(game)
+                  ? "Steam has the rest of it on this computer. Once this is there too, go back and press Play."
+                  : "Once Steam has it, go back and press Play: PISCO finds it there by itself.",
+              ),
+          given.some(({ row }) => row === undefined) && [
+            h.p
+              .class("m-0 text-sm text-ink-2")
+              .children(
+                "Then, in a terminal, with the path of your file. It is read on this computer and sent nowhere.",
+              ),
+            app.install !== null && CommandLine(h, app.install),
+          ],
           h.div.class("flex gap-3").children(button(GamePageMessage.ClickedDone(), "Back")),
         );
     };
@@ -442,8 +559,8 @@ export const GamePageNoDeps = Html.component({
               h.p.class("m-0 text-sm text-ink-2").children(whatPlayDoes(game)),
               model.notice !== null && h.p.class("m-0 text-sm").attr("role", "status").children(model.notice),
             ),
-        Consent: () => Consent(game.app),
-        NeedsFile: () => NeedsFile(game.app),
+        Consent: () => Consent(game),
+        NeedsFile: () => NeedsFile(game),
         Installing: ({ build, stopping }) =>
           h.div
             .class(box)
@@ -462,6 +579,14 @@ export const GamePageNoDeps = Html.component({
             ),
         Starting: () => null,
         Running: () => null,
+        Window: () =>
+          h.p
+            .class("m-0 text-ink-2")
+            .attr("role", "status")
+            .children(
+              h.b.class("text-ink").children(`${game.app.title} is open in a window of its own.`),
+              " Close it to come back here.",
+            ),
         Ended: ({ code, ms }) =>
           h.div.class("grid justify-items-start gap-4").children(
             h.p
@@ -654,6 +779,7 @@ export const GamePageNoDeps = Html.component({
             Installing: () => shown,
             Starting: ({ play, run }) => Stage(game, play, run),
             Running: ({ play, run }) => Stage(game, play, run),
+            Window: () => shown,
             Ended: () => shown,
             Failed: () => shown,
           });
@@ -664,5 +790,14 @@ export const GamePageNoDeps = Html.component({
 });
 
 export const GamePage = GamePageNoDeps.pipe(
-  Component.provide(Layer.mergeAll(ReadShelf.layer, InstallGame.layer, CancelJob.layer, FindPlay.layer)),
+  Component.provide(
+    Layer.mergeAll(
+      ReadShelf.layer,
+      InstallGame.layer,
+      CancelJob.layer,
+      LookAgain.layer,
+      FindPlay.layer,
+      OpenWindow.layer,
+    ),
+  ),
 );

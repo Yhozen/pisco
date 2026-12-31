@@ -9,14 +9,17 @@ libraries = ["dsound", "galaxy"]
 [about]
 display_name = "Gothic 1 Remake: Nyras Prologue"
 version = "1.1"
-revision = 1
+revision = 2
 notes = "GOG's DRM-free build, ported unmodified. The publisher's own wrapper of Steam's API runs as shipped; the runtime answers GOG Galaxy as on a PC without its client: nobody is signed in."
 
 [[input]]
 id = "game"
 kind = "folder"
 file = "GOTHIC"
-unpinned = "not measured yet: the folder's tree digest"
+# the game's own two folders and Microsoft's C++ runtime. What GOG's installer puts beside them is left out: a small
+# starter of the exe, its other set-ups (__redist), its own lists and uninstaller
+files = ["Engine/", "G1R/", "__redist/MSVC2015_x64/VC_redist.x64.exe"]
+sha256 = "sha256:963615deb23c73beba07d616587564c990d51aeb43d33143aec7adcc714529c4"
 where = "your own copy from GOG, installed: the folder that holds G1R and Engine (pisco build --input game=<folder>, or the environment variable GAME)"
 
 [[extract]]
@@ -42,8 +45,17 @@ args = ["-dx11"]
 processors = 8
 
 [code]
-# what the engine loads by name: sound (FMOD, Ogg Vorbis), and the online service's wrapper of the publisher
-load = ["fmod.dll", "fmodstudio.dll", "libogg_64.dll", "libvorbis_64.dll", "libvorbisfile_64.dll", "steam_api64.dll", "THQGDSCore_x64_Release.dll"]
+# what the engine loads by name: sound (FMOD, Ogg Vorbis), and the online service's wrapper of the publisher. The
+# engine keeps them in folders of their own, not beside the exe
+load = [
+  'C:\GOG Games\Gothic 1 Remake Nyras Prologue\G1R\Plugins\FMODStudio\Binaries\Win64\fmod.dll',
+  'C:\GOG Games\Gothic 1 Remake Nyras Prologue\G1R\Plugins\FMODStudio\Binaries\Win64\fmodstudio.dll',
+  'C:\GOG Games\Gothic 1 Remake Nyras Prologue\Engine\Binaries\ThirdParty\Ogg\Win64\VS2015\libogg_64.dll',
+  'C:\GOG Games\Gothic 1 Remake Nyras Prologue\Engine\Binaries\ThirdParty\Vorbis\Win64\VS2015\libvorbis_64.dll',
+  'C:\GOG Games\Gothic 1 Remake Nyras Prologue\Engine\Binaries\ThirdParty\Vorbis\Win64\VS2015\libvorbisfile_64.dll',
+  'C:\GOG Games\Gothic 1 Remake Nyras Prologue\Engine\Binaries\ThirdParty\Steamworks\Steamv157\Win64\steam_api64.dll',
+  'C:\GOG Games\Gothic 1 Remake Nyras Prologue\G1R\Plugins\THQGDS\Binaries\ThirdParty\THQGDSLibrary\Win64\THQGDSCore_x64_Release.dll',
+]
 
 [dll]
 "galaxy64.dll" = "builtin"

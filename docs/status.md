@@ -6,7 +6,7 @@ apps, its own next steps and its own goal:
 | Runtime | Runs | Next | Goal |
 |---|---|---|---|
 | [Xbox Series](#xbox-series) | Doom as a console app, XCL's console test app (50/50) | D3D12.X shaders from RDNA2 code | Minecraft, the Xbox Series build |
-| [Windows x64](#windows-x64) | Stockfish 19, SimpleTriangleDesktop, SimplePBR; Desire, logo to ending; ezEngine's samples; vkQuake (Vulkan); Crimsonland's first quest; on Direct3D 11 Rise of the Tomb Raider, played by hand to London, Shadow of the Tomb Raider, to the flood after its first temple, and Gothic 1 Remake's demo, its first quest | the images of the three big ones made by `pisco build`; their pictures beside Windows' | desktop D3D12 titles |
+| [Windows x64](#windows-x64) | Stockfish 19, SimpleTriangleDesktop, SimplePBR; Desire, logo to ending; ezEngine's samples; vkQuake (Vulkan); Crimsonland's first quest; on Direct3D 11 Rise of the Tomb Raider, played by hand to London, Shadow of the Tomb Raider, to the flood after its first temple, and Gothic 1 Remake's demo, its first quest | the images of the two Tomb Raiders made by `pisco build`; their pictures beside Windows' | desktop D3D12 titles |
 | [Windows x86](#windows-x86) | Narbacular Drop, playable; Tag: The Power of Paint, played through level 3; Prey (2006), played by hand from its first level into the Sphere; Grand Theft Auto: San Andreas, played by hand in its first streets; [VVVVVV](vvvvvv.md), its first rooms, a save and a load as under Wine; Thief Gold (1999), into its first mission by scripted keys; POSTAL, into its first level ([postal.md](postal.md)) | Tag's later levels; MOHAA played by hand on a real GPU; Prey's later levels against Wine's; Thief Gold played by hand | 32-bit Direct3D 9 games of the 2000s |
 | [Linux x64](#linux-x64) | fastfetch 2.71.0; neofetch 7.1.0 (bash, busybox); cowsay 3.8.4 (perl) | threads, signals, writes | statically linked command-line programs |
 | [PS5](ps5.md) | the raymarching tech demo (CPU-drawn, AVX2): its three scenes, pad and music in the browser | more system functions, a GPU (AGC) app | PS5 homebrew |
@@ -43,10 +43,12 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | simple-triangle-desktop | windows-x64 | starts | Wine | `st` |
 | simple-pbr | windows-x64 | starts | Wine | `pbr` |
 | desire | windows-x64 | plays | Wine | `desireplay`, `desire` |
+| metro-exodus | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`; its menu and the opening of its first level in Chrome on a real GPU, with Direct3D 11 and 12; its first 45 seconds compared with Windows by number) | none yet | none yet; `dinput64`, `order` (programs of our own) |
+| metro-exodus-enhanced | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`; its menu and the opening of its first level on the native host with ray tracing; its first tunnel compared with Windows by number) | none yet | none yet; `rays`, `dxil` (programs and modules of our own) |
 | rise-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`; runs in Node with no GPU; played by hand in Chrome on a real GPU from the first mountain to London; nothing compared with Windows) | none yet | `rottr` |
 | shadow-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`; runs in Node with no GPU; played in headless Chrome on a real GPU from its start to the flood after the first temple; nothing compared with Windows) | none yet | `sottr` |
-| gothic-nyras-prologue | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`; its first conversation, its first quest and a save run in headless Chrome on a real GPU, and it was played by hand past the first camp; nothing compared with Windows) | none yet | none yet; `unreal64` (a program of our own) |
-| vkquake | windows-x64 | builds (locked; its three demos run in Node, strict, and in Chrome on a real GPU; its pictures not compared with a native run's) | none yet | none yet; `vulkan`, `vulkanw64` (programs of our own) |
+| gothic-nyras-prologue | windows-x64 | builds (its image by `pisco build`, 11.4 GB, starts a new game and loads a save in headless Chrome; its first conversations, a hunt with its first fight and a save run in headless Chrome on a real GPU, and it was played by hand past the first camp; nothing compared with Windows) | none yet | none yet; `unreal64` (a program of our own) |
+| vkquake | windows-x64 | builds (locked; its three demos run in Node, strict, and in Chrome on a real GPU; its pictures compared with the real one's on Windows, on the native host) | none yet | none yet; `vulkan`, `vulkanw64` (programs of our own) |
 | crimsonland | windows-x64 | starts (its title beside Wine's; its menu and first quest, played by scripted keys in headless Chrome, by eye only) | Wine | `crimsonland` |
 | ez-mesh-render | windows-x64 | builds | Wine | none yet |
 | ez-asteroids | windows-x64 | builds | Wine | none yet |
@@ -269,6 +271,19 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   demos in Node, strict, windowed or full screen. In Chrome it draws them too (67 of its 77 SPIR-V
   modules translate; the other 10 need features the device does not report): about 110 frames a second on the
   M1's GPU at first, 805 to 838 since the work on what a draw costs ([its page](vkquake.md#next)).
+- **Hardware ray tracing** ([native-host.md](native-host.md)): a native host, wgpu under Node, has Vulkan's ray queries and
+  acceleration structures. vkQuake's ray traced shadows on an RTX 5080 Laptop are the real vkQuake's in 116 of 120 pictures,
+  on Vulkan and on Direct3D 12. Direct3D 12's
+  `RayQuery` prints in our own program what NVIDIA's and Intel's drivers do. It has a window, input and sound, and vkQuake
+  is played in it. PISCO Play starts a game on it.
+- **Metro Exodus Enhanced Edition** ([metro-exodus-enhanced.md](metro-exodus-enhanced.md)), GOG's build, lit by ray tracing alone: a
+  first iteration on the native host. The opening of its first level runs, its first tunnel at 49.5 frames a second in 1920x1200 on an
+  RTX 5080 Laptop, and looks as the real one does there. Open: its texts are Ukrainian, as in the 2019 game.
+- **Metro Exodus** ([metro-exodus.md](metro-exodus.md)), GOG's build: a first iteration. It starts, and the opening of its
+  first level runs at about 60 frames a second with Direct3D 12 (about 45 with 11) at its highest quality, 1920x1080, on an RTX 5080
+  Laptop. On the native host its ray tracing works too (`DispatchRays`): the tunnel at about 60, in 1920x1200, the light as in the
+  real game. Next: played past the first tunnel, its image made by `pisco build`.
+  Open debt: its texts are Ukrainian ([what is known, and four guesses](metro-exodus.md#open-debt-its-texts-are-ukrainian)).
 - **Rise of the Tomb Raider** ([rise-of-the-tomb-raider.md](rise-of-the-tomb-raider.md)), GOG's build: census
   done (RT0), and its code builds from an installed folder (RT1): `tests/run.sh rottr` lifts its six images (3.87
   million instructions, 77 not lifted, 958 jump tables) and compiles a wasm64 module of 67 MB in about 2 minutes on
@@ -300,8 +315,12 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   headless Chrome on an M1 it plays its films, its menu, the first conversation and the first quest; it saves, and goes on
   from the save in a new page. At 1920x1080 it draws 4.6 to 5 frames a second at the settings it picks by itself and 8 to
   13 at medium: the graphics card is the limit. At 1280x720 and medium settings, which its recipe does not choose, the first
-  conversation runs at about 16. It was played by hand past the first camp into the mine; nothing there was measured.
-  `pisco build` has not made its image, and its pictures were not compared with Windows'.
+  conversation runs at about 16. It was played by hand past the first camp into the mine, whose tunnel was measured on a first visit.
+  `pisco build` makes its image from the installed game, whose digest the recipe holds, and `pisco open` plays it. A script
+  played it on past the first fight. Its pictures on Direct3D 11 were not compared with Windows', and it was not
+  played to its end. On the native host it runs with its default, Direct3D 12 (Nanite, Lumen, virtual shadow maps), into the first camp: 28 to
+  29 frames a second at the preset it picks, 2560x1600, on an RTX 5080 Laptop, where the real game makes 45. Its light and its materials there are the
+  real game's at three presets.
 - **Crimsonland** ([crimsonland.md](crimsonland.md)), Steam's version 1.3.5.2: its four images build (796,814
   instructions, 6 not lifted) into a module of 13.7 MB, and `pisco build` makes its image from an installed copy. In
   headless Chrome with no graphics card its first quest was played to its end, and the profile is kept; Steam's library
@@ -331,11 +350,15 @@ Wine at run time). Wine is the oracle it is compared with. What the game needs, 
   installer by sha256, CPU features, registry values, DLL choices) built into an OCI image layout: ordered
   file layers that map onto `rt/vfs.c`'s overlay, the module, content-addressed so lifting and compiling are
   cached. An app's own layers are built locally and never published.
+- **OpenGL 2.1 for 64-bit programs** (the library `opengl32`, `rt/windows-x64/opengl32.c`): GLSL 1.10 and 1.20 become WGSL when a
+  program is linked (`gl_glsl.c`, validated by naga), textures with mipmaps, framebuffer objects, buffer objects, several contexts.
+  `tests/run.sh opengl64` reads its pixels back in Chrome, at `scale=2` too, and checks what 33 groups of GLSL expressions give. Not done:
+  the fixed-function pipeline, the stencil test, GLSL functions and arrays ([the list](spec/platforms/windows.md)). No game has run on it yet.
 - **A game that asks Steam** (the library `steam`, `rt/windows-x86/steam.c`, `rt/windows-x64/steam.c`): the Steam client on the player's computer is
   asked and its answer passed on, in Node and in `pisco open`'s page ([research/steam.md](research/steam.md#a-game-that-asks-steam);
   `tests/run.sh steam steam64`). It answers a recent SDK (1.62), and for 32 bits the DLLs of 2013 to 2015, whose functions
   give the interfaces; no game with those has run after a yes yet. `pisco-steam` itself was run on a signed-in Steam on Linux
-  (one yes, one no, both right). Next: on a Mac.
+  (one yes, one no, both right) and on Windows (17 yes, two no, all right). Next: on a Mac.
 
 M0 to M7 are done (2026-11-24 to 2026-11-25): the census and the Wine oracle, the 32-bit lifter, the Win32 process,
 the session on a virtual clock in Node, Direct3D 9 on WebGPU and GDI text, FMOD 3 with input and saves, the image
@@ -380,12 +403,12 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
   high unpacks and the packs arranged to agree; `fixtures/mmx` prints Wine's 63 lines, two of `cvtpi2ps` added later, and 28 of SSSE3's on MMX registers, which a real CPU gave), `push`/`pop` of DS, ES and SS
   in a flat address space, and Miles' hand-written mixer found as code (balanced segment saves are not data).
 - **Images**: a `wise` extract step (a Wise installer and the InstallShield 5 / 6 cabinets inside it, read without
-  running either), `[code] load` (DLLs an app loads itself from its folder or below it, lifted with it), `[files]`
+  running either), `[code] load` (DLLs an app loads itself, lifted with it), `[files]`
   (the settings a setup step writes).
 - **The process**: DLLs loaded on demand (DllMain at LoadLibrary, PROCESS_DETACH at the last FreeLibrary, the
   sections read again on a second load), files still open at the end saved as Windows would have written them,
   wsock32's ordinals that differ from ws2_32's (10, 11, 12).
-- **user32**: input as window messages (`WM_KEYDOWN`, `WM_CHAR` from TranslateMessage, the mouse's), `GetMessageA`,
+- **user32**: input as window messages (`WM_KEYDOWN`, `WM_CHAR` from TranslateMessage, the mouse's), `GetMessageA`, a message queue for each thread,
   timers, the cursor (moved by the page's motion under Pointer Lock, set by `SetCursorPos`), display modes.
 - **OpenGL 1.1** (`[libraries.opengl32]`, `rt/windows-x86/opengl32.c`): immediate mode and client arrays packed into
   one vertex stream, two texture units with their environments as WGSL (`gl_ffp.c`, every key validated by naga in
@@ -597,6 +620,8 @@ What it brought to the runtime so far:
   bigread, nor the reading of large files. The build and the half in Node
   passed that time, and the same commit passed when run again. Cause not known. Since then `run-chrome` says at a timeout
   what Chrome answered to `Page.navigate` and which address the page is at: the next hang's log has both.
+- Metro Exodus shows its texts in Ukrainian; on Windows they are English. A check of the game's own is not passed here. Cause not
+  known; left open on 2026-12-29 ([what was ruled out, and four guesses](metro-exodus.md#open-debt-its-texts-are-ukrainian)).
 - A movie Bink 2 plays through DirectSound loses about a second of its sound on a virtual clock, at other places in
   each run; on the host's clock it is whole. Cause not known ([spec/sessions.md](spec/sessions.md), Time).
 - A malformed cabinet can stop `pisco` with a panic of the `cab` library (0.6.0) where an error should be said: a file
