@@ -352,6 +352,10 @@ Wine at run time). Wine is the oracle it is compared with. What the game needs, 
   installer by sha256, CPU features, registry values, DLL choices) built into an OCI image layout: ordered
   file layers that map onto `rt/vfs.c`'s overlay, the module, content-addressed so lifting and compiling are
   cached. An app's own layers are built locally and never published.
+- **OpenGL 2.1 for 64-bit programs** (the library `opengl32`, `rt/windows-x64/opengl32.c`): GLSL 1.10 and 1.20 become WGSL when a
+  program is linked (`gl_glsl.c`, validated by naga), textures with mipmaps, framebuffer objects, buffer objects, several contexts.
+  `tests/run.sh opengl64` reads its pixels back in Chrome, at `scale=2` too, and checks what 33 groups of GLSL expressions give. Not done:
+  the fixed-function pipeline, the stencil test, GLSL functions and arrays ([the list](spec/platforms/windows.md)). No game has run on it yet.
 - **A game that asks Steam** (the library `steam`, `rt/windows-x86/steam.c`, `rt/windows-x64/steam.c`): the Steam client on the player's computer is
   asked and its answer passed on, in Node and in `pisco open`'s page ([research/steam.md](research/steam.md#a-game-that-asks-steam);
   `tests/run.sh steam steam64`). It answers a recent SDK (1.62), and for 32 bits the DLLs of 2013 to 2015, whose functions
