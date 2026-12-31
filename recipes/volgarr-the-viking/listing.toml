@@ -6,11 +6,11 @@ type = "game"
 title = "Volgarr the Viking"
 year = 2013
 maker = "Crazy Viking Studios"
-blurb = "A 2013 action game. PISCO builds it from your own copy; nobody has seen it start yet."
+blurb = "A 2013 action game. PISCO builds it from your own copy, and it plays beside your Steam."
 about = """
 A side-scrolling action game in the manner of the arcades, in the 32-bit Windows version that Steam installs.
 
-It has not been seen running yet. When it starts, the game asks Steam whether it may, and PISCO passes that question to the Steam you are signed in to on the same computer. Without a yes from it, the game closes. After one it runs offline, without achievements and leaderboards.
+It plays: its menu, its first steps and into its first world were seen, by scripted keys. No person has played it through yet, and whether its saved game is kept is not known. When it starts, the game asks Steam whether it may, and PISCO passes that question to the Steam you are signed in to on the same computer. Without a yes from it, the game closes. After one it runs offline, without achievements and leaderboards.
 
 We may not give it to you. The files never leave your computer.
 """
