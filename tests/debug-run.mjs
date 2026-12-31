@@ -3,7 +3,7 @@
 // with a clock, a back end and a window made up here. No GPU, no app.
 import assert from 'node:assert/strict'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import { masked, maskedIn, maskFor, openRun, tagsOf } from '../web/gpu/debug-run.mjs';
-import { figures, framesOf, readRun, said, within } from '../tools/debug-run.mjs';
+import { figures, framesOf, loadOf, readRun, said as saidOf, within } from '../tools/debug-run.mjs';
 
 const top = fs.mkdtempSync(path.join(os.tmpdir(), 'pisco-debug-run-')); let made = 0;
 const memory = { buffer: { byteLength: 65536 } }, gpu = { name: 'A GPU', driver: '1', backend: 'metal', rays: true };
@@ -50,7 +50,7 @@ try {
   }
   { // what the native host says of itself in each sample: the time its thread was busy and its processor time since the sample
     // before, in ms, and the process's memory. Of the computer, its system and never its name; every setting of its list
-    const all = ['SW_GPU_BACKEND', 'SW_GPU_NAME', 'SW_GPU_RAYS', 'SW_GPU_HITCHES', 'SW_WINDOW', 'SW_DISPLAY', 'SW_CLOCK', 'SW_PACE', 'SW_ENVIRON'];
+    const all = ['SW_GPU_BACKEND', 'SW_GPU_NAME', 'SW_GPU_RAYS', 'SW_GPU_HITCHES', 'SW_GPU_LOAD', 'SW_WINDOW', 'SW_DISPLAY', 'SW_CLOCK', 'SW_PACE', 'SW_ENVIRON'];
     const m = make({ most: 2, env: Object.fromEntries([...all, 'SW_SAVES', 'PATH'].map((k) => [k, 'v'])) }); m.run.drawn({ backend: m.backend, memory, gpu });
     const busy = Date.now() + 80; let x = 0; while (Date.now() < busy) x += Math.sqrt(x + 1);
     m.at(1); m.at(2); await new Promise((go) => setTimeout(go, 40)); m.at(3); m.at(4); await m.run.end();
@@ -59,7 +59,7 @@ try {
     assert(one.memory.process > 16 << 20 && one.memory.process < 2 ** 36, `memory ${one.memory.process}`); assert.equal(one.memory.app, 65536); assert.equal(one.memory.heap, undefined);
     assert.deepEqual(Object.keys(r.start.settings).sort(), [...all].sort()); assert.equal(r.start.computer.system, process.platform); assert.equal(typeof r.start.computer.load, 'number'); assert.equal(r.start.page, undefined);
     // (the reader says the process's memory, in GiB)
-    const words = said(m.folder).join('\n'); assert(words.includes(`, ${(r.samples.at(-1).memory.process / 2 ** 30).toFixed(1)} GiB`), words); assert(!words.includes("the app's memory")); assert(!words.includes('in a page'));
+    const words = saidOf(m.folder).join('\n'); assert(words.includes(`, ${(r.samples.at(-1).memory.process / 2 ** 30).toFixed(1)} GiB`), words); assert(!words.includes("the app's memory")); assert(!words.includes('in a page'));
   }
   { // more frames than a sample holds: it ends early, and no frame is lost or counted twice between two
     const m = make({ most: 4 }); m.run.drawn({ backend: m.backend, memory, gpu }); let t = 0; const want = [];
@@ -79,6 +79,32 @@ try {
     const m = make({ most: 2 }); await new Promise((go) => setTimeout(go, 20));   // (several samples are on their way to it)
     m.run.drawn({ backend: m.backend, memory, gpu }); fs.rmSync(path.join(m.folder, 'samples'), { recursive: true }); fs.writeFileSync(path.join(m.folder, 'samples'), '');
     for (let i = 0; i < 9; i++) m.at(i); await m.run.end(); m.at(5); await m.run.end(); assert.equal(m.said.length, 1); assert.match(m.said[0], /^debug run: .*nothing more is recorded$/);
+  }
+  { // level "gpu": how busy the GPU and the host's threads were, counted from the moment the app opened its GPU; by pipeline at the end
+    const m = make({ most: 4, env: { SW_GPU_LOAD: '2', SW_OTHER: 'x' } }), spent = { thread: { gpu: 100, encode: 50, waited: 7 }, gpu: { busy: 1000, submissions: 10, by: [[0, 10, 400], [7, 10, 600], [9, 1, 0]] } };
+    const named = new Map([[7, 'render /Users/somebody/shader.vs'], [9, 'never used']]);
+    m.run.drawn({ backend: m.backend, memory, gpu, load: () => structuredClone(spent), named });
+    const more = (gpuMs, n) => { spent.thread.gpu += gpuMs / 2; spent.thread.encode += 1; spent.gpu.busy += gpuMs; spent.gpu.submissions += n; spent.gpu.by[1][1] += n; spent.gpu.by[1][2] += gpuMs; };
+    for (let i = 1; i <= 3; i++) m.at(i * 10); more(30, 6); m.at(40);     // (a sample ends with its fourth frame: 3 intervals, and the GPU 30 ms)
+    for (let i = 5; i <= 7; i++) m.at(i * 10); more(80, 8); m.at(80);     // (and another: 4 intervals, 80 ms)
+    m.at(90); more(10, 2); spent.gpu.by[0][1] += 3; spent.gpu.by[0][2] += 5; await m.run.end();   // (and what it did between passes)
+    const r = readRun(m.folder), totals = r.samples.map((s) => s.total.load); assert.deepEqual(r.start.settings, { SW_GPU_LOAD: '2' });
+    assert.deepEqual(totals[0], { thread: { gpu: 15, encode: 1, waited: 0 }, gpu: { busy: 30, submissions: 6 } }); assert.deepEqual(totals[1].gpu, { busy: 110, submissions: 14 }); assert.equal(totals[0].by, undefined);
+    assert.deepEqual(totals.at(-1).by, [['render /Users/~/shader.vs', 16, 120], ['between passes', 3, 5]]); assert.equal(r.samples.at(-1).last, true);   // (what the GPU did before the app's first frame is not counted; a name is masked as a line is)
+    const whole = loadOf(r); assert.deepEqual([whole.frames, whole.gpu.busy, whole.gpu.submissions, whole.thread.gpu, whole.thread.encode], [8, 120, 16, 60, 3]);
+    const part = loadOf(r, { from: r.samples[1].from / 1000 + 0.0001, to: r.samples[1].to / 1000 }); assert.deepEqual([part.frames, part.gpu.busy, part.gpu.submissions], [4, 80, 8]);   // (of a part: the samples that hold it, whole)
+    assert.equal(loadOf(r, { from: 99 }), null); assert.deepEqual([loadOf(r, { last: 0.005 }).frames, loadOf(r, { last: 0.005 }).gpu.busy], [1, 10]); assert.deepEqual([loadOf(r, { to: 0.04 }).frames, loadOf(r, { to: 0.04 }).gpu.busy], [3, 30]);
+    assert.equal(saidOf(m.folder, { from: 99 }).find((l) => l.startsWith('  load')), '  load   none in the part asked for');
+    const line = saidOf(m.folder).find((l) => l.startsWith('  load')); assert.match(line, /^ {2}load {3}0\.0 to 0\.1 s, 8 frames, ms a frame: the GPU 15\.00 \(133 % of the time\) in 2\.0 submissions; this thread [\d.]+; the add-on's: gpu 7\.50, encode 0\.38$/);
+    assert.match(saidOf(m.folder).find((l) => l.includes('by pipeline')), /whole run: 100 % render \/Users\/~\/shader\.vs \(16 times\); 4 % between passes \(3 times\)$/);
+    // a sample that was lost: the one after it is left out, since it would count the lost one's time as its own
+    fs.rmSync(path.join(m.folder, 'samples/000002.json.gz')); const cut = loadOf(readRun(m.folder)); assert.deepEqual([cut.frames, cut.gpu.busy], [3, 30]);
+    // without a meter the samples say nothing of it, and neither does the reader; a GPU without times says so
+    const plain = make({ most: 4 }); plain.run.drawn({ backend: plain.backend, memory, gpu }); plain.at(1); await plain.run.end(); assert.equal(readRun(plain.folder).samples[0].total.load, undefined); assert.equal(loadOf(readRun(plain.folder)), null); assert(!saidOf(plain.folder).some((l) => l.includes('load')));
+    const blind = make({ most: 4 }); blind.run.drawn({ backend: blind.backend, memory, gpu, load: () => ({ thread: { gpu: 1 }, gpu: null }), named: null }); blind.at(1); blind.at(2); await blind.run.end();
+    assert.deepEqual(readRun(blind.folder).samples[0].total.load, { thread: { gpu: 0 }, gpu: null }); assert.match(saidOf(blind.folder).find((l) => l.startsWith('  load')), /the GPU says no times; /);
+    // (a meter that breaks is left, and the run goes on)
+    const broken = make({ most: 4 }); broken.run.drawn({ backend: broken.backend, memory, gpu, load: () => { throw new Error('gone'); } }); broken.at(1); await broken.run.end(); assert.equal(readRun(broken.folder).samples.length, 1); assert.deepEqual(broken.said, []);
   }
   { // an app that never opened its GPU
     const m = make(); await m.run.end(); const r = readRun(m.folder); assert.equal(r.gpu, null); assert.deepEqual(r.samples, []);

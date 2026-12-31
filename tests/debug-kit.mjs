@@ -5,7 +5,7 @@
 // collector, and the collector hands the archive out. The programs are made up here: no GPU, no app, nothing fetched.
 import assert from 'node:assert/strict'; import { spawn, spawnSync } from 'node:child_process'; import crypto from 'node:crypto'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import { check, linesOf } from '../tools/debug/check.mjs'; import { placeAt } from '../tools/debug/send.mjs'; import { beside, collector } from '../tools/debug/collect.mjs'; import { fetched, makeKit, nodeOf, TARGETS } from '../tools/debug/kit.mjs';
-import { launch, marked } from '../tools/debug/launch.mjs'; import { launchesOf, planOf, runSteps } from '../tools/debug/steps.mjs'; import { readRun, runsOf, said as saidOf, within } from '../tools/debug-run.mjs';
+import { launch, marked } from '../tools/debug/launch.mjs'; import { launchesOf, levelEnv, LEVELS, planOf, runSteps } from '../tools/debug/steps.mjs'; import { readRun, runsOf, said as saidOf, within } from '../tools/debug-run.mjs';
 import zlib from 'node:zlib'; import net from 'node:net';
 
 const top = fs.mkdtempSync(path.join(os.tmpdir(), 'pisco-debug-kit-')), servers = [], root = path.resolve(import.meta.dirname, '..'); let made = 0;
@@ -68,6 +68,7 @@ try {
     wrong(one({ run: ['x'], copies: { '../out': '{image}' } }), /"\.\.\/out" is no place in \{temp\}/); wrong(one({ run: ['x'], copies: { '/etc/x': '{image}' } }), /is no place in \{temp\}/); wrong(one({ run: ['x'], copies: { 'a/../../b': '{image}' } }), /is no place/); wrong(one({ run: ['x'], copies: { home: '{imge}' } }), /\{imge\} is nothing/);
     wrong(one({ run: ['x'], copies: { '..\\out': '{image}' } }), /is no place in \{temp\}/); wrong(one({ run: ['x'], copies: { 'C:x': '{image}' } }), /is no place in \{temp\}/); wrong(one({ run: ['x'], marks: { report: 'r' }, part: { 'to-mark': 'report', last: 0 } }), /"part": \{/);
     // (a word is one the file gives: nothing every object has by itself)
+    wrong(one({ run: ['x'], level: 'trace' }), /"level": "run" or "gpu", of a "run"/); wrong(one({ outside: ['x'], level: 'gpu' }), /"level": "run" or "gpu", of a "run"/); wrong(one({ check: ['x'], expect: 'e', level: 'gpu' }), /"level": /);
     wrong(one({ run: ['{constructor}'] }), /\{constructor\} is nothing it holds/); wrong(one({ run: ['x'], part: { 'to-mark': 'constructor' } }), /"part": \{/); wrong(one({ run: ['x'], each: { toString: ['1'] } }), /"toString" is no word/);
     wrong({ name: 'a', steps: [{ name: 'one', run: ['x'] }, { name: 'one', run: ['y'] }] }, /step 2 \("one"\): another step has this name/); wrong({ name: 'a', steps: [{ name: 'a, b', run: ['x'] }] }, /no comma/);
     fs.writeFileSync(path.join(d, 'a.steps.json'), '{ "name": '); assert.throws(() => planOf(path.join(d, 'a.steps.json')), /a\.steps\.json: /);
@@ -79,6 +80,9 @@ try {
       { name: 'the game itself', outside: ['{image}/game', '--rays', '{rays}'], each: { rays: ['1', '0'] }, cwd: '{temp}' },
     ] }));
     assert.deepEqual(plan.holds, { image: path.join(d, 'image'), expected: path.join(d, 'expected.txt') });
+    // (a step's level is the host's variable for it; one the step sets itself stays)
+    { const lv = (step) => launchesOf(planOf(stepsFile(dir(), { name: 'levels', steps: [{ name: 'one', run: ['x'], ...step }] })), 'linux')[0].env;
+      assert.deepEqual(lv({ level: 'gpu' }), { SW_GPU_LOAD: '1' }); assert.deepEqual(lv({ level: 'gpu', env: { SW_GPU_LOAD: '2', A: 'b' } }), { SW_GPU_LOAD: '2', A: 'b' }); assert.deepEqual(lv({ level: 'run' }), {}); assert.deepEqual(lv({}), {}); assert.deepEqual(levelEnv('gpu', { B: '1' }), { B: '1', SW_GPU_LOAD: '1' }); assert.deepEqual(LEVELS, ['run', 'gpu']); }
     // (two words: the first turns slowest. A value is put in as it is, and not read again for words: it may hold a "{" of its own)
     const two = planOf(stepsFile(dir(), { name: 'two', steps: [{ name: 'both', outside: ['p', '{a}{b}', '{temp}/x'], each: { a: ['1', '2'], b: ['x', '{fast}'] } }] }));
     assert.deepEqual(launchesOf(two, 'linux').map((l) => l.command[1]), ['1x', '1{fast}', '2x', '2{fast}']); assert.deepEqual(launchesOf(two, 'linux', '/a {b} place')[1].command, ['p', '1{fast}', '/a {b} place/x']); assert.equal(launchesOf(two, 'linux')[0].command[2], '{temp}/x');
@@ -276,9 +280,13 @@ try {
     const file = stepsFile(d, { name: 'cli', holds: { game: 'game' }, steps: [{ name: 'fine', outside: [process.execPath, '-e', 'console.log(1)'] }, { name: 'not fine', outside: [process.execPath, '-e', 'process.exit(4)'] }, { name: 'held', outside: [process.execPath, '-e', '0', '{game}'] }] });
     const all = run('steps', '--runs', runs, file); assert.equal(all.status, 1, all.stderr); assert.match(all.stderr, /2 of 3 as they should be/); assert.equal(run('steps', '--runs', runs, file, 'fine').status, 0);   // (a step that was not as it should be is the end's code)
     for (const [args, says] of [[['steps', '--most', '5', file], /steps has no option --most/], [['steps', file, '--runs', runs], /--runs comes before the steps file/], [['kit', '--tag', 'a=b', file], /kit has no option --tag/], [['kit', '--key', 'k', file], /a kit carries no key/], [['kit', file, '--node', 'none'], /--node comes before the steps file/], [['kit', file, file], /a kit is made of one steps file/],
-      [['kit', '--for', 'windows', file], /--for windows: darwin-arm64/], [['kit', '--to', 'http://example.org', file], /a place is https/], [['kit', path.join(d, 'absent.json')], /absent\.json: /], [['send', '--mark', 'a=b'], /send has no option --mark/], [['collect', '--tag', 'a=b'], /collect has no option --tag/]]) { const r = run(...args); assert.equal(r.status, 2, `${args.join(' ')}: ${r.stderr}`); assert.match(r.stderr, says); }
+      [['kit', '--for', 'windows', file], /--for windows: darwin-arm64/], [['kit', '--to', 'http://example.org', file], /a place is https/], [['kit', path.join(d, 'absent.json')], /absent\.json: /], [['send', '--mark', 'a=b'], /send has no option --mark/], [['run', '--level', 'trace', 'x'], /--level trace is not there yet/], [['run', '--level', 'all', 'x'], /--level all: run, gpu/], [['run', '--level', 'gpu', '--outside', 'x'], /--level gpu is of an app on the native host/], [['steps', '--level', 'gpu', file], /steps has no option --level/], [['collect', '--tag', 'a=b'], /collect has no option --tag/]]) { const r = run(...args); assert.equal(r.status, 2, `${args.join(' ')}: ${r.stderr}`); assert.match(r.stderr, says); }
     const out = path.join(d, 'kits'), k = run('kit', '--node', 'none', '--out', out, '--for', 'linux-x64', '--to', 'https://a-computer.example.ts.net:8460', file); assert.equal(k.status, 0, k.stderr);
     assert.equal(k.stdout, 'curl -f https://a-computer.example.ts.net:8460/kits/cli-linux-x64.tgz | tar xz && ./cli-linux-x64/run\n'); assert(fs.existsSync(path.join(out, 'cli-linux-x64.tgz'))); assert.match(k.stderr, /the kit is .*cli-linux-x64\.tgz/);
+    // the level is the app's environment: an app that never started says it in the launcher's own start
+    { const quiet = Object.fromEntries(Object.entries(env).filter(([k]) => k !== 'SW_GPU_LOAD')), at = (r) => readRun(path.join(r, fs.readdirSync(r)[0])).start, r1 = path.join(d, 'level-1'), r2 = path.join(d, 'level-2');
+      assert.notEqual(node([cli, 'run', '--level', 'gpu', '--runs', r1, path.join(d, 'no-app.wasm'), 'no.exe'], { env: quiet }).status, 0); assert.deepEqual([at(r1).launcher, at(r1).settings.SW_GPU_LOAD], [true, '1']);
+      node([cli, 'run', '--runs', r2, path.join(d, 'no-app.wasm'), 'no.exe'], { env: quiet }); assert.equal(at(r2).settings.SW_GPU_LOAD, undefined); }
     // run: the time it may take, and the part its figures are of, kept with its end
     const slow = run('run', '--outside', '--runs', runs, '--most', '0.4', '--mark', 'up=^up', '--to-mark', 'up', '--last', '1', process.execPath, '-e', 'console.log("up"); setInterval(() => {}, 1000)'); assert.equal(slow.status, 1, slow.stderr); assert.match(slow.stderr, /ended by the launcher, which waits 0\.4 s/);
     const end = readRun(path.join(runs, fs.readdirSync(runs).sort().at(-1))).end; assert.equal(end.late, 0.4); assert.deepEqual(end.part, { toMark: 'up', last: 1 });

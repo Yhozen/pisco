@@ -66,7 +66,8 @@ export async function startNative({ memory, ring, wide, read, log, capture = nul
       frames = f.index + 1; for (const l of load?.() ?? []) log(l);
       at = f.index + 1; last = performance.now();
     } });
-  run?.drawn({ backend: s, memory, window, gpu: { name: adapter.info.device, driver: adapter.info.driver, backend: adapter.info.backend, rays: !!device.rays, ...(window ? { screen: window.screen, hz: window.hz } : {}) } });
+  // (with SW_GPU_LOAD a debug run keeps how busy the GPU and the add-on's threads were: its level "gpu", docs/debug-runs.md)
+  run?.drawn({ backend: s, memory, window, ...(+process.env.SW_GPU_LOAD ? { load: () => JSON.parse(device.native.load()), named: device.named } : {}), gpu: { name: adapter.info.device, driver: adapter.info.driver, backend: adapter.info.backend, rays: !!device.rays, ...(window ? { screen: window.screen, hz: window.hz } : {}) } });
   return {
     backend: s, device, features, get errors() { return s.errors.count; },
     // (what an app that ends has still to give: the frames read back, the GPU's last work)

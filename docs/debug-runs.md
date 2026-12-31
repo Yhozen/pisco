@@ -31,6 +31,35 @@ characters without a comma. They are what the person says of the run. What the h
 queries (`gpu.json`), and whether structures for rays were built at all (`total.rays` of a sample). A run tagged `rays=1` in which
 none was built traced nothing.
 
+## Levels
+
+How much a run records. A level is asked for by its name, and each has what the one before it has.
+
+| Level | Records | Where |
+|---|---|---|
+| `run`, the default | each frame's time, the long frames with what they waited for, the counters, what was printed with its times, the marks, how it ended, the power | the native host, and a page |
+| `gpu` | how busy the GPU and the host's threads were | the native host |
+| `trace` | for some seconds, what each thread did, as a file Perfetto opens | [not there yet](#not-there-yet) |
+| `capture` | a frame's GPU commands | not there yet |
+
+`gpu` is `--level gpu` of the launcher, `"level": "gpu"` of a step, or `SW_GPU_LOAD=1` beside `SW_DEBUG_RUN`: the
+[native host's meter](native-host.md), kept in every sample. The reader has a line for it (Horizon's forest on an M1):
+
+```
+  load   37.5 to 55.8 s, 7472 frames, ms a frame: the GPU says no times; this thread 1.15; the add-on's: destroy 0.64, encode 1.21, gpu 0.42, line 0.97, make 0.05, submit 0.15, waited 0.14, writes 0.01
+```
+
+`this thread` is Node's, which reads the app's commands. The add-on's are its GPU thread (`gpu`, of which `groups` and `make`),
+the threads that encode (`encode`), and the line that submits (`line`, of which `submit`, `writes` and `destroy`; `waited`: how
+long it had nothing to do). The line is of the samples that hold the part asked for, each whole: a sample says what its ten
+seconds took.
+
+Where the GPU gives times between a submission's commands, the line has `the GPU 2.31 (75 % of the time) in 3.0 submissions`: its
+own time by its timestamps, at each submission's begin and its end. Near 100 % of the time, the GPU is what a frame waits for; far
+below, it is the threads. With `SW_GPU_LOAD=2` in the environment the run's last sample then has the pipelines the GPU spent most
+of its time on, by their shaders' names, and the reader says the first six. **An Apple GPU gives no such times** through Metal
+(only where a pass begins and ends), so a Mac's run has the threads and `the GPU says no times`. Vulkan and Direct3D 12 give them.
+
 ## The launcher
 
 ```sh
@@ -50,6 +79,7 @@ recorder, and stays until the app has ended and the run is sent. The app's own s
 | `--mark <name>=<pattern>` | each line the app prints that the pattern (a regular expression) finds is a moment of that name. `tools/debug-run.mjs --from-mark <name> --to-mark <name>` then reads the frames between two: a benchmark's flight, without the loading before it |
 | `--add <name>=<path>` | after the app ended, the file at the path is kept in the run as `files/<name>`: the app's own report, a picture. Of a folder, the newest file this run wrote there: an older one is not this run's, and a link in the folder is not followed. 8 MiB at most |
 | `--most <seconds>` | the app is ended when it takes longer, and the run's end says so |
+| `--level run` or `gpu` | [how much is recorded](#levels). Not `gpu` with `--outside`: a program of this computer is not measured from the inside |
 | `--from-mark <name>`, `--to-mark <name>`, `--last <seconds>` | the part of the run its figures are read of, kept with it: between two of its marks, or the seconds before one (`--to-mark report --last 12`: a benchmark's flight, which ends where the app prints its report). Whoever reads the run reads that part, unless told another |
 | `--to <url>`, `--key <file>` | a place, and the file with its key if it asks for one; more than once. Without `--to`: `--places <file>`, else `debug.json` in PISCO's home folder |
 | `--runs <folder>` | where runs are kept |
@@ -195,6 +225,7 @@ of the folder, or at nothing, is refused when the kit is made: a kit carries fil
 | `"tags"`, `"marks"`, `"add"` | as `--tag`, `--mark` and `--add`. A path of `"add"` may begin with `~`, the person's own folder. What `"copies"` put there keeps its age: of a folder a step adds, only a file the step itself wrote is taken |
 | `"env"`, `"environ"` | the environment of the host or the program; the app's own (`SW_ENVIRON`) |
 | `"most"` | seconds: it is ended when it takes longer (of a check, each time), with every program it started |
+| `"level": "gpu"` | of a `"run"`: [how much it records](#levels), as `--level` |
 | `"part": { "to-mark": "report", "last": 12 }` | the part of a run its figures are read of, as `--from-mark`, `--to-mark` and `--last` |
 | `"copies": { "<a place in {temp}>": "<from>" }` | put there before it starts: a game's settings, in a home of its own |
 
@@ -310,10 +341,11 @@ has no `"last": true` was cut short, and up to 10 s of it are lost: `end.json` t
 had no launcher, or the launcher itself was ended; a page's, when the page was thrown away or crashed.
 
 A `start.json` with `"launcher": true` is the launcher's own: of a program of this computer (`"outside": true`), or of an app that
-ended before its host could write one. One with `"page": true` is a page's: its `computer` is what the browser says (`system`;
-`agent`, the whole of its name for itself; `threads`; `memory`, which a browser rounds and caps at 8 GiB; `screen` and `ratio`),
-and its settings are those of its own list that the page's address has: `SW_CLOCK`, `SW_PACE`, `SW_ENVIRON`, `scale`, `aniso`,
-`present`, `pipelines`, `warmup`, `foresight`, `pieces`, `storage`, `without`, `pace`, `hitches`.
+ended before its host could write one (with the settings it was started with). One with `"page": true` is a page's: its
+`computer` is what the browser says (`system`; `agent`, the whole of its name for itself; `threads`; `memory`, which a browser
+rounds and caps at 8 GiB; `screen` and `ratio`), and its settings are those of its own list that the page's address has:
+`SW_CLOCK`, `SW_PACE`, `SW_ENVIRON`, `scale`, `aniso`, `present`, `pipelines`, `warmup`, `foresight`, `pieces`, `storage`,
+`without`, `pace`, `hitches`.
 
 Of a sample, times are milliseconds since the run began (`start.json`'s `began`) unless said otherwise:
 
@@ -326,12 +358,13 @@ Of a sample, times are milliseconds since the run began (`start.json`'s `began`)
 | `memory` | bytes: the process's (`process`; null in a page's run), the app's own memory (`app`), and in a page what its scripts hold (`heap`), where the browser says it |
 | `long` | the frames of 50 ms and more (`SW_GPU_HITCHES` sets another length; in a page, `hitches=` in its address), each with [what it waited for](rendering.md#a-long-frame-named) |
 | `total` | counted since the run began, so that a lost sample loses no count: frames, draws, dispatches, errors by kind, pipelines and waits for them, structures for rays, sound |
+| `total.load` | level `gpu`: ms since the app opened its GPU. `thread`: what each of the add-on's threads spent, by kind; `gpu`: `busy`, the GPU's own time, and its `submissions`, or null where the GPU gives no times; in the last sample with `SW_GPU_LOAD=2`, `by`: the 40 pipelines it spent most on, each `[name, times, ms]` |
 
 Every frame's time is kept, not percentiles: those of 10 s cannot be put together into one for a run.
 
 ## What is in them of the person
 
-The settings kept on the native host are `SW_GPU_BACKEND`, `SW_GPU_NAME`, `SW_GPU_RAYS`, `SW_GPU_HITCHES`, `SW_WINDOW`, `SW_DISPLAY`, `SW_CLOCK`,
+The settings kept on the native host are `SW_GPU_BACKEND`, `SW_GPU_NAME`, `SW_GPU_RAYS`, `SW_GPU_HITCHES`, `SW_GPU_LOAD`, `SW_WINDOW`, `SW_DISPLAY`, `SW_CLOCK`,
 `SW_PACE` and `SW_ENVIRON` (what the app is given as its environment: no secret belongs there). The app's files, its saves and its
 shaders are not in them. A page keeps its own list ("The files", above).
 
@@ -373,7 +406,13 @@ It says what the app says: of the 4,122 frames of one flight Horizon gives a mid
 
 ## Not there yet
 
-- How busy the GPU and the add-on's thread are.
+- The GPU's own time on a Mac: the meter would have to take it from the passes' begin and end, as the page's back end does.
+- Level `gpu` in a page. The page's back end times passes only for an app's own timestamps (`web/gpu/times.js`), which is where
+  a meter for every frame would go.
+- Level `trace`: our own spans kept in memory for some seconds and written as a file Perfetto opens, and in a page Chrome's own
+  trace beside it (`TRACE=` of `tools/run-chrome.mjs` records one now, by hand). A trace slows the app, so the seconds it covers
+  will be a marked part of the run that the reader leaves out of its figures.
+- Level `capture`: a frame's GPU commands. `tools/run-chrome.mjs` and the native host each capture by hand now.
 - A page's run goes to the page's own server only. Sent on from there by hand: `node tools/debug.mjs send <its folder>`.
 - A page in a browser by hand on a phone was not tried yet: headless Chrome on a Mac was. What a phone does with a hidden
   page (how long it lets it send, when it throws it away) is therefore read from the browsers' documents, not seen.

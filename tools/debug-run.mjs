@@ -33,6 +33,22 @@ export function within(frames, { from = 0, to = Infinity, last = null }) {
   return frames.filter((f) => f.at - f.ms >= ms(from) && f.at <= ms(to));
 }
 
+// How busy the GPU and the host's threads were (a run of level "gpu": its samples have total.load), of the samples that hold
+// the part: { from, to (s), frames, page (ms its own thread was busy), gpu: { busy (ms), submissions } or null, thread: { what:
+// ms } }, or null. A sample is counted whole: what it says is of its ten seconds, not of a part of them. One that follows a
+// lost sample is left out, since what it adds to the one before is more than its own time
+export function loadOf(run, { from = 0, to = Infinity, last = null } = {}) {
+  const end = to < Infinity ? to : (run.samples.at(-1)?.to ?? 0) / 1000; if (last !== null) from = Math.max(from, end - last);
+  const sum = { from: null, to: 0, frames: 0, page: 0, gpu: null, thread: {} }; let was = null, n = 0;
+  for (const s of run.samples) {
+    const is = s.total?.load, before = s.n === n + 1 ? was : undefined; was = is ?? null; n = s.n;
+    if (!is || before === undefined || s.to / 1000 <= from || s.from / 1000 >= end) continue;
+    sum.from ??= s.from / 1000; sum.to = s.to / 1000; sum.frames += s.frames?.each?.length ?? 0; sum.page += s.page ?? 0;
+    if (is.gpu) { sum.gpu ??= { busy: 0, submissions: 0 }; sum.gpu.busy += is.gpu.busy - (before?.gpu?.busy ?? 0); sum.gpu.submissions += is.gpu.submissions - (before?.gpu?.submissions ?? 0); }
+    for (const [k, v] of Object.entries(is.thread ?? {})) sum.thread[k] = (sum.thread[k] ?? 0) + v - (before?.thread?.[k] ?? 0);
+  }
+  return sum.from === null ? null : sum;
+}
 // The part of a run the marks name, as { from, to } in seconds; a mark the run has not is an error. From a mark to the same
 // mark: to the next time it came
 export function between(run, { fromMark = null, toMark = null }) {
@@ -70,6 +86,13 @@ export function said(folder, range = {}, reading = {}) {
     if (f) lines.push(`  ${of.padEnd(6)}${which} ${f.frames} in ${n(f.seconds)} s: ${n(f.fps)} a second, the slowest 1 % ${n(f.low)}; ms: half within ${n(f.p50, 2)}, 95 % ${n(f.p95, 2)}, 99 % ${n(f.p99, 2)}, the longest ${n(f.longest)}`);
     else if (all.length && Object.keys(part).length) lines.push(`  ${of.padEnd(6)}${which} none in the part asked for (the run has ${all.length}, to ${n(all.at(-1).at / 1000)} s)`);
   }
+  const load = loadOf(run, part);
+  if (load) {
+    const per = (ms) => n(ms / Math.max(1, load.frames), 2), spans = Object.entries(load.thread).filter(([, v]) => v / Math.max(1, load.frames) >= 0.005).map(([k, v]) => `${k} ${per(v)}`);
+    lines.push(`  load   ${n(load.from)} to ${n(load.to)} s, ${load.frames} frames, ms a frame: ${load.gpu ? `the GPU ${per(load.gpu.busy)} (${n(100 * load.gpu.busy / Math.max(1, (load.to - load.from) * 1000), 0)} % of the time) in ${n(load.gpu.submissions / Math.max(1, load.frames))} submissions` : 'the GPU says no times'}; this thread ${per(load.page)}; the add-on's: ${spans.join(', ') || 'nothing'}`);
+    const by = last?.total?.load?.by, all = last?.total?.load?.gpu?.busy;
+    if (by?.length && all > 0) lines.push(`  the GPU's time by pipeline, whole run: ${by.slice(0, 6).map(([name, times, ms]) => `${n(100 * ms / all, 0)} % ${name} (${times} times)`).join('; ')}`);
+  } else if (run.samples.some((s) => s.total?.load) && Object.keys(part).length) lines.push('  load   none in the part asked for');
   if (last) { const t = last.total, r = t.rays; lines.push(`  whole run: ${t.errors.count} errors, ${t.pipelines.made} pipelines (${t.pipelines.waits} waits, the longest ${t.pipelines.longest} ms)${r ? `, rays: ${r.built} structures built, ${r.updated} updated, ${r.tops} of instances` : ''}${last.memory.process == null ? `, the app's memory ${n(last.memory.app / 2 ** 30)} GiB` : `, ${n(last.memory.process / 2 ** 30)} GiB`}`); }
   if (end) lines.push(`  ended ${end.left ? 'when its page was left,' : end.stopped ? 'when it was stopped,' : end.late ? `by the launcher, which waits ${end.late} s,` : end.signal ? `by ${end.signal}` : `with ${end.code}`} after ${n(end.seconds)} s${end.marks.length ? `; marks: ${marksOf(end.marks).join(', ')}` : ''}${end.power && machine?.power && end.power.source !== machine.power.source ? `; at its end on ${end.power.source === 'ac' ? 'power' : 'its battery'}` : ''}`);
   // (what a run says of itself goes to a terminal: nothing in it moves the cursor or sets the window's title)
