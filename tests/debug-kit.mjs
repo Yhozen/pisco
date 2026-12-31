@@ -280,8 +280,10 @@ try {
     const out = path.join(d, 'kits'), k = run('kit', '--node', 'none', '--out', out, '--for', 'linux-x64', '--to', 'https://a-computer.example.ts.net:8460', file); assert.equal(k.status, 0, k.stderr);
     assert.equal(k.stdout, 'curl -f https://a-computer.example.ts.net:8460/kits/cli-linux-x64.tgz | tar xz && ./cli-linux-x64/run\n'); assert(fs.existsSync(path.join(out, 'cli-linux-x64.tgz'))); assert.match(k.stderr, /the kit is .*cli-linux-x64\.tgz/);
     // run: the time it may take, and the part its figures are of, kept with its end
+    const before = new Set(fs.readdirSync(runs));   // (the run is the one that was not there: a name has the second and six characters by chance, and the last by name is another run's when the one before began in the same second)
     const slow = run('run', '--outside', '--runs', runs, '--most', '0.4', '--mark', 'up=^up', '--to-mark', 'up', '--last', '1', process.execPath, '-e', 'console.log("up"); setInterval(() => {}, 1000)'); assert.equal(slow.status, 1, slow.stderr); assert.match(slow.stderr, /ended by the launcher, which waits 0\.4 s/);
-    const end = readRun(path.join(runs, fs.readdirSync(runs).sort().at(-1))).end; assert.equal(end.late, 0.4); assert.deepEqual(end.part, { toMark: 'up', last: 1 });
+    const made = fs.readdirSync(runs).filter((n) => !before.has(n)); assert.equal(made.length, 1, made.join(' '));
+    const end = readRun(path.join(runs, made[0])).end; assert.equal(end.late, 0.4); assert.deepEqual(end.part, { toMark: 'up', last: 1 });
     // collect hands out the kits of the folder it is given
     { const port = await new Promise((go) => { const x = net.createServer().listen(0, '127.0.0.1', () => { const n = x.address().port; x.close(() => go(n)); }); }), c = spawn(process.execPath, [cli, 'collect', '--port', String(port), '--runs', path.join(d, 'collected'), '--kits', out], { env, stdio: ['ignore', 'ignore', 'pipe'] }); let e = ''; c.stderr.setEncoding('utf8').on('data', (t) => { e += t; });
       try { await until(() => e.includes('collecting runs')); const g = await fetch(`http://127.0.0.1:${port}/kits/cli-linux-x64.tgz`); assert.equal(g.status, 200); assert.equal((await g.arrayBuffer()).byteLength, fs.statSync(path.join(out, 'cli-linux-x64.tgz')).size); } finally { c.kill(); await new Promise((go) => c.on('close', go)); } }
