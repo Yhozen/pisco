@@ -18,7 +18,9 @@ const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.
 //   none     not a variable: a Win32 constant, a C macro
 const SW = {
   SW_REGISTRY: ['config', 'the registry the app sees, from the config\'s `registry`: one value a line, `<key>\\t<name>\\tdword|sz\\t<value>`'],
-  SW_EXE: ['config', 'a Linux app: the path of its program from the drive\'s root (`run.exe`), which says the root is the image\'s drive; then each execve\'s. A Windows app: its exe\'s path on C: (`run.exe`), whose folder is the title\'s folder by its own name, and its command line\'s and modules\' paths'],
+  SW_EXE: ['config', 'a Linux app: the path of its program from the drive\'s root (`run.exe`), which says the root is the image\'s drive; then each execve\'s. A Windows app: its exe\'s path on C: (`run.exe`), whose folder is the title\'s folder by its own name, and its command line\'s and modules\' paths. A DOS app: its program\'s path on C: (`run.exe`), whose folder is the app\'s folder (`C:\\DAGGER` when not said)'],
+  SW_BLASTER: ['config', 'a DOS app: its sound card, a Sound Blaster 16 with these settings, from the config\'s `run.blaster`: the `BLASTER` line of the app\'s environment ([dos.md](platforms/dos.md#the-sound-card)). Not said: a Sound Blaster 2.0 at `A220 I5 D1`'],
+  SW_DOS_ENV: ['config', 'a DOS app: variables of its environment (`run.env`), `NAME=value`, one a line'],
   SW_ARGV0: ['process', 'the first argument of the program an execve starts'],
   SW_CWD: ['process', 'a Linux app: the working folder of the program an execve starts. A Windows app: its current folder at the start, a folder of C: (default `C:\\title`); a host sets it for a folder with `SW_ROOT`'],
   SW_ENVIRON: ['process', 'the environment of the program an execve starts, or of a 64-bit Windows app (GetEnvironmentVariable), its values separated by 0x1e'],
@@ -35,7 +37,7 @@ const SW = {
   SW_STRICT: ['run', 'stop at the first call the runtime does not answer, instead of going on (one to Steam\'s API always stops)'],
   SW_PACE: ['run', '`off`: a present does not wait for the next 60 Hz frame (DXGI with an interval, the PS5) or the display\'s refresh (Direct3D 9 with an interval, a recipe\'s `[quirks] vsync = "forced"`)'],
   SW_EXIT_FRAMES: ['run', 'end the run after this many presents'],
-  SW_MAX_FRAMES: ['run', 'PS5: end the run after this many flips'],
+  SW_MAX_FRAMES: ['run', 'PS5 and DOS: end the run after this many frames'],
   SW_GPU: ['run', 'Node: `native` draws on this machine\'s GPU ([native-host.md](../native-host.md)); without it nothing is drawn'],
   SW_GPU_BACKEND: ['run', 'with `SW_GPU=native`: `vulkan`, `dx12` or `metal`'],
   SW_GPU_NAME: ['run', 'with `SW_GPU=native`: the GPU whose name has this in it'],
@@ -298,6 +300,15 @@ page that is not seen) is waited for once, 50 ms past the refresh; the runtime t
 
 A 64-bit Windows app's Vulkan buffer that copies only write, in memory the app maps, has \`GPU_RESOURCE_READ_LATE\` as
 Direct3D 12's read back heaps do (since 2026-12-29), by the same rule.
+
+When its device is lost, the host sets \`GPU_H_LOST\` to 1 and reads the ring on: what the records after that ask of guest
+memory is not written, the words, the presents and the fences move all the same, and the flag is set before they pass the first record of which that
+is so. The runtime then answers: Direct3D 11's Map to read a texture or a staging buffer, and \`GetDeviceRemovedReason\`,
+with \`DXGI_ERROR_DEVICE_REMOVED\` (its queries still get an answer, its Present still succeeds), and no new device is made;
+Direct3D 12's \`GetDeviceRemovedReason\` and \`D3D12CreateDevice\` the same (its Present still succeeds too, and its fences count on:
+Windows answers \`DXGI_ERROR_DEVICE_REMOVED\` in both APIs, and \`UINT64_MAX\` for a fence's value); Direct3D 9's \`GetRenderTargetData\`, \`Reset\` and \`CreateDevice\` with
+\`D3DERR_DEVICELOST\` and \`TestCooperativeLevel\` with \`D3DERR_DRIVERINTERNALERROR\`, as the device does not come back; OpenGL's \`glReadPixels\` and \`glGetTexImage\` write nothing, and
+\`glGetError\` says \`GL_CONTEXT_LOST\` once after each. A Vulkan program is not told yet, nor one of DirectDraw or Direct3D 6: a surface it locks or copies from then has old bytes. A host that does not know the word leaves it 0 (since 2026-12-25).
 
 The host also says in the header what its device can do: \`GPU_H_FEATURES\`, set before it reads the first record.
 \`GPU_FEATURE_BC\` says that textures of the block-compressed formats can be made; OpenGL's S3TC textures are sent as

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The Direct3D 9 shader translator (rt/windows-x86/d3d9_sm.c), built natively: shaders assembled here token by token
 // cover every opcode, register type, modifier and form of flow control it takes, for each shader model from 1.1 to
-// 2.x; each one's WGSL is written to <out dir>/<name>.wgsl for naga (tests/gfx/d3d9-sm.sh). Shaders it must refuse
+// 3.0; each one's WGSL is written to <out dir>/<name>.wgsl for naga (tests/gfx/d3d9-sm.sh). Shaders it must refuse
 // are checked to be refused. With files of captured bytecode (an app's shaders, from the oracle: never stored in
 // the repository) as further arguments, those are translated too.
 //   d3d9-sm <out dir> [bytecode files...]
@@ -15,7 +15,7 @@
 // ---- a little assembler ----
 typedef struct { uint32_t t[1024]; int n, major; } Asm;
 enum { TEMP = 0, INPUT = 1, CONST = 2, ADDR = 3, TEXR = 3, RASTOUT = 4, ATTROUT = 5, TEXCRDOUT = 6, CONSTINT = 7, COLOROUT = 8, DEPTHOUT = 9,
-       SAMPLER = 10, CONSTBOOL = 14, LOOP = 15, LABEL = 18, PRED = 19 };
+       SAMPLER = 10, CONSTBOOL = 14, LOOP = 15, MISC = 17, LABEL = 18, PRED = 19, OUTPUT = 6 };
 #define XYZW 0xE4u
 #define XXXX 0x00u
 #define YYYY 0x55u
@@ -65,7 +65,11 @@ static void translate(const char *dir, const char *name, const uint32_t *t, size
   fwrite(out, 1, len, f); fclose(f); written++;
   printf("%s.wgsl %s %u.%u floats %u samplers 0x%x inputs 0x%x varyings 0x%x\n", name, info.pixel ? "ps" : "vs", info.major, info.minor, info.float_count, info.samplers, info.inputs, info.varyings);
 }
-static void run(const char *dir, const char *name, Asm *a, const SmLinkKey *link) { translate(dir, name, a->t, (size_t)a->n, link, 0); }
+static void run(const char *dir, const char *name, Asm *a, const SmLinkKey *link) {
+  memset(a->t + a->n, 0, sizeof a->t - (size_t)a->n * 4); size_t len = sm_length(a->t, 1024);   // (an app gives no length: it is read from the words)
+  if (len != (size_t)a->n) { printf("%s FAILED: %zu words long, not %d\n", name, len, a->n); failures++; }
+  translate(dir, name, a->t, (size_t)a->n, link, 0);
+}
 static void must_refuse(const char *dir, const char *name, Asm *a) { translate(dir, name, a->t, (size_t)a->n, 0, 1); }
 
 int main(int argc, char **argv) {
@@ -99,6 +103,13 @@ int main(int argc, char **argv) {
   run(dir, "vs_1_1-arith-integer-inputs", a, &link);
   // the matrix's later rows are the highest constants there are: the block's array holds them too
   begin(a, 0, 1, 1); dcl(a, usage(0, 0), D(INPUT, 0, 15)); OP(a, M4x4, D(RASTOUT, 0, 15), S(INPUT, 0), S(CONST, 0)); end(a); run(dir, "vs_1_1-matrix-last", a, 0);
+
+  // c81, whose word ends in a def's number, with the end in the five words after it; and numbers that look like the end and like a comment
+  begin(a, 0, 1, 1); dcl(a, usage(0, 0), D(INPUT, 0, 15)); OP(a, MOV, D(ATTROUT, 0, 15), S(CONST, 81)); OP(a, MOV, D(RASTOUT, 0, 15), S(INPUT, 0)); end(a); run(dir, "vs_1_1-c81", a, 0);
+  for (int major = 1; major < 3; major++) {
+    begin(a, 0, major, major == 1); dcl(a, usage(0, 0), D(INPUT, 0, 15)); def(a, 5, 0.2f, 0.4f, 0.6f, 1.0f); a->t[a->n - 4] = 0x0000FFFF; a->t[a->n - 2] = 0x3E4CFFFE;
+    OP(a, MOV, D(ATTROUT, 0, 15), S(CONST, 5)); OP(a, MOV, D(RASTOUT, 0, 15), S(INPUT, 0)); end(a); run(dir, major == 1 ? "vs_1_1-odd-numbers" : "vs_2_0-odd-numbers", a, 0);
+  }
 
   // vs_2_0: def'd integers and booleans, loops with aL indexing, rep, if / else, ifc, break, call, callnz, the new arithmetic
   begin(a, 0, 2, 0);
@@ -194,8 +205,41 @@ int main(int argc, char **argv) {
   OP(a, MOV, D(COLOROUT, 0, 15), S(TEMP, 2));
   end(a); run(dir, "ps_2_x-flow", a, 0);
 
+  // vs_3_0: outputs declared by usage, two of them in one register, a fog and a point size, those past the older models'
+  // (TEXCOORD8, NORMAL), one nobody can read (COLOR2, left out); the flow and arithmetic of 2.x
+  begin(a, 0, 3, 0);
+  dcl(a, usage(0, 0), D(INPUT, 0, 15)); dcl(a, usage(5, 0), D(INPUT, 1, 15)); dcl(a, usage(10, 0), D(INPUT, 2, 15));
+  dcl(a, usage(0, 0), D(OUTPUT, 0, 15)); dcl(a, usage(5, 0), D(OUTPUT, 1, 3)); dcl(a, usage(5, 1), D(OUTPUT, 1, 12)); dcl(a, usage(10, 0), D(OUTPUT, 2, 15));
+  dcl(a, usage(5, 8), D(OUTPUT, 3, 15)); dcl(a, usage(3, 0), D(OUTPUT, 4, 7)); dcl(a, usage(11, 0), D(OUTPUT, 5, 1)); dcl(a, usage(4, 0), D(OUTPUT, 6, 1)); dcl(a, usage(10, 2), D(OUTPUT, 11, 15));
+  OP(a, M4x4, D(OUTPUT, 0, 15), S(INPUT, 0), S(CONST, 0)); OP(a, MOV, D(OUTPUT, 1, 3), S(INPUT, 1)); OP(a, MOV, D(OUTPUT, 1, 12), S(INPUT, 1));
+  OP(a, MOV, D(OUTPUT, 2, 15), Sm(INPUT, 2, XYZW, ABSM)); OP(a, SINCOS, D(TEMP, 0, 3), Ss(INPUT, 1, XXXX)); OP(a, MOV, D(OUTPUT, 3, 15), S(TEMP, 0));
+  OP(a, MOV, D(OUTPUT, 4, 7), S(INPUT, 0)); OP(a, MOV, D(OUTPUT, 5, 1), Ss(CONST, 4, XXXX)); OP(a, MOV, D(OUTPUT, 6, 1), Ss(CONST, 4, YYYY)); OP(a, MOV, D(OUTPUT, 11, 15), S(CONST, 255));
+  end(a); run(dir, "vs_3_0-outputs", a, 0);
+  memset(&link, 0, sizeof link); link.flat = 1; link.input_types[2] = SM_INPUT_BGRA; run(dir, "vs_3_0-outputs-flat", a, &link);
+
+  // ps_3_0: inputs by usage, two in one register, vPos and vFace, texldl, texldd and texld with a sampler's swizzle, a loop, constants past c31
+  begin(a, 1, 3, 0);
+  def(a, 200, 1.0f, 0.5f, 0.0f, 2.0f); op_(a, DEFI, 0, 5, D(CONSTINT, 0, 15), 3u, 0u, 1u, 0u);
+  dcl(a, usage(5, 0), D(INPUT, 0, 3)); dcl(a, usage(5, 1), D(INPUT, 0, 12)); dcl(a, usage(10, 0), D(INPUT, 1, 15)); dcl(a, usage(5, 8), D(INPUT, 9, 15)); dcl(a, usage(3, 0), D(INPUT, 3, 7)); dcl(a, usage(11, 0), D(INPUT, 4, 1));
+  dcl(a, 0, D(MISC, 0, 3)); dcl(a, 0, D(MISC, 1, 15)); dcl(a, 2u << 27, D(SAMPLER, 0, 15)); dcl(a, 3u << 27, D(SAMPLER, 15, 15));
+  OP(a, TEX, D(TEMP, 0, 15), S(INPUT, 0), Ss(SAMPLER, 0, WWWW)); OP(a, TEXLDL, D(TEMP, 1, 15), S(INPUT, 9), Ss(SAMPLER, 15, XXXX)); OP(a, TEXLDD, D(TEMP, 2, 15), S(INPUT, 0), Ss(SAMPLER, 0, YYYY), S(INPUT, 9), S(INPUT, 3));
+  OP(a, LOOPOP, S(LOOP, 0), S(CONSTINT, 0)); OP(a, MAD, D(TEMP, 0, 15), S(TEMP, 0), S(TEMP, 1), S(LOOP, 0)); op0(a, ENDLOOP);
+  OP(a, CMP, D(TEMP, 3, 15), S(MISC, 1), S(CONST, 223), S(CONST, 31)); OP(a, MAD, D(TEMP, 3, 15), S(TEMP, 3), S(MISC, 0), S(CONST, 32)); OP(a, TEXKILL, D(INPUT, 0, 15));
+  OP(a, MAD, D(TEMP, 0, 15), S(TEMP, 0), S(INPUT, 1), S(TEMP, 2)); OP(a, MAD, D(COLOROUT, 0, 15), S(TEMP, 0), S(TEMP, 3), Ss(INPUT, 4, XXXX)); OP(a, MOV, D(COLOROUT, 3, 15), S(CONST, 200));
+  end(a); run(dir, "ps_3_0-inputs", a, 0);
+  memset(&link, 0, sizeof link); link.alpha_test = 5; run(dir, "ps_3_0-inputs-alpha", a, &link);
+  // vPos and vFace are all it reads
+  begin(a, 1, 3, 0); dcl(a, 0, D(MISC, 0, 3)); dcl(a, 0, D(MISC, 1, 15)); OP(a, MUL, D(COLOROUT, 0, 15), S(MISC, 0), S(MISC, 1)); end(a); run(dir, "ps_3_0-vpos-alone", a, 0);
+
   // what is refused
-  begin(a, 0, 3, 0); end(a); must_refuse(dir, "vs_3_0", a);
+  begin(a, 0, 3, 1); end(a); must_refuse(dir, "vs_3_1", a);
+  begin(a, 0, 4, 0); end(a); must_refuse(dir, "vs_4_0", a);
+  begin(a, 0, 3, 0); OP(a, MOV, D(TEMP, 0, 15), S(CONST, 0)); end(a); must_refuse(dir, "vs_3_0-no-position", a);
+  begin(a, 0, 3, 0); dcl(a, usage(0, 0), D(OUTPUT, 0, 15)); dcl(a, 2u << 27, D(SAMPLER, 0, 15)); OP(a, TEXLDL, D(OUTPUT, 0, 15), S(CONST, 0), S(SAMPLER, 0)); end(a); must_refuse(dir, "vs_3_0-texture", a);
+  begin(a, 0, 3, 0); dcl(a, usage(0, 0), D(OUTPUT, 0, 15)); a->t[a->n++] = MOV | (3u << 24); a->t[a->n++] = D(OUTPUT, 0, 15) | (1u << 13); a->t[a->n++] = 0x80000000u | type_bits(LOOP); a->t[a->n++] = S(CONST, 0); end(a); must_refuse(dir, "vs_3_0-indexed-output", a);
+  begin(a, 1, 3, 0); dcl(a, usage(5, 0), D(INPUT, 0, 15)); a->t[a->n++] = MOV | (3u << 24); a->t[a->n++] = D(COLOROUT, 0, 15); a->t[a->n++] = Srel(INPUT, 0); a->t[a->n++] = 0x80000000u | type_bits(LOOP); end(a); must_refuse(dir, "ps_3_0-indexed-input", a);
+  begin(a, 1, 3, 0); dcl(a, usage(10, 2), D(INPUT, 0, 15)); OP(a, MOV, D(COLOROUT, 0, 15), S(INPUT, 0)); end(a); must_refuse(dir, "ps_3_0-color2", a);
+  begin(a, 1, 2, 0); OP(a, MOV, D(COLOROUT, 0, 15), S(CONST, 32)); end(a); must_refuse(dir, "ps_2_0-c32", a);
   begin(a, 1, 1, 1); OP(a, TEX, D(TEXR, 0, 15)); OP(a, TEXBEM, D(TEXR, 1, 15), S(TEXR, 0)); end(a); must_refuse(dir, "ps_1_1-texbem", a);
   begin(a, 0, 2, 0); OP(a, MOV, D(RASTOUT, 0, 15), S(INPUT, 0)); must_refuse(dir, "no-end", a);
   begin(a, 0, 2, 0); OP(a, 1000, D(TEMP, 0, 15)); end(a); must_refuse(dir, "unknown-op", a);

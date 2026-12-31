@@ -603,6 +603,7 @@ IMP(opengl32, glReadPixels) {   // (x, y, width, height, format, type, pixels)
   if (!target(&t)) return;
   u8 *all = calloc((size_t)t.w * t.h, 4); if (!all) return; u32 r[8] = {t.color, 0, 0, t.w, t.h, 4 * t.w, (u32)(uptr)all, (u32)((u64)(uptr)all >> 32)};
   rec(GPU_R_READ_TEXTURE, r, 8); rt_gpu_drain();   // (the pass goes on after it: web/gpu/explicit.js)
+  if (rt_gpu_lost()) { free(all); gl->error = 0x507; return; }   // GL_CONTEXT_LOST: once for each read, as for a 32-bit program
   u32 row = ((u32)w * n + gl->pack_alignment - 1) / gl->pack_alignment * gl->pack_alignment; int window_ = !t.flip, bgr = format == GL_BGR || format == GL_BGRA;   // (the window's texture is BGRA)
   for (s32 j = 0; j < h; j++) for (s32 i = 0; i < w; i++) {
     s64 sx = (s64)x + i, sy = window_ ? (s64)t.h - 1 - y - j : (s64)y + j; if (sx < 0 || sy < 0 || sx >= t.w || sy >= t.h) continue;   // (outside the target: not defined)

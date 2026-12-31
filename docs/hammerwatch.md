@@ -5,16 +5,16 @@ game, its engine (TiltedEngine) and the libraries beside it are IL, with SDL2, O
 first app of `base/dotnet:1` ([dotnet.md](dotnet.md)).
 
 **It starts, shows its menus, and its first floor plays**: in Node by a scripted session, and in Chrome, steered by hand.
-It has not been tried on a real GPU, nor beside the game on Windows.
+On a graphics card its first floor plays at about 89 frames a second. It has not been set beside the game on Windows.
 
 ## Play it
 
-Zip the game's folder of your own Steam copy, so that `Hammerwatch.exe`, `assets.bin` and `levels` are at the zip's top. The recipe
-is pinned to one zip by its sha256.
+The recipe takes the game from your own copy, installed by Steam (app 239070), and finds it there. It takes the 21 files the game
+needs to play, each pinned: the level editor (`editor/`, a program of its own) and the `.pdb` files stay out.
 
 ```sh
 cargo build --release -p pisco
-target/release/pisco build recipes/hammerwatch --input game=<hammerwatch.zip>
+target/release/pisco build recipes/hammerwatch
 target/release/pisco open out/images/hammerwatch
 ```
 
@@ -35,8 +35,9 @@ right, the pause menu.
 | A frame in play | 21 ms, with a null GPU: a little under 50 frames a second at best |
 | Sound | 22.7 s recorded, no silent second; nobody has listened to it |
 | Chrome, on SwiftShader (no GPU) | 0.7 frames a second at 800x600; the GPU process took 184 % of a core, the app 5 % |
+| Chrome, on an RTX 5080 Laptop (Windows 11, 2026-12-31) | 88.9 frames a second at 800x600, from the menu into the first floor; no WebGPU error, no draw left out |
 
-`tests/run.sh hammerwatch` runs the session when the zip is there (`HAMMERWATCH_ZIP`).
+`tests/run.sh hammerwatch` runs the session when Steam has the game installed, or `HAMMERWATCH_DIR` names its folder.
 
 ## What does not work, or was not tried
 
@@ -47,6 +48,6 @@ right, the pause menu.
 
 ## Next
 
-1. Played by hand on a real GPU, its frame rate measured there.
+1. Played by hand on a real GPU.
 2. Mono's ahead-of-time compiler, for the load and the frame ([dotnet.md](dotnet.md#speed)).
 3. An oracle: the game's calls to SDL2, OpenGL and FMOD under Wine with Mono, against ours.
