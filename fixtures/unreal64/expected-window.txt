@@ -75,7 +75,7 @@ and 2
 in it: 1 0
 less itself 1
 a round corner: 0 1 1
-ChoosePixelFormat: 0 (there is no OpenGL)
+ChoosePixelFormat: one of OpenGL's (a test's build has every library of the base)
 DwmIsCompositionEnabled: 0 1
 DwmGetCompositionTimingInfo: 0x00000000, 60/1 Hz, a period of 16667 us, the last refresh was: 1
 another size: 0x80070057

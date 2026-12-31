@@ -63,7 +63,7 @@ are is [the specification](docs/spec/README.md).
 
 | Runtime (base) | Imitates | Runs, beside the games above |
 |---|---|---|
-| **Windows x64** (`base/windows-x64`) | 64-bit Windows: Direct3D 11 and 12, DXGI, Vulkan, WASAPI, the C and C++ runtimes | Stockfish 19; Microsoft's SimpleTriangleDesktop and SimplePBR; [ezEngine](docs/ezengine.md)'s samples |
+| **Windows x64** (`base/windows-x64`) | 64-bit Windows: Direct3D 11 and 12, DXGI, Vulkan, OpenGL 2.1 with GLSL shaders, WASAPI, the C and C++ runtimes | Stockfish 19; Microsoft's SimpleTriangleDesktop and SimplePBR; [ezEngine](docs/ezengine.md)'s samples |
 | **Windows x86** (`base/windows-x86`) | 32-bit Windows: Win32, GDI, Direct3D 6, 9 and 11, OpenGL, DirectInput, DirectSound, FMOD | |
 | **Xbox Series** (`base/xbox-series`) | the GDK's console build: kernelx, XMem, XGameRuntime, D3D12.X, DirectStorage, XAudio2 | Doom as a console app; XCL's console test app, 50 of its 50 checks |
 | **Linux x64** (`base/linux-x64`) | Linux at its system calls, for statically linked programs: files, memory, fork, exec, pipes | [fastfetch](docs/fastfetch.md), [neofetch](docs/neofetch.md) on bash and busybox, [cowsay](docs/cowsay.md) on perl |
