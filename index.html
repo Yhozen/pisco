@@ -417,6 +417,12 @@ runtimes are the usual case), its sha256 belongs there too, as <code>source.inpu
 It is there for .NET and React Native apps now. No recipe here has such a step for one of them yet, so no image of theirs
 changes.</p>
 
+<h3>.NET Framework apps are tested in CI <span class="d">2026-12-26</span><span class="tag">PR #679</span></h3>
+<p>GitHub's runner now installs the .NET 8 SDK, so the test of .NET Framework apps runs there: for a pull request that can
+reach them, and after each merge. Until now it was skipped, and a
+change that broke such an app was seen only on a machine with the SDK. The SDK and the packages the test is compiled
+against are fixed by version and checksum.</p>
+
 <h3>The virtual clock no longer jumps 24 days <span class="d">2026-12-26</span><span class="tag">PR #607</span></h3>
 <p>On the virtual clock (<code>SW_CLOCK</code>, for scripted runs), a wait of 2^31 - 1 ms, which stands for ever, was taken for the
 next thing to happen while another thread computed for more than a second. The clock then went 24 days on. Super Meat Boy
