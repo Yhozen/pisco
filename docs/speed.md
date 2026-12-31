@@ -228,7 +228,9 @@ anyone seeing it (rule 9 of [plan.md](plan.md)). Two checks see it:
     malloc's blocks too. With blocks of the old sizes in their place the trace was the recorded one, so the entries'
     size was all of it. A table's first 64 entries are now the runtime's own data (`rt/windows-x86/d3d9_gpu.c`), so
     that an entry can grow, and the trace was recorded again: 4 calls more in 28 million, all of them a texture's
-    `AddRef` and `Release`, the same draws and bytes. A moved Tag trace now says the app did other work, or that the data and the
+    `AddRef` and `Release`, the same draws and bytes. And once more (#690): the C runtime's `__mb_cur_max` was a block
+    of 8 bytes made before the app's first, which put each small block after it elsewhere. It is the runtime's data
+    now (`rt/msvcrt.c`), and a 32-bit program of ours has its blocks where `main` has them. A moved Tag trace now says the app did other work, or that the data and the
     environment crossed the next 1 MiB boundary ([memory.md](memory.md#32-bit-apps-an-image-that-must-load-low): the
     runtime's `HeapSize` table depends on absolute addresses), and stops a fix until that is understood.
     In CI the gate runs (`.github/workflows/proofs.yml`, the `speed` jobs) on a pull request that touches any file
