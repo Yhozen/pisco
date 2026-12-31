@@ -553,15 +553,18 @@ u32 rt_handle_count(void) { u32 n = 0; pthread_mutex_lock(&rt_wait_lock); for (u
 __attribute__((weak)) void rt_port_closed(Object *port);
 __attribute__((weak)) void rt_port_file_closed(Object *file);
 __attribute__((weak)) void rt_port_held(Object *port, int held);
-static void object_drop(Object *o) {   // (rt_wait_lock held)
-  if (--o->refs == 0 && o->type != OBJ_THREAD) { if (o->type == OBJ_FILE) { extern void rt_file_closed(Object *); rt_file_closed(o); if (rt_port_file_closed && o->fd != -2) rt_port_file_closed(o); }   // (-2: a folder's search, files.c)
+static void thread_unheld(Thread *t);
+void rt_object_drop(Object *o) {   // (rt_wait_lock held)
+  if (--o->refs) return;
+  if (o->type == OBJ_THREAD) thread_unheld(o->thread);
+  else { if (o->type == OBJ_FILE) { extern void rt_file_closed(Object *); rt_file_closed(o); if (rt_port_file_closed && o->fd != -2) rt_port_file_closed(o); }   // (-2: a folder's search, files.c)
     if (o->type == OBJ_MAPPING) rt_mapping_free(o); else if (o->type == OBJ_PORT) rt_port_closed(o); else free(o); }
 }
 void rt_handle_close(u64 h) {
   if (h < 0x1000) return;
   pthread_mutex_lock(&rt_wait_lock);
   u64 i = (h - 0x1000) / 4;
-  if (i < HANDLE_PLACES && handles[i]) { Object *o = handles[i]; handles[i] = 0; object_drop(o); }
+  if (i < HANDLE_PLACES && handles[i]) { Object *o = handles[i]; handles[i] = 0; rt_object_drop(o); }
   pthread_mutex_unlock(&rt_wait_lock);
 }
 // a handle's object, held for a call that may wait (a read): it lives until rt_object_release though another thread
@@ -572,7 +575,7 @@ Object *rt_handle_hold(u64 h) {
   pthread_mutex_unlock(&rt_wait_lock);
   return o;
 }
-void rt_object_release(Object *o) { pthread_mutex_lock(&rt_wait_lock); object_drop(o); pthread_mutex_unlock(&rt_wait_lock); }
+void rt_object_release(Object *o) { pthread_mutex_lock(&rt_wait_lock); rt_object_drop(o); pthread_mutex_unlock(&rt_wait_lock); }
 // The clock of the waitable timers: the virtual one, else the host's, as a Sleep's and a time-out's (a recipe's
 // longest_frame does not hold it: a thread that waits for a timer goes on while the frames' clock stands)
 static u64 timer_now_us(void) {
@@ -759,7 +762,7 @@ static u32 wait_for(Cpu *c, u32 n, const u64 *hs, int all, u32 ms, int alert) {
   }
   if ((got = w.got) < 0) wait_leave(&w);   // it gave up: a signal from now on is another wait's
   int by_timer = timers && got >= 0 && got < 64 && !all && os[got]->type == OBJ_TIMER;
-  for (u32 i = 0; i < n; i++) if (os[i]->type == OBJ_PORT) rt_port_held(os[i], 0); else object_drop(os[i]);
+  for (u32 i = 0; i < n; i++) if (os[i]->type == OBJ_PORT) rt_port_held(os[i], 0); else rt_object_drop(os[i]);
   rt_clock_wait_end(&cw);
   pthread_mutex_unlock(&rt_wait_lock);
   if (slept) rt_clock_slept(1000ull * ms);   // (a held clock: the frame thread's time-out passes)
@@ -798,7 +801,7 @@ static u64 new_teb(Thread *t) {
   return teb;
 }
 
-// every thread there has been, by its id (OpenThread): a Thread and its object are never freed. The first 64 are
+// every thread there has been, by its id (OpenThread): a Thread and its object stay (but stack_again). The first 64 are
 // listed in the runtime's own data: a block for the list, made with the main thread, moved every block of a 32-bit
 // app after it (Tag's recorded trace differed, docs/speed.md)
 static Thread *first_threads[64], **more_threads; static unsigned all_thread_count;
@@ -807,18 +810,66 @@ Thread *rt_thread_next(unsigned *i) {
   while (*i < all_thread_count) { Thread *t = thread_at((*i)++); if (!t->handle->signaled) return t; }
   return 0;
 }
-Object *rt_thread_object(u32 id) {
-  Object *o = 0;
+static Object *thread_object(u32 id) { for (unsigned i = 0; i < all_thread_count; i++) if (thread_at(i)->id == id) return thread_at(i)->handle; return 0; }   // (rt_wait_lock held)
+// whether there is, or was, such a thread; whether it runs; a hold on one that runs or still has a handle (rt_object_release), or 0
+int rt_thread_known(u32 id) { pthread_mutex_lock(&rt_wait_lock); int is = thread_object(id) != 0; pthread_mutex_unlock(&rt_wait_lock); return is; }
+int rt_thread_runs(u32 id) { pthread_mutex_lock(&rt_wait_lock); Object *o = thread_object(id); int is = o && !o->signaled; pthread_mutex_unlock(&rt_wait_lock); return is; }
+Object *rt_thread_hold(u32 id) {
   pthread_mutex_lock(&rt_wait_lock);
-  for (unsigned i = 0; i < all_thread_count; i++) if (thread_at(i)->id == id) { o = thread_at(i)->handle; break; }
+  Object *o = thread_object(id); if (o && o->signaled && !o->refs) o = 0; if (o) o->refs++;
   pthread_mutex_unlock(&rt_wait_lock);
   return o;
+}
+static void thread_free(Thread *t) {   // out of the list, and all that is its own but its stack (rt_wait_lock held)
+  unsigned i = 0; while (thread_at(i) != t) i++;
+  Thread *last = thread_at(--all_thread_count);
+  if (i < 64) first_threads[i] = last; else more_threads[i - 64] = last;
+  u64 array = MP(t->teb + TEB_TLS_POINTER);
+  for (unsigned k = 0; k < rt_module_count; k++) if (rt_modules[k].tls_dir) rt_vfree(MP(array + PTR_SIZE * M32(MP(rt_modules[k].tls_dir + 2 * PTR_SIZE))));
+  rt_vfree(array); rt_vfree(t->teb); free(t->name); free(t->handle); free(t);
+}
+#if GUEST_BITS == 32
+// A 32-bit app's threads that have ended, the first first. Their stacks are blocks of the app's heap, so what becomes of them
+// moves the blocks made later, and when a thread ends is chance: the last 32 are left alone, and an app that never has more
+// keeps its layout (docs/memory.md). Past them a new thread takes the stack of the one that ended first, and the rest of that
+// one is freed when no handle is left. (Strife starts a thread for each name it looks up, some fifteen a second: kept, their
+// stacks filled its 4 GiB in minutes)
+#define ENDED_KEPT 32
+static Thread *ended_first, **ended_link = &ended_first; static u32 ended_count;   // (rt_wait_lock)
+static void thread_ended(Thread *t) { t->exit_jmp = 0; *ended_link = t; ended_link = (Thread **)&t->exit_jmp; ended_count++; }
+int rt_named_owned(const Thread *t);   // kernel32.c
+static int owns_mutex(Thread *t) { if (rt_named_owned(t)) return 1; for (unsigned i = 1; i < HANDLE_PLACES; i++) if (handles[i] && handles[i]->type == OBJ_MUTEX && handles[i]->owner == t) return 1; return 0; }
+static u64 stack_again(u64 size) {   // an ended thread's stack of that size, zeroed, or 0
+  pthread_mutex_lock(&rt_wait_lock);
+  Thread *t = ended_count > ENDED_KEPT ? ended_first : 0; u64 at = 0;
+  if (t) {
+    if (!(ended_first = t->exit_jmp)) ended_link = &ended_first;
+    ended_count--; t->exit_jmp = 0; at = t->stack_lo;
+    if (t->stack_hi - at != size) { rt_vfree(at); at = 0; }
+    t->stack_lo = t->stack_hi = 0;
+    if (!t->handle->refs && !owns_mutex(t)) thread_free(t);   // (else with its last handle: thread_unheld)
+  }
+  pthread_mutex_unlock(&rt_wait_lock);
+  if (at) rt_zero_pages(at, (size + 4095) & ~4095ull);
+  return at;
+}
+#endif
+// the last handle of a thread is closed: what is left of one whose stack was taken goes too
+static void thread_unheld(Thread *t) {
+#if GUEST_BITS == 32
+  if (t->handle->signaled && !t->stack_lo && !owns_mutex(t)) thread_free(t);
+#else
+  (void)t;
+#endif
 }
 Thread *rt_thread_new(u64 stack_size) {
   Thread *t = aligned_alloc(64, sizeof(Thread));
   memset(t, 0, sizeof *t);
   if (stack_size < (1 << 20)) stack_size = 1 << 20;
-  t->stack_lo = rt_valloc(stack_size, 65536);
+#if GUEST_BITS == 32
+  t->stack_lo = stack_again(stack_size);
+#endif
+  if (!t->stack_lo) t->stack_lo = rt_valloc(stack_size, 65536);
   t->stack_hi = t->stack_lo + stack_size;
   pthread_mutex_lock(&rt_wait_lock); t->id = next_tid += 4; pthread_mutex_unlock(&rt_wait_lock);
   t->teb = new_teb(t);
@@ -846,14 +897,9 @@ Thread *rt_thread_new(u64 stack_size) {
 // A thread the host refused (the page: no worker is ready, docs/memory.md): none of its code ran and nobody knows it, so
 // all of it goes back. An app that asks again until it gets one would fill its memory with the stacks otherwise
 static void thread_undo(Thread *t) {
-  pthread_mutex_lock(&rt_wait_lock);
-  unsigned i = 0; while (thread_at(i) != t) i++;
-  Thread *last = thread_at(--all_thread_count);
-  if (i < 64) first_threads[i] = last; else more_threads[i - 64] = last;
-  pthread_mutex_unlock(&rt_wait_lock);
-  u64 array = MP(t->teb + TEB_TLS_POINTER);
-  for (unsigned k = 0; k < rt_module_count; k++) if (rt_modules[k].tls_dir) rt_vfree(MP(array + PTR_SIZE * M32(MP(rt_modules[k].tls_dir + 2 * PTR_SIZE))));
-  rt_vfree(array); rt_vfree(t->teb); rt_vfree(t->stack_lo); free(t->handle); free(t);
+  u64 stack = t->stack_lo;
+  pthread_mutex_lock(&rt_wait_lock); thread_free(t); pthread_mutex_unlock(&rt_wait_lock);
+  rt_vfree(stack);
 }
 
 // TLS callbacks and DllMain of every module (DLLs first, the exe last; in reverse on detach)
@@ -938,7 +984,7 @@ static void *thread_main(void *p) {
   // No guest code runs on its stack from here on, however it ended (its function returned, ExitThread): the range goes
   // back, as a region does, before anyone who waits for the thread is told, and is zeroed when it is taken again. The
   // TEB, the object and the exit code stay: they are what a handle or another thread may still read. A 32-bit app's
-  // stacks are kept: they are blocks of its heap, and one given back would move the blocks after it (docs/memory.md)
+  // stack waits for a later thread (stack_again)
   rt_vfree(t->stack_lo); t->stack_lo = t->stack_hi = 0;
 #endif
   rt_clock_thread_ends();   // (a held clock: the frame thread's end)
@@ -952,6 +998,9 @@ static void *thread_main(void *p) {
   t->handle->signaled = 1;
   for (Queued *q; queued && (q = calls_take(t));) free(q);   // (nobody makes them now)
   rt_signal();
+#if GUEST_BITS == 32
+  thread_ended(t);   // (the last this thread does with it)
+#endif
   pthread_mutex_unlock(&rt_wait_lock);
   vc_thread_end(1);
   return 0;

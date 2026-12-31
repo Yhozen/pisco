@@ -4,6 +4,11 @@
 typedef struct VFile VFile;
 VFile *vfs_open(const char *path, u32 access, u32 disposition, u32 *err); // *err may be 183 on success
 void vfs_close(VFile *f);
+// the file once more, to be read, with a position of its own: a mapping's, whose views read their parts as they are made. Until
+// vfs_unmap the file is not removed or renamed onto (5) nor emptied or cut (1224) by its name, and is this one's still when it is renamed
+VFile *vfs_map(VFile *f);
+void vfs_unmap(VFile *m);
+int vfs_mapped(VFile *f);
 int vfs_is_dir(VFile *f);
 s64 vfs_read(VFile *f, void *dst, u64 n);
 s64 vfs_write(VFile *f, const void *src, u64 n);

@@ -146,10 +146,15 @@ it asks for whole pieces, and which answers with the end of its last piece. A 32
 region's, so it is released under `mem_lock` and a later thread or region takes it. This is after the last guest code of the
 thread, whether its function returned or it called `ExitThread`, and before anyone who waits for it is told. The runtime has
 no `TerminateThread`; a trap ends the app. A stack taken again is zeroed first, as a new one is. The thread's object,
-its exit code and its thread block (TEB) stay, for a handle or another thread that reads them late. **A known limit:**
-32-bit apps keep their ended threads' stacks: they are blocks of the app's heap, and one given back would move the blocks after it ([where the
-heap starts](#32-bit-apps-an-image-that-must-load-low)). 600 threads, eight at a time: 600 stacks and
+its exit code and its thread block (TEB) stay, for a handle or another thread that reads them late. 600 threads, eight at a time: 600 stacks and
 664 MiB before; 32 stacks at most after. The check in `fixtures/win64api` starts 240 ([why not more](#open)).
+
+**In a 32-bit app** a stack is a block of the app's heap, so what becomes of it moves the blocks made later ([where the
+heap starts](#32-bit-apps-an-image-that-must-load-low)), and when a thread ends is chance. The 32 threads that ended last are
+therefore left as they are, and an app that never has more keeps its layout. Past them (2026-12-31) a new thread takes the stack of
+the one that ended first, zeroed, and once no handle of that one is left its object, its TEB and its blocks of thread-local data are
+freed (not while it owns a mutex). Until then all of it was kept: [Strife](strife.md#its-memory) starts a thread for each name it looks
+up, and a thousand of them were a quarter of its 4 GiB. `fixtures/win32api` starts 240.
 
 Until 2026-12-21 `span_take` read the memory's size and took the pages after it, and `malloc` had the C library's `sbrk`.
 `fixtures/memgrow` (`tests/run.sh memgrow`): threads that take blocks and regions at once. With the old code its first
@@ -505,6 +510,18 @@ runtime's own `HeapSize` table (`rt/kernel32.c`, `asked_slot`) is hashed on abso
 depend on them, and takes its arrays from the same heap (the finding's second check). A 64-bit app's blocks still
 move with the runtime's data: `fixtures/bench`'s `calls` took 23 and 24 ms by turns as 0, 1, 2 and 3 KiB were added
 to it.
+
+### A mapped file (2026-12-31)
+
+`CreateFileMapping` of a file copies the file, at both widths: a view is a place in the copy. A file of **64 MiB or more** that is
+mapped to be read, or to be written in copies of a view's own (`PAGE_READONLY`, `PAGE_WRITECOPY`), is not copied. The mapping holds
+the file, and each `MapViewOfFile` reads its own part into memory of its own, which `UnmapViewOfFile` gives back; two views alike
+that are only read are one. So a program that looks at a large archive a part at a time, as a 32-bit one must, has only those parts
+in memory. While it is mapped the file is not deleted, emptied or cut by its name (as Windows refuses it), and a rename takes the
+mapping along. A mapping with a name is copied, as it is kept for good, and so is a smaller file: the copy is a block of a 32-bit app's heap, whose place the later ones depend on.
+
+What it costs: an app that maps and unmaps the whole of a large file again and again reads it each time (80 MiB in Node: 13 ms).
+No app here is known to do that.
 
 ### What fills it: BioShock Remastered's first level (2026-12-19)
 

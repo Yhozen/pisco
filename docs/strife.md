@@ -5,8 +5,9 @@ is its census, what it asked of the Windows x86 runtime that no app had asked be
 files, lifted code, logs and pictures stay outside the repository: this page holds names, counts, sizes and hashes only.
 
 It plays: the practice match against nine bots starts, draws and takes the keyboard and the mouse in headless Chrome with no
-graphics card. On an RTX 5080 Laptop it draws about 39 frames a second at 1280x720. **It does not last:** a minute or two into
-the match the game has used all 4 GiB a 32-bit program's memory can have, and stops ([Memory](#on-a-graphics-card-2026-12-31)).
+graphics card. On an RTX 5080 Laptop it draws 50 to 59 frames a second at 1280x720 as the match starts, and 33 to 37 after some
+minutes. Until 2026-12-31 it stopped a minute or two into the match, its 4 GiB full; what filled them was the runtime's, and is
+[mended](#its-memory).
 
 ## The files
 
@@ -100,18 +101,39 @@ strict, until the player is in it.
 
 Windows' Chrome on an RTX 5080 Laptop, 1280x720, the real clock, from Steam's installed copy, played by scripted mouse:
 
-- **39 frames a second** from the match's start, no WebGPU error, no draw left out. The player is in the match some three to
-  four minutes after the page was opened.
-- **The memory runs out.** With the module's memory at its most, 4,096 MiB, a `HeapAlloc` of 32,787 bytes asked by the engine
-  was refused, and PhysX then says "User allocator returned NULL" without end: the picture stands still. The game's clock
-  had passed 1:13 (one run, whose log was kept). What fills the memory was not looked
-  for: the game's own blocks, what the runtime keeps beside each Direct3D 11 resource, or blocks never given back
-  (`SW_D3D11_STATS=1` tells them apart, [memory.md](memory.md)).
+- **50 to 59 frames a second** in the match's first minute, 35 to 43 in the next four and 33 to 37 after them, with the player
+  standing in the base while the bots play and nothing else running on the computer. No WebGPU error, no draw left out. Why it
+  falls was not looked for: the long frames wait for the app's own thread. The player is in the match some four minutes after the page was opened.
+- **It went on** until the runs were ended, ten minutes of the match and more, past the 1:13 of the game's clock where it had stopped.
+
+### Its memory
+
+With the module's memory at its most, 4,096 MiB, a `HeapAlloc` was refused and PhysX said "User allocator returned NULL" without
+end: the picture stood still, 348 s after the page was opened, and so in Node without a GPU. `SW_D3D11_STATS=1` says what was in it:
+
+| MiB | when it stopped | now, ten minutes into the match |
+|---|---|---|
+| the game's own blocks | 783 | 818 |
+| a copy of `game\resources0.s2z` | 1,833 | none: the parts it looks at |
+| stacks of threads that had ended | 998 | about 40 |
+| the runtime's table of the game's 4 million blocks (`HeapSize`) | 192 | 192 |
+| the rest: images, the runtime's data, the other mappings, slabs, free blocks | some 290 | some 260 |
+| in all | 4,096 | 1,308 |
+
+- **The archive.** The engine sees that a 32-bit program has few addresses ("Limited virtual memory detected, forcing
+  fs_smallMMap") and maps its archive to look at a part at a time. The runtime copied the whole file when the mapping was made. A
+  large file that is only read is now read by its views ([memory.md](memory.md#a-mapped-file-2026-12-31)).
+- **The threads.** The engine asks for S2's servers, whose names are not found, and asks again at once: some 15 times a second in the
+  match. Each look-up is a thread, and a 32-bit app's ended threads kept their stacks of 1 MiB: 262 more stacks for 265
+  look-ups between two reports. They are used again now ([memory.md](memory.md#who-may-grow-the-memory-2026-12-21)). After 6,765 look-ups the memory was
+  what it had been after a minute of the match, but for the game's own blocks, which grow by about 2 MiB in 1,000 frames. A longer run, with the hero
+  fighting and other work on the computer, held 1,377 MiB after 22 minutes and 12,589 look-ups.
 
 ## Not known
 
-- What fills its memory, and how much of it a Windows PC gives the same match.
+- How much memory a Windows PC gives the same match, and whether the game's own blocks grow there as they do here.
+- Why its frames get slower in the match's first minutes, and whether they do on Windows.
 - Its sound in a page: nobody listened to it, and no sound of a fight was heard or compared.
-- A match past its first two minutes: a fight, a tower, an end.
+- A match played by a person. By script the hero was sent to the middle of the map, fought there and died five times in six minutes; a tower, an end were not seen.
 - The shop: whether another way in opens it.
 - The editor, the replays, Direct3D 9 and OpenGL, and the main menu, which ends at the exception above.

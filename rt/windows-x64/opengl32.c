@@ -32,7 +32,6 @@
 #define UNSURE_ONCE(...) do { static int told_; if (!told_++) com_unsure(__VA_ARGS__); } while (0)
 void rt_window_size(u64 h, u32 *w, u32 *ht);                          // rt/gdk/window.c
 void rt_desktop_present(u32 resource, u64 frame, u32 interval);       // rt/windows/dxgi_swapchain.c
-Object *rt_thread_object(u32 id);                                     // rt/process.c
 u64 gdi_dc_window(u64 dc);                                            // gdi32.c: the window a GetDC gave it for, or 0
 static u32 bits_of(float f) { u32 v; memcpy(&v, &f, 4); return v; }
 
@@ -909,7 +908,7 @@ IMP(opengl32, wglCreateContext) {   // (dc)
   if (i == 64) { free(g); SET_LAST_ERROR(8); RET(0); return; }
   RET(g->handle);
 }
-static int busy(const Gl *g) { Object *o = g->threads ? rt_thread_object(g->thread) : 0; return o && !o->signaled; }   // (a thread that ended lets its context go)
+static int busy(const Gl *g) { return g->threads && rt_thread_runs(g->thread); }   // (a thread that ended lets its context go)
 static void table_free(Table *t) { for (u32 i = 0; i < t->cap; i++) free(t->at[i]); free(t->at); }
 IMP(opengl32, wglDeleteContext) {
   Gl *g = context_of(ARG(0)), *was = gl; if (!g) { SET_LAST_ERROR(6); RET(0); return; }

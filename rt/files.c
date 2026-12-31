@@ -129,7 +129,7 @@ IMP(kernel32, SetFilePointer) {
 }
 IMP(kernel32, GetFileSizeEx) { Object *o = file_of(c, ARG(0)); if (!o || !o->vf) { RET(0); return; } M64(ARG(1)) = vfs_size(o->vf); RET(1); }
 IMP(kernel32, GetFileSize) { Object *o = file_of(c, ARG(0)); u64 s = o && o->vf ? vfs_size(o->vf) : 0; if (ARG(1)) M32(ARG(1)) = (u32)(s >> 32); RET((u32)s); }
-IMP(kernel32, SetEndOfFile) { Object *o = file_of(c, ARG(0)); if (!o || !o->vf) { RET(0); return; } if (!vfs_truncate(o->vf, *vfs_pos(o->vf))) { SET_LAST_ERROR(112); RET(0); return; } RET(1); }   // ERROR_DISK_FULL
+IMP(kernel32, SetEndOfFile) { Object *o = file_of(c, ARG(0)); if (!o || !o->vf) { RET(0); return; } if (!vfs_truncate(o->vf, *vfs_pos(o->vf))) { SET_LAST_ERROR(vfs_mapped(o->vf) ? 1224 : 112); RET(0); return; } RET(1); }   // ERROR_USER_MAPPED_FILE, ERROR_DISK_FULL
 IMP(kernel32, SetFileTime) { RET(1); }
 IMP(kernel32, GetFileTime) { // (file, &made, &read, &written): the one time the file system keeps
   Object *o = file_of(c, ARG(0)); if (!o) { RET(0); return; }
@@ -160,7 +160,7 @@ IMP(kernel32, SetFileInformationByHandle) {
   Object *o = file_of(c, ARG(0)); if (!o || !o->vf) { RET(0); return; }
   u32 cls = (u32)ARG(1); u64 b = ARG(2);
   switch (cls) {
-  case 6: if (!vfs_truncate(o->vf, M64(b))) { SET_LAST_ERROR(112); RET(0); return; } RET(1); return;                         // FileEndOfFileInfo
+  case 6: if (!vfs_truncate(o->vf, M64(b))) { SET_LAST_ERROR(vfs_mapped(o->vf) ? 1224 : 112); RET(0); return; } RET(1); return;                         // FileEndOfFileInfo
   case 5: RET(1); return;                                                        // FileAllocationInfo
   case 0: RET(1); return;                                                        // FileBasicInfo
   case 4: o->delete_on_close = M8(b) != 0; RET(1); return;                      // FileDispositionInfo

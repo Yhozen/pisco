@@ -163,10 +163,10 @@ static inline void *rt_calloc(size_t count, size_t each) {   // the library's fi
 u64 rt_memory_end(void);              // the end of the memory handed out so far (the module's own goes on past it)
 u64 rt_memory_take(u64 size, u64 align, u64 *from); int rt_memory_past(u64 top);   // rt/core.c: the only ones that grow it
 u64 rt_valloc(u64 size, u64 align); // zeroed guest memory: VirtualAlloc's, threads' stacks, TEBs
-void rt_vfree(u64 addr);            // gives it back: VirtualFree's, an ended thread's stack in a 64-bit app (process.c); a TEB never
+void rt_vfree(u64 addr);            // gives it back: VirtualFree's, an ended thread's stack (in a 32-bit app a later thread takes it, and more goes with it: process.c)
 void rt_zero_pages(u64 at, u64 size); // whole pages, writing only those that are not zero (rt/core.c)
 // where a Windows app's memory is (kernel32.c; SW_D3D11_STATS prints it): the heap functions' blocks (the bytes asked
-// for, now and at most), VirtualAlloc's regions (reserved, committed), file mappings (a mapped file is a copy)
+// for, now and at most), VirtualAlloc's regions (reserved, committed), file mappings (a mapped file is a copy; of a large one, the parts its views show)
 typedef struct { u64 heap, heap_most, heap_blocks, regions, reserved, committed, mappings, mapped; } RtMemCensus;
 void rt_memory_census(RtMemCensus *m);
 void rt_memory_report(void);   // logs what fills the module's memory (kernel32.c)
@@ -185,7 +185,7 @@ typedef struct Thread {
   u32 id;
   struct Object *handle;   // the thread's waitable object
   u64 start, param;
-  void *exit_jmp;          // jmp_buf* while the guest runs
+  void *exit_jmp;          // jmp_buf* while the guest runs; a 32-bit app's that has ended: the next that did (process.c ended_first)
   u32 exit_code;
   char *name;              // SetThreadName / SetThreadDescription
   void (*native)(Cpu *, void *); void *native_arg; // a runtime thread that calls guest code (task queue workers)
@@ -193,6 +193,7 @@ typedef struct Thread {
 #define THREAD(c) ((Thread *)(c))
 extern Thread *rt_main_thread;
 Thread *rt_thread_new(u64 stack_size);
+int rt_thread_known(u32 id); int rt_thread_runs(u32 id); struct Object *rt_thread_hold(u32 id);   // by its id (process.c)
 Thread *rt_thread_next(unsigned *i);          // the threads that have not ended, from *i = 0 on, then 0 (rt_wait_lock held)
 void rt_thread_attach(Thread *t, int reason); // runs the image's TLS callbacks
 __attribute__((noreturn)) void rt_thread_exit(Cpu *c, u32 code);
@@ -242,7 +243,7 @@ typedef struct Object {
   // among a 32-bit app's, so a larger one moves the app's (Tag's recorded trace differed, docs/speed.md)
   union { s64 count; u64 due; };    // semaphores, completion ports (packets) | timers, while `armed`: when it is signalled next (process.c: timer_now_us)
   union { s64 max; u64 period; };   // semaphores | timers: and again every period (us, or 0)
-  Thread *owner;           // mutexes
+  union { Thread *owner; struct Object *file; };   // mutexes | mappings of a large file, whose views read their own part: the file, held; `vf` is their own of it, `manual` that nobody writes in a view (kernel32.c)
   union { int recursion; int armed; };   // mutexes | timers
   int fd;                  // files: a host descriptor (standard handles), or
   struct VFile *vf;        // a file of the app's file system (vfs.c)
@@ -263,6 +264,7 @@ void rt_handle_close(u64 h);
 Object *rt_handle_hold(u64 h);        // the object, which a CloseHandle meanwhile leaves alone until
 void rt_object_release(Object *o);    // this
 void rt_mapping_free(Object *o);   // kernel32.c: a mapping no handle or view holds, and its bytes (rt_wait_lock held)
+void rt_object_drop(Object *o);    // process.c: one hold less, and the object goes with the last (rt_wait_lock held)
 #if GUEST_BITS == 32
 #define PSEUDO_PROCESS 0xFFFFFFFFull
 #define PSEUDO_THREAD 0xFFFFFFFEull
