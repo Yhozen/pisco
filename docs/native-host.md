@@ -32,7 +32,7 @@ tests/gfx/window.sh
 - `SW_GPU_PIPELINES=<file>` keeps the pipelines a run drew with, and the next run makes them while the app starts.
 - `SW_SHADER_STORE=<folder>` keeps the shaders translated as an app ran.
 - `SW_GPU_LOAD=1` says at each shot how busy the threads and the GPU were; with `2`, the pipelines too. A
-  [debug run](debug-runs.md#levels) keeps the same in every sample.
+  [debug run](debug-runs.md#levels) keeps the totals in every sample, and the pipelines in its last.
 - To look into a frame: `SW_GPU_APART=<folder>` keeps a picture of what each pass wrote, `SW_GPU_HITCHES=<ms>` says what each
   longer frame waited for ([spec/host.md](spec/host.md)).
 - To keep how a run went, each frame's time and the host's counters, as files: `SW_DEBUG_RUN=<folder>` ([debug-runs.md](debug-runs.md)).

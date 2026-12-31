@@ -37,7 +37,7 @@ try {
     assert.deepEqual(m.names(), ['files/start.json', 'files/gpu.json', 'samples/000001.json.gz', 'samples/000002.json.gz', 'files/log-000001.txt.gz', 'files/machine.json', 'files/end.json']);
     assert(m.asked.every((a) => a.run === m.run.run && a.place.url === 'http://a.place' && a.place.key === null));
     const [start, drawn, sample, lastSample, log, machine, end] = m.got; assert.equal(json(lastSample).last, true); assert.equal(json(lastSample).total.presents, 4);
-    assert.equal(json(sample).from, 0); assert.equal(json(sample).to, 210); assert.equal(json(lastSample).from, 210); assert.equal(json(lastSample).to, 300);   // (a sample is of the time since the one before)
+    assert.equal(json(sample).from, 100); assert.equal(json(sample).to, 210); assert.equal(json(lastSample).from, 210); assert.equal(json(lastSample).to, 300);   // (a sample is of the time since the one before; the first, since the app opened its GPU)
     assert.deepEqual({ ...json(start), began: null }, { format: 'pisco-debug-run', version: 1, began: null, tags: { test: 'one', host: 'page' }, app: { name: 'an app' }, args: ['/Users/~/a game', '--x'], page: true,
       settings: { SW_CLOCK: '16667', scale: '2' }, computer: { system: 'a system', agent: 'a browser', threads: 8, memory: 4 * 2 ** 30, screen: [800, 600], ratio: null } });
     assert.deepEqual(json(machine), { power: { source: 'battery', percent: null } }); assert.deepEqual(json(drawn), { at: 100, ...gpu });

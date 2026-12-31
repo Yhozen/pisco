@@ -82,13 +82,14 @@ if (verb === 'run' && o.rest.length) {
   const runs = path.resolve(o.runs ?? path.join(home, 'debug-runs')), folder = path.join(runs, runName()); let marks, add;
   try { marks = o.mark.map(marked); add = o.add.map((a) => added(a.replace(/=~(?=$|[\\/])/, `=${os.homedir()}`))); } catch (e) { stop(`debug: ${e.message}`); }
   try { tagsOf(o.tag.join(',')); } catch (e) { stop(`debug: ${e.message.replace('SW_DEBUG_TAGS', '--tag')}`); }
+  // (a level that is none stops here, before anything is said of a run or sent)
+  const level = o.level ?? 'run'; if (!LEVELS.includes(level)) stop(['trace', 'capture'].includes(level) ? `debug: --level ${level} is not there yet (docs/debug-runs.md, "Not there yet"): ${LEVELS.join(', ')}` : `debug: --level ${level}: ${LEVELS.join(', ')}`);
+  if (level !== 'run' && o.outside) stop(`debug: --level ${level} is of an app on the native host: a program of this computer is not measured from the inside`);
   // what earlier runs could not send goes now, behind the app's start: each to the places it was started for, and to no other
   if (places.length) sendAll(runsIn(runs), (d) => meantOf(d, places) ?? [], {}, (d, s) => { if (s && (s.kept || s.refused)) say(`${sentLine(s)}  ${path.basename(d)}, an earlier run`); }).catch(() => {});
   if (!places.length) say(`debug: no place to send to (--to, or ${path.join(home, 'debug.json')}): the run is kept in ${folder}`);
   // (what the run says of itself comes once it has its end, before the places have all of it)
   const written = () => { try { for (const line of said(folder)) say(line); } catch (e) { say(`debug: ${e.message}`); } say(`debug: the run is in ${folder}`); };
-  const level = o.level ?? 'run'; if (!LEVELS.includes(level)) stop(['trace', 'capture'].includes(level) ? `debug: --level ${level} is not there yet (docs/debug-runs.md, "Not there yet"): ${LEVELS.join(', ')}` : `debug: --level ${level}: ${LEVELS.join(', ')}`);
-  if (level !== 'run' && o.outside) stop(`debug: --level ${level} is of an app on the native host: a program of this computer is not measured from the inside`);
   let r; try { r = await launch({ command: o.rest, folder, outside: !!o.outside, tags: o.tag.join(','), note: o.note ?? null, marks, add, places, most: seconds(o.most), part: part(), env: levelEnv(level, process.env), say, written }); } catch (e) { stop(`debug: ${e.message}`); }
   // (a program the app left behind still prints into this one: it stays for it, so that the other is not ended for printing to nobody)
   if (r.lingering) { say('debug: a program the app started still has its output open: this stays until that one ends (the run is whole; a Ctrl-C leaves)'); await r.lingering; }

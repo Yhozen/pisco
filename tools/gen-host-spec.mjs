@@ -44,7 +44,7 @@ const SW = {
   SW_GPU_MEMORY: ['run', 'the GPU\'s own memory a 64-bit Windows app is told of, in MiB (4096 when it is not there); `SW_WINDOW` sets it to the real one, on Vulkan'],
   SW_GPU_PIPELINES: ['run', 'with `SW_GPU=native`: a file that keeps the pipelines drawn with, for the next run to make while the app starts'],
   SW_SHADER_STORE: ['run', 'with `SW_GPU=native`: the folder where shaders translated while the app runs are kept for the next run (default: `shaders-made` beside the file of `SW_GPU_PIPELINES`; without either they are translated again)'],
-  SW_GPU_LOAD: ['debug', 'with `SW_GPU=native`: at each shot, how long a frame since the one before kept the ring\'s reader, the add-on\'s thread and the GPU busy; `2`: and the pipelines the GPU spent most of it on. With `SW_DEBUG_RUN`, the same is kept in every sample of the run'],
+  SW_GPU_LOAD: ['debug', 'with `SW_GPU=native`: at each shot, how long a frame since the one before kept the ring\'s reader, the add-on\'s thread and the GPU busy; `2`: and the pipelines the GPU spent most of it on. With `SW_DEBUG_RUN`, the totals since the app opened its GPU are kept in every sample of the run, and the pipelines in its last'],
   SW_GPU_HITCHES: ['debug', 'with `SW_GPU=native`: say what each frame longer than this many milliseconds waited for'],
   SW_DEBUG_RUN: ['debug', 'with `SW_GPU=native`: a new folder that how the run went is written to, each frame\'s time and the host\'s counters ([debug-runs.md](../debug-runs.md)). In a page\'s address, `1` or a run\'s name: the same run, sent as files to the server the page came from'],
   SW_DEBUG_TAGS: ['debug', 'with `SW_DEBUG_RUN`: `<name>=<value>` separated by commas, kept with the run to tell it from another'],
