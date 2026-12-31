@@ -32,6 +32,8 @@ static LRESULT CALLBACK window_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) { retu
   F(void, glDetachShader, (GLuint, GLuint)) F(void, glDrawRangeElements, (GLenum, GLuint, GLuint, GLsizei, GLenum, const void *)) F(void, glGenerateMipmap, (GLenum)) F(void, glGetActiveAttrib, (GLuint, GLuint, GLsizei, GLsizei *, GLint *, GLenum *, char *)) \
   F(void, glGetActiveUniform, (GLuint, GLuint, GLsizei, GLsizei *, GLint *, GLenum *, char *)) F(void *, glMapBuffer, (GLenum, GLenum)) F(GLboolean, glUnmapBuffer, (GLenum)) F(void, glUniform1f, (GLint, GLfloat)) F(void, glUniform2f, (GLint, GLfloat, GLfloat)) \
   F(void, glUniform3f, (GLint, GLfloat, GLfloat, GLfloat)) F(void, glUniformMatrix2fv, (GLint, GLsizei, GLboolean, const GLfloat *)) F(void, glUniformMatrix3fv, (GLint, GLsizei, GLboolean, const GLfloat *)) F(void, glVertexAttrib3f, (GLuint, GLfloat, GLfloat, GLfloat)) \
+  F(GLboolean, glIsRenderbuffer, (GLuint)) F(GLboolean, glIsFramebuffer, (GLuint)) F(void, glGetRenderbufferParameteriv, (GLenum, GLenum, GLint *)) F(void, glGetFramebufferAttachmentParameteriv, (GLenum, GLenum, GLenum, GLint *)) \
+  F(void, glFramebufferTexture1D, (GLenum, GLenum, GLenum, GLuint, GLint)) F(void, glFramebufferTexture3D, (GLenum, GLenum, GLenum, GLuint, GLint, GLint)) F(void, glFramebufferTextureLayer, (GLenum, GLenum, GLuint, GLint, GLint)) \
   F(void, glVertexAttribPointer, (GLuint, GLint, GLenum, GLboolean, GLsizei, const void *)) F(BOOL, wglSwapIntervalEXT, (int)) F(const char *, wglGetExtensionsStringARB, (HDC))
 #define F(R, n, A) static R (APIENTRY *n##_) A;
 FUNCTIONS(F)
@@ -169,6 +171,7 @@ static DWORD WINAPI beside(void *p) {   // the other context, on a thread of its
   wglMakeCurrent(0, 0); return (DWORD)bad;
 }
 static DWORD WINAPI leaves(void *rc) { return !wglMakeCurrent(dc, rc); }   // ends with the context current
+static DWORD WINAPI shows(void *d) { return SwapBuffers(d); }   // a thread with no context: the DC says which picture
 static void second(HINSTANCE hi, HWND other, HGLRC rc_a) {
   PIXELFORMATDESCRIPTOR pfd = {0}; pfd.nSize = sizeof pfd; pfd.nVersion = 1; pfd.dwFlags = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER; pfd.cColorBits = 24;
   GLuint pa = link(vs_text, fs_text); use(pa); white = texture(1, 1, GL_RGBA, GL_RGBA, one, GL_NEAREST);
@@ -176,7 +179,8 @@ static void second(HINSTANCE hi, HWND other, HGLRC rc_a) {
   dc_b = GetDC(other); SetPixelFormat(dc_b, 1, &pfd); rc_b = wglCreateContext(dc_b); size_is(W, H); clear(0, 0, 0); rect(0, 0, 16, 16, 0, 0xFF0000FF); GLint ta = u_turn, ia = u_image, na = u_tint;
   wglMakeCurrent(dc_b, rc_b); GLuint pb = link(vs_text, fs_text); use(pb); texture(1, 1, GL_RGBA, GL_RGBA, one, GL_NEAREST); size_is(32, 32); clear(0, 0, 0); rect(0, 0, 8, 8, 0, 0x00FF00FF);
   wglMakeCurrent(dc, rc_a); rect(32, 32, 48, 48, 0, 0xFFFFFFFF); PIXELS("one context", {8, 8}, {40, 40}, {60, 10}, {4, 40}); wglMakeCurrent(dc_b, rc_b); PIXELS("the other", {4, 4}, {20, 20}, {8, 8}); rect(8, 8, 16, 16, 0, 0x0000FFFF);
-  SwapBuffers(dc_b); wglMakeCurrent(dc, rc_a); rect(0, 32, 16, 48, 0, 0xFFFF00FF); PIXELS("after a swap", {8, 8}, {40, 40}, {8, 40}); wglMakeCurrent(dc_b, rc_b); PIXELS("the other's", {4, 4}, {12, 12}, {20, 20}); wglMakeCurrent(dc, rc_a);
+  { HANDLE t = CreateThread(0, 0, shows, dc_b, 0, 0); DWORD shown = 7; WaitForSingleObject(t, INFINITE); GetExitCodeThread(t, &shown); CloseHandle(t); SAY("shown by a thread without a context: %d\n", (int)shown); }
+  wglMakeCurrent(dc, rc_a); rect(0, 32, 16, 48, 0, 0xFFFF00FF); PIXELS("after a swap", {8, 8}, {40, 40}, {8, 40}); wglMakeCurrent(dc_b, rc_b); PIXELS("the other's", {4, 4}, {12, 12}, {20, 20}); wglMakeCurrent(dc, rc_a);
   u_turn = ta; u_image = ia; u_tint = na; DWORD bad = 99; HANDLE h = CreateThread(0, 0, beside, 0, 0, 0); int mine = 0;
   for (int k = 0; k < 12; k++) { clear(0, 0, 0); for (int j = 0; j < 8; j++) rect((float)(32 + 2 * j), 32, (float)(34 + 2 * j), 48, 0, 0xFFFFFFFF); mine += pixel(40, 40) != 0xFFFFFF || pixel(4, 4) != 0; }
   WaitForSingleObject(h, INFINITE); GetExitCodeThread(h, &bad); SAY("on two threads: wrong %d and %d\n", mine, (int)bad);
@@ -218,6 +222,15 @@ static void second(HINSTANCE hi, HWND other, HGLRC rc_a) {
   { GLuint p = glCreateProgram_(), v = shader(0x8B31, vs_text), f = shader(0x8B30, fs_text), wrong = shader(0x8B30, "varying vec3 at;\nvoid main() { gl_FragColor = vec4(at, 1.0); }"); GLint l = 7, l2 = 7, gone = 0; glAttachShader_(p, v); glAttachShader_(p, f); glBindAttribLocation_(p, 0, "aPlace"); glBindAttribLocation_(p, 1, "aColor"); glBindAttribLocation_(p, 2, "aTex"); glLinkProgram_(p); use(p); size_is(W, H);
     glDetachShader_(p, f); glAttachShader_(p, wrong); glLinkProgram_(p); glGetProgramiv_(p, 0x8B82, &l); clear(0, 0, 0); glUniform4f_(u_tint, 1, 0, 1, 1); rect(0, 0, 8, 8, 0, 0xFFFFFFFF); unsigned kept = pixel(4, 4);
     glDetachShader_(p, wrong); glAttachShader_(p, f); glLinkProgram_(p); glGetProgramiv_(p, 0x8B82, &l2); use(p); size_is(W, H); glDeleteProgram_(p); glGetProgramiv_(p, 0x8B80, &gone); rect(8, 0, 16, 8, 0, 0xFFFF00FF); unsigned del = pixel(12, 4); use(pa); glGetProgramiv_(p, 0x8B80, &gone); GLenum e = glGetError(); SAY("linked again: %d %06x, %d %06x, gone %04x\n", l, kept, l2, del, e); }
+  // a link takes the text that was compiled, not one given since
+  { GLuint p = glCreateProgram_(), v = shader(0x8B31, vs_text), f = shader(0x8B30, "void main() { gl_FragColor = vec4(0.0, 1.0, 1.0, 1.0); }"); static const char *const since = "no shader"; GLint l = 7; glShaderSource_(f, 1, &since, 0); glAttachShader_(p, v); glAttachShader_(p, f);
+    glBindAttribLocation_(p, 0, "aPlace"); glBindAttribLocation_(p, 1, "aColor"); glBindAttribLocation_(p, 2, "aTex"); glLinkProgram_(p); glGetProgramiv_(p, 0x8B82, &l); use(p); size_is(W, H); clear(0, 0, 0); rect(0, 0, 8, 8, 0, 0xFFFFFFFF); SAY("compiled, then given another text: linked %d, %06x\n", l, pixel(4, 4)); use(pa); glDeleteProgram_(p); }
+  // what a framebuffer and its parts are asked
+  { GLuint f, r, t = texture(8, 4, GL_RGBA, GL_RGBA, 0, GL_NEAREST); GLint w = 0, h = 0, depth = 0, a = 0, b = 0, d = 0, e = 0; glGenFramebuffers_(1, &f); glGenRenderbuffers_(1, &r); glBindFramebuffer_(0x8D40, f); glBindRenderbuffer_(0x8D41, r); glRenderbufferStorage_(0x8D41, 0x81A6, 8, 4);
+    glFramebufferTexture2D_(0x8D40, 0x8CE0, GL_TEXTURE_2D, t, 0); glFramebufferRenderbuffer_(0x8D40, 0x8D00, 0x8D41, r); glGetRenderbufferParameteriv_(0x8D41, 0x8D42, &w); glGetRenderbufferParameteriv_(0x8D41, 0x8D43, &h); glGetRenderbufferParameteriv_(0x8D41, 0x8D54, &depth);
+    glGetFramebufferAttachmentParameteriv_(0x8D40, 0x8CE0, 0x8CD0, &a); glGetFramebufferAttachmentParameteriv_(0x8D40, 0x8CE0, 0x8CD1, &b); glGetFramebufferAttachmentParameteriv_(0x8D40, 0x8D00, 0x8CD0, &d); glGetFramebufferAttachmentParameteriv_(0x8D40, 0x8D00, 0x8CD1, &e);
+    int is = glIsFramebuffer_(f) && glIsRenderbuffer_(r), no = glIsFramebuffer_(f + 50) || glIsRenderbuffer_(r + 50); glFramebufferTexture1D_(0x8D40, 0x8CE0, 0, 0, 0); GLenum none = glCheckFramebufferStatus_(0x8D40); glBindFramebuffer_(0x8D40, 0); glDeleteFramebuffers_(1, &f); glDeleteTextures(1, &t); glBindTexture(GL_TEXTURE_2D, white);
+    SAY("a framebuffer's: are %d, are not %d, %dx%d of depth %d; colour %04x %d, depth %04x %d; without its texture complete %d\n", is, no, w, h, depth, a, b == (GLint)t, d, e == (GLint)r, none == 0x8CD5); }
   // names and sizes of what a program has; a buffer written where it is
   { char n[40]; GLint size = 0, longest = 0; GLsizei len = 0; GLenum type = 0; glGetProgramiv_(pa, 0x8B87, &longest); int k = sprintf(line, "opengl64: a program's: longest %d", longest); for (GLuint i = 0; i < 3; i++) { glGetActiveUniform_(pa, i, sizeof n, &len, &size, &type, n); k += sprintf(line + k, ", %s %d %d %04x", n, len, size, type); } glGetActiveAttrib_(pa, 0, 4, &len, &size, &type, n); sprintf(line + k, "; %s %d %04x\n", n, len, type); out(line);
     GLuint b; use(pa); size_is(W, H); glGenBuffers_(1, &b); glBindBuffer_(0x8892, b); glBufferData_(0x8892, 3 * sizeof(Vertex), 0, 0x88E4); Vertex *v = glMapBuffer_(0x8892, 0x88B9); v[0] = vertex(0, 0, 0, 0x00FFFFFF, 0, 0); v[1] = vertex(16, 0, 0, 0x00FFFFFF, 0, 0); v[2] = vertex(0, 16, 0, 0x00FFFFFF, 0, 0); int done = glUnmapBuffer_(0x8892); glDisableVertexAttribArray_(1); glVertexAttrib3f_(1, 1, 0, 1);
