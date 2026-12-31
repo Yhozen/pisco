@@ -9,14 +9,17 @@
 # chrome  in headless Chrome (WebGPU on SwiftShader): exit 0, no WebGPU error, no draw left out, and every line: the
 #         pixels Direct3D drew too (depth, edges, blending over pixels written by the CPU, 1555 and 4444 textures, two
 #         stages, fog, a scene locked before and after it is flipped)
-# DDRAW_PARTS=node,chrome chooses the parts (default both). A run without Chrome says so; where no part ran is a FAIL.
+# display in Node, on a display of 58 Hz that counts its refreshes as a page does (tests/display.mjs): 120 flips, 120 waits
+#         for the vertical blank, and 120 of both, one after the other, take 120 refreshes each (2.07 s; by the clock
+#         2.00), and flips that do not wait (DDFLIP_NOVSYNC) take less than one each
+# DDRAW_PARTS=node,display,chrome chooses the parts (default all). A run without Chrome says so; where no part ran is a FAIL.
 # Environment: MINGW (see fixtures/ddraw/build.sh), JOBS (compiles, default 2), CHROME.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root"
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; fi
 d=out/ddraw; exe=$d/ddraw.exe; w=$d/app/app.wasm; expected=fixtures/ddraw/expected.txt; fail=0; ran=0
-parts=${DDRAW_PARTS:-node,chrome}
-for x in ${parts//,/ }; do case $x in node|chrome) ;; *) echo "DDRAW_PARTS: no part $x (node, chrome)"; echo FAIL; exit 1;; esac; done
+parts=${DDRAW_PARTS:-node,display,chrome}
+for x in ${parts//,/ }; do case $x in node|display|chrome) ;; *) echo "DDRAW_PARTS: no part $x (node, display, chrome)"; echo FAIL; exit 1;; esac; done
 want() { case ",$parts," in *",$1,"*) return 0;; esac; return 1; }
 result() { printf '%-6s %s%s\n' "$1" "$2" "${3:+ ($3)}"; ran=1; [ "$2" = PASS ] || fail=1; }
 mkdir -p $d
@@ -32,6 +35,13 @@ if want node; then
     result node FAIL "the lines differ (< here, > Wine's): $o"; diff <(lines $o | grep -v '^ddraw: gpu:') <(grep -v '^ddraw: gpu:' $expected) | grep '^[<>]' | head -8
   elif ! grep -q '^pisco: gpu (null back end): .* 0 of the records were inconsistent$' $o; then result node FAIL "$(grep '^pisco: gpu' $o | head -2 | tr '\n' ' ')"
   else result node PASS "$(grep -c '^ddraw: cpu:' $expected) lines as Wine's, every record consistent"; fi
+fi
+if want display; then
+  o=$d/display.txt; DISPLAY_HZ=58 SW_STRICT=1 timeout 60 node --import ./tests/display.mjs web/run-node.mjs $w $exe paced > $o 2>&1; rc=$?
+  took() { sed -n "s/^ddraw: paced: $1 \([0-9]*\) ms.*/\1/p" $o; }
+  times="flips $(took flip) ms, waits $(took wait), both $(took both), flips at once $(took at-once)"; bad=""
+  for x in flip wait both; do t=$(took $x); [ -n "$t" ] && [ $t -ge 2035 ] && [ $t -le 2400 ] || bad=1; done; t=$(took at-once); [ -n "$t" ] && [ $t -lt 1500 ] || bad=1
+  if [ $rc != 0 ]; then result display FAIL "exit $rc: $o"; elif [ -n "$bad" ]; then result display FAIL "120 of each at 58 Hz: $times: $o"; else result display PASS "120 of each at 58 Hz: $times"; fi
 fi
 if want chrome; then
   chrome=${CHROME:-}; [ -n "$chrome" ] || { [ "$(uname)" = Darwin ] && chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || chrome=google-chrome; }

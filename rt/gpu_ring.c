@@ -59,21 +59,42 @@ void rt_gpu_rec_end(void) {
 }
 void rt_gpu_rec_words(u32 op, const u32 *w, u32 n) { u8 *p = rt_gpu_rec_begin(op, 4 * n); memcpy(p, w, 4 * n); rt_gpu_rec_end(); }
 
-// Waits until the display has shown n frames more than when this last returned; at once when it has already. 0: the host
-// does not count them, or has stopped (a page that is not seen): the caller goes by its clock
-int rt_gpu_refresh(u32 n) {
-  static u32 seen, stopped; if (!ring) return 0;
+// Waits until the display has shown n frames more than when this last returned to the caller (*seen: its own, 0 at
+// first); at once when it has already. 0: the host does not count them, or has stopped (a page that is not seen): the
+// caller goes by its clock. Threads may share a *seen: what each waits for is fixed when it comes, so one that wakes first
+// does not put the others off
+static int refresh_wait(u32 *seen, u32 n) {
+  static u32 stopped; if (!ring) return 0;
   u32 now = __atomic_load_n(&ring[GPU_H_REFRESHES], __ATOMIC_ACQUIRE);
   if (!now || now == stopped) return 0;
-  stopped = 0; if (!seen) seen = now;
+  stopped = 0; u32 last = __atomic_load_n(seen, __ATOMIC_RELAXED);   // (once: a present on the clock may set it to 0 meanwhile)
+  if (!last) *seen = last = now;
+  u32 goal = last + n;
   double until = host_now_us() + 16667.0 * n + 50000;
-  while ((s32)(now - seen) < (s32)n) {
+  while ((s32)(now - goal) < 0) {
     double left = until - host_now_us();
-    if (left <= 0) { seen = stopped = now; return 0; }
+    if (left <= 0) { *seen = stopped = now; return 0; }
     __builtin_wasm_memory_atomic_wait32((int *)&ring[GPU_H_REFRESHES], (int)now, (s64)(left * 1000));
     now = __atomic_load_n(&ring[GPU_H_REFRESHES], __ATOMIC_ACQUIRE);
   }
-  seen = now; return 1;
+  *seen = now; return 1;
+}
+int rt_gpu_refresh(u32 n) { static u32 seen; return refresh_wait(&seen, n); }
+// The same for older games (rt_clock_vblank_wait), many of which move a step a frame: only while the count grows by 57 to
+// 61 a second, measured over 2 s or more, so that such a game keeps its speed. Where a page gets 30 or 50 frames a second,
+// or its display's rate gives an uneven count (75 Hz: 56; 100: 50 to 58; 144 and 240: 62), 0. The first 2 s are taken to be right
+int rt_gpu_refresh_paced(u32 *seen, u32 n) {
+  static u32 from, even = 1, busy; static double at; if (!ring) return 0;
+  u32 now = __atomic_load_n(&ring[GPU_H_REFRESHES], __ATOMIC_ACQUIRE); if (!now) return 0;
+  double t = host_now_us();
+  if ((!from || t - at >= 2e6) && !__atomic_exchange_n(&busy, 1, __ATOMIC_ACQUIRE)) {   // (one thread at a time)
+    if (!from || t - at >= 2e6) {   // (still: another may have done it just now)
+      if (from) { double hz = (now - from) * 1e6 / (t - at); even = hz >= 57 && hz <= 61; }
+      from = now; at = t;
+    }
+    __atomic_store_n(&busy, 0, __ATOMIC_RELEASE);
+  }
+  return even && refresh_wait(seen, n);
 }
 
 static u32 presents;

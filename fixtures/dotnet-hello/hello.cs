@@ -56,6 +56,7 @@ static class Hello {
   [DllImport(SDL, CallingConvention = CallingConvention.Cdecl)] static extern IntPtr SDL_CreateWindow(byte[] title, int x, int y, int w, int h, uint flags);
   [DllImport(SDL, CallingConvention = CallingConvention.Cdecl)] static extern IntPtr SDL_GL_CreateContext(IntPtr window);
   [DllImport(SDL, CallingConvention = CallingConvention.Cdecl)] static extern void SDL_GL_SwapWindow(IntPtr window);
+  [DllImport(SDL, CallingConvention = CallingConvention.Cdecl)] static extern int SDL_GL_SetSwapInterval(int interval);
   [DllImport(SDL, CallingConvention = CallingConvention.Cdecl)] static extern int SDL_ShowCursor(int show);
   [DllImport(GL)] static extern void glClearColor(float r, float g, float b, float a);
   [DllImport(GL)] static extern void glClear(uint mask);
@@ -131,7 +132,13 @@ static class Hello {
     }
     Check("glGetError", glGetError(), 0u);
   }
+  // `paced` as an argument (tests/dotnet.sh, on a display that counts its refreshes): what 120 frames take at a swap interval of 1, 30 at 4
+  static void Paced() {
+    SDL_Init(0x20); IntPtr window = SDL_CreateWindow(Encoding.ASCII.GetBytes("hello\0"), 0, 0, 320, 240, 2); SDL_GL_CreateContext(window); var w = new Stopwatch();
+    foreach (int every in new[] { 1, 4 }) { SDL_GL_SetSwapInterval(every); for (int i = 0; i <= 120 / every; i++) { glClear(0x4000); SDL_GL_SwapWindow(window); if (i == 0) w.Restart(); } Console.WriteLine("paced: interval " + every + " " + w.ElapsedMilliseconds + " ms"); }
+  }
   static int Main(string[] args) {
+    if (args.Length == 1 && args[0] == "paced") { Paced(); Environment.Exit(0); }
     Console.WriteLine("hello " + string.Join(" ", args)); Files(); Hashes(); Calls(); Picture();
     Console.WriteLine(wrong == 0 ? "all ok" : wrong + " wrong");
     var open = File.Create("kept/open.txt"); open.Write(Encoding.ASCII.GetBytes("open"), 0, 4); open.Flush();   // (never closed: kept all the same)

@@ -22,7 +22,7 @@ input = "program"
 
 [run]
 exe = 'C:\Program Files\d3d9interval\d3d9interval.exe'
-display = "640x480@60"
+display = "640x480@75"
 
 [quirks]
 vsync = "forced"

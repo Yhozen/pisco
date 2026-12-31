@@ -30,7 +30,8 @@ u64 rt_clock_mono_us(void);          // the host's monotonic clock, held as the 
 u64 rt_clock_held_lost_us(void);     // ... the microseconds that did not pass for the app so far
 void rt_clock_advance(u64 us);       // nothing unless the clock is virtual
 void rt_clock_advance_frame(void);   // a frame was presented
-void rt_clock_vblank_wait(u32 hz, u32 blanks);   // a present waits for the display's vertical blank, `blanks` after the last (host clock; none on a virtual one)
+typedef struct { u64 next; u32 seen; } VBlank;     // one that waits for the display, zeroed: the time, and the refresh, its last wait ended at
+void rt_clock_vblank_wait(VBlank *v, u32 hz, u32 blanks);   // waits for the display's vertical blank, `blanks` after v's last (the host's refreshes, else its clock; none on a virtual one)
 void rt_clock_polled(void);          // the app read the clock: a virtual one moves on after many reads in a row
 void rt_clock_advance_to(u64 us);    // a virtual clock to `us` since it started, unless it is past it
 u64 rt_clock_virtual_us(void);       // the virtual clock since it started

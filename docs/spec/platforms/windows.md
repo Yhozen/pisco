@@ -515,21 +515,29 @@ A present may wait for the display's vertical blank, as the app asks:
   was made or last reset. `D3DPRESENT_INTERVAL_IMMEDIATE`: no wait. `D3DPRESENT_INTERVAL_ONE`, and `DEFAULT`, which
   is `ONE`: the next blank. `TWO`, `THREE`, `FOUR`: that many. A recipe's `[quirks] vsync = "forced"` makes it one
   whatever the app asked ([recipe.md](../recipe.md#quirks)).
-- **DXGI**: by `Present`'s sync interval, 0 to 4.
-
+- **DirectDraw** (`base/windows-x86`): `Flip` one blank, none with `DDFLIP_NOVSYNC`; `WaitForVerticalBlank` one. The two
+  are counted apart, so an app that calls the one and then the other has a frame every blank, not every second.
+- **DXGI**: by `Present`'s sync interval, 0 to 4. `WaitForVBlank` waits for one.
 - **Vulkan** (64-bit): one blank in `FIFO` and `FIFO_RELAXED`, none in `IMMEDIATE` and `MAILBOX`.
 
 The blanks are those of a display at `run.display`'s refresh (60 Hz when the recipe names none; DXGI's and Vulkan's are
-always 60 Hz in a browser, and the real display's in the native host's window). DXGI and Vulkan count the host's own refreshes where it says them (`GPU_H_REFRESHES`,
-[host.md](../host.md)); a host that does not, or a page that is not seen, and Direct3D 9 go by the host's clock, from the
-first present that waits. A frame that comes later than its blank is
-shown at once, and the blanks are counted again from it: an app slower than the display does not wait a period more
+always 60 Hz in a browser, and the real display's in the native host's window). A present goes by the host's own
+refreshes where it counts them (`GPU_H_REFRESHES`, [host.md](../host.md)), and else, as in a page that is not seen, by the host's clock, from the first present that waits.
+
+Direct3D 9, DirectDraw and `WaitForVBlank` do so on two more conditions, as a game that moves a step a frame must keep
+its speed: `run.display`'s refresh is 60 Hz, and the count grows by 57 to 61 a second, measured over 2 s or more (the first 2 s
+are taken to be right, and a rate that changes later is noticed when the measurement ends, up to 2 s after). So on a display of 60 or 120 Hz a frame stays for one or two refreshes, and the game runs at 60
+frames a second on both. At 50, 75, 144 or 240 Hz, and where the browser gives a page 30 frames a second, it is the
+clock's 60 a second: some frames there stay a refresh longer than others.
+Where the count is 57 to 59 (a display of 65 Hz, a page that misses some refreshes) such a game runs up to 5 % slower than by the clock.
+
+A frame that comes later than its blank is shown at once, and the blanks are counted again from it: an app slower than the display does not wait a period more
 after every frame, as it would on a display, and one that holds itself to fewer frames a second than the display
 never waits. Nothing waits on a virtual clock (`SW_CLOCK`), where a frame is its time already, nor with
 `SW_PACE=off` (the page's `pace=off`).
 
 `fixtures/d3d9`'s `interval.c` resets a device for each of Direct3D 9's intervals and counts the blanks a frame
-took, with the quirk and without (`tests/run.sh vsync9`).
+took, with the quirk and without, and on displays of 30 to 144 Hz that count their refreshes (`tests/run.sh vsync9`).
 
 ## DirectDraw and Direct3D 6
 
