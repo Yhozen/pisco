@@ -6,7 +6,7 @@ type = "game"
 title = "World of Goo"
 year = 2008
 maker = "2D BOY"
-blurb = "Towers built of balls of goo (2008), from your Steam copy. PISCO builds it; nobody has seen it play yet."
+blurb = "Towers built of balls of goo (2008), from your Steam copy. Its first level plays."
 about = """
 A puzzle game about building towers and bridges out of living balls of goo, in its 64-bit build for Windows.
 
@@ -14,9 +14,14 @@ We may not give it to you. If you own it on Steam, PISCO builds it from the Wind
 The game asks Steam at its start whether it may run: Steam must be open there, signed in to your account. PISCO passes
 the question on, and never answers for Steam. Without Steam's yes the game ends before it opens its window.
 
-Nobody has seen it play in PISCO yet: it was tried only on a computer without Steam.
+Its first level was played to the end by a script, and the save was there at the next start. The levels after it were not tried yet.
 """
-devices = ["mouse"]
+devices = ["mouse", "keyboard"]
+controls = [
+  ["Mouse", "point and look around at the edges"],
+  ["Hold the left button", "carry a ball of goo; let go to build"],
+  ["Keyboard", "type your name"],
+]
 
 [get.game]
 how = "Your own copy from Steam, the Windows version: the folder that holds Win64 and game. Steam installs another version on a Mac or Linux; its console downloads this one (download_depot 22000 22001 1462139760387439166), and PISCO finds it there."

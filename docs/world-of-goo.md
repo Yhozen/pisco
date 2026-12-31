@@ -4,16 +4,17 @@ A 64-bit Windows game on SDL2 and OpenGL: World of Goo (2D BOY, 2008), the build
 It is the first 64-bit OpenGL program PISCO was made ready for. This page says what the game is made of, what it asked of
 PISCO, what was measured, and what is not known.
 
-**It was not seen playing yet.** It builds and starts, and then asks Steam whether it may run. PISCO passes that question to the
-Steam client running on the same computer ([below](#its-steam-check)). Where it was tried there is none, so the game ended there,
-before it opened a window. Everything after that check is known only from the parts tested without it.
+**Its first level plays**, with the owner's own copy and the Steam client running on the same computer (2026-12-31, a PC with an RTX 5080 Laptop,
+Chrome): the title, a new player, the first chapter's map, and the level "Going Up", built to its pipe with the mouse by a script and finished.
+The player and the finished level were there after a new start. Nobody has played it by hand yet, and no other level was tried.
+Without Steam's yes ([below](#its-steam-check)) the game ends before it opens a window.
 
 The game's files, shaders and disassembly stay outside the repository: this page holds names, counts and sizes only.
 
 ## Try it
 
-These commands were tried in a new clone on a computer without Steam: there both the run and the page end with Steam's no. Nobody has
-tried them with a yes.
+These commands were run on Windows 11's Linux (WSL), with the game installed by Steam on Windows. In a clone on a computer without Steam, both the
+run and the page end with Steam's no.
 
 **The files.** The recipe takes the Windows version. On a Mac or on Linux Steam installs the game's own version for that system, in a folder
 of the same name. `pisco` passes over that one, and says the line that has Steam's console (`steam://open/console`) download the Windows one:
@@ -61,8 +62,8 @@ A folder elsewhere: `--input "game=<the folder that holds Win64 and game>"`.
 base `windows-x64` with the libraries `opengl32` and `steam`, and the three Vorbis DLLs under `[code] load`. No quirk, no registry value.
 The Steam app beside the digest, 22000, is the one the local Steam client is asked about.
 The digest is of one download of the depot (2026-12-25). Its 253,396,141 bytes are the size Steam's public list gives for the depot's manifest
-1462139760387439166 (api.steamcmd.net, 2026-12-27), so the recipe names that one; the files were not compared with it one by one.
-Whether Steam's own folder has another file beside these was not checked.
+1462139760387439166 (api.steamcmd.net, 2026-12-27), so the recipe names that one. A folder that Steam itself installed on Windows has the
+same digest (2026-12-31).
 
 ## The lift
 
@@ -73,7 +74,7 @@ Whether Steam's own folder has another file beside these was not checked.
 | jump tables | 220 recovered; 214 `jmp reg` left as indirect calls |
 | instructions not lifted | none |
 | the module | 16.0 MB of wasm |
-| the build | 4 min 37 s on four cores |
+| the build | 4 min 37 s on four cores; 4 min 29 s with six jobs on the PC above |
 
 ## How it draws
 
@@ -96,6 +97,9 @@ programs of two id Tech engines, which this game uses nothing of, so the 64-bit 
   `fcos` (mingw's `sin` and `cos`, libvorbis' tables), `rcl` and `rcr` (the exe's `powf`). 32-bit code had them.
 - **WASAPI** with `AUDCLNT_STREAMFLAGS_RATEADJUST`: SDL2 plays 44.1 kHz so.
 - **hid.dll** with every function SDL2's joystick code looks up: without one of them `SDL_Init` failed.
+- **Its folder**: SDL2 looks for the program's path with `psapi.dll` loaded by name. While that load failed the game said "Could not find game data".
+- **Exceptions**: the exe has its own `setjmp` and `longjmp` inside, and frames whose unwind records are chained. The recompiler now knows such a
+  `setjmp` by what it stores, and `RtlUnwindEx` goes to the place in the jump buffer (`tests/run.sh longjmp64`).
 - 45 functions of user32, gdi32, kernel32, imm32, setupapi, shell32 and winmm, most of which say that a thing is not there.
 
 ## Its Steam check
@@ -114,8 +118,15 @@ After a yes the game is told it is offline: no achievements, no statistics, no t
 
 ## What was measured
 
-- The game, in Node, strict, on a computer without Steam: PISCO says that app 22000 was not accepted and the game ends with exit status 1,
-  no function missing on the way there.
+- In Chrome on the graphics card, 1920x1080: 59.8 and 61.6 frames a second over two films of 75 and 98 seconds, from the title through the level.
+  No WebGPU error, no draw left out. The films have the game's sound; it was not compared with Windows' own.
+- In Chrome with no graphics card (SwiftShader): the same pictures to the eye, at about 26 frames a second.
+- The save: `pers3.dat` in the user's local app data, 43 bytes with a new player, 125 to 147 after the level. After closing Chrome and starting
+  again, the player is in the list and the map has the next level open.
+- In Node, strict: the session `recipes/world-of-goo/sessions/going-up.json` plays the same from a first start, on the host's clock: 7,164
+  frames, 1,155,256 draws, none of the GPU's records inconsistent, exit status 0, and a save with the level in it. It needs the host's clock: under
+  `SW_CLOCK` the loading screen takes longer in the game's time, and the session's clicks come too early.
+- On a computer without Steam: PISCO says that app 22000 was not accepted and the game ends with exit status 1, no function missing on the way there.
 - The library `steam`, on a program of our own with the calls this game makes (`tests/run.sh steam64`): the lines after a no, and after a
   stand-in's yes to app 1, which is no game. No stand-in was used with this game.
 - SDL2, SDL2_mixer and the Vorbis DLLs of the game, driven by a small program of ours in the place of the exe, in Node and in
@@ -123,12 +134,13 @@ After a yes the game is told it is offline: no achievements, no statistics, no t
   and a music file of the game played. In Node on the host's clock the recorded sound has no gap, and three pieces of it match
   FFmpeg's decode of the file at a correlation of 0.99998 or more, at the same level.
 - The game's two shaders translate, and naga accepts the WGSL.
-- OpenGL, on a program of our own (`tests/run.sh opengl64`): 52 lines of pixels and states in two scenes, worked out by hand, and
+- OpenGL, on a program of our own (`tests/run.sh opengl64`): 55 lines of pixels and states in two scenes, worked out by hand, and
   seen in Chrome (SwiftShader). At `scale=2` two of them differ, as they should: lines and points are thinner there, and a small
   rectangle reads a finer level of its texture.
 
 ## Not known
 
-- Whether a signed-in Steam accepts app 22000. `pisco-steam` was tried there with another game (ST2), not with this one.
-- Anything the exe does after the Steam check: its window, its pictures, its controls, its saves, its speed.
-- The colours on a real graphics card: every picture here is SwiftShader's.
+- Everything past the first level: the other levels and chapters, the films between them, the end.
+- How it plays by hand, and in other browsers.
+- Whether its pictures and sound are Windows' own to the pixel and the sample: they were looked at and listened for, not compared.
+- Two COM classes it asks for are not here (`CoCreateInstance` says so in the log). Nothing was seen missing for it.

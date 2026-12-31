@@ -2,9 +2,8 @@
 # The recipe for World of Goo (2008, 2D BOY), Steam's 64-bit build for Windows, from the person's installed game: SDL2, OpenGL 2.1
 # with one GLSL program, Ogg Vorbis. What is known of the game on PISCO: docs/world-of-goo.md.
 #
-# Level: builds. Steam's build asks Steam at its start whether it may run: the library `steam` asks the Steam client running on this
-# computer about app 22000, and only its yes is one. Without it the game ends at once, and the log says why. What
-# comes after a yes was not seen yet.
+# Level: its first level plays. Steam's build asks Steam at its start whether it may run: the library `steam` asks the Steam client running on this
+# computer about app 22000, and only its yes is one. Without it the game ends at once, and the log says why.
 schema = 1
 name = "world-of-goo"
 from = "base/windows-x64:1"
@@ -35,6 +34,8 @@ app = 'C:\Games\World of Goo'
 [run]
 # (the game reads ..\game from its exe's folder)
 exe = 'C:\Games\World of Goo\Win64\WorldOfGoo.exe'
+# The size the game asks for at a first start. A program without this line is taken for one with text only
+display = "1920x1080"
 
 [code]
 # SDL2_mixer.dll loads these when it is first given an Ogg Vorbis file, which all of the game's sounds are
