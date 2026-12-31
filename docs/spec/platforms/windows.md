@@ -536,11 +536,28 @@ only what a program asks about the graphics card.
 
 What `base/windows-x64` answers of user32, gdi32 and the DLLs beside them, besides the window itself:
 
-- **What GDI draws is shown nowhere.** The window shows the frames of Direct3D and Vulkan. Drawing on the screen or in a
+- **What GDI draws is shown nowhere.** The window shows the frames of Direct3D, Vulkan and OpenGL. Drawing on the screen or in a
   window succeeds. A bitmap has pixels: `FillRect`, `Rectangle`, `LineTo` and `BitBlt` between bitmaps are done, and a
   DIB section's are the app's to read. Regions are real.
 - **There is no font.** `TextOutW`, `DrawTextW` and `GetTextExtentPoint32W` fail, and the log says so once.
-- **No menus, dialogs, touch screen, input method or OpenGL**: what makes one fails with Windows' error for it.
+- **No menus, dialogs, touch screen, input method or window timers** (`SetTimer`): what makes one fails with Windows' error for it.
+- **OpenGL is a library** (`libraries = ["opengl32"]`). Without it `LoadLibrary("opengl32.dll")` finds nothing and there is no pixel
+  format to choose. With it there are two (32 bits of colour, 24 of depth, with 8 of stencil and without), double-buffered, and
+  OpenGL 2.1 as a program with GLSL shaders uses it: programs of one vertex and one fragment shader in GLSL 1.10 or 1.20, vertices from
+  memory or buffer objects, 2D textures of 8-bit formats with mipmaps, framebuffer objects with a texture's first level and a depth
+  buffer. The one extension it names is `GL_ARB_framebuffer_object`. A window's picture is the window's, whichever context draws there. The first use of something here that is not
+  done is said in the log, and stops a strict run; a function that is not there at all has no address (`wglGetProcAddress` gives 0; `SW_GL_STATS` logs each):
+  - **OpenGL's**: a draw without a program (the fixed-function pipeline), the stencil test, `glBlitFramebuffer`, renderbuffers with
+    samples, textures that are not 2D or whose first level is not 0, `GL_CLAMP_TO_BORDER` (`GL_CLAMP` repeats the edge), buffers that pixels are read from
+    or written to. Not there: copies from the screen into a texture, `glGetTexImage`, a constant blend colour, `glDrawBuffers`, `glUniform2i` to `4i`, compressed textures, `glPolygonMode`, and
+    much of what only asks for state. A framebuffer whose texture is of a luminance or an alpha format is
+    not supported (`GL_FRAMEBUFFER_UNSUPPORTED`). Lines and points are a pixel wide, whatever is asked: the only width `glGet` names.
+  - **One draw** brings at most 256 MiB of vertices (16 bytes for each attribute of each) and as much of indices. A larger one is left out, with `GL_OUT_OF_MEMORY`.
+  - **GLSL's**: functions other than `main`, arrays, structures, `ivec` and `bvec` types, samplers but `sampler2D`, `do` loops, `++`, `--` and `=` within
+    an expression, a uniform's own value, `texture2D` in a vertex shader, the fixed-function pipeline's variables, `gl_FragCoord`,
+    `gl_FragData`, derivatives, macros with arguments. Such a shader does not compile: its log has the line and the reason.
+  - Contexts share no objects (`wglShareLists` fails).
+- A window has a DC of its own, the same at every `GetDC` until `DestroyWindow`; the screen's is another. A window past the 64th that asks while 64 have one gets the screen's.
 - A hook (`SetWindowsHookExW`) is accepted and never called; the log says so.
 - **A program makes no input** (in a 32-bit app too): `SendInput` inserts none and fails with `ERROR_ACCESS_DENIED`; the log
   says so once. There is no caret: `SetCaretPos` fails the same way.
