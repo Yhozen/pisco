@@ -68,6 +68,17 @@ Shadow Warrior Classic Redux ran on a graphics card for the first time, at 871 f
 <li><code>tools/record.mjs</code> films an app while it is played, with its sound.</li>
 </ul>
 
+<h3>Duke Nukem 3D, the DOS game in Steam's Megaton Edition <span class="d">2026-12-31</span><span class="tag">PR #703</span></h3>
+<p>A recipe for Duke Nukem 3D: Atomic Edition of 1996, from your own copy of the Megaton Edition on Steam. It is on the
+engine NAM has, so nearly all it needs came with that game.</p>
+<ul>
+<li><b>It is the original DOS program</b>, which Megaton ships in <code>gameroot/classic</code>. It has no Steam code. Megaton's own newer engine is another recipe's (<code>duke-nukem-3d-megaton</code>), and that one asks your Steam.</li>
+<li><b>A program bound to DOS/4GW Professional</b> is found behind its extender. <code>tests/run.sh dos</code> checks it with a small program.</li>
+<li><b>The <code>switch</code> of Watcom C</b> is lifted as one, not as a call by address, in the three forms seen: the index times 4 in the jump, by a <code>shl</code> before it, or by a <code>lea</code>. In Duke such calls grew until the page stopped. NAM and Daggerfall have the same forms, and lift to less code. In Duke none is left. Where the lifter finds no targets such a jump stays a call: one in NAM, 15 in Daggerfall.</li>
+</ul>
+<p>What was measured and what was not tried is in
+<a href="https://github.com/Yhozen/pisco/blob/main/docs/duke-nukem-3d.md">docs/duke-nukem-3d.md</a>.</p>
+
 <h3>World of Goo plays its first level <span class="d">2026-12-31</span><span class="tag">PR #698</span></h3>
 <p>World of Goo (2008), Steam's 64-bit build for Windows, builds from your own installed copy and runs in Chrome, drawn with OpenGL. A script made a
 player, built the first level's tower to the pipe with the mouse and finished it, at 60 frames a second on a PC with an RTX 5080 Laptop. The
