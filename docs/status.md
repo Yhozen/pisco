@@ -50,6 +50,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | gothic-nyras-prologue | windows-x64 | builds (its image by `pisco build`, 11.4 GB, starts a new game and loads a save in headless Chrome; its first conversations, a hunt with its first fight and a save run in headless Chrome on a real GPU, and it was played by hand past the first camp; nothing compared with Windows) | none yet | none yet; `unreal64` (a program of our own) |
 | vkquake | windows-x64 | builds (locked; its three demos run in Node, strict, and in Chrome on a real GPU; its pictures compared with the real one's on Windows, on the native host) | none yet | none yet; `vulkan`, `vulkanw64` (programs of our own) |
 | crimsonland | windows-x64 | starts (its title beside Wine's; its menu and first quest, played by scripted keys in headless Chrome, by eye only) | Wine | `crimsonland` |
+| world-of-goo | windows-x64 | builds (from an installed folder; it asks the local Steam client, and without its yes ends before its window; not run with a yes yet) | none yet | none yet (`steam64` checks the library it asks Steam with; `opengl64`, `glglsl64` and `sdl64` what it is drawn and heard with) |
 | ez-mesh-render | windows-x64 | builds | Wine | none yet |
 | ez-asteroids | windows-x64 | builds | Wine | none yet |
 | ez-testing-chambers | windows-x64 | builds | Wine | none yet |
@@ -330,6 +331,10 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   168 MB, and `pisco build` makes its image from an installed copy. Its practice match against bots starts in Node and in
   headless Chrome with no graphics card, where the first view is Wine's to the eye, the hero walks and learns an ability.
   `tests/run.sh strife` builds it and starts the match in Node. It was not run on a graphics card, and nobody has played it by hand; no fight was seen.
+- **World of Goo** ([world-of-goo.md](world-of-goo.md)), Steam's build: SDL2 and OpenGL 2.1. Its six images build (1.02 million
+  instructions, none left out). It asks the Steam client on the computer at its start (ST2), and
+  without a yes it ends before its window. **It was not run with a yes yet**, so nothing after that is known. The base has an OpenGL for 64-bit programs now (the library `opengl32`: GLSL shaders to WGSL, framebuffer objects), checked on a program
+  of our own, and the game's SDL2 and mixer open a window, show frames and play its music when a small program of ours drives them.
 - **Files' times**: a zip step's files keep their times in the image (the `app` layer's tar mtimes, not in the tree
   digest), and the runtime reports them (`host_mtime`; GetFileAttributesExW, FindFirstFile,
   GetFileInformationByHandle, `_stat64`, `_fstat64`). MeshRenderSample's shader cache stores its sources' times: with every

@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The recipe for World of Goo (2008, 2D BOY), Steam's 64-bit build for Windows, from the person's installed game: SDL2, OpenGL 2.1
+# with one GLSL program, Ogg Vorbis. What is known of the game on PISCO: docs/world-of-goo.md.
+#
+# Level: builds. Steam's build asks Steam at its start whether it may run: the library `steam` asks the Steam client running on this
+# computer about app 22000, and only its yes is one. Without it the game ends at once, and the log says why. What
+# comes after a yes was not seen yet.
+schema = 1
+name = "world-of-goo"
+from = "base/windows-x64:1"
+libraries = ["opengl32", "steam"]
+
+[about]
+display_name = "World of Goo"
+revision = 1
+notes = "Steam's build, unmodified: WorldOfGoo.exe has sha256 c99a90a5ee66cc82b3caf4ac60eb49bab4937cfadfdb26677b065089a9fbb379. The runtime answers for its steam_api64.dll, with what the Steam client on the computer says."
+
+[[input]]
+id = "game"
+kind = "folder"
+file = "World of Goo"
+sha256 = "02303e23030611e3f081c65413851794b864af5ee7e7eb37b1786058781c15ff"
+# the tree digest of the depot as downloaded on 2026-12-25: 2920 files
+where = "your own copy from Steam, app 22000: the Windows version, the folder that holds Win64 and game. On a Mac or Linux Steam installs another version: there type `download_depot 22000 22001 1462139760387439166` in Steam's console. pisco finds it in Steam's files itself (pisco steam), or is told: --input game=<that folder>"
+# (the app is also the one the local Steam client is asked about)
+# The manifest is the depot's public one (api.steamcmd.net, 2026-12-27; Steam's build 20824155, of 2025-11-17). Its size there,
+# 253,396,141 bytes, is that of the files above to the byte; the files were not compared with it one by one
+steam = { app = 22000, depot = 22001, manifest = "1462139760387439166" }
+
+[[extract]]
+kind = "folder"
+input = "game"
+app = 'C:\Games\World of Goo'
+
+[run]
+# (the game reads ..\game from its exe's folder)
+exe = 'C:\Games\World of Goo\Win64\WorldOfGoo.exe'
+
+[code]
+# SDL2_mixer.dll loads these when it is first given an Ogg Vorbis file, which all of the game's sounds are
+load = ["libogg-0.dll", "libvorbis-0.dll", "libvorbisfile-3.dll"]
+
+[dll]
+"steam_api64.dll" = "builtin"
