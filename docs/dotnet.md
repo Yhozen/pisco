@@ -50,11 +50,12 @@ is the Windows runtimes' (`rt/hash.h`, moved out of `rt/windows/crypt.c`).
 ### Steam
 <a name="steam"></a>
 
-An app may refer to an assembly it does not bring, and a type that uses it then does not load. Hammerwatch's files refer to
-`Steamworks.NET`, which the zip we were given does not hold. `C:\dotnet\standin` has a stand-in of ours: the names the app
+An app may refer to an assembly it does not bring, and a type that uses it then does not load. For `Steamworks.NET`,
+`C:\dotnet\standin` has a stand-in of ours: the names the app
 refers to, and `SteamAPI.Init()` that says no, as Valve's does when Steam is not running. An app then takes its own way
 for that. Everything else in it throws. It does not say that anything is owned, and an app that insists on Steam ends as
-it would without Steam. An assembly the app does bring is used first. (`pisco` can ask the
+it would without Steam. An assembly the app does bring is used first: Hammerwatch, taken from
+Steam's folder, brings its own `Steamworks.NET`, whose native library (`CSteamworks`) is not found here, and plays on without Steam. (`pisco` can ask the
 user's own Steam for a Windows game; this base does not have that yet, so its answer is always no.)
 
 The stand-in is compiled by `tools/build-dotnet-standins.sh` and kept in the repository (6.5 KB, in `guard.toml`), so

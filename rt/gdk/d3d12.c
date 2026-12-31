@@ -198,6 +198,7 @@ Device *d3d12_device(int console) {
   return the_device[console];
 }
 IMP(d3d12, D3D12CreateDevice) { // (adapter, minimum feature level, riid, ppv): ppv null asks whether it would work
+  if (rt_gpu_lost()) { if (ARG(3)) M64(ARG(3)) = 0; RET(0x887A0005u); return; }   // DXGI_ERROR_DEVICE_REMOVED: there is no other
   if (!ARG(3)) { RET(S_FALSE); return; }
   Device *d = d3d12_device(0); d->o.refs++; RET(d3d12_give(&d->o, ARG(2), ARG(3)));
 }
@@ -588,7 +589,7 @@ IMP(d3d12, Device_CreateFence) { // (initial value, flags, riid, ppv)
   Obj *d = d3d12_obj(ARG(0)); Fence *f = obj_new(C_FENCE, sizeof(Fence), d->console); f->completed = ARG(1);
   RET(d3d12_give(&f->o, ARG(3), ARG(4)));
 }
-IMP(d3d12, Device_GetDeviceRemovedReason) { RET(S_OK); }
+IMP(d3d12, Device_GetDeviceRemovedReason) { RET(rt_gpu_lost() ? 0x887A0005u : S_OK); }   // DXGI_ERROR_DEVICE_REMOVED
 IMP(d3d12, Device_MakeResident) { RET(S_OK); }
 IMP(d3d12, Device_Evict) { RET(S_OK); }
 IMP(d3d12, Device_SetResidencyPriority) { RET(S_OK); }   // (count, objects, priorities): which to keep on the card first, when it is full
