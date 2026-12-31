@@ -98,7 +98,22 @@ either for the first of two.
 when the program asks for one, and what follows it stays. In a 64-bit base every other page, also one named by its number,
 is what the A functions read and write: UTF-8, where a byte that is none is a Latin-1 letter by itself. Windows gives a named
 page's own bytes there. In `base/windows-x86` every other page is Latin-1, one byte a letter; one it lacks is `?` or the
-caller's own, never a similar one (Windows puts `A` for U+0100).
+caller's own, never a similar one (Windows puts `A` for U+0100). In a 64-bit base a surrogate pair written as two halves of three
+bytes each, as the A functions' text has them, is read as the pair, also as 65001 and with `MB_ERR_INVALID_CHARS`: Windows gives
+U+FFFD there, or the error. `WideCharToMultiByte` tells the caller whether a letter was replaced, in every page.
+
+`wsprintfW` and `wsprintfA` are user32's formatter, not the C runtime's, with its rules: at most 1,024 characters, and converted text
+(`%S`, `%C`) that does not fit in what is left, its width counted, ends the whole text. `%C` of `wsprintfA` writes one byte, as Windows
+does: 1252's, and `?` for a letter 1252 lacks, never a similar one. **Known limit:** a number cut at the 1,024 loses its last digits;
+Windows loses its first.
+
+**Known limit: a file's name with an accent, in a 32-bit program that makes the name's bytes itself.** The A functions of
+files pass a name's bytes on as they are, and names are kept as UTF-8. Measured in `base/windows-x86` with a file
+`CreateFileW` made as `café.dat`: `WideCharToMultiByte(CP_ACP)` gives `63 61 66 e9`, and `CreateFileA` does not find that
+(error 2); `FindFirstFileA`'s own name for it, `63 61 66 c3 a9`, opens. Windows opens the first. No app is known to need it.
+A way to mend it, not tried: in `rt/vfs.c`, where the names of all these functions arrive (a W function's always as UTF-8), look
+again for a name that is not found and is no UTF-8, with each byte as a Latin-1 letter. Until then `wsprintfA` writes wide text (`%S`, `%ls`) as UTF-8 in every
+base, where Windows writes the ANSI code page, so that a name made with it is found.
 
 `base/windows-x64` has one locale, US English, for the user and the system (`GetUserPreferredUILanguages`,
 `LCIDToLocaleName`, `LocaleNameToLCID`), and the invariant one. Any other name or id is one it does not know
@@ -563,7 +578,8 @@ What `base/windows-x64` answers of user32, gdi32 and the DLLs beside them, besid
   - **One draw** brings at most 256 MiB of vertices (16 bytes for each attribute of each) and as much of indices. A larger one is left out, with `GL_OUT_OF_MEMORY`.
   - **GLSL's**: functions other than `main`, arrays, structures, `ivec` and `bvec` types, samplers but `sampler2D`, `do` loops, `++`, `--` and `=` within
     an expression, a uniform's own value, `texture2D` in a vertex shader, the fixed-function pipeline's variables, `gl_FragCoord`,
-    `gl_FragData`, derivatives, macros with arguments. Such a shader does not compile: its log has the line and the reason.
+    `gl_FragData`, derivatives, macros with arguments; of GLSL's own functions `texture2DProj` and the `Lod` forms, `refract`, `faceforward`,
+    `matrixCompMult`, `outerProduct`, `transpose`, the comparisons of vectors (`lessThan` and its kin, `equal`, `any`, `all`, `not`), `noise1` to `noise4`, `ftransform`. Such a shader does not compile: its log has the line and the reason.
   - Contexts share no objects (`wglShareLists` fails).
 - A window has a DC of its own, the same at every `GetDC` until `DestroyWindow`; the screen's is another. A window past the 64th that asks while 64 have one gets the screen's.
 - A hook (`SetWindowsHookExW`) is accepted and never called; the log says so.
@@ -625,6 +641,16 @@ no device. When the message queue is full, the notice waits until there is room;
 
 `hid.dll` and `setupapi.dll` are in both bases: there are no HID devices, and every list of devices is empty.
 
+In `base/windows-x86`, `xinput9_1_0.dll` answers for the first gamepad as `xinput1_3.dll` does, for a program that imports it:
+`XInputGetState`, `XInputSetState`, `XInputGetCapabilities`, `XInputGetDSoundAudioDeviceGuids`. DirectInput lists the mouse and
+the keyboard, and no controller.
+
+XAudio2 2.7 is a COM class and no DLL an app imports: in `base/windows-x86`, `CoCreateInstance` makes it when the recipe
+names the library `xaudio2`, and otherwise says the class is not registered. It plays PCM, 32-bit float and Microsoft's ADPCM,
+through submix voices and output matrices, and calls the engine's and the voices' callbacks. ADPCM's buffers are one stream of
+bytes: a block cut by a buffer's end goes on in the next buffer, and `FlushSourceBuffers` begins a new stream. It has no effects and no filters
+(each is said once; `SW_STRICT=1` stops), and refuses xWMA and XMA.
+
 ## Local time
 
 An app's local time is that of the computer it runs on. A host says the zone in `SW_TZ`, as the TZ rule of POSIX:
@@ -672,13 +698,32 @@ to a fixed address that lies inside a lifted instruction marks that instruction'
 read from memory each time the instruction runs. Thief Gold's software texture mappers set their strides and shifts
 this way. The lifter says how many fields there are (`self-modifying code: ...`), and how many instructions have their
 first byte written, which is not followed. A field it does not read is named in a line of its own: the target of a jump
-or a call, the count of an MMX shift, of `shld` and of `shrd`. A store through a register is not seen.
+or a call, the count of an MMX or SSE shift, the immediate of a shuffle, and a few more. A store through a register is
+not seen, and of a store that reaches into the next instruction only the first field is.
 
 ## The address space of a 32-bit app
 
 `base/windows-x86` gives an app the regions it asks for (`VirtualAlloc`) below 2 GiB. An exe whose header is marked
 `IMAGE_FILE_LARGE_ADDRESS_AWARE` is given them up to 4 GiB, as on 64-bit Windows. The exe's flag decides, not a
 DLL's.
+
+## Direct3D 9
+
+`base/windows-x86`'s, as the library `d3d9`. An app sees one adapter with vertex and pixel shaders to model 3.0.
+
+- **Shader model 3.0**: the vertex and the pixel shader meet by the semantics they declare: `COLOR0` and `COLOR1`, `FOG0`,
+  `TEXCOORD0` to `TEXCOORD9`, `NORMAL0`, `TANGENT0`, `BINORMAL0`. `vPos`, `vFace`, `texldl` and pixel constants to
+  `c223` work. The fixed fog is not put after a pixel shader of this model.
+- **Refused, with the reason in the log** (`SW_STRICT=1` stops): a texture read in a vertex shader, inputs and outputs
+  indexed by `aL`, a pixel shader that reads another semantic or one its vertex shader does not write.
+- **A sampler with no texture** reads black, opaque, whatever kind the shader declares.
+- **A depth buffer smaller than the target**: what is drawn with the two is drawn without depth, and the log says so once.
+  A clear of that buffer asked meanwhile is done when it is next drawn with. Windows' answer was not measured.
+- **The display's modes** (`EnumDisplaySettingsA`): those of a list of 32-bit modes that fit `run.display`, and its own
+  size when the list has it not. A recipe with no `display` has the whole list, to 1600x1200.
+
+`fixtures/d3d9/pixels.c` draws model 3's rules a square each (`tests/run.sh d3d9pixels`); `tests/run.sh sm` has the
+translator's refusals.
 
 ## OpenGL
 

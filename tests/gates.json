@@ -102,6 +102,7 @@
     { "gate": "fast", "paths": ["fixtures/opengl64/**", "tests/gfx/opengl64.sh"], "steps": "opengl64" },
     { "gate": "fast", "paths": ["tests/gfx/gl-glsl64.sh", "tests/gfx/gl-glsl64.c"], "steps": "glglsl64" },
     { "gate": "fast", "paths": ["fixtures/sdl64/**", "tests/sdl64.sh"], "steps": "sdl64" },
+    { "gate": "fast", "paths": ["fixtures/longjmp64/**", "tests/longjmp64.sh"], "steps": "longjmp64" },
     { "gate": "fast", "paths": ["fixtures/dxbc/**", "tests/dxbcdiff.sh", "tests/dxbccompare.mjs"], "steps": "dxbcdiff" },
     { "gate": "fast", "paths": ["tests/gdi/**"], "steps": "gdi" },
     { "gate": "fast", "paths": ["tests/d3dreflect.c"], "steps": "d3dreflect" },

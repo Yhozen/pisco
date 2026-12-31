@@ -303,7 +303,12 @@
 #            _sprintf_p, _strlwr, swscanf, _beginthread, _access, _rmdir of a folder that holds a file, wcstok_s, _mbspbrk, _wcsnicmp, _wcsupr, _fdtest, _fdsign, strtold, set_terminate and terminate; its lines must be
 #            fixtures/ucrt/start.txt (the documentation's answers, checked by hand; not run under Wine). And
 #            text.c, text-mode streams in both widths, against Wine (fixtures/ucrt/expected-text.txt)
-#   dos      two small LE programs in Node: a jump and fall-through into a separate lifted entry preserve the flags
+#   dos      small LE programs in Node: a jump and fall-through into a separate lifted entry preserve the flags; a
+#            program that writes over its own code (a count, a ModRM byte, a field through a register) runs what it
+#            wrote, jumps to evenly spaced cases, keeps the interrupt flag through popfd, has a stack with a base and
+#            calls a copy it made of a routine; four that make an instruction that was not lifted stop there
+#   dos16    tests/dos16.sh: a 16-bit real-mode program of our own in Node: dropped return addresses, an operand and a
+#            routine it writes as it runs, the clock's interrupt, the retrace, expanded memory, the recipe's environment
 #   atari2600  tests/atari2600.sh: an Atari 2600 cartridge of our own (8 KB, E0 bank switching), made by the test,
 #            lifted and run in Node: its RAM holds the values its code works out (decimal arithmetic, a table of
 #            return addresses, an indirect indexed load, PHP's flags, a switched slice)
@@ -448,6 +453,14 @@
 #   daggerfall  Daggerfall from its recipe (recipes/daggerfall), when Steam's DAGGER folder is there (DAGGER, default
 #            ~/games/daggerfall/DAGGER) and its FALL.EXE is Steam's 1.07.213: built by pisco build, its config the
 #            spec's, and 900 frames (its logos and intro) run by pisco run on the virtual clock without a fault
+#   arena    The Elder Scrolls: Arena from its recipe (recipes/arena), when Steam's ARENA folder is there (ARENA, default
+#            ~/games/arena/ARENA) and its ACD.EXE is Steam's 1.07: built by pisco build, its config the spec's, and the
+#            session first-dungeon (a new game, the first cell, its gate, a fight) played twice, strict, on the virtual
+#            clock: every checkpoint, music notes, and two logs that are the same
+#   nam      NAM from its recipe (recipes/nam), when Steam's NAM folder is there (NAM, default ~/games/nam/NAM): built
+#            by pisco build, its config the spec's, and its session (the intro, a new game, the first level: walking,
+#            firing, the mouse, saving, loading, quitting) played twice by pisco run on the virtual clock: the program
+#            ends with code 0, its checkpoints at the frames recorded in recipes/nam/traces/base-camp.txt, both logs the same
 #   postal   POSTAL from its recipe (recipes/postal), when Steam's folder of the game is there (POSTAL, default
 #            ~/games/postal): its program built by tools/build-postal.sh, the image by pisco build, its config the
 #            spec's, and its three sessions run by pisco run, strict, in Node: each checkpoint at its frame
@@ -463,7 +476,7 @@
 #   ffp      tests/gfx/d3d9-ffp.sh: Direct3D 9's fixed-function pipeline as WGSL (rt/windows-x86/d3d9_ffp.c), built
 #            natively: the shaders of a representative set of state keys, validated with naga
 #   sm       tests/gfx/d3d9-sm.sh: Direct3D 9's shader translator (rt/windows-x86/d3d9_sm.c), built natively: shaders
-#            assembled to cover shader models 1.1 to 2.x, each one's WGSL validated with naga (SM_CAPTURED: a folder of
+#            assembled to cover shader models 1.1 to 3.0, each one's WGSL validated with naga (SM_CAPTURED: a folder of
 #            an app's captured bytecode, translated too)
 #   dxbc     tests/dxbc.sh: Direct3D 11's shader bytecode (shader models 4.0 to 5.0) to WGSL (tools/dxbc-wgsl): our HLSL
 #            (fixtures/dxbc) compiled by the d3dcompiler_47.dll of ezEngine's release under Wine, and the release's
@@ -589,6 +602,8 @@
 #            consistent; in Chrome, plain and with scale=2, every pixel it reads back is the one OpenGL's rules give
 #            (fixtures/opengl64/expected.txt). Then its second scene (expected-more.txt): two contexts, mipmaps, textures
 #            without alpha, large draws, and what GLSL's expressions mean. Half a minute once built. Skipped without llvm-mingw
+#   longjmp64 tests/longjmp64.sh: setjmp and longjmp of a C runtime inside a 64-bit exe, and unwinding through a function in two parts
+#            (fixtures/longjmp64), against what the same exe prints on Windows 11. A few seconds. Skipped without llvm-mingw
 #   sdl64    tests/sdl64.sh: what SDL2, SDL2_mixer and mingw's C library ask of a 64-bit program's processor and system at
 #            their start (fixtures/sdl64): RFLAGS through the stack, the x87's sine and cosine, hid.dll and opengl32.dll by
 #            name, WASAPI at 44.1 kHz. Strict in Node. A quarter of a minute once built. Skipped without llvm-mingw
@@ -901,9 +916,9 @@
 #            the ground's texture on more pixels, and the display-pixel present leaves the frame as it was. The old
 #            draw and ring reader (SW_GPU_DRAWS=before) give the same lines in Node and the same shots, plain and at
 #            scale=2. Skipped without llvm-mingw
-#   d3d9pixels  tests/gfx/d3d9-pixels.sh: what Direct3D 9's state looks like once it is drawn: 277 squares of a program
+#   d3d9pixels  tests/gfx/d3d9-pixels.sh: what Direct3D 9's state looks like once it is drawn: 297 squares of a program
 #            of our own (fixtures/d3d9/pixels.c), each with one piece of state (fog, texture stages, lights, transforms,
-#            blending, the alpha, depth and stencil tests, shader instructions from vs_1_1 to ps_2_x, fans, strips,
+#            blending, the alpha, depth and stencil tests, shader instructions from vs_1_1 to ps_3_0, fans, strips,
 #            points, lines), a pixel of each read back. The colours (fixtures/d3d9/expected-pixels.txt) were worked
 #            out from Direct3D 9's documentation, not recorded. Strict in Node, every record consistent; then in
 #            Chrome, where every square must have its colour (PIXELS_PARTS=node,chrome chooses). Skipped without
@@ -929,6 +944,12 @@
 #            recording fixtures/winaudio/tones.txt (tests/audio/tones.py), the same samples on two runs; built for 64
 #            bits, the same lines and tones up to COM's classes; at both widths a stream on the host's clock, which a
 #            thread fills while it plays, recorded whole: 3 seconds of counted frames, none missing, none twice
+#   xaudio27 tests/audio/xaudio27.sh: fixtures/xaudio27 (XAudio2 2.7, made with CoCreateInstance: PCM, Microsoft's ADPCM,
+#            a loop inside a buffer, a stream fed from OnBufferEnd, a submix voice, an output matrix, a ratio, a voice
+#            used again, a callback that wants a lock of the app's, one that sleeps (the clock moves inside
+#            a mix: rt/mixer.c), one that waits for a lock whose owner computes, beside a wait of 24 days, two engines)
+#            as a 32-bit program in Node, strict: its lines on the virtual clock and on the host's, its tones, and the
+#            same samples on two runs
 #   dsound3d tests/audio/dsound3d.sh: fixtures/dsound3d (DirectSound's 3D sound: a 3D primary buffer and its listener,
 #            mono 3D buffers; the references of each interface, what DirectSound 8's device, DirectSoundCreate8's
 #            and COM's, does not make, the settings at once and deferred, vectors that are no numbers, what the
@@ -1044,7 +1065,7 @@
 #   without `build` first makes what `build` makes (its unit tests aside). tests/run.sh parts: each part's steps, a line each
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps gates build layout gen pagebuild spec store steam steam64 bigapp bigfile servecache pagereads stops debugrun node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 pointer win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi sdl64 xaudio2 winaudio dsound3d ring soundreturn rawinput smallcalls codepages steer chromeends clockthreads threadsend waits apcs slots heaps loopback streams regions ioport polls dos atari2600 atari800xl linux dotnet avx ffp glffp glarb glglsl32 opengl glglsl64 opengl64 fna3d sm dxbcdiff gdi d3dreflect changelog spirv spirvinline copied dxil shadow sent explicit folded d3d11many d3d11pools gpureplay drawcost d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws viewformats refresh uploads badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx devicelostgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx uploadsgfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps gates build layout gen pagebuild spec store steam steam64 bigapp bigfile servecache pagereads stops debugrun node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 pointer win32sdl win64 win64api unreal64 win64libs longjmp64 vfs seh32 seh32dll ucrt wasapi sdl64 xaudio2 winaudio xaudio27 dsound3d ring soundreturn rawinput smallcalls codepages steer chromeends clockthreads threadsend waits apcs slots heaps loopback streams regions ioport polls dos dos16 atari2600 atari800xl linux dotnet avx ffp glffp glarb glglsl32 opengl glglsl64 opengl64 fna3d sm dxbcdiff gdi d3dreflect changelog spirv spirvinline copied dxil shadow sent explicit folded d3d11many d3d11pools gpureplay drawcost d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws viewformats refresh uploads badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx devicelostgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx uploadsgfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
 # where CI's parts 2, 3 and 4 begin: 14 to 18 minutes each, by the steps' medians of eight runs (2026-12-27). A step may stand behind a cut from
 # the one that made its fixture, or from a `...gfx` step's twin in Node: each makes what is missing
 cuts="insnseq waits d3d11queries"
@@ -1244,13 +1265,16 @@ win32api() {
   fixtures/win32api/build.sh $d > /dev/null || { echo "win32api: does not compile"; return 1; }
   RECIPE=fixtures/win32api/recipe.toml tools/build-app.sh $d/win32api.exe $d/wasm > out/win32api.build.log 2>&1 || { echo "win32api: build failed (out/win32api.build.log)"; return 1; }
   SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/win32api.exe > $d/got.txt 2>&1
-  if cmp -s $d/got.txt fixtures/win32api/expected.txt; then echo "win32api: $(wc -l < fixtures/win32api/expected.txt) lines (version, lstr*, atoms, folders, seeking, wide windows, XInput 1.3, DirectInput W and 7, Local/GlobalReAlloc, UCRT tables, Galaxy with no client) as expected"
+  if cmp -s $d/got.txt fixtures/win32api/expected.txt; then echo "win32api: $(wc -l < fixtures/win32api/expected.txt) lines (version, lstr*, atoms, folders, seeking, wide windows, XInput 1.3, DirectInput W and 7 and the devices they list, display modes, window stations, Local/GlobalReAlloc, registered waits and timers, event tracing, SSPI with no package, UCRT tables, Galaxy with no client) as expected"
   else echo "win32api: differs from fixtures/win32api/expected.txt (< ours, > expected):"; diff $d/got.txt fixtures/win32api/expected.txt | head -12; return 1; fi
   # the same program where the recipe's registry says Windows 7 SP1
   RECIPE=fixtures/win32api/windows7/recipe.toml tools/build-app.sh $d/win32api.exe $d/wasm7 > out/win32api7.build.log 2>&1 || { echo "win32api: build failed (out/win32api7.build.log)"; return 1; }
   SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm7/app.wasm $d/win32api.exe > $d/got7.txt 2>&1
   if head -16 $d/got7.txt | cmp -s - fixtures/win32api/expected-windows7.txt; then echo "win32api: with a registry that says Windows 7 SP1 and four processors, the version functions say 6.1.7601 and the system's say four"
   else echo "win32api: its version lines differ from fixtures/win32api/expected-windows7.txt (< ours, > expected):"; head -16 $d/got7.txt | diff - fixtures/win32api/expected-windows7.txt | head -12; return 1; fi
+  # and its display is 1280x720: user32 lists the modes that fit it, and its own size
+  if grep -qx 'EnumDisplaySettingsA: the widest mode 1280x720, of other than 32 bits 0; the one after the last 0' $d/got7.txt; then echo "win32api: on a display of 1280x720 no mode is wider"
+  else echo "win32api: on a display of 1280x720:"; grep 'the widest mode' $d/got7.txt; return 1; fi
   # the same program marked large-address-aware: its regions go above 2 GiB
   RECIPE=fixtures/win32api/recipe.toml tools/build-app.sh $d/win32api-laa.exe $d/wasm-laa > out/win32api-laa.build.log 2>&1 || { echo "win32api: build failed (out/win32api-laa.build.log)"; return 1; }
   SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm-laa/app.wasm $d/win32api-laa.exe > $d/got-laa.txt 2>&1
@@ -1660,6 +1684,34 @@ daggerfall() {
   grep -q 'dos: 900 frames presented' $d/run.log || { echo "it stopped before 900 frames ($d/run.log)"; tail -3 $d/run.log; return 1; }
   echo "900 frames presented"
 }
+arena() {
+  local d=out/arena-image sha n pids=()
+  sha=$(sha256sum "$ARENA/ACD.EXE" | cut -c1-64)
+  [ "$sha" = 40dfed48a66154feeda2dc33b9549570b4392874750101f264e7de25ece98a7d ] || { echo "$ARENA/ACD.EXE is not Steam's 1.07 (sha256 $sha)"; return 1; }
+  image_of arena $d --input folder="$ARENA" || return 1
+  for n in 1 2; do
+    SW_STRICT=1 SW_TRACE=1 SW_CLOCK=16667 SW_SESSION=recipes/arena/sessions/first-dungeon.json timeout 600 target/release/pisco run $d/image > $d/run$n.log 2>&1 & pids+=($!)
+  done
+  for n in "${pids[@]}"; do wait $n || { echo "the session ended with exit code $? ($d/run1.log, $d/run2.log)"; tail -3 $d/run1.log | cut -c1-300; return 1; }; done
+  [ "$(grep -o 'checkpoint [a-z]*' $d/run1.log | cut -d' ' -f2 | tr '\n' ' ')" = "menu cell key gate rat end " ] && grep -q 'session done' $d/run1.log || { echo "the session did not reach its end ($d/run1.log)"; tail -3 $d/run1.log | cut -c1-300; return 1; }
+  # (the rat's sound is looked for when it is met: past the gate)
+  grep -q 'open rats.voc' $d/run1.log || { echo "the gate was not passed: no rat ($d/run1.log)"; return 1; }
+  grep -q 'OPL3 note on' $d/run1.log || { echo "no music ($d/run1.log)"; return 1; }
+  cmp -s $d/run1.log $d/run2.log || { echo "two runs of the session differ: $d/run1.log, $d/run2.log"; return 1; }
+  echo "a new game to the first rat: $(grep -o 'session done: .*' $d/run1.log), twice the same"
+}
+nam() {
+  local d=out/nam-image want=recipes/nam/traces/base-camp.txt k
+  image_of nam $d --input folder="$NAM" || return 1
+  rm -rf $d/saves.1 $d/saves.2
+  for k in 1 2; do SW_CLOCK=16667 timeout 900 target/release/pisco run $d/image --session recipes/nam/sessions/base-camp.json --saves $d/saves.$k > $d/run.$k.log 2>&1 & done; wait
+  grep -q 'the program ends (int 21h 4Ch, code 0)' $d/run.1.log || { echo "the game did not reach its own end ($d/run.1.log)"; tail -3 $d/run.1.log | cut -c1-300; return 1; }
+  grep '^pisco: checkpoint ' $d/run.1.log | sed 's/^pisco: //' > $d/checkpoints.txt
+  diff <(grep -v '^#' $want) $d/checkpoints.txt > $d/checkpoints.diff || { echo "the session's checkpoints are not the recorded ones (< $want, > this run):"; head -6 $d/checkpoints.diff; return 1; }
+  cmp -s $d/run.1.log $d/run.2.log || { echo "two runs of the session differ: $d/run.1.log, $d/run.2.log"; return 1; }
+  [ -s $d/saves.1/game0.sav ] || [ -n "$(find $d/saves.1 -name game0.sav -size +0)" ] || { echo "no saved game in $d/saves.1"; return 1; }
+  echo "session: $(wc -l < $d/checkpoints.txt) checkpoints as recorded, a game saved and loaded, the game's own end; two runs give the same log"
+}
 postal() {
   local d=out/postal-image s want got rc run=()
   tools/build-postal.sh > out/postal.build.log 2>&1 || { echo "its program does not build (out/postal.build.log)"; return 1; }
@@ -1748,6 +1800,8 @@ SF_ZIP=${SF_ZIP:-$HOME/untrusted/stockfish19/stockfish-windows-x86-64-universal.
 PS5_ZIP=${PS5_ZIP:-out/ps5-raymarch/raymarch-techdemo-1.4.zip}
 POSTAL=${POSTAL:-$HOME/games/postal}
 DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
+ARENA=${ARENA:-$HOME/games/arena/ARENA}
+NAM=${NAM:-$HOME/games/nam/NAM}
 # (Microsoft's 32-bit DLLs, never in the repository: a folder of the tester's, else, in WSL, Windows' own: SysWOW64)
 SYSWOW64=${SYSWOW64:-/mnt/c/Windows/SysWOW64}
 VC110=${VC110:-$HOME/games/vc110}; [ -f "$VC110/msvcr110.dll" ] || [ ! -f "$SYSWOW64/msvcr110.dll" ] || VC110=$SYSWOW64
@@ -1817,6 +1871,7 @@ for s in ${*:-$default}; do case $s in
   win64libs) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step win64libs win64libs; else echo "skip  win64libs: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   ucrt)   if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then LINES_SHOWN=5 step ucrt ucrt; else echo "skip  ucrt: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   dos)    step dos bash tests/dos.sh ;;
+  dos16)  step dos16 bash tests/dos16.sh ;;
   atari2600) step atari2600 bash tests/atari2600.sh ;;
   atari800xl) step atari800xl bash tests/atari800xl.sh ;;
   montezuma800xl) if [ -f "${MONTEZUMA_800XL_ROM:-}" ]; then LINES_SHOWN=2 step montezuma800xl bash tests/gfx/montezuma800xl.sh; else echo "skip  montezuma800xl: no cartridge at MONTEZUMA_800XL_ROM"; fi ;;
@@ -1845,6 +1900,8 @@ for s in ${*:-$default}; do case $s in
           elif [ ! -x "$MINGW/bin/i686-w64-mingw32-clang++" ]; then echo "skip  postal: no llvm-mingw (tools/setup-toolchain.sh mingw)"
           else step postal postal; fi ;;
   daggerfall) if [ -f "$DAGGER/FALL.EXE" ]; then step daggerfall daggerfall; else echo "skip  daggerfall: no FALL.EXE in DAGGER=$DAGGER (Steam's DAGGER folder)"; fi ;;
+  arena) if [ -f "$ARENA/ACD.EXE" ]; then step arena arena; else echo "skip  arena: no ACD.EXE in ARENA=$ARENA (Steam's ARENA folder)"; fi ;;
+  nam)    if [ -f "$NAM/NAM.EXE" ]; then step nam nam; else echo "skip  nam: no NAM.EXE in NAM=$NAM (Steam's NAM folder)"; fi ;;
   nd)     if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=3 step nd nd; else echo "skip  nd: the game is not installed (ND=$ND)"; fi ;;
   ffp)    if command -v naga > /dev/null; then step ffp tests/gfx/d3d9-ffp.sh; else echo "skip  ffp: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;
   dxbc)   if [ ! -f "${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}" ]; then echo "skip  dxbc: no ezEngine release at EZ_ZIP=${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}"
@@ -2038,11 +2095,13 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW LINES_SHOWN=3 step ddraw tests/gfx/ddraw.sh; fi ;;
   audio)  step audio tests/audio/run.sh ;;
   wasapi) LINES_SHOWN=3 step wasapi tests/audio/wasapi.sh ;;
+  longjmp64) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then MINGW=$MINGW step longjmp64 tests/longjmp64.sh; else echo "skip  longjmp64: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   sdl64) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then MINGW=$MINGW step sdl64 tests/sdl64.sh; else echo "skip  sdl64: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   xaudio2) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then MINGW=$MINGW step xaudio2 tests/audio/xaudio2.sh; else echo "skip  xaudio2: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   soundreturn) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then MINGW=$MINGW step soundreturn tests/audio/after-return.sh; else echo "skip  soundreturn: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   ring)   LINES_SHOWN=2 step ring node tests/audio/ring.mjs ;;
   winaudio) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=5 MINGW=$MINGW step winaudio tests/audio/winaudio.sh; else echo "skip  winaudio: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
+  xaudio27) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then MINGW=$MINGW step xaudio27 tests/audio/xaudio27.sh; else echo "skip  xaudio27: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   dsound3d) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=2 MINGW=$MINGW step dsound3d tests/audio/dsound3d.sh; else echo "skip  dsound3d: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   fmodex) if [ ! -f "$FMODEX_DLL" ]; then echo "skip  fmodex: no fmodex.dll at FMODEX_DLL=$FMODEX_DLL (BioShock Remastered's Build/Final has one)"
           elif [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  fmodex: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"

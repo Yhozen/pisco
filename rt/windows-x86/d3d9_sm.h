@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Direct3D 9's shader bytecode (shader models 1.1 to 2.x, vertex and pixel) as WGSL. A pure function of the
+// Direct3D 9's shader bytecode (shader models 1.1 to 3.0, vertex and pixel) as WGSL. A pure function of the
 // tokens and a small link key, like the fixed-function generator beside it (d3d9_ffp.h): no globals, no guest
 // memory, so it is built natively and every shader it writes is checked with naga (tests/gfx/d3d9-sm.sh).
-// What it does not know (an opcode, a register type, shader model 3) it refuses, with the reason: it never guesses.
+// What it does not know (an opcode, a register type, a vertex shader that samples textures) it refuses, with the reason: it never guesses.
 //
 // How a translated shader meets the rest of the pipeline:
 // - Between the stages: the fixed-function generator's locations, extended. 0 the diffuse colour (oD0 / v0),
 //   1 the specular colour (oD1 / v1), 2 texture coordinates 0 (oT0 / t0), 3 the fog factor (oFog), 4 to 10
 //   texture coordinates 1 to 7. A vertex shader writes all eleven (zero where it writes nothing), so any pixel
 //   stage pairs with it; a pixel shader reads the ones it uses. The fixed-function vertex stage writes 0 to 3.
+//   Shader model 3 declares what its registers between the stages are (a usage and an index): COLOR 0 and 1, FOG 0 and
+//   TEXCOORD 0 to 7 travel at those same locations, TEXCOORD 8 and 9, NORMAL 0, TANGENT 0 and BINORMAL 0 at 11 to 15,
+//   written only when the vertex shader declares them. A pixel shader that reads another is refused.
 // - Vertex inputs: register vN is @location(N), a vec4f (WebGPU fills missing components with 0, 0, 0, 1, as
 //   Direct3D does). SmInfo says which usage and usage index each register was declared with: the pipeline maps
 //   the vertex declaration's elements onto those locations.
@@ -32,6 +35,7 @@ typedef struct SmLinkKey {
 enum { SM_INPUT_FLOAT = 0, SM_INPUT_UINT = 1, SM_INPUT_SINT = 2, SM_INPUT_BGRA = 3 };   // BGRA: D3DCOLOR's bytes as unorm8x4, put in order
 enum { SM_TEX_NONE = 0, SM_TEX_2D = 2, SM_TEX_CUBE = 3, SM_TEX_3D = 4 };   // D3DSAMPLER_TEXTURE_TYPE >> 27
 
+enum { SM_PS_FLOATS = 32, SM_PS_FLOATS3 = 224 };   // a pixel shader's float constants, up to shader model 2 and in 3
 // the uniform block of binding 0 (the WGSL struct U, member for member)
 typedef struct SmFixedUniforms {
   float half_pixel[4];     // x y: what moves a clip-space position (times its w) by half a pixel
@@ -41,12 +45,13 @@ typedef struct SmFixedUniforms {
 } SmFixedUniforms;
 typedef struct SmUniforms {
   SmFixedUniforms fx;
-  float ps_f[32][4]; int32_t ps_i[16][4]; uint32_t ps_b[16][4];   // the pixel shader's c, i (count, start, step), b (x: 0 or 1)
+  float ps_f[SM_PS_FLOATS][4]; int32_t ps_i[16][4]; uint32_t ps_b[16][4];   // the pixel shader's c, i (count, start, step), b (x: 0 or 1)
   int32_t vs_i[16][4]; uint32_t vs_b[16][4];
   float vs_f[256][4];                                              // the vertex shader's c: as many as SmInfo.float_count says
+  float ps_more[SM_PS_FLOATS3 - SM_PS_FLOATS][4];                  // the pixel shader's c32 and later, for one of model 3 that reads them
 } SmUniforms;
 #define SM_UNIFORM_BYTES(vs_floats) (offsetof(SmUniforms, vs_f) + 16 * (size_t)(vs_floats))   // the block a draw sends
-#define SM_PIXEL_UNIFORM_BYTES offsetof(SmUniforms, vs_i)                                   // what a pixel shader declares
+#define SM_PIXEL_UNIFORM_BYTES offsetof(SmUniforms, vs_i)                                   // what a pixel shader declares (the whole block when it reads c32 or later)
 
 enum { SM_USAGE_POSITION = 0, SM_USAGE_BLENDWEIGHT, SM_USAGE_BLENDINDICES, SM_USAGE_NORMAL, SM_USAGE_PSIZE, SM_USAGE_TEXCOORD,
        SM_USAGE_TANGENT, SM_USAGE_BINORMAL, SM_USAGE_TESSFACTOR, SM_USAGE_POSITIONT, SM_USAGE_COLOR, SM_USAGE_FOG, SM_USAGE_DEPTH, SM_USAGE_SAMPLE };

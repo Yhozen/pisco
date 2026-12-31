@@ -1009,6 +1009,7 @@ static const struct { const char *name; u64 h; } system_modules[] = {
   {"user32", 0x7FF70000ull}, {"advapi32", 0x7FF80000ull}, {"gameinput", 0x7FF90000ull}, {"xmem", 0x7FFA0000ull},
   {"d3d12_xs", 0x7FFB0000ull}, {"d3d12", 0x7FFC0000ull}, {"dxgi", 0x7FFD0000ull}, {"xg_xs", 0x7FFE0000ull}, {"xcrdapi", 0x7FFF0000ull},
   {"mfplat", 0x7FE00000ull}, {"d3dcompiler_47", 0x7FE10000ull}, {"xaudio2_9", 0x7FE20000ull},
+  {"psapi", 0x7FE40000ull},   // (its functions are kernel32's K32 ones: process.c. SDL2 asks it where the program is)
 #if GUEST_BITS == 32
   // the desktop's DLLs a title looks functions up in (rt/windows-x86/)
   {"gdi32", 0x7FD00000ull}, {"d3d9", 0x7FD10000ull}, {"dinput8", 0x7FD20000ull}, {"winmm", 0x7FD30000ull}, {"ddraw", 0x7FD40000ull}, {"opengl32", 0x7FD50000ull}, {"dsound", 0x7FD60000ull}, {"dinput", 0x7FD70000ull},
@@ -1018,6 +1019,7 @@ static const struct { const char *name; u64 h; } system_modules[] = {
   // the controllers a program looks for by name (SDL 2): XInput as the DirectX runtime installs it, and HID's, of which there is none
   {"xinput1_3", 0x7FDC0000ull}, {"hid", 0x7FDD0000ull},
   {"d3d11", 0x7FDE0000ull},   // (a library: module_handle)
+  {"secur32", 0x7FDF0000ull},   // (rt/windows-x86/secur32.c: libcurl loads it by its whole path)
 #else
   // the desktop's DLLs a 64-bit app looks functions up in (rt/windows/, rt/windows-x64/)
   {"gdi32", 0x7FD00000ull}, {"winmm", 0x7FD30000ull}, {"dsound", 0x7FD60000ull}, {"dbghelp", 0x7FD70000ull}, {"ws2_32", 0x7FD80000ull}, {"ole32", 0x7FD90000ull},
@@ -1255,13 +1257,14 @@ IMP(kernel32, WideCharToMultiByte) {
     if (cap && n > cap) { SET_LAST_ERROR(122); RET(0); return; }
     RET(n); return;
   }
-  s32 o = 0;
+  s32 o = 0; u32 lost = 0; int utf8 = (u32)ARG(0) == 65001;   // (lost: a letter was replaced. A buffer that is too short: UTF-8 does not say, any other page says no)
+  if (ARG(7) && !utf8) M32(ARG(7)) = 0;
   for (s32 i = 0; i < n; i++) {
     u32 cp = s[i];
     if (cp >= 0xD800 && cp < 0xDC00 && i + 1 < n && (s[i + 1] & 0xFC00) == 0xDC00) cp = 0x10000 + ((cp - 0xD800) << 10) + (s[++i] - 0xDC00);
-    else if (cp >= 0xD800 && cp < 0xE000 && (u32)ARG(0) == 65001) { // half of a pair alone (in the A functions' text, any other page, it stays what it is)
+    else if (cp >= 0xD800 && cp < 0xE000 && utf8) { // half of a pair alone (in the A functions' text, any other page, it stays what it is)
       if (ARG(1) & 0x80) { SET_LAST_ERROR(1113); RET(0); return; }   // WC_ERR_INVALID_CHARS
-      cp = 0xFFFD;
+      cp = 0xFFFD; lost = 1;
     }
     u8 b[4]; int k = 0;
     if (cp < 0x80) b[k++] = cp;
@@ -1271,6 +1274,7 @@ IMP(kernel32, WideCharToMultiByte) {
     if (cap) { if (o + k > cap) { SET_LAST_ERROR(122); RET(0); return; } memcpy(out + o, b, k); }
     o += k;
   }
+  if (ARG(7) && utf8) M32(ARG(7)) = lost;
   RET(o);
 }
 

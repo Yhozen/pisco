@@ -823,13 +823,23 @@ IMP(user32, UnhookWindowsHookEx) { RET(1); }
 IMP(user32, CallNextHookEx) { RET(0); }
 IMP(user32, RegisterHotKey) { RET(1); }
 IMP(user32, UnregisterHotKey) { RET(1); }
-// ---- the display: the modes a 2001 monitor offers, 32 bits a pixel; a mode change makes it the screen's size ----
+// ---- the display: the modes a 2001 monitor offers, 32 bits a pixel; a mode change makes it the screen's size. A recipe
+// that names its display (run.display) has that display's modes, as DXGI's list does (rt/windows/dxgi_swapchain.c): those
+// that fit it, and its own size last when that is none of them. Super Meat Boy draws at the largest it is offered ----
 static const u16 modes[][2] = {{640, 480}, {800, 600}, {1024, 768}, {1152, 864}, {1280, 960}, {1280, 1024}, {1600, 1200}};
+static int mode_at(u32 i, u32 *w, u32 *h) {
+  u32 n = 0, has = 0;
+  for (u32 k = 0; k < sizeof modes / sizeof modes[0]; k++) if (!rt_display_w || (modes[k][0] <= rt_display_w && modes[k][1] <= rt_display_h)) {
+    if (n++ == i) { *w = modes[k][0]; *h = modes[k][1]; return 1; }
+    has |= modes[k][0] == rt_display_w && modes[k][1] == rt_display_h;
+  }
+  if (!rt_display_w || has || n != i) return 0;
+  *w = (u32)rt_display_w; *h = (u32)rt_display_h; return 1;
+}
 // DEVMODEA: dmSize at 36, dmFields at 40, dmBitsPerPel at 104, dmPelsWidth 108, dmPelsHeight 112, dmDisplayFlags 116, dmDisplayFrequency 120
 static int display_mode(u32 i, u32 *w, u32 *h) {
   if (i == 0xFFFFFFFFu || i == 0xFFFFFFFEu) { *w = (u32)SCREEN_W; *h = (u32)SCREEN_H; return 1; }   // ENUM_CURRENT_SETTINGS, ENUM_REGISTRY_SETTINGS
-  if (i >= sizeof modes / sizeof modes[0]) return 0;
-  *w = modes[i][0]; *h = modes[i][1]; return 1;
+  return mode_at(i, w, h);
 }
 IMP(user32, EnumDisplaySettingsA) {
   u64 d = ARG(2); u32 w, h; if (!display_mode((u32)ARG(1), &w, &h)) { RET(0); return; }
@@ -1080,5 +1090,17 @@ IMP(user32, RemovePropW) { get_prop(c, 1, 1); }
 IMP(user32, SetLayeredWindowAttributes) {   // of a layered window: taken, and the page shows the whole window
   Window *w = window_of(ARG(0)); if (!w) { SET_LAST_ERROR(1400); RET(0); return; }
   if (!(w->exstyle & 0x80000)) { SET_LAST_ERROR(87); RET(0); return; }   // WS_EX_LAYERED
+  RET(1);
+}
+// ---- window stations: the app has the user's own (WinSta0) and may make more, which hold nothing and are never shown ----
+// (name or 0, flags, access, security): a handle. Super Meat Boy makes one at its start and closes it at its end
+static u32 stations;   // the handles given and not closed, a bit each
+IMP(user32, CreateWindowStationA) {
+  for (u32 i = 0; i < 32; i++) if (!(__atomic_fetch_or(&stations, 1u << i, __ATOMIC_SEQ_CST) >> i & 1)) { RET(0x10040 + 4 * i); return; }
+  SET_LAST_ERROR(8); RET(0);   // ERROR_NOT_ENOUGH_MEMORY
+}
+IMP(user32, CloseWindowStation) {
+  u32 i = ((u32)ARG(0) - 0x10040) / 4;
+  if ((u32)ARG(0) < 0x10040 || ((u32)ARG(0) & 3) || i >= 32 || !(__atomic_fetch_and(&stations, ~(1u << i), __ATOMIC_SEQ_CST) >> i & 1)) { SET_LAST_ERROR(6); RET(0); return; }
   RET(1);
 }

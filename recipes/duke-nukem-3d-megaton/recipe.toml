@@ -11,22 +11,23 @@ libraries = ["opengl32", "dsound", "dinput8", "steam"]
 [about]
 display_name = "Duke Nukem 3D: Megaton Edition"
 version = "2014"
-revision = 1
+revision = 2
 notes = "Needs the Steam client running on the same computer, signed in to an account that has the game. Single player only."
 
 [[input]]
-# The game's folder as Steam installs it. Pinned, each file by its name: these files are what says that the app asked about is
-# 225140, and the engine writes the player's saves and settings into gameroot, which stay out. steam_api.dll is not run (the
-# library `steam` answers), but it says which versions of Steam's interfaces the game was built for. What is left
-# out, steam_appid.txt among it, is in docs/duke-nukem-3d-megaton.md
-id = "game"
+# The game's folder as Steam installs it, in the two parts Steam ships: gameroot, the same on every system, and bin, Windows'
+# program. (On Linux and a Mac Steam installs gameroot with that system's own program: pisco then names the line for the
+# other part.) Pinned, each file by its name: these files are what says that the app asked about is 225140, and the engine
+# writes the player's saves and settings into gameroot, which stay out. What is left out, steam_appid.txt among it, is in
+# docs/duke-nukem-3d-megaton.md. The manifests are the public list's of December 2026 (api.steamcmd.net)
+id = "data"
 kind = "folder"
-file = "Duke Nukem 3D Megaton Edition"
-sha256 = "decc43039171a023aaee7c75858ee9b0071a1272febd09b6ef0589acbb048f16"
-where = "your own copy on Steam (app 225140): the game's folder under steamapps/common"
-steam = { app = 225140 }
-files = ["bin/duke3d.exe", "bin/SDL2.dll", "bin/RocketCore.dll", "bin/RocketControls.dll", "bin/CrashRpt1402.dll", "bin/libogg.dll",
-         "bin/libvorbis.dll", "bin/libvorbisfile.dll", "bin/msvcp100.dll", "bin/msvcr100.dll", "bin/steam_api.dll", "gameroot/DUKE.RTS",
+file = "Duke Nukem 3D"
+sha256 = "5ea83724ef92aee7c804486d53f08fefe1b3169daa90ae41f8babeb1468c6e08"
+where = "your own copy on Steam (app 225140): the game's folder under steamapps/common, with gameroot/ in it"
+steam = { app = 225140, depot = 225141, manifest = "6597707372479951704" }
+files = [
+         "gameroot/DUKE.RTS",
          "gameroot/ascboard.map", "gameroot/boards.map", "gameroot/duke3d-megaton.def", "gameroot/duke3d-megaton_3.def",
          "gameroot/duke3d.grp", "gameroot/evilal.map", "gameroot/gamecontrollerdb.txt", "gameroot/kensig.map", "gameroot/nsnoal.map",
          "gameroot/nukeland.map", "gameroot/stuff.dat", "gameroot/addons/dc/DUKEDC1.MAP", "gameroot/addons/dc/DUKEDC2.MAP",
@@ -526,10 +527,26 @@ files = ["bin/duke3d.exe", "bin/SDL2.dll", "bin/RocketCore.dll", "bin/RocketCont
          "gameroot/tiles/duke3d/2555.png", "gameroot/tiles/duke3d/2556.png", "gameroot/tiles/duke3d/2557.png",
          "gameroot/tiles/duke3d/2563.png", "gameroot/video/3drLogo.ivf", "gameroot/video/nuke.ivf"]
 
+[[input]]
+# (steam_api.dll is not run, the library `steam` answers, but it says which versions of Steam's interfaces the game was built for)
+id = "engine"
+kind = "folder"
+file = "bin"
+sha256 = "2e8b564f97172645d749ca9817c11573129c24a3dbdbf323a3add1a0f273a1cf"
+where = "the folder bin/ of the same copy for Windows, with duke3d.exe in it"
+steam = { app = 225140, depot = 225142, manifest = "2598555936160334948", path = "bin" }
+files = ["duke3d.exe", "SDL2.dll", "RocketCore.dll", "RocketControls.dll", "CrashRpt1402.dll", "libogg.dll", "libvorbis.dll", "libvorbisfile.dll",
+         "msvcp100.dll", "msvcr100.dll", "steam_api.dll"]
+
 [[extract]]
 kind = "folder"
-input = "game"
+input = "data"
 app = 'C:\Games\Megaton'
+
+[[extract]]
+kind = "copy"
+input = "engine"
+to = 'C:\Games\Megaton\bin'
 
 [run]
 exe = 'C:\Games\Megaton\bin\duke3d.exe'

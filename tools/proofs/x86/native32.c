@@ -67,7 +67,7 @@ void dos_divide_error(Cpu *c, u32 ip, u32 next) { (void)c; (void)ip; (void)next;
 void dos_ret_int(Cpu *c, u32 stub) { (void)c; (void)stub; siglongjmp(stop, 3); }
 void dos_note_copy(u32 dst, u32 src, u32 bytes) { (void)dst; (void)src; (void)bytes; }   // (rep movs: no code is copied here)
 u32 dos_rt, dos_code_delta, dos_blob_delta;
-int dos_budget;
+int dos_budget; int dos_if = 1;
 void dos_poll(Cpu *c) { (void)c; }
 u16 rt_rseg(Cpu *c, unsigned seg) { return seg > 5 ? 0 : c->sel[seg]; }   // (rt/dos/seg.c's: a run begins with every selector 0)
 #endif

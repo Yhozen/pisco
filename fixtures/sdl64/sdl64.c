@@ -5,6 +5,7 @@
 //   flags    pushfq and popfq: the ID flag toggles, so there is CPUID; the carry goes through both
 //   x87      fsin, fcos and fsincos, which mingw's sin and cos are in 64-bit code too (libvorbis' tables); rcr by one with a carry
 //   hid      hid.dll by its name, every function SDL's hidapi looks up; a handle that is no device's
+//   place    psapi.dll by its name, and the program's own path from it, as SDL_GetBasePath asks
 //   opengl   opengl32.dll by its name, and a pixel format: here only with the library `opengl32`
 //   sound    WASAPI at 44.1 kHz with AUDCLNT_STREAMFLAGS_RATEADJUST: taken with the mixer's channels, refused without the flag
 #ifdef _WIN32
@@ -39,6 +40,9 @@ static void libraries(void) {
   BOOLEAN (WINAPI *attributes)(HANDLE, void *) = m ? (void *)GetProcAddress(m, "HidD_GetAttributes") : 0; ULONG a[3] = {12};
   SetLastError(0); int got = attributes ? attributes(INVALID_HANDLE_VALUE, a) : -1; DWORD e = GetLastError();
   printf("hid: found %d of 12; no device: %d, error %lu; hidapi.dll %d\n", found, got, e, LoadLibraryA("hidapi.dll") != 0);
+  HMODULE ps = LoadLibraryW(L"psapi.dll"); DWORD (WINAPI *place)(HANDLE, HMODULE, WCHAR *, DWORD) = ps ? (void *)GetProcAddress(ps, "GetModuleFileNameExW") : 0; WCHAR at[300], own[300];
+  DWORD n = place ? place(GetCurrentProcess(), NULL, at, 300) : 0, k = GetModuleFileNameW(NULL, own, 300);
+  printf("place: psapi.dll %d, the program's own path %d\n", ps != 0, n && n == k && !lstrcmpW(at, own));
   HMODULE gl = LoadLibraryA("OPENGL32.DLL"); PIXELFORMATDESCRIPTOR p = {sizeof p, 1};
   printf("opengl: %d, wglGetProcAddress %d, a pixel format %d\n", gl != 0, gl && GetProcAddress(gl, "wglGetProcAddress") != 0, ChoosePixelFormat(GetDC(NULL), &p) != 0);
 }
