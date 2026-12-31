@@ -78,7 +78,7 @@
 #            lines it must print; a steps file, and what is wrong in one said with its step; its steps as debug runs, tagged by
 #            session; the kit made of it, unpacked in another folder and run there by its own files, its runs at a collector,
 #            which hands the archive out and nothing else of the disk; Node for a kit as packaging/toolchain.lock names it.
-#            Nothing is fetched. Four seconds
+#            Nothing is fetched. Twenty seconds
 #   node     tests/regress.sh: every app in Node (XCL's app and Stockfish too when their files are there)
 #   bench    the benchmark app's checksums against the same work built natively; its five times said with the load
 #            average, and kept in out/bench.txt
