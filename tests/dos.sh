@@ -1,9 +1,11 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Build and run small LE programs. Two must carry CF into a separate lifted entry. One calls a routine that only a field
-# with its address leads to. The fourth writes over its own code as the Build engine and Apogee's sound library do; it
-# ends with 42, or with the number of the check that failed. The others make an instruction the lifter did not lift: each
-# must stop where it is, and not run what was linked. (`made`: code the program makes in its data.)
+# with its address leads to. The fourth writes over its own code as the Build engine and Apogee's sound library do, and
+# uses a VESA mode, a Sound Blaster 16 and a file opened for reading and writing; it ends with 42, or with the number of
+# the check that failed. The others make an instruction the lifter did not lift: each must stop where it is, and not run
+# what was linked. `made` runs code it makes in its data. `ticks` counts the timer's interrupts: one at a time and, by a
+# recipe's quirk, five.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -79,7 +81,7 @@ for name, last in ("made", 0xC3), ("made-stop", 0x90):
 
 # The programs below: bytes in hex, `name:` a label, `<name+n>` its address (with a fixup), `>name` a 32-bit distance.
 selector = '''31c0 b901000000 cd31 89c6 89c3 b807000000 b911000000 ba00100000 cd31 b808000000 31c9 baff0f0000 cd31 89e7 8cd1'''
-end = " bd2a000000 fail: 89e8 b44c cd21 data: 5a000000 save: 0000000000000000"
+end = " bd2a000000 fail: 89e8 b44c cd21 data: 5a000000 save: 0000000000000000 name: 542e544d5000 text: 41425a buffer: 0000"
 source = '''
   bd01000000                          ; 1: a double shift's count is written (the engine's flat sprites)
   c605<count>08 b811000000 ba000000ab 0fa4d0 count: 04 3dab110000 0f85>fail
@@ -108,6 +110,14 @@ source = '''
   31c0 85c0 0f84>jump a3<jump+1> jump: e9>on 90 on:
   bd10000000                          ; 16: a field written through a register that moves
   b978563412 b8<moved> 83c001 48 8908 ba moved: 00000000 81fa78563412 0f85>fail
+  bd07000000                          ; 7: VESA mode 103h with a linear frame buffer, set and asked for
+  b8024f0000 bb03410000 cd10 6683f84f 0f85>fail b8034f0000 31db cd10 6681fb0341 0f85>fail
+  bd08000000                          ; 8: a Sound Blaster 16 answers: AAh after a reset, version 4
+  66ba2602 b001 ee b000 ee b22a ec 3caa 0f85>fail b22c b0e1 ee b22a ec 3c04 0f85>fail
+  bd09000000                          ; 9: a file open for reading and writing: the first write goes where the reading was
+  b43c 31c9 ba<name> cd21 0f82>fail 89c3 b440 b902000000 ba<text> cd21 b43e cd21
+  b8023d0000 ba<name> cd21 0f82>fail 89c3 b43f b901000000 ba<buffer> cd21 b440 b901000000 ba<text+2> cd21
+  b442 b000 31c9 31d2 cd21 b43f b902000000 ba<buffer> cd21 b43e cd21 66813d<buffer>415a 0f85>fail
   bd11000000                          ; 17: a pushed constant is written, of 4 bytes and of 1
   c705<push4+1>78563412 push4: 6805000000 58 3d78563412 0f85>fail c605<push1+1>f9 push1: 6a05 58 83f8f9 0f85>fail
   bd12000000                          ; 18: a field written through a register loaded by lea
@@ -157,9 +167,12 @@ source = '''
   b8<sz> ffd0 83f82b 0f85>fail b8<st> ffd0 3d90909068 0f85>fail c705<sh+1>07000000 31c9 b8<sx> ffd0 83f807 0f85>fail
   b8<sh+1> bb08000000 e8>patch 31c9 b8<sx> ffd0 83f808 0f85>fail e9>son align: sx: e8>sy c3 align:
   sy: 53 51 31c9 sh: b8e80f0000 00c9 bb909090b8 59 5b c3 align: st: b890909068 c3 sz: 909090 b82b000000 c3 align: son:
-  bd1f000000                          ; 31: loop, loope and jcxz with the prefix 67h count in CX, and leave the rest of ECX
+  bd1f000000                          ; 31: loop, loope, loopne and jcxz with the prefix 67h count in CX, and leave the rest of ECX
   b903000100 31c0 lx: 40 67e2fc 83f803 0f85>fail 81f900000100 0f85>fail 67e302 eb05 b801000000
   83f801 0f85>fail 6631c9 6649 41 66b90200 31c0 ly: 39c0 67e1fb 6685c9 0f85>fail
+  b902000100 31c0 lz: 40 67e0fc 83f802 0f85>fail 81f900000100 0f85>fail                    ; loopne, to the count's end
+  b902000100 31c0 67e002 eb05 e9>fail 81f901000100 0f85>fail                               ; loopne with ZF: no jump
+  b902000100 83c801 67e102 eb05 e9>fail 81f901000100 0f85>fail                             ; loope without ZF: no jump
 '''.replace("SELECTOR", selector) + end
 stops = {   # what each writes is no field and no instruction lifted beside the linked one
     "stop-jump": "bd01000000 66c705<L>0f85 31c0 L: 0f84>fail",                                    # je made jne
@@ -167,8 +180,10 @@ stops = {   # what each writes is no field and no instruction lifted beside the 
     "stop-flags": "bd01000000 bf<data> b8005a0000 c605<L+1>27 L: 3a07 0f85>fail",                 # cmp al made cmp ah
     "stop-div": "bd01000000 b80a000000 31d2 b901000000 bb02000000 c605<L+1>f3 L: f7f1 83f805 0f85>fail",
 }
+# how many of the timer's interrupts have come when the program first sees one: its own handler counts them
+ticks = "bd01000000 b805020000 b308 8cc9 ba<tick> cd31 fb a1<count> 85c0 74f7 b44c cd21 tick: 50 ff05<count> b020 e620 58 cf count: 00000000"
 cases = " ".join(f"b1{k:02x} e9>after align:" for k in range(32))
-for program, text in {"written": source, **{name: text + end for name, text in stops.items()}}.items():
+for program, text in {"written": source, "ticks": ticks + end, **{name: text + end for name, text in stops.items()}}.items():
     words = [w for line in text.splitlines() for w in line.split(";")[0].replace("CASES", cases).split()]
     code, labels, refs = bytearray(), {"stack": 0x1000}, []
     for word in words:
@@ -201,6 +216,7 @@ for method in jump fallthrough hook made written; do
   exe=$out/$method.exe
   tools/build-app.sh "$exe" "$out/$method"
   status=0
+  [ $method = written ] && export SW_BLASTER='A220 I7 D1 H5 T6'
   SW_STRICT=1 SW_CLOCK=16667 timeout 30 node web/run-node.mjs "$out/$method/app.wasm" "$exe" || status=$?
   [ "$status" = 42 ] || { echo "$method: got exit $status, expected 42" >&2; exit 1; }
 done
@@ -213,4 +229,27 @@ stop() {   # it must trap, not end by itself with what the linked code gives
 for program in stop-jump stop-register stop-flags stop-div made-stop; do stop $program & done
 for job in $(jobs -p); do wait "$job"; done
 echo "DOS: code written into what was not lifted stops the app (4 programs), and so does code the program made with an instruction that is not known"
-echo "DOS: written code (a count, a ModRM byte, a field through a register), spaced cases, popfd, a based stack"
+echo "DOS: written code (a count, a ModRM byte, a field through a register), spaced cases, popfd, a based stack, VESA, an SB16, a file read then written"
+mkdir -p "$out/ticks"
+cat > "$out/ticks/recipe.toml" <<'T'
+schema = 1
+name = "ticks"
+from = "base/dos:1"
+[[input]]
+id = "exe"
+file = "ticks.exe"
+unpinned = "tests/dos.sh makes it"
+[[extract]]
+kind = "file"
+input = "exe"
+[run]
+exe = 'C:\TICKS\TICKS.EXE'
+[quirks]
+ticks_at_once = 5
+T
+for n in 1 5; do   # (its exit status is how many it saw at first)
+  RECIPE=$([ $n = 5 ] && echo "$out/ticks/recipe.toml" || true) tools/build-app.sh "$out/ticks.exe" "$out/ticks$n"
+  status=0; SW_STRICT=1 SW_CLOCK=16667 timeout 30 node web/run-node.mjs "$out/ticks$n/app.wasm" "$out/ticks.exe" || status=$?
+  [ "$status" = $n ] || { echo "ticks: $status of the timer's interrupts at once, expected $n" >&2; exit 1; }
+done
+echo "DOS: the timer's interrupts come one at a time, and five together with the quirk ticks_at_once = 5"

@@ -31,6 +31,7 @@ void rt_wseg(Cpu *c, unsigned seg, u16 sel) {
   (void)seg_slot;
   if (seg > 5) return;
   c->sel[seg] = sel;
+  if (dos_real) { c->sb[seg] = (u32)sel << 4; return; }
   u32 base = (sel >> 3) < DESCS ? dos_desc[sel >> 3].base : 0;
   c->sb[seg] = base;
   if (seg == 4) c->fs_base = base;

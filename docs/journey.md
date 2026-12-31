@@ -616,6 +616,30 @@ pixels in Chrome are Wine's.
   written from what we thought Windows does. A review doubted them, Wine was asked, and it answers otherwise.
 - **A clean merge is not a right one.** Two ports had written `DrawTextW` at the same time. Git put both in without a word.
 
+### 3.49 NAM, a second DOS game (2026-12-25)
+
+NAM (1998) is on the Build engine, whose drawing loops are assembly that writes over its own instructions, in the code
+itself. Two faults looked alike from outside. A jump to `base + 16 * n` stopped the game with an address, and was found
+in a minute. A shift count taken from the file and not from memory drew the helicopter's rotor as dashed lines, which
+passed for barbed wire until the same view stood beside DOSBox's. The lifter now checks that what it writes for a
+patched instruction reads the patch. [The NAM guide](nam.md) has the rest.
+
+### 3.50 Arena, a DOS game in real mode (2026-12-25)
+
+The Elder Scrolls: Arena (1994) is 16-bit code, packed by PKLITE. Real-mode code returns where it likes, so a lifted
+function ends by saying where the program goes on, and its caller looks whether that is its own next instruction.
+Three things stood between the lift and the game:
+
+- **The view was black.** Arena writes the code of each row of a wall into its data and calls it. That code is not in
+  the file. The runtime runs the few forms Arena writes, and stops at any other.
+- **A rat stood in a black box.** One of those forms is an `and` whose zero flag the next jump reads. All of them now
+  keep it.
+- **There was no music.** Miles' library runs its drivers from the clock's periodic interrupt, not from the timer.
+  The runtime had only the timer.
+
+A new game goes from the intro into the first dungeon in Node and headless Chrome, and a saved game loads after the page
+is opened again. [The Arena page](arena.md) has the numbers and what has not been played.
+
 ## 4. Roadblocks
 
 ### Resolved

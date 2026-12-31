@@ -93,15 +93,28 @@ province, race, gender, class, name, face, stats, skills, reflexes, then the int
 A full run from the main menu to walking in the dungeon takes about 6 minutes in Node and about 8 in headless
 Chrome, at 60 frames a second on the virtual clock (`SW_CLOCK=16667`).
 
-### What does not work yet
+### Code the game makes: the inventory
 
-- **The inventory** (F6) stops the app. The game writes a routine that scales a picture, as code of its own making in
-  memory it allocated, and calls it. No lifted code matches it, and the log says "indirect call or jump to ..., which
-  is no lifted function".
-- **Walking backwards and sideways, and blows with the mouse.** The keys for backwards and sideways move nothing, and
-  a slow stroke of the mouse does nothing, while one within a frame strikes. In the game's code a step backwards is `step * 255 / 256`, rounded down, and one forwards
-  `step * 255 / 220`: a step of 1 unit becomes 0 backwards and stays 1 forwards. Why the step is so small here is not
-  known. The virtual clock (`SW_CLOCK=16667`) does not change it.
+The inventory (F6) draws each item's picture scaled to its place. For that the game writes a routine, in memory it
+allocated, that draws one row: for each column a `mov al,[esi+n]`, a test for 0 (nothing is drawn) and for 255, a
+look-up in a table, and stores of as many bytes as the column is wide, with a `ret` at the end. It then calls the
+routine once a row. No lifted code can match it: how many columns there are and how wide they are depend on the picture.
+
+`dos_call_made` (`rt/dos/blob.c`) carries out such a routine itself. It knows the forms Daggerfall's generator writes
+and no others. It is tried where the program calls an address that has no lifted code, and only if the first bytes are
+that `mov`. An instruction it does not know stops the app, and the log says where. `tests/run.sh dos` has both cases.
+
+### The speed of the game
+
+The game sets the timer to 140 Hz, draws a picture as soon as a tick has come, and moves everything by the ticks since
+the last picture, in whole units. A PC of 1996 needed many ticks for a picture. Here one takes less than a tick, so the
+game drew 140 pictures a second and moved by 0 or 1 unit in each. That made it slow: forwards 0 or 1 unit, and
+backwards nothing at all, because a step backwards is `step * 255 / 256`, rounded down. Blows with the mouse suffered
+too: the game looks at how far the mouse went between two pictures, and only a stroke of 20 ms was fast enough.
+
+The recipe's quirk `ticks_at_once = 5` ([dos.md](spec/platforms/dos.md#the-timer)) has the ticks come five together: 28
+pictures a second, 35 ms each. In Chrome, walking backwards and sideways (Ctrl with Left or Right)
+works with it, walking forwards covers the same corridor in less time, and a stroke of 200 pixels in 80 ms strikes.
 
 ## Sound
 
