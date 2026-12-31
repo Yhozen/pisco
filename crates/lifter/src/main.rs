@@ -3070,20 +3070,18 @@ impl Emit<'_> {
             M::Popf if self.img.dos => "{u32 t=POP16();eflags_set(c,&f,t|(c->eflags&0xFFFF0000u));DOS_POPF_IF(t);}".into(),
             M::Pushf => "{u32 t=eflags_get(c,&f);PUSH16(t);}".into(),
             M::Popf => "{u32 t=POP16();eflags_set(c,&f,t|(c->eflags&0xFFFF0000u));}".into(),
-            // ---- loops on ECX ----
-            M::Loop | M::Loope | M::Loopne | M::Jecxz => {
-                if m != M::Jecxz && !format!("{:?}", i.code()).ends_with("_ECX") {
-                    return Some(self.not_lifted(i)); // counts in CX
-                }
+            // ---- loops on ECX, or with the prefix 67h on CX ----
+            M::Loop | M::Loope | M::Loopne | M::Jecxz | M::Jcxz => {
+                let cx = m == M::Jcxz || m != M::Jecxz && !format!("{:?}", i.code()).ends_with("_ECX");
+                let (count, dec) = if cx { ("(u16)R[RCX]", "R[RCX]=(R[RCX]&~0xFFFFull)|(u16)(R[RCX]-1)") } else { ("(u32)R[RCX]", "R[RCX]=(u32)(R[RCX]-1)") };
                 let t = goto(i.near_branch_target());
                 match m {
-                    M::Jecxz => format!("if(!(u32)R[RCX]){{{t}}}"),
-                    M::Loop => format!("R[RCX]=(u32)(R[RCX]-1);if((u32)R[RCX]){{{t}}}"),
-                    M::Loope => format!("R[RCX]=(u32)(R[RCX]-1);if((u32)R[RCX]&&f.zf){{{t}}}"),
-                    _ => format!("R[RCX]=(u32)(R[RCX]-1);if((u32)R[RCX]&&!f.zf){{{t}}}"),
+                    M::Jecxz | M::Jcxz => format!("if(!{count}){{{t}}}"),
+                    M::Loop => format!("{dec};if({count}){{{t}}}"),
+                    M::Loope => format!("{dec};if({count}&&f.zf){{{t}}}"),
+                    _ => format!("{dec};if({count}&&!f.zf){{{t}}}"),
                 }
             }
-            M::Jcxz => return Some(self.not_lifted(i)),
             // ---- string operations: count in ECX, direction from DF ----
             M::Cld => "f.df=0;".into(),
             M::Std => "f.df=1;".into(),
