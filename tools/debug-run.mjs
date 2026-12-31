@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// node tools/debug-run.mjs [--from <s>] [--to <s>] [--last <s>] <folder>...: what debug runs (SW_DEBUG_RUN, docs/debug-runs.md) say of
-// their frames, a run beside the other. --from and --to: seconds since the run began; --last: the last seconds of it, as for a
-// benchmark that ends the app. A folder is one SW_DEBUG_RUN wrote, or one `pnpm debug:runs pull` fetched (<run>/<label>)
+// node tools/debug-run.mjs [--from <s>] [--to <s>] [--last <s>] [--from-mark <name>] [--to-mark <name>] <folder>...: what debug runs
+// (SW_DEBUG_RUN, docs/debug-runs.md) say of their frames, a run beside the other. --from and --to: seconds since the run began;
+// --last: the last seconds of it, as for a benchmark that ends the app; --from-mark and --to-mark: the first moment of that name the
+// launcher kept (tools/debug.mjs run --mark), and the first of the other after it. A folder is one SW_DEBUG_RUN or the launcher
+// wrote, one a collector keeps (tools/debug.mjs collect), or one `pnpm debug:runs pull` fetched (<run>/<label>)
 import fs from 'node:fs'; import path from 'node:path'; import zlib from 'node:zlib'; import { fileURLToPath } from 'node:url';
 
-export function readRun(folder) {
+// `most`: the bytes its samples may unpack to in all. A collector reads what anybody who reaches it sent, in its own process: a
+// run made to unpack to more than it can hold is not read there
+export function readRun(folder, { most = Infinity } = {}) {
   const json = (name) => { const f = path.join(folder, 'files', name); return fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : null; }, d = path.join(folder, 'samples');
   const start = json('start.json'); if (start?.format !== 'pisco-debug-run') throw new Error(`${folder}: no debug run (files/start.json)`); if (start.version !== 1) throw new Error(`${folder}: a run of version ${start.version}: this reads version 1`);
-  const samples = fs.existsSync(d) ? fs.readdirSync(d).filter((n) => /^\d{6}\.json\.gz$/.test(n)).sort().map((n) => JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(d, n))))) : [];
-  return { folder, start, gpu: json('gpu.json'), samples };
+  // (a run may be anybody's who reaches a collector: a sample that unpacks to more than any recorder writes is not read)
+  let left = most;
+  const unpacked = (n) => { try { const raw = zlib.gunzipSync(fs.readFileSync(path.join(d, n)), { maxOutputLength: Math.max(1, Math.min(64 << 20, left)) }); left -= raw.length; return raw; } catch (e) { throw e.code === 'ERR_BUFFER_TOO_LARGE' ? new Error(`${folder}: its samples unpack to more than ${Math.min(64 << 20, most)} bytes: not read${most === Infinity ? '' : ` here (node tools/debug-run.mjs ${folder} reads it)`}`) : e; } };
+  const samples = fs.existsSync(d) ? fs.readdirSync(d).filter((n) => /^\d{6}\.json\.gz$/.test(n)).sort().map((n) => JSON.parse(unpacked(n))) : [];
+  return { folder, start, gpu: json('gpu.json'), machine: json('machine.json'), end: json('end.json'), samples };
 }
 // each frame as { at, ms }: when it was there (ms since the run began), and how long after the one before. of: 'frames' the app gave, or 'shown' in the window
 export const framesOf = (run, of = 'frames') => run.samples.flatMap((s) => { let at = s[of]?.from ?? 0; return (s[of]?.each ?? []).map((t) => ({ at: at += t / 100, ms: t / 100 })); });
@@ -17,19 +24,51 @@ export function figures(frames) {
   const all = ms.reduce((a, b) => a + b, 0), slow = ms.slice(-Math.max(1, Math.round(n / 100))), part = (p) => ms[Math.min(n - 1, Math.floor(n * p))];
   return { frames: n, seconds: all / 1000, fps: 1000 * n / all, low: 1000 * slow.length / slow.reduce((a, b) => a + b, 0), p50: part(0.5), p95: part(0.95), p99: part(0.99), longest: ms[n - 1] };
 }
+// (last: the seconds before `to`, or before the last frame when no end is given)
 export function within(frames, { from = 0, to = Infinity, last = null }) {
-  if (last !== null) from = (frames.at(-1)?.at ?? 0) / 1000 - last;
-  return frames.filter((f) => f.at - f.ms >= 1000 * from && f.at <= 1000 * to);
+  if (last !== null) from = Math.max(from, (to < Infinity ? to : (frames.at(-1)?.at ?? 0) / 1000) - last);
+  const ms = (s) => (Number.isFinite(s) ? Math.round(s * 1e6) / 1e3 : s);   // (to the µs: 0.4 - 0.1 is not 0.3 as a computer counts)
+  return frames.filter((f) => f.at - f.ms >= ms(from) && f.at <= ms(to));
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const range = {}, folders = []; const a = process.argv.slice(2);
-  while (a.length) { const x = a.shift(), m = /^--(from|to|last)$/.exec(x); if (m) range[m[1]] = +a.shift(); else folders.push(x); }
-  if (!folders.length || Object.values(range).some((v) => !(v >= 0))) { console.error('node tools/debug-run.mjs [--from <s>] [--to <s>] [--last <s>] <folder>...'); process.exit(2); }
-  for (const folder of folders) {
-    const run = readRun(folder), { start, gpu } = run, end = run.samples.at(-1), n = (x, d = 1) => x.toFixed(d);
-    console.log(`${start.app.name} ${start.app.version ?? ''}  ${Object.entries(start.tags).map(([k, v]) => `${k}=${v}`).join(' ')}  ${gpu ? `${gpu.name} (${gpu.backend}, ray queries: ${gpu.rays ? 'yes' : 'no'})` : 'it never opened its GPU'}  ${start.computer.system}  ${start.began}${end?.last ? '' : '  (cut short)'}`);
-    for (const of of ['frames', 'shown']) { const f = figures(within(framesOf(run, of), range)); if (f) console.log(`  ${of.padEnd(6)} ${f.frames} in ${n(f.seconds)} s: ${n(f.fps)} a second, the slowest 1 % ${n(f.low)}; ms: half within ${n(f.p50, 2)}, 95 % ${n(f.p95, 2)}, 99 % ${n(f.p99, 2)}, the longest ${n(f.longest)}`); }
-    if (end) { const t = end.total, r = t.rays; console.log(`  whole run: ${t.errors.count} errors, ${t.pipelines.made} pipelines (${t.pipelines.waits} waits, the longest ${t.pipelines.longest} ms)${r ? `, rays: ${r.built} structures built, ${r.updated} updated, ${r.tops} of instances` : ''}, ${n(end.memory.process / 2 ** 30)} GiB`); }
+// The part of a run the marks name, as { from, to } in seconds; a mark the run has not is an error. From a mark to the same
+// mark: to the next time it came
+export function between(run, { fromMark = null, toMark = null }) {
+  const marks = run.end?.marks ?? [], first = (name, after = -Infinity) => { const m = marks.find((x) => x.name === name && (name === fromMark && after > -Infinity ? x.at > after : x.at >= after)); if (!m) throw new Error(`${run.folder}: no mark "${name}"${after > -Infinity ? ' after the first' : ''} (its marks: ${[...new Set(marks.map((x) => x.name))].join(', ') || 'none'})`); return m.at; };
+  const from = fromMark === null ? null : first(fromMark), to = toMark === null ? null : first(toMark, from ?? -Infinity);
+  return { ...(from === null ? {} : { from: from / 1000 }), ...(to === null ? {} : { to: to / 1000 }) };
+}
+// A run's marks as they are said, in their order: each with its time; a name that came more than three times once, with its
+// first time, its last and how often
+function marksOf(marks) {
+  const t = (m) => `${(m.at / 1000).toFixed(1)} s`, of = (name) => marks.filter((m) => m.name === name), often = (name) => of(name).length > 3;
+  return marks.filter((m) => !often(m.name) || of(m.name)[0] === m).map((m) => (often(m.name) ? `${m.name} ${t(m)} to ${t(of(m.name).at(-1))} (${of(m.name).length} times)` : `${m.name} ${t(m)}`));
+}
+// What a run says, in lines
+export function said(folder, range = {}, reading = {}) {
+  const run = readRun(folder, reading), { start, gpu, end, machine } = run, last = run.samples.at(-1), n = (x, d = 1) => x.toFixed(d), part = { ...range, ...between(run, range) };
+  const drawn = gpu ? `${gpu.name} (${gpu.backend}, ray queries: ${gpu.rays ? 'yes' : 'no'})` : start.outside ? 'a program of the computer\'s own' : 'it never opened its GPU', power = machine?.power ? `  on ${machine.power.source === 'ac' ? 'power' : 'its battery'}` : '';
+  const lines = [`${start.app.name} ${start.app.version ?? ''}  ${Object.entries(start.tags).map(([k, v]) => `${k}=${v}`).join(' ')}  ${drawn}  ${start.computer.system}${power}  ${start.began}${start.outside || last?.last || (end && !last) ? '' : '  (cut short)'}`];   // (cut short: its recorder did not end, so up to its last 10 s are not there)
+  for (const of of ['frames', 'shown']) {
+    const all = framesOf(run, of), f = figures(within(all, part));
+    if (f) lines.push(`  ${of.padEnd(6)} ${f.frames} in ${n(f.seconds)} s: ${n(f.fps)} a second, the slowest 1 % ${n(f.low)}; ms: half within ${n(f.p50, 2)}, 95 % ${n(f.p95, 2)}, 99 % ${n(f.p99, 2)}, the longest ${n(f.longest)}`);
+    else if (all.length && Object.keys(part).length) lines.push(`  ${of.padEnd(6)} none in the part asked for (the run has ${all.length}, to ${n(all.at(-1).at / 1000)} s)`);
   }
+  if (last) { const t = last.total, r = t.rays; lines.push(`  whole run: ${t.errors.count} errors, ${t.pipelines.made} pipelines (${t.pipelines.waits} waits, the longest ${t.pipelines.longest} ms)${r ? `, rays: ${r.built} structures built, ${r.updated} updated, ${r.tops} of instances` : ''}, ${n(last.memory.process / 2 ** 30)} GiB`); }
+  if (end) lines.push(`  ended ${end.signal ? `by ${end.signal}` : `with ${end.code}`} after ${n(end.seconds)} s${end.marks.length ? `; marks: ${marksOf(end.marks).join(', ')}` : ''}${end.power && machine?.power && end.power.source !== machine.power.source ? `; at its end on ${end.power.source === 'ac' ? 'power' : 'its battery'}` : ''}`);
+  // (what a run says of itself goes to a terminal: nothing in it moves the cursor or sets the window's title)
+  return lines.map(plain);
+}
+// A line for a terminal: what a run holds (anybody's who reaches a collector) neither moves the cursor nor sets the window's title,
+// in what is read of it and in what is said when it cannot be read
+export const plain = (line) => String(line).replace(/[\x00-\x1f\x7f-\x9f]/g, '?');
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const range = {}, folders = [], a = process.argv.slice(2), usage = () => { console.error('node tools/debug-run.mjs [--from <s>] [--to <s>] [--last <s>] [--from-mark <name>] [--to-mark <name>] <folder>...'); process.exit(2); };
+  while (a.length) { const x = a.shift(), m = /^--(from|to|last)$/.exec(x), k = /^--(from|to)-mark$/.exec(x); if (m) range[m[1]] = +a.shift(); else if (k) range[`${k[1]}Mark`] = a.shift() ?? usage(); else if (x.startsWith('--')) usage(); else folders.push(x); }
+  // (a part begins at one thing and ends at one)
+  for (const [x, y] of [['from', 'fromMark'], ['to', 'toMark'], ['last', 'from'], ['last', 'fromMark']]) if (range[x] !== undefined && range[y] !== undefined) { console.error(`--${x} and --${y.replace('Mark', '-mark')}: one of the two`); process.exit(2); }
+  if (['from', 'to', 'last'].some((k) => range[k] !== undefined && !Number.isFinite(range[k]))) usage();
+  if (!folders.length || ['from', 'to', 'last'].some((k) => k in range && !(range[k] >= 0))) usage();
+  try { for (const folder of folders) for (const line of said(folder, range)) console.log(line); } catch (e) { console.error(plain(e.message)); process.exit(1); }
 }

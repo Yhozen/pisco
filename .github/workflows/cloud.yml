@@ -8,7 +8,9 @@
 name: cloud
 on:
   pull_request:
-    paths: ['cloud/**', 'lefthook.yml', '.github/workflows/cloud.yml']
+    # (tests/debug-addresses.json: the requests the debug Worker and a developer's collector answer alike. The Worker's half
+    # of that test is here; on main it is not a reason to deploy)
+    paths: ['cloud/**', 'lefthook.yml', '.github/workflows/cloud.yml', 'tests/debug-addresses.json']
   push:
     branches: [main]
     paths: ['cloud/**', 'lefthook.yml', '.github/workflows/cloud.yml']

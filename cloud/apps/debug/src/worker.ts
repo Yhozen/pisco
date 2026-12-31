@@ -7,7 +7,7 @@ import type { HttpEffect } from "alchemy/Http";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { Effect, Layer, Redacted, Schema } from "effect";
 import { Digest } from "effect/crypto";
-import { HttpServerRequest } from "effect/http";
+import { HttpServerRequest, Url } from "effect/http";
 import { compatibilityDate } from "../../site/src/compatibility.ts";
 import { deployment } from "../../infra/deployment.ts";
 import { Address, BucketKey } from "./names.ts";
@@ -31,6 +31,13 @@ const debugDomain = "pisco-debug.rccpr.tech";
 const most = { samples: 256 * 1024, files: 8 * 1024 * 1024 } as const;
 
 const addressed = Schema.decodeUnknownOption(Address);
+
+/** A request's address as it wrote it. `//` is the address of nothing, not of another computer. */
+const written = (url: string) =>
+  Effect.fromResult(Url.fromString(url.startsWith("/") ? `http://debug${url}` : url)).pipe(
+    Effect.mapError(() => new NoSuchAddress()),
+  );
+
 const bucketKey = Schema.encodeSync(BucketKey);
 const bearer = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(["Bearer ", TesterKey]));
 
@@ -106,7 +113,7 @@ export default Debug.make(
     // The cheapest check first; the body is read only once everything else is right.
     const upload = Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
-      const { pathname } = new URL(request.url, "http://debug");
+      const { pathname } = yield* written(request.url);
       const place = yield* Effect.fromOption(addressed(pathname), () => new NoSuchAddress());
 
       if (request.method !== "PUT") {

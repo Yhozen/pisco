@@ -20,9 +20,24 @@ export function tagsOf(text = '') {
     return [m[1], m[2]];
   }));
 }
-// Text without who the person is: a home folder's name, on any system
-export const masked = (text) => text.replace(/([\\/](?:Users|home)[\\/]+)[^\\/\s"';:,\x1e]+/gi, '$1~');
-const maskedAll = (x) => (typeof x === 'string' ? masked(x) : Array.isArray(x) ? x.map(maskedAll) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [masked(k), maskedAll(v)])) : x);
+// Text without who the person is, where that can be told: the names of this computer (its user, the user's home folder, the
+// computer itself) wherever they are written as a word, and of anybody else the folder below Users or home on any system, as
+// far as its name's first space. A name that is also a word ("max", "ray") is masked where it is the word too
+const HOMES = /([\\/](?:Users|home|Documents and Settings)[\\/]+)[^\\/\s"';:,\x1e]+/gi;
+const ANYONE = new Set(['root', 'admin', 'administrator', 'user', 'users', 'guest', 'home', 'runner', 'ubuntu', 'build', 'test', 'node', 'docker', 'vagrant', 'localhost']);   // (accounts that name nobody)
+export function maskFor({ home = '', user = '', host = '' } = {}) {
+  const names = [...new Set([home.split(/[\\/]/).filter(Boolean).at(-1) ?? '', user, host, host.split('.')[0]])].filter((n) => n.length >= 3 && !ANYONE.has(n.toLowerCase())).sort((a, b) => b.length - a.length);
+  // (a whole word, in any case; after an escaped slash too: %2Fname)
+  const own = names.length ? new RegExp(`(?:(?<=%[0-9A-Fa-f]{2})|(?<![A-Za-z0-9]))(?:${names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![A-Za-z0-9])`, 'gi') : null;
+  return (text) => (own ? text.replace(own, '~') : text).replace(HOMES, '$1~');
+}
+const mine = () => { try { return { home: os.homedir(), user: os.userInfo().username, host: os.hostname() }; } catch { return {}; } };
+export const masked = maskFor(mine());
+export const maskedAll = (x) => (typeof x === 'string' ? masked(x) : Array.isArray(x) ? x.map(maskedAll) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, maskedAll(v)])) : x);
+// `what` with those of its fields masked: the ones that hold what the computer or the app wrote (an argument, a path, a line).
+// The rest are the run's own words (its format, its tags, the name of a mark), which a person's name must leave as they are:
+// somebody called "pisco" or "forest" has a run that reads as any other
+export const maskedIn = (what, fields) => ({ ...what, ...Object.fromEntries(fields.filter((k) => what[k] !== undefined).map((k) => [k, maskedAll(what[k])])) });
 
 // Moments (ms), each kept as how long after the one before it. `from` is the moment the first is counted from: the last of the
 // sample before. Whole hundredths of a millisecond, whose sums are right: what one was rounded by, the next makes good
@@ -42,6 +57,9 @@ const totals = (s) => ({
   ...(s.rays ? { rays: { built: s.rays.built, updated: s.rays.updated, triangles: Math.round(s.rays.triangles), tops: s.rays.tops, instances: s.rays.instances } } : {}),
 });
 
+// The computer, as a run says it: no name of it, and nobody's
+export const computer = () => ({ system: process.platform, release: os.release(), arch: process.arch, processor: os.cpus()[0]?.model ?? null, threads: os.cpus().length, memory: os.totalmem(), load: os.loadavg()[0], node: process.version });
+
 // `about`: what is started ({ app, args }); `env`: the runtime's variables. Throws for a folder with a run in it, and for tags that are none
 export function openRun({ folder, about, env = {}, say, now = () => performance.now(), every = EVERY, most = MOST }) {
   const tags = tagsOf(env.SW_DEBUG_TAGS), at = path.resolve(folder), samples = path.join(at, 'samples'), files = path.join(at, 'files');
@@ -49,7 +67,7 @@ export function openRun({ folder, about, env = {}, say, now = () => performance.
   fs.mkdirSync(samples, { recursive: true }); fs.mkdirSync(files, { recursive: true });
   const began = now(), since = (t) => t - began; let writing = Promise.resolve(), failed = false, n = 0;
   const write = (file, make) => { writing = writing.then(async () => { if (failed) return; const part = `${file}.part`; await fs.promises.writeFile(part, await make()); await fs.promises.rename(part, file); }).catch((e) => { if (!failed) say(`debug run: ${e.message}: nothing more is recorded`); failed = true; clearInterval(timer); }); };
-  const json = (name, what) => { const text = JSON.stringify(maskedAll(what), null, 1); write(path.join(files, name), () => text); };
+  const json = (name, what) => { const text = JSON.stringify(what, null, 1); write(path.join(files, name), () => text); };
 
   const frames = new Moments(most); let backend = null, memory = null, window = null, timer = null, told = 0, sampled = 0, busy = performance.eventLoopUtilization(), cpu = process.cpuUsage(), shown = null, shownFrom = 0;
   const sample = (last = false) => {
@@ -66,10 +84,10 @@ export function openRun({ folder, about, env = {}, say, now = () => performance.
     sampled = since(to); const text = JSON.stringify(s); write(path.join(samples, `${String(n).padStart(6, '0')}.json.gz`), () => gzip(text));
   };
 
-  json('start.json', {
+  json('start.json', maskedIn({
     format: 'pisco-debug-run', version: 1, began: new Date().toISOString(), tags, ...about, settings: Object.fromEntries(SETTINGS.filter((k) => env[k] !== undefined).map((k) => [k, env[k]])),
-    computer: { system: process.platform, release: os.release(), arch: process.arch, processor: os.cpus()[0]?.model ?? null, threads: os.cpus().length, memory: os.totalmem(), load: os.loadavg()[0], node: process.version },
-  });
+    computer: computer(),
+  }, ['args', 'settings']));
   return {
     long: LONG,
     // the app opened its GPU: samples begin. `window`: { times(), shown, sound() }, or null

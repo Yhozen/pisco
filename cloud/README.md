@@ -85,7 +85,8 @@ through the same code as `pnpm put`: `http://127.0.0.1:8788/play/<version>/?app=
 A developer's debug run (a game started to be looked into, never by PISCO Play or `pisco run`) sends its measurements here. The
 Worker `pisco-debug`, at https://pisco-debug.rccpr.tech, takes them into the private bucket `pisco-debug-runs`. It only
 adds: no address reads, lists, changes or deletes, and what a file holds is not looked at. The site's Worker has no part in it.
-Nothing sends to it yet.
+The debug launcher sends to it (`tools/debug.mjs`, [docs/debug-runs.md](../docs/debug-runs.md)), and a developer's own computer
+takes runs at the same addresses with the same answers: `tests/debug-addresses.json` is sent to both, by this Worker's tests too.
 
 | Address (`PUT`)                        | Is                                                                                                                                           | At most               |
 | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
