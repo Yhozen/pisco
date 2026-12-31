@@ -214,7 +214,7 @@ These commands use other tools on the machine.
 | build one (`pisco build`, `pisco install` of an app that is built here) | curl and tar. The compiler is fetched ([below](#the-toolchain)); the installers are read by `pisco`, and the import table and the recipe's CPU are made by it (`pisco gen`: no bash or Python 3 since BP1) |
 | take a recipe from a git source | git |
 
-A Homebrew formula over v0.5.0's archives, `packaging/homebrew/pisco.rb`, declares Node, the one thing `pisco`
+A Homebrew formula over v0.6.0's archives, `packaging/homebrew/pisco.rb`, declares Node, the one thing `pisco`
 needs that macOS has not (curl, tar and git are the system's). It is not published (no tap yet).
 [research/homebrew.md](research/homebrew.md) has what it was tried on and what publishing it takes.
 

@@ -24,23 +24,23 @@ class Pisco < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/Yhozen/pisco/releases/download/v0.5.0/pisco-macos-arm64.tar.gz"
-      sha256 "d32a14ed3e882523071250f0527effba4fb06f2eccf335ae922495a4a15a486c"
+      url "https://github.com/Yhozen/pisco/releases/download/v0.6.0/pisco-macos-arm64.tar.gz"
+      sha256 "fb8dbebee8d1220105ea5d74461fe241a810cd74e4f2643148c339c481f2e82c"
     end
     on_intel do
-      url "https://github.com/Yhozen/pisco/releases/download/v0.5.0/pisco-macos-x86_64.tar.gz"
-      sha256 "13db72bc31d97613c081a57d2774cb31df9ddddc1acb00185c64ebdd46c247cd"
+      url "https://github.com/Yhozen/pisco/releases/download/v0.6.0/pisco-macos-x86_64.tar.gz"
+      sha256 "874fccdfc81011dca8e9cb4e69990b3c6f9f0e4b0064b8fb9d816956e4bb6b3c"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/Yhozen/pisco/releases/download/v0.5.0/pisco-linux-arm64.tar.gz"
-      sha256 "f8e25ccf0c378ffff40954227b88f86a91ea349152fb1245e934fe0f660a01d8"
+      url "https://github.com/Yhozen/pisco/releases/download/v0.6.0/pisco-linux-arm64.tar.gz"
+      sha256 "be34b549fef52ea892b18edadd1b833994d614b6d742d6ae05f5dee2e1c2b258"
     end
     on_intel do
-      url "https://github.com/Yhozen/pisco/releases/download/v0.5.0/pisco-linux-x86_64.tar.gz"
-      sha256 "a57475d6a4c7a6f3ddb123ec230ef18f063226dcfe0cb4351189c692d155db73"
+      url "https://github.com/Yhozen/pisco/releases/download/v0.6.0/pisco-linux-x86_64.tar.gz"
+      sha256 "6084195a775bad5eb6eb3667623e226694ff23f064ee5a774bdf5c1f31caecab"
     end
   end
 

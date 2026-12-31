@@ -20,10 +20,11 @@ archives and tried for real on this Linux machine. macOS was not available.
 Since then (v0.3.0) `pisco` reads Inno Setup and cabinet installers itself and no longer runs innoextract or
 cabextract (no `INNOEXTRACT` or `CABEXTRACT` in `crates/pisco`). A formula for v0.3.0 or later drops the two
 `depends_on`, the two variables in `bin/pisco`, and the test's two `pisco toolchain` lines. Python goes too: no
-build runs it. The formula is for v0.5.0 now, without them (2026-12-29); what follows is about v0.2.0's. On a Mac
+build runs it. The formula is for v0.6.0 now, without them; what follows is about v0.2.0's. v0.5.0's was tried on 2026-12-29: on a Mac
 (Apple silicon, Homebrew's Node 26.15.1), its steps were done by hand, not with `brew install`: the four archives have
 the sums it names, and from the arm64 one the script it writes runs `pisco` with the kit in `libexec`, with only
-`/usr/bin` and `/bin` on the PATH, and each check of its test passes.
+`/usr/bin` and `/bin` on the PATH, and each check of its test passes. v0.6.0's four archives have
+the sums it names (2026-12-31), and on Linux x86-64 the same was done by hand with that archive, and passes. On a Mac it was not tried.
 
 ## Short answer
 
