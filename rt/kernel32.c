@@ -67,7 +67,7 @@ IMP(kernel32, GetActiveProcessorCount) { RET(PROCESSORS); }
 IMP(kernel32, GetActiveProcessorGroupCount) { RET(1); }
 // What the processors are to each other: each is a core of its own (no two are threads of one), all of them one package,
 // one NUMA node and one group, with the caches of the processor CPUID names (core.c rt_cpuid: family 6, model 158): the
-// first level's and the second's are each core's, the third is shared. A program counts its cores by this (Unreal Engine
+// first level's and the second's are each core's, the third is shared (rt_cpuid says the same sizes). A program counts its cores by this (Unreal Engine
 // 5 does) and starts its threads by the count. `at` 0: only the size
 enum { REL_CORE, REL_NUMA, REL_CACHE, REL_PACKAGE, REL_GROUP, REL_ALL = 0xFFFF };
 typedef struct { u8 level, ways; u32 size, type; int shared; } ProcCache;   // type: 1 instructions, 2 data, 0 both
