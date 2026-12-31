@@ -56,8 +56,8 @@ jobs:
             if [ -s textmode.txt ] && diff textmode.got textmode.txt; then echo "ok    ucrt text, $w bits: $(wc -l < textmode.txt) lines on Windows"; else echo "FAIL  ucrt text, $w bits: Windows (<) against the expected (>)"; fail=1; fi
           done
           # win32sdl: pixels in and out, icons, a class, .ini files, a special folder, the C runtime, UUIDs, shared memory, the maths with SSE2,
-          # the words of a command line, regions and a window's, a message to a thread, a named pipe asked for
-          same='^(  with a wrong size|GetDIBits|CreateIconIndirect|LoadImageW|GetClassInfo[AW]|regions|SetWindowRgn|PostThreadMessageA|CreateNamedPipeA|TrackMouseEvent|MapVirtualKeyW|an \.ini file|_sopen_s|_findfirst64i32|_strupr|UuidToStringA|OpenFileMappingW|SHGetSpecialFolderPathA|SSE2 maths|CommandLineToArgvW|  [0-9])'
+          # the words of a command line, regions and a window's, a message to a thread
+          same='^(  with a wrong size|GetDIBits|CreateIconIndirect|LoadImageW|GetClassInfo[AW]|regions|SetWindowRgn|a window given a deleted region|PostThreadMessageA|TrackMouseEvent|MapVirtualKeyW|an \.ini file|_sopen_s|_findfirst64i32|_strupr|UuidToStringA|OpenFileMappingW|SHGetSpecialFolderPathA|SSE2 maths|CommandLineToArgvW|  [0-9])'
           tr -d '\r' < fixtures/win32sdl/expected.txt | grep -E "$same" > sdl.txt
           exe/win32sdl.exe > sdl.all || echo "win32sdl: exit status $?"; tr -d '\r' < sdl.all | grep -E "$same" > sdl.got || true
           if [ -s sdl.txt ] && diff sdl.got sdl.txt; then echo "ok    win32sdl: $(wc -l < sdl.txt) lines on Windows"; else echo "FAIL  win32sdl: Windows (<) against the expected (>)"; fail=1; fi

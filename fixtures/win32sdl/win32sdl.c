@@ -10,7 +10,7 @@
 // runtime describes (a screen of 1024 x 768 at 60 Hz with 32 bits a pixel, one mouse, no IME, no MIDI device).
 // Wine 11.22 empties the path of CSIDL 0x7F, a number no folder has, which Windows leaves as it was
 // (.github/workflows/answers-windows.yml). Of a real folder that is missing Windows was not asked. The line of the named
-// pipe itself is the runtime's own: Windows and Wine make the pipe. What a window answers to a deleted region is Wine's.
+// pipe itself is the runtime's own: Windows and Wine make the pipe. A window refuses a deleted region, as Windows 11 and Wine do.
 #define WIN32_LEAN_AND_MEAN
 #define _WIN32_WINNT 0x0600
 #include <windows.h>

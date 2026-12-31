@@ -1,7 +1,7 @@
 # SteamWorld Dig (2026-12-25)
 
 The Windows version of SteamWorld Dig (Image & Form, 2013), as Steam ships it: 32-bit, version 1.10b, on
-`base/windows-x86:1`. It is the first app here that draws with OpenGL 2: shaders in GLSL, into textures. It starts,
+`base/windows-x86:1`. It draws with OpenGL 2: shaders in GLSL, into textures. It starts,
 plays its first mine to the pickaxe and digs, in Chrome, also on a graphics card, with its sound checked in Node. Nobody
 has played it by hand yet. The game's files, logs and screenshots stay outside the repository: this page holds names and counts
 only.
@@ -101,6 +101,10 @@ and the recipe names none.
   session to its end, 240 frames a second in the mine, which is that display's own rate. 1,016,332 draws in 23,379
   frames, 16 shader modules, 16 pipelines, none left out, no WebGPU error. In its pictures the player has the pickaxe, and
   the two blocks before him are gone.
+- **Further, and a saved game** (the same card and day, keys sent step by step with `tools/steer.mjs` and each picture looked
+  at): from the pickaxe back to the girl, down through the earth to a lever, out of the first mine into the big one
+  (Archaea), and up its ladder to the town. There the game writes `savegame_0.dat`. With the page loaded anew the menu has
+  that game (slot A, 8 minutes, 2 m), and *Play* goes on in the town with the pickaxe.
 - **Against Wine** 11.22 (Mesa's software OpenGL, 1280x720), the same line of the first dialogue: 95.2 % of the values
   within 2 of 255, 2.2 % more than 8 apart. All of those are what moves: the speaker breathes, the lamps flicker.
 - **Sound**: the menu's music, recorded from the mixer in Node, is the game's `menu.ogg` in every second of it
@@ -118,12 +122,12 @@ SW_STRICT=1 SW_CLOCK=33333 target/release/pisco run out/images/steamworld-dig --
 
 In Node a virtual clock runs ahead of the thread that loads the level, and in Chrome on a graphics card it does too: there
 the session ended after 4 seconds, with status 0, in the intro. The host's clock (no `SW_CLOCK`) is the one to use in both.
-The jumps, timed for 30 frames a second, came out right at 240.
+The jumps, timed for 30 frames a second, came out right at 240 in the one run of it; the same keys sent from outside the page
+(`tools/steer.mjs`) once missed a platform.
 
 ## Not done
 
-- Played by hand, and past the first mine: the town's shops and the bosses.
-- A saved game continued. The game writes none in its first mine (under Wine too), and no session gets further yet. The
-  profile and the settings it does write are kept.
+- Played by a person, and past the first steps in the town: its shops and the bosses. No session of the recipe gets past
+  the first mine. In it the game writes no saved game (under Wine neither).
 - **A gamepad.** The base has one since [VVVVVV](vvvvvv.md), and the game knows many. The two were not tried together.
 - Sound in Chrome was not recorded; in Node only the menu's music was compared.
