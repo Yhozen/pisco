@@ -4,7 +4,7 @@ status: A (a game in the person's Steam library as an input) is built (ST0). A g
 checked:
   A: tests/store.sh section 13 and crates/pisco/src/steam.rs's tests, against a Steam laid out by the test (two libraries, an app manifest, a depot downloaded with the console). No real Steam, on any system
   Daggerfall's depot: api.steamcmd.net, 2026-12-06 (app 1812390, depot 1812391, public manifest 3944349210736834596, build 8808522)
-  ST2: asked by a probe with the same calls, on Linux x86-64 with a signed-in Steam (2026-12-25): two games of the account accepted, one of them not installed, and a game it does not have refused both times. pisco-steam itself was then run there: the game the account has accepted, one it does not have refused. Without Steam and against a stand-in: its unit tests, tests/run.sh steam. Not on a Mac
+  ST2: asked by a probe with the same calls, on Linux x86-64 with a signed-in Steam (2026-12-25): two games of the account accepted, one of them not installed, and a game it does not have refused both times. pisco-steam itself was then run there: the game the account has accepted, one it does not have refused. On Windows and from WSL (2026-12-30): 17 games of the account accepted, two it does not have refused. Without Steam and against a stand-in: its unit tests (on Linux, and by hand on Windows), tests/run.sh steam. Not on a Mac
 ---
 
 # Steam: a game you own, run with PISCO
@@ -127,6 +127,15 @@ the program for (`ISteamUtils::GetAppID`), which must be the same. `ISteamApps::
 Steam it said yes to an app id that does not exist. Valve's Proton passes a Windows game's calls to the Linux client in
 the same way (`lsteamclient`). It is a program of its own because Steam ties an app to a process, and because the Linux
 release of `pisco` is linked statically and cannot load a library.
+
+**On Windows** the calls, their places in the interfaces and the rules are the same. The library is the
+`steamclient64.dll` that the running Steam names in the person's registry, where `steam_api64.dll` finds it too; what it
+needs is looked for beside it and in the system's folder, not in `PATH`. Tried on 2026-12-30 with a signed-in Steam:
+17 games of the account were accepted, none of them installed; two games it does not have were refused, one of them
+also with an owned game's id left in `SteamAppId`; app 480 was a no. In WSL the Linux program passes the question to a `pisco-steam.exe` beside
+it. Steam counts each question as a start of the game: it shows the game as played today, to friends too, and one
+asked about before it was installed stood as installed in Steam's window until it was installed from Steam's console
+(`app_install <app>`).
 
 **What a yes says.** That Steam lets this account play the app now. That is the check the game itself makes, and it may
 be true through Family Sharing or a free weekend, not only a purchase.
