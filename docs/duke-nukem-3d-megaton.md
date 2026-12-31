@@ -4,17 +4,23 @@ Megaton (2013, Steam app 225140) is the 1996 game on a newer engine: `bin/duke3d
 OpenGL, SDL 2.0.3, libRocket for its menus, Vorbis and DirectSound. This page is about that program, on
 `base/windows-x86:1`.
 
-**It builds, and it stops where the game itself stops without Steam. What comes after Steam's yes has not been run.**
+**It plays, with its owner's Steam:** on 2026-12-31, on a Windows 11 PC with an RTX 5080 Laptop, in Chrome, by scripted keys: its two
+films, its menus, the first level of L.A. Meltdown walked and shot in, a game saved, the page loaded again and the game
+gone on with. 84 to 89 frames a second at 1024x768, no WebGPU error and no draw left out. Without Steam's yes it stops where the
+game itself stops. It has not been played by hand.
 
 ## Build
 
 ```sh
-target/release/pisco build recipes/duke-nukem-3d-megaton --input game=<the game's folder> \
-  --out out/images/duke-nukem-3d-megaton
-target/release/pisco run out/images/duke-nukem-3d-megaton
+target/release/pisco build recipes/duke-nukem-3d-megaton         # finds the game in your Steam library
+SW_STRICT=1 target/release/pisco run out/images/duke-nukem-3d-megaton   # draws nothing: the first call without an answer names itself
+target/release/pisco open out/images/duke-nukem-3d-megaton       # in the browser, to see and play it
 ```
 
-- The input is the game's folder as Steam installs it. 1,492 files of it are taken, each by its name, and pinned: the program
+- The inputs are the two parts Steam ships: `data`, depot 225141, the game's folder with `gameroot` in it, and `engine`, depot
+  225142, its folder `bin` for Windows. By hand: `--input data=<the game's folder> --input engine=<the game's folder>/bin`. On Linux and
+  a Mac Steam installs `gameroot` with that system's own program; `pisco` then names the line for Steam's console that
+  fetches the other part. 1,492 files are taken, each by its name, and pinned: the program
   and ten DLLs of `bin`, and 1,481 files of `gameroot`, 371 MB. The engine writes saves and settings into `gameroot`, and
   those stay out. The recipe says there that the files are Steam's app 225140, and that is the app the Steam client is asked
   about ([spec/recipe.md](spec/recipe.md#a-game-that-asks-steam)).
@@ -55,20 +61,26 @@ and it ends with -1, as its `main` does.
   before `main`. The lifter ends such a table where its relocations end now (changelog 81).
 - **`CharNextW`**, for the crash handler. It then says that its sender is not there, and the game goes on.
 
-## What the engine will need after a yes
+- **The processor's caches.** `RocketCore.dll` copies with the `memcpy` of Intel's compiler, which asks the processor for the
+  size of its cache (`cpuid`, leaf 0x80000006) and takes a copy that is larger for a big one. Our processor said that it knew the
+  leaf and gave 0, so a text of 100 bytes was a big one, and the copy jumped by a table past its end, right after the engine
+  had its window. `cpuid` tells the caches now, the ones Windows' own functions tell of (`tests/run.sh win64api`).
 
-It cannot be tried on a computer without its owner's Steam, and no stand-in is used for a real game. What can be tried is what
-it stands on:
+## What the engine stands on
+
+No stand-in is used for a real game, so before a run after a yes only this could be tried:
 
 - **SDL.** A program of ours drives the game's own `SDL2.dll` in the order the engine does: start, desktop mode, controllers,
   a window with OpenGL, the mouse held, 30 frames, full screen and back. Under Wine 11.22 it goes to its end. Here it ended at
   its first call, "No displays available". With what Shadow Warrior Classic Redux and VVVVVV brought to `base/windows-x86`
-  it goes to its end in Node, strict, with a null GPU: its pictures were not looked at. Its controllers start with the
+  it goes to its end in Node, strict, with a null GPU. Its controllers start with the
   library `dinput8`, and DirectInput has none. XInput, by which SDL finds the host's gamepad, was not tried with one.
-- **OpenGL.** The program names 69 functions, 38 of them imported. All are there. It asks for no shader. Whether its
-  pictures are right is not known.
+- **OpenGL.** The program names 69 functions, 38 of them imported. All are there. It asks for no shader. Its
+  pictures look right in the menus and the first level; they were not set beside the original's.
 
 ## Not done
 
-- A run after a yes: on a computer with Steam signed in to an account that has the game.
+- Played by hand, and past the first level's roof.
 - Its pictures and sound beside the original's.
+- The game plays no demo behind its menu: it says that `demo1.dmo` is "of an incompatible version (117)", then an empty
+  "Quit message", and goes on. Whether the original says so too was not looked at.
