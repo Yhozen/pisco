@@ -23,6 +23,7 @@ GlProgram *gl_program_ready(void);         // that program when it is linked, or
 u32 gl_program_stage(GlProgram *p, int stage, int alpha_test);   // its stage's id, or 0
 // opengl32.c
 void gl_fail(u32 error);                   // what glGetError gives next
+int gl_negative(u32 count);                 // 1 for a count below 0, with GL_INVALID_VALUE
 int gl_logs(void);                         // SW_GL_STATS
 u32 gl_stage_record(const char *wgsl, size_t len);
 void gl_drop(u32 id);
