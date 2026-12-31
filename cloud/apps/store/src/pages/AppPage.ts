@@ -209,14 +209,24 @@ const FreePanel = <M>(h: Html.H<M>, app: CatalogueApp) => {
   );
 };
 
+// The Steam app that ships an input, by its number.
+const steamApp = (input: Input) => input.steam?.app ?? null;
+
 const YoursPanel = <M>(h: Html.H<M>, app: CatalogueApp) => {
   const given = app.inputs.filter(({ how }) => how === "yours");
+  const pageOf = ({ id }: Input) => app.get?.[id]?.page ?? null;
+
+  // Steam can ship one copy in parts, each an input of its own (its data, and a program for each system): the copy is
+  // named once, by its first part.
+  const copies = given.filter(
+    (input, at) => steamApp(input) === null || given.findIndex((other) => steamApp(other) === steamApp(input)) === at,
+  );
 
   return h.div.class(PANEL).children(
     h.h2.class(PANEL_HEAD).children("Needs your copy"),
     h.p.class(PANEL_TEXT).children(
       `We cannot give you ${app.title}. If you have `,
-      given.flatMap((input, at) => [at > 0 && " and ", ...fileName(h, input)]),
+      copies.flatMap((input, at) => [at > 0 && " and ", ...fileName(h, input)]),
       `, PISCO checks it on your computer and builds ${app.type === "game" ? "the game" : "it"} there.`,
     ),
     // A folder has no fingerprint to check.
@@ -224,9 +234,10 @@ const YoursPanel = <M>(h: Html.H<M>, app: CatalogueApp) => {
       h.a.class(button("primary"), "w-full").attr("href", StoreRoute.Check.href()).children("Check your file"),
     TryInTab(h, app),
     app.install !== null && CommandLine(h, app.install),
-    given.flatMap((input) => {
+    given.flatMap((input, at) => {
       const get = app.get?.[input.id];
-      const steam = input.steam ?? null;
+      const page = pageOf(input);
+      const steam = steamApp(input);
 
       return [
         get !== undefined &&
@@ -235,16 +246,22 @@ const YoursPanel = <M>(h: Html.H<M>, app: CatalogueApp) => {
             .class(PANEL_SMALL)
             .children(
               sentence(get.how),
-              get.page !== null && [" ", h.a.attr("href", get.page).children(`See ${new URL(get.page).hostname}`)],
+              page !== null &&
+                given.findIndex((other) => pageOf(other) === page) === at && [
+                  " ",
+                  h.a.attr("href", page).children(`See ${new URL(page).hostname}`),
+                ],
             ),
-        // steam:// opens the person's Steam, which installs the app; PISCO then reads it where Steam put it.
+        // steam:// opens the person's Steam, which installs the app; PISCO then reads it where Steam put it. After the
+        // last of a copy's parts.
         steam !== null &&
+          given.findLastIndex((other) => steamApp(other) === steam) === at &&
           h.p
             .key(`${input.id}: steam`)
             .class(PANEL_SMALL)
             .children(
               "In your Steam library, PISCO finds it by itself: no folder to point it to. ",
-              h.a.attr("href", `steam://install/${steam.app}`).children("Install it in Steam"),
+              h.a.attr("href", `steam://install/${steam}`).children("Install it in Steam"),
             ),
       ];
     }),
