@@ -53,7 +53,7 @@ These have run by scripts only, most of them without a graphics card, so their s
 | [VVVVVV](docs/vvvvvv.md) (2010) | SDL 2, Direct3D 9 | the intro and its first rooms, a save and a load |
 | [World of Goo](docs/world-of-goo.md) (2008) | SDL 2, OpenGL 2.1, 64 bits | its first level to the end by a script, a save and a load, with its owner's Steam |
 | [Medal of Honor: Allied Assault's demo](docs/mohaa.md) (2001) | OpenGL | its menus and its level |
-| [Thief Gold](docs/thief-gold.md) (1999) | Direct3D 6 | into its first mission |
+| [Thief Gold](docs/thief-gold.md) (1999) | Direct3D 6 | the start of its first mission, a fight with its guards by a script, a save and a load |
 | [NAM](docs/nam.md) (1998) | DOS, VESA | its first level, a save and a load |
 | [POSTAL](docs/postal.md) (1997) | SDL 2, Direct3D 9 | its menus and first level, a save and a load |
 | [Duke Nukem 3D: Atomic Edition](docs/duke-nukem-3d.md) (1996), the DOS game in Megaton Edition | DOS, VESA | its first level, a save and a load |

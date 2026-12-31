@@ -6,21 +6,24 @@ plays. The game's files, lifted code, logs, pictures and sound stay outside the 
 counts, sizes and hashes only.
 
 Where it stands: its code builds from the folder Steam installed, and it runs in Node and in Chrome. **It draws its
-menu, starts a new game, and gives the player the first mission**: the training room, its door, the corridor behind
-it, with sound. A game saved there is loaded again in another run, in Node and in Chrome. From the start to the game's
-own menu it runs in strict mode with nothing left unanswered, and its ten checkpoints come at the same frames on the
-virtual clock, in Node and in Chrome. The number of Direct3D calls is the same too in 11 of 12 runs in Node, three at a
-time; a run now and then has some tens fewer, of three million.
+menu, starts a new game, and gives the player the training and the first real mission**, Lord Bafford's Manor, with
+sound. On an RTX 5080 Laptop it draws 57 frames a second there, and a script walked, looked around with the mouse,
+leaned, shot an arrow at a guard and fought two of them with the sword until they killed the player
+([On a graphics card](#on-a-graphics-card)). A saved game is loaded again in another run, in Node and in Chrome. From
+the start to the game's own menu it runs in strict mode with nothing left unanswered, and its ten checkpoints come at
+the same frames on the virtual clock, in Node and in Chrome. The number of Direct3D calls is the same too in 11 of 12
+runs in Node, three at a time; a run now and then has some tens fewer, of three million.
 
-All of that is driven by scripted keys, on a machine without a GPU. Nobody has played it by hand yet, nor on a real
-GPU, and no mission after the first was tried.
+All of that is driven by scripts. Nobody has played it by hand yet, no mission was played to its end, and none after
+Lord Bafford's Manor was tried.
 
 ## The files
 
-Steam's depot 211601: 140 files, 1,080,659,360 bytes. The program is there twice, 2,240,000 bytes each. `THIEF.EXE`
-imports `ddfix.dll`, a fan's patch that writes over the program's code in memory when it starts. `THIEF_no_ddfix.EXE`
-is the same program importing `ddraw.dll`: that is the one lifted, sha256
-`4bd440f1c7c6810187cc8f13216f03218460055a545fbfc06810581f9b74b2b0`.
+Steam's depot 211601: 140 files, 1,080,659,360 bytes. An installation by Steam on Windows, in its folder `thief_gold`,
+has 140 files too, but 1,080,646,712 bytes: which differ was not looked into. The lifted program is the same. The
+program is there twice, 2,240,000 bytes each. `THIEF.EXE` imports `ddfix.dll`, a fan's patch that writes over the
+program's code in memory when it starts. `THIEF_no_ddfix.EXE` is the same program importing `ddraw.dll`: that is the one
+lifted, sha256 `4bd440f1c7c6810187cc8f13216f03218460055a545fbfc06810581f9b74b2b0`.
 
 | | |
 |---|---|
@@ -54,12 +57,16 @@ is the same program importing `ddraw.dll`: that is the one lifted, sha256
 ## Play it
 
 ```sh
-target/release/pisco build recipes/thief-gold --input game="<...>/steamapps/common/Thief Gold"
+target/release/pisco build recipes/thief-gold --input game="<...>/steamapps/common/thief_gold"
 node tools/serve.mjs 8000 web out/images/thief-gold   # then http://127.0.0.1:8000/browser/index.html?image=/files/0/
 ```
 
+Where Steam has it installed `--input` is not needed: `pisco build` finds the folder. In WSL it does not find Windows'
+Steam by itself: there `PISCO_STEAM` names Steam's folder, the one with `steamapps/` in it.
+
 In a desktop browser with WebGPU. Click the page to give it the mouse. The keys are the game's (`DARK.BND`): W forward,
-A and D turn, Z and C step aside, Q and E lean, Esc the menu.
+A and D turn, Z and C step aside, Q and E lean, 1 the sword, 3 the bow, the left button uses it (hold it to draw
+the bow), F11 saves and F12 loads, Esc the menu.
 
 ## Running it
 
@@ -83,7 +90,36 @@ it: `tests/run.sh ddraw oneprocessor win32api`.
 | headless Chrome on SwiftShader, the same place | 23 to 27 frames a second; its menus 108 to 134 on the virtual clock |
 
 In the level each frame has about 230 draws and one read back of the picture from the GPU: the game locks the back
-surface to draw on it. What that wait costs on a real GPU was not measured. The session makes 9 pipelines.
+surface to draw on it. What that costs on a real GPU is in the next section. The session makes 9 pipelines.
+
+## On a graphics card
+
+Windows' Chrome on an RTX 5080 Laptop, headless, on the real clock (2026-12-31). The session above goes through its ten
+checkpoints, and by eye its pictures are right: no WebGPU error, no draw left out.
+
+Then the first real mission: New Game, Skip Training, the briefing, the shop, Play Mission. The script's player stands
+in the street outside the manor, looks around with the mouse, leans at the arch, walks into the court where three guards
+stand, and shoots an arrow at them. They come with swords; he runs, turns, and fights until he dies.
+
+| Measured in the mission, 800x600 | |
+|---|---|
+| Frames a second, over 50 s of that play | 57.3; from 56 to 59 in each second |
+| the same while it is filmed | 57.6 |
+| WebGPU errors, draws left out | 0, none |
+| The wait for the read back, a frame | 4 to 5 ms on average in each second, the longest 10 ms in most |
+| Frames a second in the street without the display's pace (`pace=off`) | 142 |
+| the same with the read back taken out, for the measurement only | 367 |
+| the same at the display's pace | 59.6 |
+
+So the read back takes more than half of a frame's time, and it is why the game draws 57 and not 60 frames a second. The
+game needs it: without it the shields of the player's health were missing.
+
+**A save over a restart**: a game saved with F11 in the street was in the Load Game list after Chrome had been closed
+and started again, and loading it put the player back at the same place.
+
+**The picture** is dark, as the game means it: lit walls, banners and the guards read well, and a wall in full shadow is
+nearly black. At its start the game asks for a straight gamma ramp, so nothing is missing there. Its brightness keys
+(`-` and `=`) ask for another one, and those do nothing here ([Not there](#not-there)).
 
 ## Against Wine
 
@@ -106,6 +142,7 @@ the door (-11 dB). The whole recordings are 0.5 dB apart where both sound. Secon
 ## Not there
 
 - **The films** (`MOVIES`, Indeo 5 through DirectShow) are not shown. Nor does this Wine show them.
-- **The gamma ramp**, which the game's brightness setting uses, is kept and not applied.
+- **The gamma ramp**, which the game's brightness keys and setting use, is kept and not applied: the picture cannot be
+  made brighter from the game.
 - **`THIEF.EXE`** with ddfix, and the editor (`DROMED.EXE`), were not tried.
-- **The missions after the first**, and a long play, were not tried.
+- **The missions after Lord Bafford's Manor**, a mission to its end, and a long play were not tried.
