@@ -769,6 +769,16 @@ plays as on a PC where Steam is not running, without achievements or leaderboard
 Nobody has played it by hand yet, and a gamepad has not been tried. What was measured and what is not known is in
 <a href="https://github.com/Yhozen/pisco/blob/main/docs/luftrausers.md">docs/luftrausers.md</a>.</p>
 
+<h3>Volgarr the Viking, with your Steam <span class="d">2026-12-25</span><span class="tag">PR #680</span></h3>
+<p>A recipe for Volgarr the Viking (2013), from your own installed copy (Steam's build), unmodified. At its start the game asks
+whether Steam lets it run: PISCO passes that to the Steam you are signed in to, and without its yes the game closes. Beside its
+owner's Steam it plays: the menu, the first steps and into the first world, by scripted keys, at 60 frames a second on an RTX
+5080 Laptop. Its settings and its progress are in the registry and were there after a restart; no later world was reached to
+go on from. No person has played it yet, and no gamepad was tried.</p>
+<p>For every 32-bit Windows app: DirectSound's <code>DuplicateSoundBuffer</code>, and two forms of Visual C++'s <code>switch</code> that the lifter
+did not follow. What was measured is in
+<a href="https://github.com/Yhozen/pisco/blob/main/docs/volgarr-the-viking.md">docs/volgarr-the-viking.md</a>.</p>
+
 <h3>Super Hexagon builds, as far as Steam's question <span class="d">2026-12-25</span><span class="tag">PR #615</span></h3>
 <p>Super Hexagon has a recipe: <code>pisco build</code> makes its image from the folder Steam installed. The game asks Steam at its
 start whether it may run, and the runtime passes the question to the Steam client on the same computer. Without a yes it
