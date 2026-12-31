@@ -1,5 +1,6 @@
 ---
 title: Thief Gold on a graphics card, in its first mission
+video: thief-gold-video-2026-12-31
 ---
 
 Thief Gold ran on a real graphics card for the first time, in Chrome on an RTX 5080 Laptop. A script went past the

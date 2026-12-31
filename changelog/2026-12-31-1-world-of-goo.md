@@ -1,5 +1,6 @@
 ---
 title: World of Goo plays its first level
+video: world-of-goo-video-2026-12-31
 ---
 World of Goo (2008), Steam's 64-bit build for Windows, builds from your own installed copy and runs in Chrome, drawn with OpenGL. A script made a
 player, built the first level's tower to the pipe with the mouse and finished it, at 60 frames a second on a PC with an RTX 5080 Laptop. The
