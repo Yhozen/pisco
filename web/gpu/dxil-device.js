@@ -68,3 +68,6 @@ function inRows(code) {
   const end = code.indexOf('\n}\n', run.index), body = code.slice(run.index + run[0].length, end); if (new RegExp(`\\b${name}\\b(?!\\.x\\b|\\[0u\\])`).test(body)) return null;
   return code.replace(main[0], () => `${main[1]}fn main(${main[2]}, @builtin(num_workgroups) _n: vec3<u32>) {\n    var _g = ${id};\n    if (_n.x >= ${ROW_LEAST}u && _n.y > 1u) { _g.x += _g.y * _n.x; if (_g.z > 0u || _g.x > _n.x * _n.y - _n.z) { return; } }\n${main[3].replace(new RegExp(`\\b${id}\\b`), '_g')}}\n`);
 }
+// The same shader without them, for one that is never asked for so many: Chrome copies the arguments of each indirect dispatch whose
+// shader asks for its number of groups. In Gothic 1 Remake's camp such a dispatch took 25 us of the GPU's time, and 2 us without
+export const withoutRows = (code) => code.replace(', @builtin(num_workgroups) _n: vec3<u32>) {', ') {').replace(/^    if \(_n\.x >= [^\n]*\n/m, '');

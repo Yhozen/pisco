@@ -33,7 +33,7 @@ import { piecesOf, encoderOf } from './pieces.js';
 import { lateStorage } from './storage.js';
 import { isExplicit } from './records.js';
 import { translate, isDxbc, drawnFlat, withoutClipDistances, typedView, typedFault, smallWritten, smallStores, typedBytes, elementBytes, bufferClear, texelWords, texelSize, texelsOnTexture, earlyDepth, layered, severalLayers, allLayers, overStrip as stripShader, inItsRow, pitchOf, ROOM, primitiveIdFrom, primitiveOf, viewsAnywhere, rangeFrom, readingVertices, FETCH, FIRST_SHIFT, EARLY_DEPTH, ROW_TEXELS } from './dxbc2wgsl.js';
-import { forNaga, forBrowser } from './dxil-device.js';
+import { forNaga, forBrowser, withoutRows } from './dxil-device.js';
 import { wideDispatches } from './wide.js';
 import { isSpirv, shaderDigest, psoTrailer, specValue } from './spirv.js';
 import { passProbe as makePassProbe } from './probe.js';
@@ -1553,13 +1553,23 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
     pipeStats.made++; pipeStats.compute++;
     const own = cs.info.spirv ? null : ownLayouts.of([cs], true); desc.compute.module = cs.module; if (own) desc.layout = own.pipeline;
     e.promise = device.createComputePipelineAsync(desc).then((pl) => {
-      pl.stages = [cs]; pl.visibility = [0]; pl.own = own; pl.key = key; pl.frame = -1;
+      pl.stages = [cs]; pl.visibility = [0]; pl.own = own; pl.key = key; pl.frame = -1; if (own && cs.info.rows) pl.desc = desc;
       return (e.pl = pl);
     }, async (err) => {
       const over = overComputeLimits(device.limits, cs.info.workgroup, await reload(cs) ? cs.code : '');
       pipeStats.failed++; log(`gpu: compute pipeline, shader ${cs.name}: ${over ? `not run, over this device's limits: ${over}` : err.message}`); return (e.pl = null);
     });
     return e;
+  };
+  // A pipeline whose shader can have its groups in rows (dxil-device.js), without them: made once, while the other is used. It has
+  // the same layout, so the same groups. null: not there (yet)
+  const plainOf = (pl) => {
+    if (pl.plain !== undefined || !pl.desc) return pl.plain ?? null; pl.plain = null; const cs = pl.stages[0];
+    (async () => {
+      if (cs.code == null && !(await reload(cs))) return; const code = withoutRows(cs.code); if (/\bnum_workgroups\b/.test(code)) return;
+      pl.plain = await device.createComputePipelineAsync({ ...pl.desc, compute: { ...pl.desc.compute, module: device.createShaderModule({ label: cs.name, code }) } }); stats.wide.plain = (stats.wide.plain || 0) + 1;
+    })().catch((e) => log(`gpu: compute shader ${cs.name} without rows: ${e.message}`));
+    return null;
   };
   const raysPipes = raysPipelines({ g, shader, rootsigs, psos });
   function createPSO(at, n) {
@@ -3311,8 +3321,8 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       if (!within) { endPass(); texelsIn(texels); }
       for (const x of apart) enc.copyBufferToBuffer(x.buffer, x.from, x.own, x.at, x.bytes);
       if (!computePass) { computePass = enc.beginComputePass(FREE); computePl = null; computeSet.length = 0; stats.compute.passes++; }
-      let of = indirect && [indirect[0].gpu, indirect[1]]; if (of && pl.stages[0].info.rows && wideOnes.needed(pl.stages[0].info)) { const m = wideOnes.args(computePass, ...of, pl.stages[0].info); of = [m.buffer, m.offset]; computePl = null; computeSet.length = 0; }
-      const cp = computePass; if (computePl !== pl) cp.setPipeline(computePl = pl);
+      let of = indirect && [indirect[0].gpu, indirect[1]], run = pl; if (of && pl.stages[0].info.rows) if (!wideOnes.needed(pl.stages[0].info)) run = plainOf(pl) ?? pl; else { const m = wideOnes.args(computePass, ...of, pl.stages[0].info); of = [m.buffer, m.offset]; computePl = null; computeSet.length = 0; }
+      const cp = computePass; if (computePl !== run) cp.setPipeline(computePl = run);
       if (bgs.cbs) { cp.setBindGroup(bgs.cbs.group, bgs.cbs.leaf.bg, bgs.cbs.off, 0, bgs.cbs.list.length); computeSet[bgs.cbs.group] = null; }
       for (let j = 0; j < bgs.length; j += 2) if (computeSet[bgs[j]] !== bgs[j + 1]) cp.setBindGroup(bgs[j], computeSet[bgs[j]] = bgs[j + 1]);
       if (of) cp.dispatchWorkgroupsIndirect(of[0], of[1]); else cp.dispatchWorkgroups(a[0], a[1], a[2]);
