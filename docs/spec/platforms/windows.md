@@ -685,7 +685,8 @@ to a fixed address that lies inside a lifted instruction marks that instruction'
 read from memory each time the instruction runs. Thief Gold's software texture mappers set their strides and shifts
 this way. The lifter says how many fields there are (`self-modifying code: ...`), and how many instructions have their
 first byte written, which is not followed. A field it does not read is named in a line of its own: the target of a jump
-or a call, the count of an MMX shift, of `shld` and of `shrd`. A store through a register is not seen.
+or a call, the count of an MMX or SSE shift, the immediate of a shuffle, and a few more. A store through a register is
+not seen, and of a store that reaches into the next instruction only the first field is.
 
 ## The address space of a 32-bit app
 

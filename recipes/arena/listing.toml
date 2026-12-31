@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "The Elder Scrolls: Arena"
+year = 1994
+maker = "Bethesda Softworks"
+publisher = "Bethesda Softworks"
+blurb = "A 1994 role-playing game, free on Steam. Its DOS program runs here, without DOSBox."
+about = """
+The first of The Elder Scrolls, a role-playing game of 1994. Its publisher gives it away on Steam.
+
+Its DOS program is compiled ahead of time to run in a browser; no emulator runs it.
+"""
+devices = ["keyboard", "mouse"]
+
+[get.folder]
+how = "The game's folder from Steam (app 1812290), free"
+page = "https://store.steampowered.com/app/1812290/"
+
+# How the launcher draws its title card (docs/spec/catalogue.md#card): a gradient, the title's ink and type, a motif.
+[card]
+colours = ["#2a2f3a", "#0c0d12"]
+ink = "#e8c26a"
+motif = "moon"
+face = "serif"
