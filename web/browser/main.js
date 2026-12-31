@@ -21,6 +21,10 @@
 //          &without=<feature>,... (WebGPU features the page does not ask the device for though the adapter has them:
 //          what a device without them draws)
 //          &stats=1 (the GPU back end's counters every 3 s, and the WebGPU errors by kind when there are new ones)
+//          &SW_DEBUG_RUN=1 (a debug run, for development: each frame's time, the back end's counters, what was printed and
+//          how it ended, sent to this page's own server as files; &SW_DEBUG_TAGS=<name>=<value>,... to tell it from another,
+//          &mark=<name>=<pattern> a moment by a line that is printed, &power=ac|battery; tools/serve.mjs --runs keeps it;
+//          web/debug/page.js, docs/debug-runs.md)
 //          &hitches=<ms> (each frame that took at least so long, in a line of the console with what it waited for: the
 //          app, pipelines, shaders, what the GPU gives back, the page itself, and the app's threads that waited for a file
 //          meanwhile; window.swStops(): the same as objects; web/gpu/stops.js, docs/rendering.md#a-long-frame-named)
@@ -68,7 +72,9 @@ const workers = [];   // (held here while they live)
 const pooled = new Map(); let pooledCount = 0;   // the pool's and the guest threads', by a number of their own
 let line = '';
 const POOL = 32; // guest threads come from workers the page starts ahead of time (see worker.js)
-const hitches = Math.max(0, +q.get('hitches') || 0);   // (the log of long frames: from how many ms, 0: none)
+// &SW_DEBUG_RUN=1: a debug run (web/debug/page.js), loaded only when asked for
+const debugPage = q.get('SW_DEBUG_RUN') ? await import('../debug/page.js').catch((e) => { console.log(`debug run: ${e.message}: nothing is recorded`); return null; }) : null; let debugRun = null;
+const hitches = Math.max(0, +(q.get('hitches') ?? debugPage?.LONG) || 0);   // (the log of long frames: from how many ms, 0: none; a debug run keeps them from 50 ms)
 let ctl, boot, memory, device, dir, drive = null, folder = null, wide = false;   // wide: a 64-bit memory (wasm64)
 // ---- the app's text: a terminal. Lines of cells, a cursor that moves (CR, LF as CR LF, BS, TAB, and the CSI
 // sequences for the cursor, erasing and the SGR colours: 16, 256 and 24-bit, bold, dim, italic, underline, reverse).
@@ -156,7 +162,7 @@ function render() {
     if (document.body.classList.contains('text')) scrollTo(0, document.body.scrollHeight);
   });
 }
-const log = (s) => { console.log(s); print(s + '\n'); player.recent.push(s); };   // (the page's own lines: in a crash's report too)
+const log = (s) => { console.log(s); print(s + '\n'); player.recent.push(s); debugRun?.printed(2, `${s}\n`); };   // (the page's own lines: in a crash's report too)
 const readAhead = fetchAhead(counted);   // the pieces a worker is about to read
 // (0: a worker is on its way to the slot. The starter of a thread reads it: worker.js, spawn)
 const startPooled = (slot) => { Atomics.store(ctl, 4 * slot, 0); const w = new Worker(new URL('worker.js', import.meta.url), { type: 'module' }), worker = ++pooledCount; pooled.set(worker, w); w.onmessage = (e) => heard(e.data.app); w.postMessage({ ...boot, pool: { ctl, slot, worker } }); };
@@ -423,7 +429,7 @@ const savePipelines = async (text) => {
   const gz = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
   const w = await pipelinesFile.createWritable(); await w.write(gz); await w.close();
 };
-addEventListener('pagehide', () => window.swGpu?.saveRecord?.());
+addEventListener('pagehide', () => { window.swGpu?.saveRecord?.(); debugRun?.leave(); });
 // the record as a file the player can hand on (shader digests and pipeline state only): a longer play than a run of
 // tools/run-chrome.mjs, for tools/pipelines-record.mjs. Nothing is sent anywhere
 window.swSavePipelines = () => {
@@ -552,7 +558,7 @@ function heard(m) {
   if (m.waited) { window.swGpu?.fileCall(m.waited); return; }
   if (m.ahead) { readAhead(m.ahead); return; }
   if (m.out !== undefined) {
-    print(m.out); line += m.out;
+    print(m.out); line += m.out; debugRun?.printed(1, m.out);
     const parts = line.split('\n'); line = parts.pop(); for (const l of parts) { console.log(l); printed(l); }
     if (line && !drawn && player.state === 'starting') firstFrame({ line });   // (a prompt without its line break)
   }
@@ -568,8 +574,9 @@ function heard(m) {
     startBackend({ memory, ring: m.gpu, wide, device, canvas, dir, log, capture: gpuCapture, passProbe: q.get('passprobe'), floatScan: q.get('floatscan'), onFrame: capture || hashFrames || probe !== null ? onFrame : null, keepAll: hashFrames || probe !== null, onShot,
       scale: q.get('scale') || 1, aniso: q.get('aniso') || 0, displaySize: (q.get('present') || (+q.get('scale') > 1 ? 'display' : 'frame')) === 'display' ? displaySize : null, before: q.get('SW_GPU_DRAWS') === 'before',
       pipelines: q.get('pipelines') || imagePipelines || 'wait', records: pipelinesText.then((t) => [t]), warm: q.get('warmup') !== '0', foresight: q.get('foresight') !== '0', savePipelines: q.get('warmup') === '0' ? null : savePipelines, shaderStore, hitches, pieces: q.get('pieces'), storage: q.get('storage') === 'made' ? 'made' : 'written',
-      verify: !!q.get('SW_GPU_VERIFY') && q.get('SW_GPU_VERIFY') !== '0', fetchFile, onPresent: (f) => { const size = `${f.width}x${f.height}`; if (canvas.dataset.frame !== size) canvas.dataset.frame = size; screenSize(f.width, f.height); firstFrame({}); } }).then((s) => {
+      verify: !!q.get('SW_GPU_VERIFY') && q.get('SW_GPU_VERIFY') !== '0', fetchFile, onPresent: (f) => { debugRun?.frame(); const size = `${f.width}x${f.height}`; if (canvas.dataset.frame !== size) canvas.dataset.frame = size; screenSize(f.width, f.height); firstFrame({}); } }).then((s) => {
       window.swGpu = s; window.swPipelines = s.pipelineRecord; window.swStops = s.stops;
+      debugRun?.drawn({ backend: s, memory, gpu: { name: adapter.info?.description || adapter.info?.device || gpuName || null, vendor: adapter.info?.vendor || null, architecture: adapter.info?.architecture || null, backend: 'webgpu', rays: false } });
       // (and the WebGPU errors by kind, when there are new ones)
       let errorsSaid = 0;
       if (q.get('stats') === '1') setInterval(() => {
@@ -611,7 +618,7 @@ function heard(m) {
     if (window.swGpu?.constantsLine?.()) console.log(window.swGpu.constantsLine());   // (a Direct3D 11 app's: web/gpu/layouts.js)
     // what the app stored last is written to OPFS first (an app that saves as it quits: Narbacular Drop's system.opt)
     // (and the frames still being read back are given to the page first: hash=1, capture=1)
-    kept.settled().then(() => pageState?.settled()).then(() => window.swGpu?.settled?.()).then(() => { gpuCapture?.end(); return gpuCapture?.sent(); }).catch(() => {}).then(() => { ended(m.exit, m.crash); console.log(`pisco exit ${m.exit}`); });
+    kept.settled().then(() => pageState?.settled()).then(() => window.swGpu?.settled?.()).then(() => { gpuCapture?.end(); return gpuCapture?.sent(); }).catch(() => {}).then(() => debugRun?.end({ code: m.exit, failed: m.crash })).catch(() => {}).then(() => { ended(m.exit, m.crash); console.log(`pisco exit ${m.exit}`); });
   }
 }
 
@@ -729,6 +736,11 @@ async function run(image) {
   const tids = new Int32Array(new SharedArrayBuffer(4)); tids[0] = 1;
   const argText = nextArgs ?? q.get('args') ?? '';
   const given = words(argText), args = given.length || !image ? given : image.settings.args;   // (arguments given replace the image's)
+  // a debug run (&SW_DEBUG_RUN=1): what is started, as the Node host says it
+  if (debugPage) {
+    const c = image?.config, about = c ? { app: { name: c.name ?? image.settings.name, version: c.about?.version ?? null, revision: c.about?.revision ?? null, image: image.digest } } : { app: { name: (q.get('exe') || q.get('wasm') || '').split('/').pop().replace(/\.[^.]*$/, ''), module: wasm.byteLength } };
+    try { debugRun = debugPage.openPageRun({ q, origin: location.origin, about: { ...about, args }, say: log }); } catch (e) { log(e.message); ended(2); console.log('pisco exit 2'); return; }
+  }
   status.textContent = 'running';
   ctl = new Int32Array(new SharedArrayBuffer(16 * POOL + 4));   // (four words a worker; the last: 1 when none came, worker.js, spawn)
   const env = { ...(image ? image.settings.env : rooted ? rooted.env : {}) }; for (const [k, v] of q) if (k.startsWith('SW_')) env[k] = k === 'SW_REGISTRY' && env[k] ? `${env[k]}\n${v}` : v;

@@ -37,6 +37,9 @@
 //   printed (where the app's worker spends its time)
 //   SW_GPU_CAPTURE=<folder under out/>: the page's GPU capture (web/gpu/capture.js) written there, with the frame it
 //   ends on as <shots>/gpu-capture.png (SW_GPU_CAPTURE_FROM or SW_GPU_CAPTURE_AT, SW_GPU_CAPTURE_FRAMES: which frames)
+//   SW_DEBUG_RUN=<folder>: a debug run of the page (docs/debug-runs.md, "A game in a page"): each frame's time, the back end's
+//   counters, what was printed and how it ended, kept by the page's server as <folder>/<run>/ (tools/debug-run.mjs reads it);
+//   SW_DEBUG_TAGS=<name>=<value>,... as on the native host; with URL=, it is the other server that keeps the run (SW_DEBUG_RUN=1)
 //   WORKERS=1: the page's workers as Chrome counts them, said at the end ("workers: <n> started, <n> at once at most, <n>
 //   at the end")
 //   NET=1: what the page and its workers fetched, said at the end ("network: <requests> requests, <bytes> bytes")
@@ -75,7 +78,8 @@ const shots = given ? null : image ? `${image}-shots` : replayDir ? path.join(re
 // The page's server: at PORT, or at a port the system gives it, which it tells once it has it. (Not one looked for here and
 // found free: two runs that started together found the same one free, and one of them showed the other's page.) A server
 // that cannot have PORT has said so, and ends the run
-const server = given ? null : spawn(process.execPath, [path.join(root, 'tools/serve.mjs'), +(process.env.PORT || 0), tree || path.join(root, 'web'), ...dirs, ...(capture ? ['--capture', capture] : []), ...(gpuCapture ? ['--gpu-capture', gpuCapture] : []),
+const runs = !given && process.env.SW_DEBUG_RUN ? path.resolve(process.env.SW_DEBUG_RUN) : null;   // (where the page's server keeps the debug run)
+const server = given ? null : spawn(process.execPath, [path.join(root, 'tools/serve.mjs'), +(process.env.PORT || 0), tree || path.join(root, 'web'), ...dirs, ...(capture ? ['--capture', capture] : []), ...(gpuCapture ? ['--gpu-capture', gpuCapture] : []), ...(runs ? ['--runs', runs] : []),
   '--shots', shots, '--parent', String(process.pid)], { stdio: ['inherit', 'inherit', 'inherit', 'ipc'] });
 let port = 0;
 const serving = !server ? Promise.resolve() : new Promise((ok) => {
@@ -83,7 +87,7 @@ const serving = !server ? Promise.resolve() : new Promise((ok) => {
   server.once('exit', () => { if (port || ending) return; console.error(`run-chrome: no server for the page${+process.env.PORT ? ` on port ${process.env.PORT}` : ''}`); done(1); });
 });
 // the runtime's settings for the page: every SW_* of the environment (SW_TRACE has its own, older, page option), the session as its steps
-const settings = Object.entries(process.env).filter(([k]) => k.startsWith('SW_') && k !== 'SW_TRACE' && k !== 'SW_SESSION' && k !== 'SW_ROOT');
+const settings = Object.entries(process.env).filter(([k]) => k.startsWith('SW_') && k !== 'SW_TRACE' && k !== 'SW_SESSION' && k !== 'SW_ROOT').map(([k, v]) => (k === 'SW_DEBUG_RUN' && runs ? [k, '1'] : [k, v]));   // (the folder is the server's to know)
 if (process.env.SW_SESSION) {
   const s = JSON.parse(fs.readFileSync(process.env.SW_SESSION, 'utf8'));
   settings.push(['SW_SESSION_STEPS', sessionSteps(s)]);

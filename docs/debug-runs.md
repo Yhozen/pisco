@@ -4,7 +4,7 @@ For development. A debug run is a folder of files that say how an app ran: each 
 printed, how it ended. One thing makes it, one thing sends it, and every place that takes it has the same addresses:
 
 - **The recorder** is in the [native host](native-host.md): `SW_DEBUG_RUN=<folder>` has it write the run down. It writes files and opens no
-  connection.
+  connection. [A page](#a-game-in-a-page) has the same recorder, and sends its files to the server it came from.
 - **The launcher**, `tools/debug.mjs`, starts an app with the recorder, keeps what only a program outside the app can know, and sends
   the run's files as they come.
 - **The places** are the [debug Worker](../cloud/README.md#debug-runs) and a developer's own computer, while the **collector** runs
@@ -215,6 +215,35 @@ node tools/debug-run.mjs --tag session=20261231-051234 out/debug-collected
 **A kit holds the app.** It is made of a game's own files, so it goes to your own computers only: the collector hands kits out to
 whoever reaches it, which behind `tailscale serve` is your tailnet. A kit is never put in this repository, nor on the Worker.
 
+## A game in a page
+
+The page's recorder is the native host's (`web/debug/record.js`), with what a page knows. It sends each file to the server the
+page came from, which keeps the run as a collector does.
+
+```sh
+SW_DEBUG_RUN=out/debug-runs SW_DEBUG_TAGS=test=forest node tools/run-chrome.mjs out/<app>/app.wasm <exe>   # headless Chrome
+node tools/serve.mjs 8080 <export> --runs out/debug-runs  # a server for a browser by hand: the page's address has &SW_DEBUG_RUN=1
+node tools/debug-run.mjs out/debug-runs                  # the same reader
+```
+
+| In the page's address | Is |
+|---|---|
+| `SW_DEBUG_RUN=1` | record this run; or the run's own name |
+| `SW_DEBUG_TAGS=<name>=<value>,...` | its tags |
+| `mark=<name>=<pattern>` | a moment: the first and every later line the app or the page printed that the pattern finds (more than once) |
+| `power=ac` or `battery` | the power source, where the browser does not say it (only Chrome's kind does) |
+
+A phone reaches the server through `tailscale serve`, as it reaches the page: `tools/serve.mjs` listens on this computer alone,
+and takes runs only with `--runs`. A server that takes none refuses the first file, and nothing more is recorded: the game goes on.
+
+What a page writes differs in three things. It has no file to write at its end, so the log comes in parts,
+`files/log-<number>.txt.gz`, one every 30 s. It does not know the process: a sample's `memory` has the app's own memory and the
+page's heap where the browser says it, and no `cpu`. And a page that is left (closed, or its phone locked) sends `end.json` with
+`"left": true` in a request that outlives it; the last sample may not come.
+
+It is masked as the native host's is, with one difference: a page does not know this computer's names, so only the folder below
+`Users` or `home` in a path is written as `~`.
+
 ## The files
 
 They are named as the Worker names them. A file has its name once it is whole.
@@ -226,6 +255,7 @@ They are named as the Worker names them. A file has its name once it is whole.
 | `samples/<number>.json.gz` | every 10 s, and at the end | below |
 | `files/machine.json` | the launcher, at the start | `power`: whether the computer is on its charger (`ac`) or its battery, and how full that is; `nvidia`: an NVIDIA card's name, driver, watts and degrees, as `nvidia-smi` says them, and only where there is one. `power` is null where the system's own tool does not say |
 | `files/log.txt.gz` | the launcher, at the end | what the app and its host printed, a line each: `<ms since the run began>`, a tab, `1` (its output) or `2` (its errors), a tab, the line. Of more than 16 MiB, the first 4 and the last 12 |
+| `files/log-<number>.txt.gz` | a page, every 30 s and at the end | the same lines, in parts: `1` is what the app printed, `2` what the page said. Of more than 20,000 lines in a part, the first 20,000 |
 | `files/<name>` | the launcher, at the end | a file `--add` named, as it is |
 | `files/end.json` | the launcher, last | `code` and `signal`: how the app ended; `seconds`; `marks`: `{ name, at }`, the moments `--mark` found, in ms since the run began; `log`: its lines, and how many were left out; `added`; `power` again; `note`; `last`: its last 20 lines when it did not end with 0, each cut at 2,000 characters; `failed`: why it did not start. `ended` and `seconds` are of the moment the app ended; `late`: the seconds `--most` gave it, when it was ended for taking longer; `part`: the part its figures are read of |
 
@@ -234,7 +264,8 @@ has no `"last": true` was cut short, and up to 10 s of it are lost: `end.json` t
 had no launcher, or the launcher itself was ended.
 
 A `start.json` with `"launcher": true` is the launcher's own: of a program of this computer (`"outside": true`), or of an app that
-ended before its host could write one.
+ended before its host could write one. One with `"page": true` is a page's: its `computer` is what the browser says (its system,
+its own name for itself, the threads, the screen), and its settings are those of the page's address.
 
 Of a sample, times are milliseconds since the run began (`start.json`'s `began`) unless said otherwise:
 
@@ -243,8 +274,8 @@ Of a sample, times are milliseconds since the run began (`start.json`'s `began`)
 | `from`, `to` | the time it covers |
 | `frames` | the frames the app gave. `from`: the moment the first is counted from; `each`: how long after the one before each came, in hundredths of a millisecond |
 | `shown` | the same for the frames the window showed; only with `SW_WINDOW` |
-| `page`, `cpu` | how long the page's thread was busy, and the processor time of the whole process |
-| `memory` | bytes: the process's, and the app's own memory |
+| `page`, `cpu` | how long the page's thread was busy, and the processor time of the whole process. Not in a page's run: a browser says neither |
+| `memory` | bytes: the process's (`process`; null in a page's run), the app's own memory (`app`), and in a page what its scripts hold (`heap`), where the browser says it |
 | `long` | the frames of 50 ms and more (`SW_GPU_HITCHES` sets another length), each with [what it waited for](rendering.md#a-long-frame-named) |
 | `total` | counted since the run began, so that a lost sample loses no count: frames, draws, dispatches, errors by kind, pipelines and waits for them, structures for rays, sound |
 
@@ -295,5 +326,6 @@ It says what the app says: of the 4,122 frames of one flight Horizon gives a mid
 ## Not there yet
 
 - How busy the GPU and the add-on's thread are.
-- A game in a page: the recorder is the native host's.
+- A page's run goes to the page's own server only. Sent on from there by hand: `node tools/debug.mjs send <its folder>`.
+- A page in a browser by hand on a phone was not tried yet: headless Chrome on a Mac was.
 - Traces, and what holds the game's own data (a frame's GPU commands): they will go to a developer's computer only.

@@ -32,11 +32,13 @@ export const beside = ({ kits, say = () => {} }) => (req, res, pathname) => {
 // A page that a browser was led to under another name (a name of somebody's that is made to mean 127.0.0.1) is not answered
 const HERE = /^(127\.0\.0\.1|localhost|\[::1\]|[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net)(:\d+)?$/i;
 
+// What answers a request for a run's address: `taker(...)(req, res)`. A server of another kind gives it the requests that are a
+// run's (tools/serve.mjs --runs: the page's own server takes the run of a game in a page).
 // `least`: with fewer bytes free on the runs' disk, nothing more is kept. `others(req, res, pathname)`: what answers an address
 // that is no run's file (true when it did); without it, 404. `kept({ run, kind, name })`: told of each file once it is kept.
 // `hosts`: more names it is asked by (with their port, as a Host header has them). `free`: the bytes free on the runs' disk,
 // `link`: what gives a file its name (both for the test)
-export function collector({ runs, least = 1 << 30, say = () => {}, others = null, kept = () => {}, hosts = [], free = () => { const d = fs.statfsSync(runs); return d.bavail * d.bsize; }, link = fs.linkSync }) {
+export function taker({ runs, least = 1 << 30, say = () => {}, others = null, kept = () => {}, hosts = [], free = () => { const d = fs.statfsSync(runs); return d.bavail * d.bsize; }, link = fs.linkSync }) {
   fs.mkdirSync(runs, { recursive: true }); let promised = 0;   // (the bytes of the files that are being written now)
   const take = (req, res) => {
     // (what a request names, as it wrote it: `//` is an address of nothing, not of another computer)
@@ -75,6 +77,7 @@ export function collector({ runs, least = 1 << 30, say = () => {}, others = null
     });
   };
   // (nothing a request holds ends the collector: what goes wrong with one is its own answer)
-  const server = http.createServer((req, res) => { try { take(req, res); } catch (e) { say(`debug collector: ${req.method} ${req.url}: ${e.message}`); try { refuse(req, res, false, 503, 'Not kept: later', { 'retry-after': '10' }); } catch { res.destroy(); } } });
-  server.maxConnections = 256; return server;
+  return (req, res) => { try { take(req, res); } catch (e) { say(`debug collector: ${req.method} ${req.url}: ${e.message}`); try { refuse(req, res, false, 503, 'Not kept: later', { 'retry-after': '10' }); } catch { res.destroy(); } } };
 }
+// A server that answers as `taker` does, and nothing else
+export function collector(options) { const server = http.createServer(taker(options)); server.maxConnections = 256; return server; }
