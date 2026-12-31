@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // A static server with the headers shared memory needs (cross-origin isolation).
-// node tools/serve.mjs <port> <dir>... [--capture <out.mp4>] [--shots <dir>] [--parent <pid>] — the first dir is the root;
+// node tools/serve.mjs <port> <dir>... [--capture <out.mp4>] [--shots <dir>] [--runs <folder>] [--parent <pid>] — the first dir is the root;
 // /files/<n>/ maps to the n-th extra dir. With --capture, the page's presented frames (POST /capture/frame) go to
 // ffmpeg at a fixed frame rate by their timestamps (a frame is repeated or dropped so the video runs in real
 // time; a frame smaller than 640 wide is doubled; one of another size than the first is dropped), the audio (POST
@@ -21,6 +21,11 @@
 // tools/setup-agentfs.sh page), found from web/browser/ as ../npm/.
 // Port 0 is one the system gives. A program that started this one with a channel (tools/run-chrome.mjs) is told the port
 // once the server listens there. A port that another program has: said, status 1.
+// With --runs <folder>, the debug run of a game in a page (&SW_DEBUG_RUN=1, web/debug/page.js; docs/debug-runs.md) is kept there
+// as a collector keeps one (PUT /runs/<run>/...: tools/debug/collect.mjs, with its answers), <folder>/<run>/, which
+// tools/debug-run.mjs reads and tools/debug.mjs send sends on. A phone reaches this server through `tailscale serve`.
+// The folder is none this server serves: what a page put there would come back as a page of this address. The collector's
+// code is loaded only then: a kit (packaging/kit.toml) has this file and none of tools/debug/, and its server takes no runs.
 // With --parent, the server ends once that process is gone (tools/run-chrome.mjs's: killed by a timeout, it would
 // leave the server holding its port, and a later run given the same PORT would find it taken).
 import { isImageDir, openImageDir } from '../web/image.mjs';
@@ -29,9 +34,21 @@ const argv = process.argv.slice(2);
 const ci = argv.indexOf('--capture'); const captureOut = ci >= 0 ? argv.splice(ci, 2)[1] : null;
 const si = argv.indexOf('--shots'); const shotsDir = si >= 0 ? argv.splice(si, 2)[1] : null;
 const gi = argv.indexOf('--gpu-capture'); const gpuCaptureDir = gi >= 0 ? argv.splice(gi, 2)[1] : null; let gpuCaptureFd = -1;
+const ri = argv.indexOf('--runs'); const runsDir = ri >= 0 ? argv.splice(ri, 2)[1] : null;
+if (ri >= 0 && !runsDir) { console.error('serve: --runs <folder>'); process.exit(2); }
 const pi = argv.indexOf('--parent'); const parent = pi >= 0 ? +argv.splice(pi, 2)[1] : 0;
 if (parent) setInterval(() => { try { process.kill(parent, 0); } catch (e) { if (e.code === 'ESRCH') process.exit(0); } }, 1000).unref();
 const [port, root, ...extra] = argv;
+// --runs: (a folder as the disk has it, also one that is not there yet)
+const real = (d) => { let at = path.resolve(d), rest = ''; for (;;) { try { return path.join(fs.realpathSync(at), rest); } catch { if (path.dirname(at) === at) return path.resolve(d); rest = path.join(path.basename(at), rest); at = path.dirname(at); } } };
+let takeRun = null;
+if (runsDir) {
+  const at = real(runsDir), inside = [root, ...extra].filter(Boolean).find((d) => { const rel = path.relative(real(d), at); return !rel.startsWith('..') && !path.isAbsolute(rel); });
+  if (inside) { console.error(`serve: --runs ${runsDir} is in ${inside}, which this server serves: a folder outside of it`); process.exit(2); }
+  let taker, LAST; try { ({ taker } = await import('./debug/collect.mjs')); ({ LAST } = await import('../web/debug/names.js')); } catch (e) { console.error(`serve: --runs needs tools/debug/ of a checkout (${e.code ?? e.message}): a kit's server takes no runs`); process.exit(2); }
+  // (1 MiB free is asked of the disk, not the collector's 1 GiB: a run of a page is small, and this is a developer's own run)
+  takeRun = taker({ runs: runsDir, least: 1 << 20, say: (l) => console.error(l), kept: ({ run, name }) => { if (name === LAST) console.log(`debug run: ${path.join(runsDir, run)} has its end: node tools/debug-run.mjs ${path.join(runsDir, run)}`); } });
+}
 const npmDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../out/npm');
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json', '.wgsl': 'text/plain',
   '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.mp4': 'video/mp4', '.webm': 'video/webm', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8' };
@@ -154,6 +171,7 @@ const images = new Map(); // n -> the image in extra dir n (null: a plain folder
 const imageOf = (n) => { if (!images.has(n)) images.set(n, isImageDir(extra[n]).then((is) => (is ? openImageDir(extra[n], { wasm: false }) : null))); return images.get(n); };
 const server = http.createServer(async (req, res) => {
   if (process.env.SERVE_LOG) res.on("close", () => console.error(`serve: ${req.method} ${req.url} ${res.statusCode} ${res.sent ?? '-'}${res.writableFinished ? "" : " (not finished)"}`));   // SERVE_LOG=1: each request
+  if (takeRun && req.url.startsWith('/runs/')) { takeRun(req, res); return; }
   let p = decodeURIComponent(new URL(req.url, 'http://x').pathname), base = root;
   const head = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin', 'Content-Type': 'text/plain' };
   if (req.method === 'POST' && p.startsWith('/capture/')) {

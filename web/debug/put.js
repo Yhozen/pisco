@@ -9,12 +9,13 @@ import { MOST, addressOf, placeOf } from './names.js';
 
 // `place`: { url, key } (a url without its last slash; '' for the page's own server). `at`: { run, kind, name }
 // `within`: the ms the whole of it may take (30 s, and a second more for each 64 KiB: a slow line still sends a large file)
-export async function put(place, at, bytes, { fetch = globalThis.fetch, within = 30_000 + Math.ceil((bytes.byteLength ?? bytes.size ?? 0) / 65536) * 1000 } = {}) {
+// `keepalive`: the request outlives the page that made it (a page that is being left; 64 KiB at most, the browser's rule)
+export async function put(place, at, bytes, { fetch = globalThis.fetch, within = 30_000 + Math.ceil((bytes.byteLength ?? bytes.size ?? 0) / 65536) * 1000, keepalive = false } = {}) {
   // (what no place takes is not sent: a place answers such a request before it has read it, which a sender sees as a broken line)
   if (!placeOf(addressOf(at))) return { refused: 404 }; if ((bytes.byteLength ?? bytes.size ?? 0) > MOST[at.kind]) return { refused: 413 };
   let r;
   try {
-    r = await fetch(place.url + addressOf(at), { method: 'PUT', body: bytes, headers: place.key ? { authorization: `Bearer ${place.key}` } : {}, redirect: 'manual', signal: AbortSignal.timeout(within) });
+    r = await fetch(place.url + addressOf(at), { method: 'PUT', body: bytes, headers: place.key ? { authorization: `Bearer ${place.key}` } : {}, redirect: 'manual', ...(keepalive ? { keepalive: true } : { signal: AbortSignal.timeout(within) }) });
     await r.arrayBuffer().catch(() => {});   // (the answer read to its end, so that the connection is used again)
   } catch (e) { return { later: true, wait: null, why: e.cause?.code ?? e.cause?.message ?? e.name }; }
   if (r.status === 201 || r.status === 200) return { kept: true, there: r.status === 200 };
