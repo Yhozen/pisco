@@ -452,6 +452,8 @@ static void twice(void) {
   IDirectSound8_CreateSoundBuffer(ds, &d, &first, NULL); make(ds, DSBCAPS_CTRLVOLUME | DSBCAPS_GETCURRENTPOSITION2, FRAMES * 2, 1, 16, &b);
   HRESULT r = IDirectSound8_DuplicateSoundBuffer(ds, first, &copy); IDirectSoundBuffer_Release(first);
   printf("DuplicateSoundBuffer of the primary buffer: 0x%lx, of none: 0x%lx\n", r, IDirectSound8_DuplicateSoundBuffer(ds, NULL, &copy));
+  IDirectSoundBuffer *fx = NULL; make(ds, DSBCAPS_CTRLFX, FRAMES * 2, 1, 16, &fx); copy = NULL;
+  if (fx) { r = IDirectSound8_DuplicateSoundBuffer(ds, fx, &copy); printf("DuplicateSoundBuffer of a buffer with effects: 0x%lx, %s\n", r, copy ? "a buffer" : "none"); IDirectSoundBuffer_Release(fx); }
   IDirectSoundBuffer_SetVolume(b, -600); IDirectSoundBuffer_SetCurrentPosition(b, 100);
   r = IDirectSound8_DuplicateSoundBuffer(ds, b, &copy); if (r || !copy) { printf("DuplicateSoundBuffer: 0x%lx\n", r); return; }
   IDirectSoundBuffer_GetVolume(copy, &volume); IDirectSoundBuffer_GetStatus(copy, &status); IDirectSoundBuffer_GetCurrentPosition(copy, &play, NULL);

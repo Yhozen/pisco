@@ -349,13 +349,14 @@ IMP(dsound, IDirectSound_CreateSoundBuffer) {
 }
 // (the buffer, IDirectSoundBuffer ** for one more on the same bytes). Microsoft's page: "Initially, the duplicate buffer will
 // have the same parameters as the original buffer", each is then set, played and stopped by itself, and what is written
-// through one is heard in the other. It starts stopped, at its front, with no notification; the primary buffer has no
-// duplicate (both as Wine does it)
+// through one is heard in the other. "This method is not valid for buffers created with the DSBCAPS_CTRLFX flag" (which of
+// its errors it is then the page does not say: DSERR_INVALIDCALL here). It starts stopped, at its front, with no
+// notification; the primary buffer has no duplicate (both as Wine does it)
 IMP(dsound, IDirectSound_DuplicateSoundBuffer) {
   Buffer *o = ARG(1) ? (Buffer *)GP(ARG(1)) : 0; u64 out = ARG(2);
   if (!o || !out) { RET(DSERR_INVALIDPARAM); return; }
   MP(out) = 0;
-  if (o->primary) { RET(DSERR_INVALIDCALL); return; }
+  if (o->primary || (o->flags & DSBCAPS_CTRLFX)) { RET(DSERR_INVALIDCALL); return; }
   Buffer *b = new_buffer();
   pthread_mutex_lock(&mixer_lock);
   b->flags = o->flags; b->bytes = o->bytes; b->data = o->data;

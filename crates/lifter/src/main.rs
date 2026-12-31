@@ -1362,7 +1362,7 @@ struct Values<'a> {
     budget: u32,
     seen: BTreeSet<(u64, Loc)>,
     data: Vec<(u64, u64)>, // index tables read on the way
-    cut: bool,             // a way in was left out: seen already (a loop), too deep, or out of budget
+    cut: bool,             // a way in was left out: seen already (a loop), too deep, out of budget, or silent beside one that says something
 }
 
 impl Values<'_> {
@@ -1390,13 +1390,17 @@ impl Values<'_> {
         }
         let fork = u32::from(edges.len() > 1);
         let mut out = BTreeSet::new();
-        let mut any = false;
+        let (mut any, mut silent) = (false, false);
         for (p, taken) in edges {
             if let Some(v) = self.after(p, taken, loc, pend, depth + fork) {
                 out.extend(v);
                 any = true;
+            } else {
+                silent = true;
             }
         }
+        // (a value that a call made, on one way in: what the other ways say is not all it can be)
+        self.cut |= any && silent;
         (any && out.len() <= MAX_VALUES).then_some(out)
     }
     /// The values of `loc` once the instruction at `p` ran and control went on (`taken`: along its branch).
@@ -1665,16 +1669,18 @@ fn plus(i: &Instruction) -> Option<(Register, i64)> {
 }
 
 /// A `switch` whose default never comes (`__assume(0)`): no compare, only `movzx I,byte [J+index_table]; jmp [I*4+table]`.
-/// Visual C++ puts the index table right behind the table: the table's entries are those up to it, when each is an address
-/// in code behind the jump and before the table, as a case's is.
+/// Visual C++ puts the index table right behind the table: the table's entries are the words from its start on that are an
+/// address in code behind the jump and before the table, as a case's is, and they must reach the index table. Where the
+/// lowest case is not 0 the instruction names a place before the index table (`[J+index_table-4]` for cases from 4 on),
+/// so the entries may go on past the place it names.
 fn up_to_its_index_table(img: &Image, f: &Func, jmp: &Instruction) -> Option<i64> {
     let (_, m) = f.insns.range(..jmp.ip()).next_back()?;
     if m.next_ip() != jmp.ip() || m.mnemonic() != Mnemonic::Movzx || m.op_kind(1) != OpKind::Memory || m.memory_size().size() != 1
         || m.op0_register() != jmp.memory_index() || m.segment_prefix() != Register::None { return None; }
     let (table, index) = (jmp.memory_displacement64(), m.memory_displacement64());
-    if index <= table || !(index - table).is_multiple_of(4) || index - table > 4 * 256 { return None; }
-    let cases = (table..index).step_by(4).all(|at| img.u32(at).map(u64::from).is_some_and(|t| t >= jmp.next_ip() && t < table && img.is_code(t)));
-    cases.then_some(((index - table) / 4) as i64)
+    if index <= table || index - table > 4 * 256 { return None; }
+    let n = (0..256).take_while(|k| img.u32(table + 4 * k).map(u64::from).is_some_and(|t| t >= jmp.next_ip() && t < table && img.is_code(t))).count() as u64;
+    (table + 4 * n >= index).then_some(n as i64)
 }
 
 /// 32-bit code: the targets of the indirect jumps `pending` of `f`, each with the table bytes read for it.
@@ -5673,6 +5679,39 @@ mod tests {
         assert_eq!(got.tables[&(f + 7)], vec![f + 0xe, f + 0x11]);
         text[0x24..0x28].copy_from_slice(&0x40_1000u32.to_le_bytes());
         assert!(decode_func(&image32(text, Vec::new()), f, &BTreeSet::from([f])).0.tables.is_empty());
+    }
+    /// A `switch` over 0 to 9 whose value comes two ways: on one a compare says 1 to 4 (of the value less 1, in another
+    /// register) or 0 to 3 (of the value itself), on the other a call made it. What the one says is not all it can be:
+    /// the compare before the jump tells how long the table is
+    #[test]
+    fn a_way_in_that_says_nothing_beside_one_that_does() {
+        let f = 0x40_1000u64;
+        // lea edx,[ecx-1]; cmp edx,3 (or cmp ecx,3); jbe L; call G; mov ecx,eax; L: mov edx,ecx; cmp ecx,9;
+        // mov ecx,[esp+8]; ja D; jmp [edx*4+T]; ten cases of one byte; D: ret; T; G: ret
+        for first in ["8d51ff83fa03", "83f903909090"] {
+            let mut text = hex(&format!("{first}7607e85300000089c189ca83f9098b4c24087711ff249530104000"));
+            text.resize(0x2c, 0xc3); text.resize(0x30, 0xcc);
+            for k in 0..10u32 { text.extend((0x40_1021 + k).to_le_bytes()); }
+            text.resize(0x60, 0xcc); text.push(0xc3); text.resize(0x80, 0xcc);
+            let got = decode_func(&image32(text, Vec::new()), f, &BTreeSet::from([f])).0;
+            assert_eq!(got.tables[&(f + 0x1a)], (0..10).map(|k| f + 0x21 + k).collect::<Vec<_>>());
+        }
+    }
+    /// A `switch` whose default never comes and whose lowest case is 4 (or 2): the instruction names the index table by a
+    /// place 4 (or 2) bytes before it, inside the table. The table's last entry is read all the same
+    #[test]
+    fn a_table_whose_index_table_is_named_by_a_place_before_it() {
+        let f = 0x40_1000u64;
+        // movzx edx,byte [ecx+X-n]; jmp [edx*4+T]; xor eax,eax; ret; mov eax,1; ret; mov eax,2; ret; T; X
+        let mut text = hex("0fb69128104000ff24952010400033c0c3b801000000c3b802000000c3");
+        text.resize(0x20, 0xcc);
+        for a in [0x40_100eu32, 0x40_1011, 0x40_1017] { text.extend(a.to_le_bytes()); }
+        text.extend([0, 1, 2, 0, 2]); text.resize(0x40, 0xcc);
+        for n in [0, 2, 4] {
+            text[3..7].copy_from_slice(&(0x40_102cu32 - n).to_le_bytes());
+            let got = decode_func(&image32(text.clone(), Vec::new()), f, &BTreeSet::from([f])).0;
+            assert_eq!(got.tables[&(f + 7)], vec![f + 0xe, f + 0x11, f + 0x17], "less {n}");
+        }
     }
     /// Rust's `match` on an enum: a table of offsets from itself that no compare bounds, with a zero where the type has no
     /// such value. The zero is a hole and the first entry that leads out of the function ends the table: in a function

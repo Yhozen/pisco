@@ -1,0 +1,5 @@
+[PASS] fork_lea
+[PASS] fork_cmp
+[PASS] from_0
+[PASS] from_2
+[PASS] from_4

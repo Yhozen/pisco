@@ -216,7 +216,8 @@
 #            Then fixtures/memgrow/note.c: a thread that is held while others add more memory than the reserve
 #   win32    the 32-bit apps in Node: hello, and the x87 and crt32 apps against what they printed under Wine
 #            (fixtures/*/expected.txt; tools/oracle-wine/oracle.sh run makes them again); the exe with its DLL and
-#            fixtures/cxx as 32-bit llvm-mingw programs, C++ exceptions through their DWARF unwinder included
+#            fixtures/cxx as 32-bit llvm-mingw programs, C++ exceptions through their DWARF unwinder included; and
+#            fixtures/switch32: forms of a switch whose table's length only the code tells
 #   win32api fixtures/win32api, a 32-bit program (llvm-mingw) that calls the Windows functions BioShock Remastered's
 #            start needed (docs/bioshock.md): the version of Windows, lstr*, atoms, names and folders, the wide window
 #            functions, a bitmap from a DIB, XInput 1.3 by ordinal, DirectInput's Unicode interface, the UCRT's
@@ -1104,6 +1105,7 @@ build() {
   mkdir -p out/cxx32; "$CXX32" -O2 -static fixtures/cxx/eh.cpp -o out/cxx32/eh.exe || return 1   # (C++ exceptions with DWARF unwinding)
   fixtures/x87/build.sh out/x87 > /dev/null || return 1
   fixtures/crt32/build.sh out/crt32 > /dev/null || return 1
+  fixtures/switch32/build.sh out/switch32 > /dev/null || return 1   # forms of a switch, by hand, with no relocations
   fixtures/mmx/build.sh out/mmx > /dev/null || return 1
   fixtures/crt64/build.sh out/crt64 > /dev/null || return 1
   fixtures/switch/build.sh > /dev/null || return 1   # MSVC's forms of a switch, by hand (tests/regress.sh runs it)
@@ -1158,6 +1160,10 @@ win32() {
   else echo "mmx: differs from what it prints under Wine and on a real CPU (< ours, > theirs):"; diff out/mmx/got.txt fixtures/mmx/expected.txt | head -12; ok=1; fi
   tools/build-app.sh out/crt32/crt32.exe out/crt32/wasm > out/crt32.build.log 2>&1 || { echo "crt32: build failed (out/crt32.build.log)"; return 1; }
   SW_STRICT=1 node web/run-node.mjs out/crt32/wasm/app.wasm out/crt32/crt32.exe > out/crt32/got.txt 2>&1
+  rm -rf out/switch32/wasm; tools/build-app.sh out/switch32/switch32.exe out/switch32/wasm > out/switch32.build.log 2>&1 || { echo "switch32: build failed (out/switch32.build.log)"; return 1; }
+  SW_STRICT=1 node web/run-node.mjs out/switch32/wasm/app.wasm out/switch32/switch32.exe > out/switch32/got.txt 2>&1
+  if cmp -s out/switch32/got.txt fixtures/switch32/expected.txt; then echo "switch32: $(wc -l < fixtures/switch32/expected.txt) forms of a switch go to every case"
+  else echo "switch32: a case is missing (< ours, > wanted):"; diff out/switch32/got.txt fixtures/switch32/expected.txt | head -12; ok=1; fi
   if cmp -s out/crt32/got.txt fixtures/crt32/expected.txt; then echo "crt32: $(wc -l < fixtures/crt32/expected.txt) lines (msvcrt.dll maths and printf, SList) equal what it prints under Wine"
   else echo "crt32: differs from what it prints under Wine (< ours, > Wine):"; diff out/crt32/got.txt fixtures/crt32/expected.txt | head -12; ok=1; fi
   return $ok
@@ -1858,7 +1864,7 @@ for s in ${*:-$default}; do case $s in
   else echo "skip  a64live: no clang with its AArch64 and wasm32 targets, ld.lld, wasm-ld, node or python3's capstone"; fi ;;
   calls)  if [ -x "$MINGW/bin/i686-w64-mingw32-clang++" ]; then step calls calls; else echo "skip  calls: no llvm-mingw in MINGW=$MINGW"; fi ;;
   memgrow) if [ -d "$MINGW" ]; then step memgrow memgrow; else echo "skip  memgrow: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
-  win32)  LINES_SHOWN=6 step win32 win32 ;;
+  win32)  LINES_SHOWN=7 step win32 win32 ;;
   win32sdl) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then step win32sdl win32sdl; else echo "skip  win32sdl: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   desktop32) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=2 step desktop32 desktop32; else echo "skip  desktop32: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   win32api) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=5 step win32api win32api; else echo "skip  win32api: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
