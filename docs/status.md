@@ -355,7 +355,7 @@ Wine at run time). Wine is the oracle it is compared with. What the game needs, 
   asked and its answer passed on, in Node and in `pisco open`'s page ([research/steam.md](research/steam.md#a-game-that-asks-steam);
   `tests/run.sh steam steam64`). It answers a recent SDK (1.62), and for 32 bits the DLLs of 2013 to 2015, whose functions
   give the interfaces; no game with those has run after a yes yet. `pisco-steam` itself was run on a signed-in Steam on Linux
-  (one yes, one no, both right). Next: on a Mac.
+  (one yes, one no, both right) and on Windows (17 yes, two no, all right). Next: on a Mac.
 
 M0 to M7 are done (2026-11-24 to 2026-11-25): the census and the Wine oracle, the 32-bit lifter, the Win32 process,
 the session on a virtual clock in Node, Direct3D 9 on WebGPU and GDI text, FMOD 3 with input and saves, the image
