@@ -287,7 +287,9 @@
 #define GPU_L_BARRIER 22
 // D3D12.X: memory as the GPU sees it is guest memory (UMA). These run in order with the list's other work,
 // once the work before them is done. Addresses are guest addresses (lo, hi).
-// address lo hi, value lo hi, bytes (4 or 8), 1: write a GPU timestamp instead of the value
+// address lo hi, value lo hi, bytes (4 or 8), 1: write a GPU timestamp instead of the value. This one and the next two take one word
+// more, 1: it is about a query's words, which say nothing of other memory. Bytes the GPU still owes the app elsewhere are not
+// waited for then (an event's or a fence's word is not such a one: what was written before it must be there with it)
 #define GPU_L_MEM_WRITE 23
 // address lo hi, bytes lo hi, 32-bit value
 #define GPU_L_MEM_FILL 24

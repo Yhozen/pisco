@@ -63,14 +63,24 @@ that is only declared, before naga, and each call becomes WGSL's `rayQuery...` a
 module that names a buffer by an address in its push constants gets a binding, and the back end binds what is there. An
 address worked out in the shader is refused.
 
+**A ray query may be given to a function.** wgpu itself writes each operation on one so, and naga takes a query on a function's own variable
+only. Such functions are put in place of their calls first (`web/gpu/spirv-inline.js`). One that returns in the middle is refused.
+
 **An app is told only what is there.** The back end's device says what it can do before the first record is read
 (`GPU_H_FEATURES`). Without `GPU_FEATURE_RAYS` the Vulkan device has none of the 8 extensions, so in the page an app sees
 the device it saw before.
 
 **Direct3D 12** has ray queries as `RayQuery` in HLSL (DXR 1.1). dxil-spirv makes the same SPIR-V operations of them, and the
-rest is as for Vulkan. A device says raytracing tier 1.1 and shader model 6.5. A compacted structure is the same one under a second address: it saves no memory. Its
+rest is as for Vulkan. A device says raytracing tier 1.1 and shader model 6.5. A compacted structure is the same one under a second address, for Vulkan too: it saves no memory. Its
 instances may be in a buffer that is the GPU's only; wgpu wants them on the processor, so they are read back, which waits
-for the GPU at each such build.
+for the GPU at each such build. Where the app copied them there from its own memory, as wgpu does, they are known from the copy
+(`web/gpu/copied.js`) and nothing waits.
+
+**On Metal the builds are put in order by a patch.** A top level structure names those in it by numbers, which Metal does not take for a
+use of them, and wgpu 31 does no more (gfx-rs/wgpu#9215). So one could be built before what it holds was there, and rays missed those
+things: `vkrays` was wrong in 7 of 60 runs on an M1. By that issue an M5 Pro misses all of them when the two are in different submissions.
+`tools/build-native-gpu.sh` builds the add-on on a Mac with `crates/native-gpu/wgpu-hal-metal.patch`: each build waits for the one before it, by
+a fence. Then 0 of 80, and 0 of 20 on an M5 Pro. It goes once wgpu has this itself.
 
 **A raytracing pipeline becomes a compute shader** (DXR 1.0: a state object and `DispatchRays`). wgpu 31 has such pipelines on Vulkan
 alone, and has no arguments in their shader tables. So none is made. The ray generation shader is called for each ray of a compute
@@ -146,10 +156,11 @@ RTX 5080 Laptop (2026-12-29): `vkwindow` in pisco's window is told each key, but
 2560x1600, full screen, over Vulkan and Direct3D 12, played from its menu, no silence for want of frames in the sound,
 and its settings written when it is closed.
 
-`fixtures/vulkan/vkrays.c` traces three scenes and prints a letter a ray: instances turned, scaled and slanted, vertices
+`fixtures/vulkan/vkrays.c` traces scenes and prints a letter a ray: instances turned, scaled and slanted, vertices
 moved by a compute shader and their structure updated, triangles that are not opaque, masks, and one query started four
 times. These print the same 86 lines: Mesa's llvmpipe and NVIDIA's own driver on Windows with the C program, and pisco on
-llvmpipe, and on an RTX 5080 Laptop through Vulkan and through Direct3D 12.
+llvmpipe, and on an RTX 5080 Laptop through Vulkan and through Direct3D 12. A fourth picture was added on 2026-12-30: two structures compacted
+as wgpu does it, the first ones destroyed, and the first picture must come again. Pisco prints it on an M1; no driver was asked yet.
 
 `fixtures/d3d12/rays.c` is the same through Direct3D 12, with structures compacted, the first ones let go, and instances in the
 GPU's memory. NVIDIA's and Intel's drivers on Windows 11 print the same 91 lines, 86 of them Vulkan's; so does pisco on
@@ -210,8 +221,7 @@ first level's opening, at 49.5 frames a second in 1920x1200, and next to the rea
 - The pointer in a menu begins in the picture's corner until the mouse moves: on Windows it is where it was before.
 - Direct3D 12 as the back end for shaders with 16-bit integers: naga 31 stops at a float made one of them when it writes HLSL.
 - Of raytracing pipelines: callable shaders, boxes, collections, arguments that differ from one record to the next, and Vulkan's
-  (`VK_KHR_ray_tracing_pipeline`). With Direct3D 12 as the back end every instance has the first hit group: wgpu takes its number on
+  (`VK_KHR_ray_tracing_pipeline`). With Direct3D 12 or Metal as the back end every instance has the first hit group: wgpu takes its number on
   Vulkan only.
 - Rays in a browser: the same calls answered by a tree of boxes walked in WGSL.
-- Boxes as geometry, vertices other than three floats, structures serialized or built on the processor, and for Vulkan
-  structures copied or compacted.
+- Boxes as geometry, vertices other than three floats, structures serialized or built on the processor.

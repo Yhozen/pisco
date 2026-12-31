@@ -102,6 +102,8 @@
     { "gate": "fast", "paths": ["tests/gdi/**"], "steps": "gdi" },
     { "gate": "fast", "paths": ["tests/d3dreflect.c"], "steps": "d3dreflect" },
     { "gate": "fast", "paths": ["tests/spirv.mjs", "tests/spirv-known.txt"], "steps": "spirv" },
+    { "gate": "fast", "paths": ["tests/spirv-inline.mjs"], "steps": "spirvinline" },
+    { "gate": "fast", "paths": ["tests/copied.mjs"], "steps": "copied" },
     { "gate": "fast", "paths": ["tests/shadow.mjs"], "steps": "shadow" },
     { "gate": "fast", "paths": ["tests/sent.mjs"], "steps": "sent" },
     { "gate": "fast", "paths": ["tests/explicit.mjs"], "steps": "explicit" },
