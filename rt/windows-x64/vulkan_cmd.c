@@ -24,6 +24,7 @@ static u32 *emit(VCmd *cm, u32 op, u32 n) {
   memset(p + 1, 0, 4ull * n);
   return p + 1;
 }
+u32 *vk_emit(VCmd *cm, u32 op, u32 n) { return emit(cm, op, n); }
 // an indexed draw's vertex buffers to size when it is submitted: the GPU_L_VB's words at `at` (the slots in `slots`)
 // and the indices it reads (count of isz bytes from ix) with its vertex offset
 struct VFix { u32 at, slots, count, isz; s32 base; u64 ix; };
@@ -88,8 +89,8 @@ IMP(vulkan_1, vkCmdExecuteCommands) { // (cb, count, buffers)
 
 // ---- copies ----
 static u64 buf_addr(VBuffer *b, u64 off) { return b->addr + off; }
-static void mem_copy(VCmd *cm, u64 dst, u64 src, u64 n) {
-  u32 *p = emit(cm, GPU_L_MEM_COPY, 6);
+static void mem_copy(VCmd *cm, u64 dst, u64 src, u64 n, u32 query) {
+  u32 *p = emit(cm, GPU_L_MEM_COPY, 7); p[6] = query;
   p[0] = (u32)dst; p[1] = (u32)(dst >> 32); p[2] = (u32)src; p[3] = (u32)(src >> 32); p[4] = (u32)n; p[5] = (u32)(n >> 32);
 }
 // [off, off + n) of a buffer the GPU may hold: its guest bytes made what the GPU has (GPU_L_BUFFER_HOME, keep)
@@ -110,7 +111,7 @@ IMP(vulkan_1, vkCmdCopyBuffer) { // (cb, src, dst, count, regions {src offset, d
       home(cm, s, so, n);
       if (dof & 3) home(cm, d, dof & ~3ull, 4);
       if ((dof + n) & 3) home(cm, d, (dof + n) & ~3ull, 4);
-      mem_copy(cm, buf_addr(d, dof), buf_addr(s, so), n); continue;
+      mem_copy(cm, buf_addr(d, dof), buf_addr(s, so), n, 0); continue;
     }
     u32 *p = emit(cm, GPU_L_COPY_BUFFER, 8);
     p[0] = d->id; p[1] = (u32)dof; p[2] = (u32)(dof >> 32); p[3] = s->id; p[4] = (u32)so; p[5] = (u32)(so >> 32); p[6] = (u32)n; p[7] = (u32)(n >> 32);
@@ -129,7 +130,7 @@ IMP(vulkan_1, vkCmdUpdateBuffer) { // (cb, buffer, offset, size, data): the byte
   void *keep = malloc(n); memcpy(keep, (void *)GP(ARG(4)), n);
   if (cm->n_stash == cm->cap_stash) { cm->cap_stash = cm->cap_stash * 2 + 8; cm->stash = realloc(cm->stash, sizeof(void *) * cm->cap_stash); }
   cm->stash[cm->n_stash++] = keep;
-  mem_copy(cm, buf_addr(b, ARG(2)), (uptr)keep, n);
+  mem_copy(cm, buf_addr(b, ARG(2)), (uptr)keep, n, 0);
 }
 static u32 subresource(VImage *im, u32 mip, u32 layer) { return mip + layer * im->mips; }   // D3D12's numbering
 // a placed footprint: buffer id, type 1, (subresource), offset lo hi, format, width, height, depth, row pitch
@@ -363,7 +364,7 @@ IMP(vulkan_1, vkQueueSubmit2) { // (queue, count, submits, fence)
 struct VState {
   VPipeline *pipe[2];
   u32 sent_pso, sent_root[2], sent_topo, bound[2], dirty[2], push_dirty;
-  u64 res[2][VSETS_MAX], smp[2][VSETS_MAX];
+  u64 res[2][VSETS_MAX], smp[2][VSETS_MAX]; VSetLayout *pushed[2][VSETS_MAX];   // (pushed: the layout of the descriptors pushed there, 0: a set is bound)
   u32 push[64];
   u64 vb[16], vb_size[16]; u32 n_vb, vb_dirty, vb_stride[16], vb_sent, vb_said[16];
   u64 ib, ib_size; u32 ib_format, ib_scan, ib_said, ib_dirty;   // ib_scan: its bytes are the app's to read (above)
@@ -415,9 +416,19 @@ IMP(vulkan_1, vkCmdBindDescriptorSets) { // (cb, bind point, layout, first set, 
       }
       res = (uptr)w;
     }
-    s->res[bp][si] = res; s->smp[bp][si] = (uptr)set->words + 32ull * l->n_res;
+    s->res[bp][si] = res; s->smp[bp][si] = (uptr)set->words + 32ull * l->n_res; s->pushed[bp][si] = 0;
     s->bound[bp] |= 1u << si; s->dirty[bp] |= 1u << si;
   }
+}
+IMP(vulkan_1, vkCmdPushDescriptorSetKHR) { // (cb, bind point, layout, set, write count, writes): a set of the command buffer's own
+  VCmd *cm = CMD(ARG(0)); VPipeLayout *pl = VOBJ(VPipeLayout, VO_PIPE_LAYOUT, ARG(2)); u32 bp = (u32)ARG(1), si = (u32)ARG(3);
+  if (!cm || bp > 1 || !pl || si >= pl->n_sets || !pl->sets[si]) return;
+  // (the descriptors pushed before stay: a copy of them, as the draws before read theirs when they run)
+  VState *s = state(cm); VSetLayout *l = pl->sets[si]; u64 bytes = 32ull * (l->n_res + l->n_smp); u32 *w = keep_bytes(cm, bytes ? bytes : 32, 32);
+  if (s->pushed[bp][si] == l) memcpy(w, (void *)(uptr)s->res[bp][si], bytes);
+  else { memset(w, 0, bytes); for (u32 b = 0; b < l->n; b++) if (l->b[b].immutable) memcpy(w + 8 * (l->n_res + l->b[b].smp), l->b[b].immutable, 32ull * l->b[b].count); }
+  VSet set = {.layout = l, .words = w}; for (u32 k = 0; k < (u32)ARG(4); k++) vk_write_set(&set, ARG(5) + (u64)VKS_VkWriteDescriptorSet * k);
+  s->res[bp][si] = (uptr)w; s->smp[bp][si] = (uptr)w + 32ull * l->n_res; s->pushed[bp][si] = l; s->bound[bp] |= 1u << si; s->dirty[bp] |= 1u << si;
 }
 IMP(vulkan_1, vkCmdPushConstants) { // (cb, layout, stages, offset, size, values)
   VCmd *cm = CMD(ARG(0)); u32 off = (u32)ARG(3), n = (u32)ARG(4);
@@ -696,8 +707,8 @@ IMP(vulkan_1, vkCmdResolveImage) { // (cb, src, layout, dst, layout, count, regi
 }
 
 // ---- queries (vulkan.c: the pool's words) ----
-static void mem_write(VCmd *cm, u64 a, u32 bytes, u32 value, u32 timestamp) {
-  u32 *p = emit(cm, GPU_L_MEM_WRITE, 6); p[0] = (u32)a; p[1] = (u32)(a >> 32); p[2] = value; p[3] = 0; p[4] = bytes; p[5] = timestamp;
+static void mem_write(VCmd *cm, u64 a, u32 bytes, u32 value, u32 timestamp) { // (a query's word)
+  u32 *p = emit(cm, GPU_L_MEM_WRITE, 7); p[6] = 1; p[0] = (u32)a; p[1] = (u32)(a >> 32); p[2] = value; p[3] = 0; p[4] = bytes; p[5] = timestamp;
 }
 IMP(vulkan_1, vkCmdBeginQuery) { // (cb, pool, query, flags): an occlusion count from 0
   VCmd *cm = CMD(ARG(0)); VQueryPool *q = VOBJ(VQueryPool, VO_QUERY_POOL, ARG(1)); u32 k = (u32)ARG(2);
@@ -720,7 +731,7 @@ IMP(vulkan_1, vkCmdResetQueryPool) { // (cb, pool, first, count): a timestamp's 
   VCmd *cm = CMD(ARG(0)); VQueryPool *q = VOBJ(VQueryPool, VO_QUERY_POOL, ARG(1)); u32 first = (u32)ARG(2), n = (u32)ARG(3);
   if (!cm || !q || first >= q->count) return; if (n > q->count - first) n = q->count - first;
   u64 a = q->words + 8ull * (q->type == VK_QUERY_TYPE_TIMESTAMP ? first : q->count + first), bytes = 8ull * n;
-  u32 *p = emit(cm, GPU_L_MEM_FILL, 5); p[0] = (u32)a; p[1] = (u32)(a >> 32); p[2] = (u32)bytes; p[3] = (u32)(bytes >> 32); p[4] = 0;
+  u32 *p = emit(cm, GPU_L_MEM_FILL, 6); p[5] = 1; p[0] = (u32)a; p[1] = (u32)(a >> 32); p[2] = (u32)bytes; p[3] = (u32)(bytes >> 32); p[4] = 0;
 }
 IMP(vulkan_1, vkCmdCopyQueryPoolResults) { // (cb, pool, first, count, buffer, offset, stride, flags)
   VCmd *cm = CMD(ARG(0)); VQueryPool *q = VOBJ(VQueryPool, VO_QUERY_POOL, ARG(1)); VBuffer *b = VOBJ(VBuffer, VO_BUFFER, ARG(4));
@@ -728,7 +739,7 @@ IMP(vulkan_1, vkCmdCopyQueryPoolResults) { // (cb, pool, first, count, buffer, o
   if (!cm || !q || !b || !b->id || first + n > q->count) return;
   for (u32 k = 0; k < n; k++) {
     u64 at = b->addr + ARG(5) + ARG(6) * k;
-    mem_copy(cm, at, q->words + 8ull * (first + k), size);
-    if (flags & VK_QUERY_RESULT_WITH_AVAILABILITY_BIT) mem_copy(cm, at + size, q->words + 8ull * (q->type == VK_QUERY_TYPE_TIMESTAMP ? first + k : q->count + first + k), size);
+    mem_copy(cm, at, q->words + 8ull * (first + k), size, 1);
+    if (flags & VK_QUERY_RESULT_WITH_AVAILABILITY_BIT) mem_copy(cm, at + size, q->words + 8ull * (q->type == VK_QUERY_TYPE_TIMESTAMP ? first + k : q->count + first + k), size, 1);
   }
 }

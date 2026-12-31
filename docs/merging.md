@@ -82,7 +82,8 @@ What tests/gates.json says (`node tools/gate.mjs --table`; `tests/run.sh gates` 
 | `rt/windows/station.c` | fast | `win32api`, `unreal64`: window stations |
 | `rt/windows/user32_more.c` | fast | `pointer`, `smallcalls`: small functions of user32 |
 | `rt/windows/registry.c` | fast | `win64api`, `unreal64`, `registrykept`, `registrykeptgfx`: the registry |
-| `rt/windows/ws2_32.c` | fast | `win32api`, `win64api`, `unreal64`, `loopback`: sockets |
+| `rt/windows/ws2_32.c` | fast | `win32api`, `win64api`, `unreal64`, `loopback`, `streams`: sockets |
+| `rt/windows/services.c` | fast | `apcs`: the service control manager |
 | `rt/windows/dsound.c` | fast | `winaudio`, `dsound3d`: DirectSound |
 | `rt/windows-x64/wasapi.c` | fast | `wasapi`: WASAPI |
 | `rt/windows-x64/network.c`, `rt/windows-x64/security.c`, `rt/windows-x64/winhttp.c` | fast | `win64api`, `unreal64`: a PC without a network, security descriptors |
@@ -99,7 +100,7 @@ What tests/gates.json says (`node tools/gate.mjs --table`; `tests/run.sh gates` 
 | `fixtures/hello/**`, `fixtures/threads/**`, `fixtures/cxx/**`, `fixtures/dll/**`, `fixtures/msvc/**`, `fixtures/bench/**`, `fixtures/bench-native/**`, `fixtures/perf32/**`, `fixtures/a64bench/**`, `recipes/hello32/**`, `recipes/hello64/**`, `recipes/linux-hello/**` | full | all: programs many steps use |
 | `tests/guard.mjs`, `tests/layout.sh`, `tests/gen.sh`, `tests/spec.sh`, `tests/catalogue.mjs`, `tests/folded.mjs` | fast | a step every gate runs |
 | `tools/gen-host-spec.mjs` | fast | it writes docs/spec/host.md, which `spec` compares with the sources |
-| `tests/dotnet.sh`, `tests/dotnet-glsl.c`, `tests/wgsl-chrome.mjs`, `fixtures/dotnet-hello/**` | fast | `dotnet`: skipped where there is no .NET SDK, as on CI's runners |
+| `tests/dotnet.sh`, `tests/dotnet-glsl.c`, `tests/wgsl-chrome.mjs`, `fixtures/dotnet-hello/**` | fast | `dotnet`: a .NET Framework program; CI installs the .NET SDK for it |
 | `tests/pagebuild.mjs`, `tests/pagebuild-builder.mjs` | fast | `pagebuild` |
 | `tests/store.sh`, `tests/files.mjs`, `tests/registry.mjs`, `tests/open-saves.mjs` | fast | `store` |
 | `tests/steam.sh` | fast | `steam` |
@@ -111,6 +112,7 @@ What tests/gates.json says (`node tools/gate.mjs --table`; `tests/run.sh gates` 
 | `fixtures/bigread/**` | fast | `bigapp`, `bigfile`, `pagereads` |
 | `tests/serve-cache.mjs` | fast | `servecache` |
 | `tests/page-reads.sh`, `tests/page-reads.mjs`, `tests/page-ahead.mjs` | fast | `pagereads` |
+| `tools/debug-run.mjs`, `tests/debug-run.mjs` | fast | `debugrun`: what is read of a debug run |
 | `tests/page-stops.sh`, `tests/page-stops.mjs`, `tests/stops.mjs` | fast | `stops` |
 | `tests/regress.sh`, `fixtures/switch/**` | fast | `node` |
 | `fixtures/loops/**` | fast | `loops` |
@@ -145,9 +147,11 @@ What tests/gates.json says (`node tools/gate.mjs --table`; `tests/run.sh gates` 
 | `fixtures/clockthreads/**`, `tests/clockthreads.sh` | fast | `clockthreads` |
 | `fixtures/threads-end/**`, `tests/threads-end.sh` | fast | `threadsend` |
 | `fixtures/waits/**`, `tests/waits.sh` | fast | `waits` |
-| `tests/widths.sh` | fast | `slots`, `loopback`, `regions` |
+| `tests/widths.sh` | fast | `apcs`, `slots`, `loopback`, `streams`, `regions` |
 | `fixtures/slots/**` | fast | `slots` |
+| `fixtures/apcs/**` | fast | `apcs` |
 | `fixtures/loopback/**` | fast | `loopback` |
+| `fixtures/streams/**` | fast | `streams` |
 | `fixtures/regions/**` | fast | `regions` |
 | `fixtures/ioport/**`, `tests/ioport.sh` | fast | `ioport` |
 | `fixtures/polls/**`, `tests/polls.sh` | fast | `polls` |
@@ -165,6 +169,8 @@ What tests/gates.json says (`node tools/gate.mjs --table`; `tests/run.sh gates` 
 | `tests/gdi/**` | fast | `gdi` |
 | `tests/d3dreflect.c` | fast | `d3dreflect` |
 | `tests/spirv.mjs`, `tests/spirv-known.txt` | fast | `spirv` |
+| `tests/spirv-inline.mjs` | fast | `spirvinline` |
+| `tests/copied.mjs` | fast | `copied` |
 | `tests/shadow.mjs` | fast | `shadow` |
 | `tests/sent.mjs` | fast | `sent` |
 | `tests/explicit.mjs` | fast | `explicit` |
@@ -178,8 +184,9 @@ What tests/gates.json says (`node tools/gate.mjs --table`; `tests/run.sh gates` 
 | `tests/gfx/d3d11-many.sh` | fast | `d3d11many` |
 | `tests/gfx/d3d11-pools.sh` | fast | `d3d11pools` |
 | `tests/gfx/gpu-replay.sh`, `tests/replay.mjs` | fast | `gpureplay` |
+| `tests/drawcost/**` | fast | `drawcost` |
 | `tests/gfx/d3d11-cbs.sh` | fast | `d3d11cbs` |
-| `fixtures/d3d11-many/**` | fast | `d3d11many`, `d3d11pools`, `gpureplay`, `d3d11cbs` |
+| `fixtures/d3d11-many/**` | fast | `d3d11many`, `d3d11pools`, `gpureplay`, `drawcost`, `d3d11cbs` |
 | `fixtures/d3d11-formats/**`, `tests/gfx/d3d11-formats.sh` | fast | `d3d11formats` |
 | `fixtures/longest-frame/**`, `tests/longest-frame.sh` | fast | `longestframe` |
 | `fixtures/pool-first/**`, `tests/pool-first.sh` | fast | `poolfirst` |

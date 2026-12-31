@@ -183,6 +183,22 @@ the style without its frame (`WM_STYLECHANGING`, `WM_STYLECHANGED`), then `SetWi
 what `EnumDisplaySettings` lists; `ChangeDisplaySettingsEx` answers success for any mode and changes nothing, as
 before (Windows would answer `DISP_CHANGE_BADMODE`).
 
+### Ray traced shadows
+
+On the native host ([native-host.md](native-host.md)) the device has ray queries, vkQuake says `Using ray queries`, and
+`r_rtshadows` (default 2) works: the light of rockets, explosions and flashes stops at walls, doors and models. A level
+has about 60 structures; about 10 are updated a frame. 72 of its 77 shaders translate now, the two with ray queries among
+them. The device there also has 10-bit lightmaps (`Using A2B10G10R10 color buffer format`): with 8 bits a light near a wall
+stopped at half its brightness. The page has them where the browser has `texture-formats-tier1`.
+
+Its image is for that host too (`[run] native`): PISCO Play opens it in a window of its own, and so does `pisco run
+vkquake --window`, full screen with `r_rtshadows 3`. The image has the 72 shaders. Without an image, full screen at the screen's own size, its settings and saves kept (`game`: the exe's folder, `id1` in it, and
+`shaders` from `tools/shader-prep.mjs game/vkQuake.exe game/SDL3.dll --out game/shaders`):
+
+```sh
+SW_GPU=native SW_WINDOW=full SW_SAVES=<folder> node web/run-node.mjs out/vkquake/app.wasm game/vkQuake.exe -fullscreen +vid_desktopfullscreen 1 +r_rtshadows 3
+```
+
 ### The shaders
 
 `tools/shader-prep.mjs` on the exe and SDL3.dll: 90 SPIR-V modules (53 fragment, 15 vertex, 22 compute). vkQuake's
@@ -197,7 +213,8 @@ What `web/gpu/spirv-prep.js` now changes before naga (the JSON's notes count the
 | Modules | The change |
 |---|---|
 | 19 | An input attachment (`Dim SubpassData`) is a 2D image fetched at the pixel's own coordinates (FragCoord). The runtime writes it as an SRV already. |
-| 35 | A struct whose first member is past offset 0 gets members in front that fill the gap. vkQuake's fragment push constants are `{ vec3 fog_color @64; float fog_density @76 }`; naga started them at 0, and every alias model was flat red. The indices into such a struct move at every level (one inside another struct). `tests/run.sh spirv` checks the bytes, `vulkan` draws with such a block (`vkpush`). A hole between two later members, or an array whose stride is more than its element, naga still closes, without a word (`tests/spirv-known.txt`). |
+| 35 | A struct whose first member is past offset 0 gets members in front that fill the gap. vkQuake's fragment push constants are `{ vec3 fog_color @64; float fog_density @76 }`; naga started them at 0, and every alias model was flat red. The indices into such a struct move at every level (one inside another struct). `tests/run.sh spirv` checks the bytes, `vulkan` draws with such a block (`vkpush`). |
+| 10 | The same for a hole between two members, and at the end of an array's element when the stride is more than its size. The world's vertex shader has `{ mat4 mvp @0; uint instance_base @84 }`, and naga put the second at 64, where the fog's red is (0.3 on a map without fog). Each door, lift and moving wall was drawn with a transform that is not there, and was gone. An array of numbers with such a stride, outside a uniform block, naga still closes, without a word (`tests/spirv-known.txt`). |
 | 2 | A uniform texel buffer (`Dim Buffer`) is a read-only storage buffer of words, read by a function that decodes the format the view has (the override `<name>_format`, a DXGI format the back end sets). |
 | 2 | An array of images or samplers is one binding an element, at `@binding(901)` and up for the elements past the first. A dynamic index picks among them with `select`. |
 | 9 | An `OpSpecConstantOp` of 32-bit scalars stays a specialisation constant: a WGSL override initialised from the others (`world.frag` and its 4 OIT variants, `fte_particles.frag`, `ssao_evaluate.comp` and a variant of each). In `world.frag` it is `override_type: f32 = select(2f, 8f, ...)` of the constant `@id(4)`. |

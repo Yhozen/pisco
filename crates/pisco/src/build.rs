@@ -51,8 +51,17 @@ fn executable(m: &std::fs::Metadata) -> bool { use std::os::unix::fs::Permission
 fn executable(_: &std::fs::Metadata) -> bool { false }
 #[cfg(unix)]
 pub fn symlink(target: &str, at: &Path) -> std::io::Result<()> { std::os::unix::fs::symlink(target, at) }
+/// (on Windows a symlink needs a right most accounts have not; a junction, a link to a folder by its whole path, does
+/// not: the store's link to its blobs is one)
+#[cfg(windows)]
+pub fn symlink(target: &str, at: &Path) -> std::io::Result<()> {
+    let to = at.parent().unwrap_or(Path::new(".")).join(target);
+    if !to.is_dir() { return Err(std::io::ErrorKind::Unsupported.into()); }
+    let o = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(std::path::absolute(at)?).arg(crate::kit::named(to.canonicalize()?)).output()?;
+    if o.status.success() { Ok(()) } else { Err(std::io::Error::other(String::from_utf8_lossy(&o.stderr).trim().to_string())) }
+}
 /// (a link is a Linux drive's: a page does not build one)
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub fn symlink(_: &str, _: &Path) -> std::io::Result<()> { Err(std::io::ErrorKind::Unsupported.into()) }
 /// This process's id in the names of what it makes half way. Under WASI there is none: a page builds one app at a
 /// time, and its phases, each a process of its own, take up the same half-made parts
@@ -847,15 +856,13 @@ fn lift(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, run: &d
             if let Some(p) = h.parent() { if !sys_dirs.iter().any(|d| d == p) { sys_dirs.push(p.to_path_buf()); } }
         }
     }
-    // [code] load: DLLs the app loads itself, by their path below the exe's folder
+    // [code] load: DLLs the app loads itself, by their path below the exe's folder or their whole path
     let mut loads: Vec<String> = Vec::new();
     for l in &r.load {
-        let rel = l.replace('\\', "/");
         // by its path on the drive first: a file a cab step placed is kept beside the extraction, not in the exe's folder
-        let exe_dir = recipe::drive_path(&r.exe)?.rsplit_once('/').map(|x| x.0.to_string()).unwrap_or_default();
-        let guest = if exe_dir.is_empty() { rel.clone() } else { format!("{exe_dir}/{rel}") };
+        let (guest, rel) = recipe::loaded(&r.exe, l)?;
         let placed = ex.files.iter().find(|(g, _)| g.eq_ignore_ascii_case(&guest)).map(|(_, h)| h.clone());
-        let host = placed.or_else(|| find_ci(dir, &rel)).ok_or(format!("[code] load: {l}: not in the app's folder"))?;
+        let host = placed.or_else(|| find_ci(dir, &rel)).ok_or(if l.contains(':') { format!("[code] load: {l}: not on the app's drive") } else { format!("[code] load: {l}: not in the app's folder (a DLL in another one is given by its whole path)") })?;
         loads.extend(["--load".into(), format!("{}={rel}", host.display())]);
         images.push((rel.to_ascii_lowercase(), host));
     }
@@ -869,6 +876,7 @@ fn lift(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, run: &d
     if t.wasm64.is_some() { key.push_str("wasm64\n"); }
     if let Some(b) = r.base_address { args.extend(["--base".into(), format!("{b:x}")]); }
     for d in r.dll.keys() { args.extend(["--builtin".into(), d.clone()]); }
+    if r.ordered { args.push("--ordered".into()); }
     if std::env::var_os("PISCO_TRACE_PC").is_some() { args.push("--trace-pc".into()); }   // each block notes its address (debugging a trap)
     let mut dll_dirs: Vec<String> = Vec::new();   // not in the key: where the files are differs between machines
     for d in &sys_dirs { dll_dirs.extend(["--dll-dir".into(), format!("{}=c:/WINDOWS/system32", d.display())]); }
@@ -1270,6 +1278,7 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
     // (the library `steam`: the app the host asks the local Steam client about; said only for such an image)
     if let Some(d) = &r.cwd { config["run"]["cwd"] = json!(d); }
     if let Some(a) = r.steam_app { config["run"]["steam_app"] = json!(a); }
+    if let Some(n) = &r.native { config["run"]["native"] = json!(n); }
     let cfg = lay.put_json(oci::CONFIG, &config, &[])?;
     let mut descs: Vec<_> = layers.iter().map(|b| b.descriptor()).collect();
     descs.push(module.descriptor());
@@ -1565,13 +1574,14 @@ fn translate_shaders(root: &Path, r: &Recipe, ex: &Extracted, cache: &Path, run:
     let mut key = String::from("shaders.translate\n");
     for f in ["tools/shader-prep.mjs", "tools/dxbc-wgsl/dxbc2wgsl.mjs", "web/gpu/dxbc2wgsl.js", "target/dxil2spv", "web/gpu/spirv.js", "web/gpu/spirv-prep.js", "web/sha256.mjs", "packaging/toolchain.lock"] { if let Ok(d) = std::fs::read(root.join(f)) { key.push_str(&format!("{f} {}\n", oci::sha256(&d))); } }
     for (g, h) in &files { key.push_str(&format!("{g} {}\n", oci::file_sha256(h)?)); }
+    for d in &r.without { key.push_str(&format!("without {d}\n")); }
     let key = oci::sha256(key.as_bytes());
     let dir = cache.join("shaders").join(format!("files-{}", &key[..32]));
     let t = Instant::now();
     if dir.is_dir() { say(&format!("shaders: {} files' shaders, cached ({})", files.len(), &key[..16])); return Ok(Some(dir.join("shaders"))); }
     let tmp = tmp_name(&dir); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
     let log = tmp.join("prep.log");
-    let o = run.run(Job::new("node", Path::new("node"), "tools/shader-prep.mjs").arg(root.join("tools/shader-prep.mjs")).args(files.iter().map(|(_, h)| h.as_os_str())).arg("--out").arg(tmp.join("shaders")).log(&log))?;
+    let o = run.run(Job::new("node", Path::new("node"), "tools/shader-prep.mjs").arg(root.join("tools/shader-prep.mjs")).args(files.iter().map(|(_, h)| h.as_os_str())).arg("--out").arg(tmp.join("shaders")).args(r.without.iter().flat_map(|d| ["--without", d.as_str()])).log(&log))?;
     if !o.ok { return Err(format!("[shaders] translate: tools/shader-prep.mjs failed: see {}", log.display())); }
     let line = String::from_utf8_lossy(&o.stdout).lines().last().unwrap_or("").split(" -> ").next().unwrap_or("").trim_start_matches("shader-prep: ").to_string();
     publish(&tmp, &dir)?;

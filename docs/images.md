@@ -184,13 +184,13 @@ its program. What the machine needs besides:
 | To | Needs |
 |---|---|
 | run an app (`pisco run`) | Node 24 (`--chrome`: Google Chrome too) |
+| play one in a window of its own (`pisco run --window`) | Node 24 and the native host's add-on ([native-host.md](native-host.md)), on Windows or Linux |
 | see and play one (`pisco open`) | a browser with WebGPU (`pisco` serves the page itself) |
 | build one (`pisco build`, `pisco install` of an app that is built here) | curl and tar. The compiler is fetched ([below](#the-toolchain)); the installers are read by `pisco`, and the import table and the recipe's CPU are made by it (`pisco gen`: no bash or Python 3 since BP1) |
 | take a recipe from a git source | git |
 
-A Homebrew formula over v0.2.0's archives, `packaging/homebrew/pisco.rb`, declares Node, innoextract and
-cabextract (v0.3.0 reads the installers itself, so a formula for it needs only Node); on macOS, bash, Python 3,
-curl, tar and git are the system's. It is not published (no tap yet).
+A Homebrew formula over v0.5.0's archives, `packaging/homebrew/pisco.rb`, declares Node, the one thing `pisco`
+needs that macOS has not (curl, tar and git are the system's). It is not published (no tap yet).
 [research/homebrew.md](research/homebrew.md) has what it was tried on and what publishing it takes.
 
 The experimental release runs apps with no Node at all ([the Bun host](#the-experimental-bun-host)).
@@ -213,7 +213,8 @@ pisco launcher                       # PISCO Play's pages, games only, in Chrome
 **Run or open.** `pisco run <app>` is the Node host. It has no screen and no keyboard: a program that prints
 (the hellos, fastfetch, cowsay) is all there, and an app that draws (Doom, Narbacular Drop, Tag) runs unseen, its
 frames going to a null GPU. That is what the tests and scripted sessions use, and `pisco run` says so when such an
-app is started from a terminal. `pisco open <app> [--port <n>] [--browser <name> | --no-browser] [-- arguments]` is for a person: it
+app is started from a terminal. With `--window` it is on the native host: full screen, with the keyboard, the mouse and the
+sound ([native-host.md](native-host.md)). `pisco open <app> [--port <n>] [--browser <name> | --no-browser] [-- arguments]` is for a person: it
 serves the player (`web/browser`, [player.md](player.md)) and the app on this machine at
 `http://127.0.0.1:7472/play/<version>/?app=<app>`, as the tree of [an image over HTTP](spec/image.md#an-image-over-http).
 `pisco` serves it itself: Node is not needed to see and play an app. When a `pisco serve` of the same version is
@@ -311,6 +312,7 @@ release, and is on `main`:
 4. Check from a machine with no checkout: `install.sh`, `pisco install hello32`, `pisco run hello32`,
    `pisco search`. On the site: `/catalogue/index.json` names the version and a `builder`, `/play/<version>/builder.json`
    and `/play/<version>/builder/` answer, and the store's Play opens an app.
+5. Change the four urls and sha256 of `packaging/homebrew/pisco.rb` (the release's `SHA256SUMS`), in a pull request.
 
 Both workflows can be run by hand as dry runs first (Actions, "Run workflow"): release.yml keeps the archives as
 the run's artifacts, and publish.yml pushes to a test registry inside each job.
@@ -337,6 +339,11 @@ key holds). A release's archive is one kit. `pisco` uses, in order: `SW_ROOT`; t
 `$PISCO_HOME/kit/<its version>`. `pisco --version` says which. Outside a checkout there is no `cargo`: the lifter is
 the kit's, its cache is `$PISCO_HOME/cache`, and `pisco build` writes `out/images/<name>` in the current folder. A
 build from a kit makes the image a checkout of the same commit makes, to the byte (`tests/store.sh`).
+
+A kit for Windows is made on Linux: `pisco kit <folder> --bin <the folder of pisco.exe and pisco-steam.exe>`, the two
+built with `cargo build --release -p pisco --target x86_64-pc-windows-gnullvm` and llvm-mingw. It has no lifter, so it plays
+apps and builds none. An image built elsewhere is installed from its folder: `pisco install <image folder>`. `--native
+<folder>` puts the native host's add-on in a kit, `--launcher <folder>` PISCO Play's pages.
 
 ### The experimental Bun host
 
@@ -413,7 +420,9 @@ Both are pisco 0.2.0, so each replaces the other in `$PISCO_HOME/kit/0.2.0`; ins
 The tools a build runs are listed in `packaging/toolchain.lock`, each by its publisher's URL and sha256 for each OS
 and CPU it has a binary for. `tools/setup-toolchain.sh` reads the same list. When a build first needs a tool that is
 not on the machine, `pisco` fetches it into `$PISCO_HOME/toolchain/`. It checks the sha256 before it unpacks the
-archive, and refuses a download with another sha256 without keeping it:
+archive, and refuses a download with another sha256 without keeping it. A download that fails in a way a second try
+can mend (no connection, one cut short, a server's 403, 408, 429 or 5xx) is tried again after 1, 3 and 9 seconds; a
+dead link (404) is not:
 
 | Tool | When | Where it comes from |
 |---|---|---|
@@ -445,6 +454,7 @@ repository's `sources.toml` lists, which the kit carries ([spec/distribution.md]
 blobs/sha256/<digest>   every app's blobs, once: apps FROM one base share its layer, apps that name a library its layer
 apps/<name>/            an image layout whose blobs/ is a link to ../../blobs: a host reads it as any image folder
 saves/<name>/           what the app keeps between runs (SW_SAVES; `--saves` says another place), kept across installs
+logs/<name>.log         what the app printed the last time PISCO Play ran it in a window of its own
 tmp/                    an install builds here, then moves the app into apps/ by one rename
 inputs/sha256/<sha256>  each pinned file input an install was given or fetched (a hard link when it can be), so
                         installing again needs no --input; removing an app leaves them (they are the user's files)

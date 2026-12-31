@@ -55,10 +55,10 @@ if has chrome; then
       elif [ $n = 1 ]; then result chrome "start 1" PASS "$alone; what they wrote and what was read as Direct3D's rules give it"
       else
         # (made: by the warm-up; before: a draw asked for one first, which is as good)
-        w=$(grep -o 'warm-up: [0-9]* of [0-9]* recorded made.*; foresight' $o); k=$(grep -c '"vertex"' $d/pipelines1.txt)
+        w=$(grep -o 'warm-up: [0-9]* of [0-9]* recorded made.*; foresight' $o); k=$(grep -c '^[0-9]* [0-9]* {' $d/pipelines1.txt); c=$(grep -c '"compute":{' $d/pipelines1.txt)
         made=$(sed -n 's/^warm-up: \([0-9]*\) of.*/\1/p' <<< "$w"); before=$(sed -n 's/.*, \([0-9]*\) drawn with before.*/\1/p' <<< "$w")
-        if [ "$k" = 0 ] || [ "$((made + before))" != "$k" ] || grep -q failed <<< "$w"; then result chrome "start 2" FAIL "$w, $k in the record: $o"
-        else result chrome "start 2" PASS "the first's $k recorded pipelines made, none failed; the same lines"; fi
+        if [ "$c" = 0 ] || [ "$k" = "$c" ] || [ "$((made + before))" != "$k" ] || grep -q failed <<< "$w"; then result chrome "start 2" FAIL "$w, $k in the record: $o"
+        else result chrome "start 2" PASS "the first's $k recorded pipelines made, $c of them compute, none failed; the same lines"; fi
       fi
     done
     ran=1

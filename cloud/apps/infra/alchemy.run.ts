@@ -2,9 +2,10 @@
 import { providers, R2, state, Worker } from "@alchemy.run/cloudflare";
 import { Stack } from "alchemy";
 import { Effect } from "effect";
+import DebugLive, { Debug } from "../debug/src/worker.ts";
 import { compatibilityDate } from "../site/src/compatibility.ts";
+import { deployment } from "./deployment.ts";
 
-export const productionStage = "prod";
 export const productionDomain = "pisco.rccpr.tech";
 
 const site = (relative: string) => new URL(`../site/${relative}`, import.meta.url).pathname;
@@ -16,9 +17,7 @@ export default Stack(
     state: state({ workerName: "alchemy-state-store-pisco" }),
   },
   Effect.gen(function* () {
-    const { stage } = yield* Stack;
-    const production = stage === productionStage;
-    const prefix = production ? "pisco" : `pisco-${stage}`;
+    const { prefix, production } = yield* deployment;
 
     const files = yield* R2.Bucket("Files", { name: `${prefix}-files` });
 
@@ -31,6 +30,9 @@ export default Stack(
       observability: { enabled: true },
       ...(production ? { domain: productionDomain, workersDev: false } : { workersDev: true }),
     });
+
+    // Debug runs (README.md): its Worker, its bucket and its list of testers. The site has no part in them.
+    yield* Debug.pipe(Effect.provide(DebugLive));
 
     return { url: worker.url, bucket: files.bucketName };
   }),

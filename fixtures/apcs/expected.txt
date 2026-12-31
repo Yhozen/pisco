@@ -1,0 +1,41 @@
+nothing queued: SleepEx 0, WaitForSingleObjectEx 258
+queued: 1, not run by SleepEx(0, FALSE): 0 nor by a plain wait: 258 0; SleepEx: 0xc0, ran 12
+an event that is set, and a call: 0xc0 ran 3, then 0x0 ran 3
+a call that sets the event: 0xc0 ran 7, then 0x0
+a call that queues another: 0xc0 ran 12345, then 0x0 ran 12345
+another thread in SleepEx: queued 1, it got 0xc0, ran 4, ended 5; to a thread that has ended: 0 error 31
+in WaitForSingleObjectEx: 0xc0, ran 6
+in a plain wait, then SleepEx: 25801
+queued before the thread starts: 108
+no thread: 0 error 6; an event: 0 error 6
+SignalObjectAndWait: 0, alertable 0xc0 ran 1, signalled 0, a mutex let go: 258, one not held: 0xffffffff error 288, a semaphore: 0, a thread: 0xffffffff error 6
+GetQueuedCompletionStatusEx: 0 error 192, 0, ran 2
+OpenSCManagerA CONNECT: a handle error 0
+  OpenServiceA of none: 0 error 1060
+  of no name: 0 error 123
+  of a bad name: 0 error 123
+  of NULL: 0 error 487
+  close 1 error 0
+OpenSCManagerA ENUMERATE: a handle error 0
+OpenSCManagerA CREATE_SERVICE: 0 error 5
+OpenSCManagerA LOCK: 0 error 5
+OpenSCManagerA QUERY_LOCK: a handle error 0
+OpenSCManagerA BOOT: 0 error 5
+OpenSCManagerA ALL_ACCESS: 0 error 5
+OpenSCManagerA GENERIC_READ: a handle error 0
+OpenSCManagerA GENERIC_WRITE: 0 error 5
+OpenSCManagerA GENERIC_EXECUTE: 0 error 5
+OpenSCManagerA GENERIC_ALL: 0 error 5
+OpenSCManagerA 0: a handle error 0
+OpenSCManagerA MAXIMUM_ALLOWED: a handle error 0
+ServicesActive: 1 error 0
+Other: 0 error 123
+OpenServiceA(0): 0 error 6
+QueryServiceStatus(0): 0 error 6
+StartServiceA(0): 0 error 6
+ControlService(0): 0 error 6
+CloseServiceHandle(0): 0 error 6
+OpenEventA none: 0 error 2
+one of its own: 1
+QueryFullProcessImageNameA: 1 1
+  too small: 0 error 122, 3

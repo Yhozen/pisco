@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# A change to wgpu-hal 31.0.1 (https://github.com/gfx-rs/wgpu, MIT OR Apache-2.0, and so is this): the builds of acceleration structures in
+# order on Metal (gfx-rs/wgpu#9215; docs/native-host.md). tools/build-native-gpu.sh applies it on a Mac.
+--- a/src/metal/command.rs
++++ b/src/metal/command.rs
+@@ -154,6 +154,29 @@
+     }
+ }
+ 
++/// PISCO: each encoder of acceleration structures waits for the one before it, in this command buffer or an earlier one.
++/// Metal orders by the resources an encoder names, and a top level build names the structures in it by numbers only
++/// (gfx-rs/wgpu#9215). One fence for the process: the add-on has one device, and encodes and submits on one thread.
++struct Builds {
++    fence: std::sync::OnceLock<Retained<ProtocolObject<dyn objc2_metal::MTLFence>>>,
++}
++unsafe impl Send for Builds {}
++unsafe impl Sync for Builds {}
++static BUILDS: Builds = Builds {
++    fence: std::sync::OnceLock::new(),
++};
++impl Builds {
++    // (none before the first has ended: a fence nobody updates is waited for without end)
++    fn wait(&self, encoder: &ProtocolObject<dyn MTLAccelerationStructureCommandEncoder>) {
++        if let Some(fence) = self.fence.get() {
++            encoder.waitForFence(fence);
++        }
++    }
++    fn update(&self, encoder: &ProtocolObject<dyn MTLAccelerationStructureCommandEncoder>) {
++        encoder.updateFence(self.fence.get_or_init(|| encoder.device().newFence().unwrap()));
++    }
++}
++
+ impl super::CommandEncoder {
+     pub fn raw_command_buffer(&self) -> Option<&ProtocolObject<dyn MTLCommandBuffer>> {
+         self.raw_cmd_buf.as_deref()
+@@ -277,6 +300,7 @@
+             autoreleasepool(|_| {
+                 self.state.acceleration_structure_builder =
+                     cmd_buf.accelerationStructureCommandEncoder().to_owned();
++                BUILDS.wait(self.state.acceleration_structure_builder.as_ref().unwrap());
+             });
+         }
+         self.state.acceleration_structure_builder.clone().unwrap()
+@@ -284,6 +308,7 @@
+ 
+     pub(super) fn leave_acceleration_structure_builder(&mut self) {
+         if let Some(encoder) = self.state.acceleration_structure_builder.take() {
++            BUILDS.update(&encoder);
+             encoder.endEncoding();
+         }
+     }
+@@ -1954,6 +1979,8 @@
+         &mut self,
+         _barriers: crate::AccelerationStructureBarrier,
+     ) {
++        // (the next one waits for it: a fence orders encoders, not what is in one)
++        self.leave_acceleration_structure_builder();
+     }
+ 
+     unsafe fn read_acceleration_structure_compact_size(

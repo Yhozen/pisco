@@ -48,6 +48,9 @@ The second was answered by one run standing at that view, with the graphics card
 7. **Link, do not build.** Keep the compiled code of a game while the lifter and `rt/*.h` stay the same.
 8. **Prefer an engine that is known.** Most of what Gothic asked for is in the runtime now, for every program. The next game
    on Unreal Engine 5 and Direct3D 11 should meet less of it. That is an expectation: no second one was tried.
+9. **Look first for what the app brings to measure itself.** (Added 2026-12-30.) A benchmark of its own with fixed scenes, a
+   way to start at a scene, a port of it elsewhere to compare with, its source if it is open. With [Horizon](horizon.md#what-having-the-source-gave)
+   the repeatable benchmark was worth the most, and that needs no source.
 
 ## Where these stand
 
@@ -56,4 +59,4 @@ The second was answered by one run standing at that view, with the graphics card
 | 1 | in `main` since 27 December; the graphics card's time still needs scripts of the port |
 | 3, 5 | not begun |
 | 6 | under way |
-| 2, 4, 7, 8 | habits, nothing to build |
+| 2, 4, 7, 8, 9 | habits, nothing to build |
