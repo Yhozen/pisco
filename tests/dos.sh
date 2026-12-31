@@ -59,7 +59,8 @@ hook[header + 0xF4:header + 0xF4 + len(fixups)] = fixups
 # Code the program makes as it runs, as Daggerfall scales a picture: a row of three columns, each `mov al,[esi+n]`, a `jz`
 # over the rest for 0 and one for 255, a table, and stores of 3 bytes. Its bytes lie in the data in disguise. Only the
 # third column may draw: 3 times 14. The CF its last compare leaves is looked at too. In `made-stop` a `nop`, which that
-# code never has, stands for the `ret`: the app must stop there.
+# code never has, stands for the `ret`: the app must stop there. `made-empty` is a row of no columns, a `ret` alone: it
+# returns with the flags as they were, which this program ends with 1 for.
 row = b"".join(bytes.fromhex("8a86") + struct.pack("<I", n) + bytes.fromhex("0ac0 7414 3cff 7410 d7 8887") + struct.pack("<I", 3 * n)
                + bytes.fromhex("8ae0 668987") + struct.pack("<I", 3 * n + 1) for n in range(3))
 code = bytes.fromhex("be 00000000 bf 00000000 b9 60000000 ac 3455 8807 47 e2f8 83ef60 bd 00000000 897d3c"
@@ -71,7 +72,7 @@ made = bytearray(hook)
 struct.pack_into("<I", made, header + 0x2C, 0x200)
 struct.pack_into("<3I", made, header + 0xE8, 0, len(fixups), len(fixups))
 made[header + 0xF4:header + 0xF4 + len(fixups)] = fixups
-for name, last in ("made", 0xC3), ("made-stop", 0x90):
+for name, row, last in ("made", row, 0xC3), ("made-empty", b"", 0xC3), ("made-stop", row, 0x90):
     module = bytearray(0x200)
     module[:0x60] = bytes(b ^ 0x55 for b in (row + bytes([last])).ljust(0x60, b"\0"))
     module[0x70:0x73] = bytes((0, 255, 2))
@@ -182,8 +183,11 @@ stops = {   # what each writes is no field and no instruction lifted beside the 
 }
 # how many of the timer's interrupts have come when the program first sees one: its own handler counts them
 ticks = "bd01000000 b805020000 b308 8cc9 ba<tick> cd31 fb a1<count> 85c0 74f7 b44c cd21 tick: 50 ff05<count> b020 e620 58 cf count: 00000000"
+# how many come in three seconds of the clock (int 21h, 2Ch): as many with the quirk as without
+rate = """bd01000000 b805020000 b308 8cc9 ba<tick> cd31 fb b42c cd21 88f3 w1: b42c cd21 38de 0f84>w1 31c0 a3<count> b703 next: 88f3
+  w2: b42c cd21 38de 0f84>w2 fecf 0f85>next a1<count> b44c cd21 tick: 50 ff05<count> b020 e620 58 cf count: 00000000"""
 cases = " ".join(f"b1{k:02x} e9>after align:" for k in range(32))
-for program, text in {"written": source, "ticks": ticks + end, **{name: text + end for name, text in stops.items()}}.items():
+for program, text in {"written": source, "ticks": ticks + end, "rate": rate + end, **{name: text + end for name, text in stops.items()}}.items():
     words = [w for line in text.splitlines() for w in line.split(";")[0].replace("CASES", cases).split()]
     code, labels, refs = bytearray(), {"stack": 0x1000}, []
     for word in words:
@@ -220,6 +224,9 @@ for method in jump fallthrough hook made written; do
   SW_STRICT=1 SW_CLOCK=16667 timeout 30 node web/run-node.mjs "$out/$method/app.wasm" "$exe" || status=$?
   [ "$status" = 42 ] || { echo "$method: got exit $status, expected 42" >&2; exit 1; }
 done
+tools/build-app.sh "$out/made-empty.exe" "$out/made-empty"
+status=0; SW_STRICT=1 SW_CLOCK=16667 timeout 30 node web/run-node.mjs "$out/made-empty/app.wasm" "$out/made-empty.exe" || status=$?
+[ "$status" = 1 ] || { echo "made-empty: got exit $status, expected 1" >&2; exit 1; }
 echo "DOS: carry flag survives a jump and fall-through into a lifted entry; a routine behind a table is called through a field; a row of a picture is drawn by code the program made"
 stop() {   # it must trap, not end by itself with what the linked code gives
   tools/build-app.sh "$out/$1.exe" "$out/$1" > "$out/$1.build.log" 2>&1 || { echo "$1: build failed ($out/$1.build.log)"; return 1; }
@@ -247,9 +254,13 @@ exe = 'C:\TICKS\TICKS.EXE'
 [quirks]
 ticks_at_once = 5
 T
-for n in 1 5; do   # (its exit status is how many it saw at first)
-  RECIPE=$([ $n = 5 ] && echo "$out/ticks/recipe.toml" || true) tools/build-app.sh "$out/ticks.exe" "$out/ticks$n"
-  status=0; SW_STRICT=1 SW_CLOCK=16667 timeout 30 node web/run-node.mjs "$out/ticks$n/app.wasm" "$out/ticks.exe" || status=$?
+run() { status=0; SW_STRICT=1 SW_CLOCK=16667 timeout 60 node web/run-node.mjs "$out/$1/app.wasm" "$out/$2.exe" || status=$?; }
+for n in 1 5; do
+  r=$([ $n = 5 ] && echo "$out/ticks/recipe.toml" || true)
+  for p in ticks rate; do RECIPE=$r tools/build-app.sh "$out/$p.exe" "$out/$p$n"; done
+  run "ticks$n" ticks   # (its exit status is how many it saw at first)
   [ "$status" = $n ] || { echo "ticks: $status of the timer's interrupts at once, expected $n" >&2; exit 1; }
+  run "rate$n" rate     # 18.2 a second for 3 seconds are 54 or 55; the first and the last group may be cut
+  [ "$status" -ge $((54 - n)) ] && [ "$status" -le $((55 + n)) ] || { echo "rate: $status of the timer's interrupts in 3 seconds, $n at once: expected 54 or 55, give or take $n" >&2; exit 1; }
 done
-echo "DOS: the timer's interrupts come one at a time, and five together with the quirk ticks_at_once = 5"
+echo "DOS: the timer's interrupts come one at a time, and five together with the quirk ticks_at_once = 5, as many in a second"

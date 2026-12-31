@@ -53,7 +53,8 @@ int dos_call_made(Cpu *c, u32 t) {
   const u32 ds = (u32)c->sb[3], esi = (u32)R[RSI], edi = (u32)R[RDI], ebx = (u32)R[RBX];
   u32 ip = t, eax = (u32)R[RAX]; int zf = 0, last = 0, n = 0; u8 seen = 0;   // last: what set the flags last (1 or, 2 cmp), on seen
   #define B(k) M8(ip + (k))
-  if (B(0) != 0x8A || B(1) != 0x86) return 0;   // (each row begins so: another program's fault is told as before)
+  // (each row begins so; one whose columns all have no width is a `ret` alone. Another program's fault is told as before)
+  if (B(0) != 0xC3 && (B(0) != 0x8A || B(1) != 0x86)) return 0;
   for (;; n++) switch (B(0)) {
     case 0x8A:
       if (B(1) == 0x86) { eax = (eax & ~0xFFu) | M8(ds + esi + M32(ip + 2)); ip += 6; continue; }   // mov al,[esi+n]
