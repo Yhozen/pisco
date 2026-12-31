@@ -33,6 +33,14 @@ Shadow Warrior Classic Redux ran on a graphics card for the first time, at 871 f
 <li><code>tools/record.mjs</code> films an app while it is played, with its sound.</li>
 </ul>
 
+<h3>World of Goo plays its first level <span class="d">2026-12-31</span><span class="tag">PR #698</span></h3>
+<p>World of Goo (2008), Steam's 64-bit build for Windows, builds from your own installed copy and runs in Chrome, drawn with OpenGL. A script made a
+player, built the first level's tower to the pipe with the mouse and finished it, at 60 frames a second on a PC with an RTX 5080 Laptop. The
+player and the finished level were there at the next start.</p>
+<p>At its start the game asks Steam whether it may run. PISCO passes that question to the Steam client on your computer, and only Steam's yes is a yes.</p>
+<p>The levels after the first were not tried, and nobody has played it by hand yet. The details are in
+<a href="https://github.com/Yhozen/pisco/blob/main/docs/world-of-goo.md">docs/world-of-goo.md</a>.</p>
+
 <h3>Steam says yes on Windows <span class="d">2026-12-30</span><span class="tag">PR #692</span></h3>
 <p>A game that asks Steam whether it may start can now be answered on Windows. <code>pisco-steam</code> puts the question to the Steam
 the person is signed in to there, with the same calls and the same rules as on Linux: only its yes is a yes. Before, the
@@ -428,6 +436,17 @@ for it: with other work on the machine 26 of 40 runs failed, nearly all for this
 script's first moments no longer leaves a Chrome behind. When Chrome itself dies, the run ends at once and says so. It
 used to wait for its time limit.</p>
 
+<h3>What the page's GPU back end costs a draw, measured without a GPU <span class="d">2026-12-27</span><span class="tag">PR #621</span></h3>
+<p><code>tests/run.sh drawcost</code> draws GPU captures of three programs of our own again with the page's back end
+(<code>web/gpu/backend.js</code>), in Node, over a WebGPU device that only counts and notes what it is asked. No browser and no GPU
+are needed, so a change to the back end's speed can be measured on any machine, and one that should change none of its
+calls can be checked by drawing one capture before it and after it: the device keeps a hash of every call, in order,
+with its arguments. Of data that is written it notes the kind and the length, not the bytes. (Two captures of a program
+differ, so two runs of the step do not have the same hash.)</p>
+<p>The programs are <code>record64</code>, a frame with a game's counts (2,353 draws in 830 passes), <code>pools32</code> and <code>many64</code>. Each
+capture is drawn twice, and the two must ask the device the same. Then the back end's time a frame and a draw is
+printed; it is not checked, as a machine's load moves it. On our cloud machine <code>record64</code> takes about 9 us a draw.</p>
+
 <h3>The Windows files, where Steam has a game's Linux build <span class="d">2026-12-27</span><span class="tag">PR #614</span></h3>
 <p>Some games have a build each for Windows, Linux and the Mac, and Steam installs the one for your computer. <code>pisco</code> took that
 folder and stopped at a missing <code>.exe</code>, even with the Windows files downloaded beside it.</p>
@@ -748,6 +767,21 @@ takes your own installed copy. It runs as on a PC without Steam: nobody is signe
 card the page draws 5 to 6 frames a second; on an RTX 5080 Laptop 240, its display's rate. By keys sent step by
 step it went on into the big mine and up to the town, where the game saves; that game was there after a restart. No
 person has played it yet, and it was not tried with a gamepad.</p>
+
+<h3>Super Meat Boy, from your own copy, through its first level <span class="d">2026-12-25</span><span class="tag">PR #683</span></h3>
+<p>A recipe for Super Meat Boy (2010, the 32-bit Windows version), which builds from the folder Steam installed and two cabinets
+of Microsoft's DirectX redistributable. Scripted keys take it from the start through its scenes and menus, play level 1-1 to
+its end and go on to 1-2, with nothing left unanswered. Its save is there at the next start. On an RTX 5080 Laptop it draws
+60 frames a second. No person has played it yet, and nothing is compared with Wine.</p>
+<p>What the runtime for 32-bit Windows gained:</p>
+<ul>
+<li><b>Direct3D 9's shader model 3</b>, vertex and pixel, its rules drawn and read back in <code>tests/run.sh d3d9pixels</code></li>
+<li><b>XAudio2 2.7</b>, with Microsoft's ADPCM, submix voices and callbacks (<code>tests/run.sh xaudio27</code>)</li>
+<li>a sampler with no texture reads black; its draws were left out before</li>
+<li><code>EnumDisplaySettings</code> lists the modes that fit the recipe's <code>display</code>, not always up to 1600x1200</li>
+<li>DirectInput lists the mouse and the keyboard; registered waits, timer queues, event tracing and <code>xinput9_1_0.dll</code></li>
+</ul>
+<p><a href="https://github.com/Yhozen/pisco/blob/main/docs/super-meat-boy.md">docs/super-meat-boy.md</a> has what was measured.</p>
 
 <h3>OpenGL for 64-bit programs <span class="d">2026-12-25</span><span class="tag">PR #690</span></h3>
 <p>The 64-bit Windows runtime has an OpenGL of its own, 2.1 as a program with GLSL shaders uses it: shaders are translated to
