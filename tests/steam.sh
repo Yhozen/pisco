@@ -107,7 +107,7 @@ fi
 [ $bad = 0 ] && echo "steam: SW_ROOT and PISCO_HOST stop such an app; NODE_OPTIONS, PISCO_NPM and LD_PRELOAD do not reach the question"
 
 # 6. the local server: this pisco's, and the copy's with the stand-in. Each has a store and a port of its own
-port=$((20000 + RANDOM % 20000))
+port=$((20000 + RANDOM % 12000))   # (below 32768, from where Linux gives ports to outgoing connections: one of those was taken in CI)
 serve() { # name, pisco, port: pisco open's page; its address in $T/<name>.url
   : > $T/$1.out   # (else the loop can read an earlier run's address before this server's shell has emptied the file)
   PISCO_HOME=$root/$T/home-$1 $2 open $T/image --no-browser --port $3 > $T/$1.out 2>&1 & pids+=($!)
@@ -117,7 +117,7 @@ serve() { # name, pisco, port: pisco open's page; its address in $T/<name>.url
 mkdir "$C/launcher"; cp "$tmp/pages/index.html" "$C/launcher/"   # (the kit's own launcher, as the launcher's app names it)
 serve no $P $port; PISCO_LAUNCHER=$C/launcher serve yes "$C/bin/pisco" $((port + 1))
 S=http://127.0.0.1:$port; tok=$(curl -s $S/v1/token | node -pe 'JSON.parse(require("fs").readFileSync(0)).token')
-ask() { curl -s -o $T/s.body -w '%{http_code}' "$@"; }
+ask() { : > $T/s.body; curl -s -o $T/s.body -w '%{http_code}' "$@"; }   # (no answer leaves no earlier one)
 name=$(sed -n 's/.*[?&]app=\([^& ]*\).*/\1/p' $T/no.url | head -1); A=$S/v1/apps/$name/steam
 [ "$(ask -X POST $A)" = 401 ] || no "the question without the token: $(cat $T/s.body)"
 [ "$(ask -X POST -H "Authorization: Bearer $tok" $A)" = 200 ] && [ "$(node -pe 'const j = JSON.parse(require("fs").readFileSync(0)); `${j.app} ${j.accepted} ${typeof j.why}`' < $T/s.body)" = "1 false string" ] || no "the question: $(cat $T/s.body)"

@@ -17,6 +17,8 @@ The game's files, logs and pictures stay outside the repository: this page holds
   ([below](#in-the-menu-and-in-a-level-2026-12-25)).
 - **Its saves and its music work**: a saved game is there after the page is loaded again, and the music is in the sound
   Node records.
+- **On a graphics card** it is fast: 871 frames a second in the first level at 1024x768, in Chrome on an RTX 5080 Laptop with Windows' Steam
+  signed in (2026-12-30), no WebGPU error, no draw left out.
 - **Not played by hand yet**, and game controllers do not work.
 
 A run past the question is its owner's: no stand-in's yes is used with the game, not even to test. So what comes after is
@@ -147,7 +149,7 @@ window and OpenGL context, went to full screen at 640x480 and back, and read key
 
 ## Not done
 
-- Played by hand, and its speed on a computer with a graphics card: the page ran on SwiftShader.
+- Played by hand.
 - In the game: another video mode kept over a start.
 - Imports without an answer: none of the game's exe's own from Windows. Of SDL's, two are left, for shaped
   windows: `CreateRectRgn` and `CombineRgn`.
