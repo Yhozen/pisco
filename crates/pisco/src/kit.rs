@@ -67,10 +67,14 @@ pub fn only_own_pages(root: &Path) -> R<()> {
 /// a program (LD_PRELOAD, NODE_OPTIONS, OPENSSL_CONF, PISCO_NPM), and a list of those would never be whole
 pub fn plain(cmd: &mut Command) {
     for (k, _) in std::env::vars_os() { if !k.to_str().is_some_and(is_plain) { cmd.env_remove(&k); } }
+    // (Windows' own folder, which node does not start without: the system's word for it, not the caller's)
+    #[cfg(windows)] cmd.env("SystemRoot", crate::winreg::windows());
 }
 fn is_plain(k: &str) -> bool {
     // (SW_*: the runtime's and the host's, docs/spec/host.md; none names code. BUN_BE_BUN is host()'s own)
     k.starts_with("SW_") || k.starts_with("LC_") || ["HOME", "PATH", "PWD", "TMPDIR", "TERM", "LANG", "TZ", "NO_COLOR", "FORCE_COLOR", "PISCO_STACK_MB", "BUN_BE_BUN"].contains(&k)
+        // (a name's case says nothing on Windows: its PATH is Path)
+        || cfg!(windows) && ["PATH", "USERPROFILE", "TEMP", "TMP"].iter().any(|n| n.eq_ignore_ascii_case(k))
 }
 /// What a command that builds or runs needs: a checkout or a kit at `root`
 pub fn require(root: &Path) -> R<()> {
