@@ -75,8 +75,8 @@ export const CopyButtonNoDeps = Html.component({
 
 export const CopyButton = CopyButtonNoDeps.pipe(Component.provide(CopyToClipboard.layer));
 
-// Command: one line for a terminal, and its button.
-export const CommandLine = <M>(h: Html.H<M>, line: string) =>
+// Command: one line for a terminal (or for the console of Steam, which has no prompt), and its button.
+export const CommandLine = <M>(h: Html.H<M>, line: string, at: "terminal" | "steam" = "terminal") =>
   h.div
     .key(line)
     .class(
@@ -85,7 +85,8 @@ export const CommandLine = <M>(h: Html.H<M>, line: string) =>
     .children(
       h.code
         .class(
-          "flex-1 overflow-x-auto whitespace-nowrap [scrollbar-width:none] before:text-muted before:content-['$_']",
+          "flex-1 overflow-x-auto whitespace-nowrap [scrollbar-width:none]",
+          at === "terminal" && "before:text-muted before:content-['$_']",
         )
         .attr("tabindex", "0")
         .children(line),
