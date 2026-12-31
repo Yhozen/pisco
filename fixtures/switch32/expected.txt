@@ -6,3 +6,6 @@
 [PASS] from_0
 [PASS] from_2
 [PASS] from_4
+[PASS] ends
+[PASS] next
+[PASS] the one behind it
