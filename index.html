@@ -512,6 +512,24 @@ was.</p>
 <p>32-bit and 64-bit games get the same answers. In 64-bit games <code>GetWindowInfo</code> now also gives the window's class.
 A test program prints 89 lines, and Windows itself prints the same but for the two where <code>SendInput</code> does its work.</p>
 
+<h3>A program whose GPU device is lost is told so, and does not wait for ever <span class="d">2026-12-25</span><span class="tag">PR #694</span></h3>
+<p>A browser can take the GPU away from a page: a driver that restarts, a GPU that hangs. A program that was reading pixels
+back at that moment waited for ever, and so did all it asked for after that. The page's reader of the program's commands
+stopped at the first read that did not come.</p>
+<p>The page now reads on, its presents and fences go on too, and it tells the program. Direct3D 11 answers a Map to read,
+<code>GetDeviceRemovedReason</code> and a request for a new device with <code>DXGI_ERROR_DEVICE_REMOVED</code>, and Direct3D 12 the
+last two. Direct3D 9 answers <code>GetRenderTargetData</code>, <code>Reset</code> and <code>CreateDevice</code> with <code>D3DERR_DEVICELOST</code>,
+and <code>TestCooperativeLevel</code> with <code>D3DERR_DRIVERINTERNALERROR</code>: after <code>D3DERR_DEVICELOST</code> a program would wait there for a
+device that does not come back. In OpenGL <code>glReadPixels</code> and <code>glGetTexImage</code> write nothing, and <code>glGetError</code> says
+<code>GL_CONTEXT_LOST</code>. The picture does not come back: the program has to be started again.</p>
+<p><code>tests/run.sh devicelostgfx</code> takes the device from four programs of our own while they read a texture back, six ways,
+and ends Chrome's GPU process under them, three ways. Before, none came to its end; now all do.
+The native host tells a program the same way; there the device is ended in the six ways.</p>
+<p>Not as on Windows yet: <code>Present</code> still succeeds on a lost device, in Direct3D 11 and 12, and Direct3D 12's fences go on
+counting.</p>
+<p>Also: Direct3D 11's <code>UpdateSubresource</code> writes nothing to a staging texture or a staging buffer, as on Windows, where we
+measured it (<code>tests/run.sh d3d11queriesgfx</code>). It wrote both before.</p>
+
 <h3>Shadow Warrior in its levels; saves beside the program's folder are kept <span class="d">2026-12-25</span><span class="tag">PR #597</span></h3>
 <p>Shadow Warrior Classic Redux runs past its films into its menu and the first levels of both episodes, on its owner's
 computer with Steam signed in. Scripted keys and the mouse walked, threw, picked things up, saved and loaded. Nobody played it by hand yet.</p>
