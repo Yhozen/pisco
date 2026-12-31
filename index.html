@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>the native host can record how a run went <span class="d">2026-12-30</span><span class="tag">PR #669</span></h3>
+<p>For development: with <code>SW_DEBUG_RUN=&lt;folder&gt;</code> the native host writes down each frame's time and its own counters, a file every ten
+seconds. It opens no connection, and PISCO Play and <code>pisco run</code> never ask for it.</p>
+<ul>
+<li><b>Tags</b> tell a run from another: <code>SW_DEBUG_TAGS=benchmark=forest,rays=0</code>.</li>
+<li><code>tools/debug-run.mjs</code> prints runs beside each other.</li>
+<li><b>An app that ends by itself in a window</b> now ends its process too. On a Mac it stayed after the last frame.</li>
+<li><b>Horizon runs on the native host</b>, on an M1 over Metal, without a change. Its own benchmark and the recording say the same of the same frames.</li>
+</ul>
+
 <h3>Ray tracing pipelines, and Metro Exodus lit by them <span class="d">2026-12-30</span><span class="tag">PR #662</span></h3>
 <p>A Direct3D 12 game may trace its rays with a pipeline of its own shaders (<code>DispatchRays</code>, DXR 1.0). On the native host that works now, and
 the 2019 Metro Exodus lights its first tunnel with it: about 60 frames a second at 1920x1200, ray tracing on Ultra, on an RTX 5080 Laptop.</p>
