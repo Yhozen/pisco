@@ -2,8 +2,8 @@
 
 The Windows version of SteamWorld Dig (Image & Form, 2013), as Steam ships it: 32-bit, version 1.10b, on
 `base/windows-x86:1`. It is the first app here that draws with OpenGL 2: shaders in GLSL, into textures. It starts,
-plays its first mine to the pickaxe and digs, in headless Chrome, with its sound checked in Node. Nobody has played it
-by hand yet. The game's files, logs and screenshots stay outside the repository: this page holds names and counts
+plays its first mine to the pickaxe and digs, in Chrome, also on a graphics card, with its sound checked in Node. Nobody
+has played it by hand yet. The game's files, logs and screenshots stay outside the repository: this page holds names and counts
 only.
 
 ## Build
@@ -31,7 +31,8 @@ download_depot 252410 252411 826112832252820148
 ```
 
 `pisco steam` says which folder it found. We have not tried the console. The numbers are from a public list of Steam's
-apps (api.steamcmd.net, 2026-12-27); that our copy is this manifest's is told from its size only, 79,779,834 bytes.
+apps (api.steamcmd.net, 2026-12-27). The folder that Steam on Windows installed on 2026-12-30 has the digest the recipe
+pins, and the image was built from it.
 
 ```sh
 target/release/pisco steam                                       # the folder it takes the game from, and why
@@ -69,7 +70,9 @@ game goes on by itself. Nobody is signed in; there are no achievements and no le
   `CreateNamedPipeA`, which makes no pipe. `SetWindowRgn` takes the region it is given, as Windows does: before, each
   one stayed. `tests/run.sh win32sdl` calls each; Wine prints the same, but that it makes the pipe.
 - **The picture's shape**: the game takes the desktop's size, and the base's desktop is 4:3. The recipe writes the
-  game's own setting (`Screen.FullscreenSize`, 1280x720) into its settings file. A size chosen in the game stays.
+  game's own setting (`Screen.FullscreenSize`, 1280x720) into its settings file. A size chosen in the game stays. The
+  32-bit base's list of display modes has no 1280x720, and the picture that is shown is 1280x960: the intro has bars above
+  and below, the mine fills it.
 
 ### Four functions the lifter did not find
 
@@ -93,7 +96,11 @@ and the recipe names none.
   consistent and no call unanswered. In the mine it makes about 240 frames a second on 4 cores, so the game's own code
   takes about 4 ms of a frame. *Exit* in the menu ends the program with status 0.
 - **The speed in Chrome** here is 5 to 6 frames a second at 1280x720 and 15 to 17 at 640x360: a graphics card done in
-  software. No real one was measured.
+  software.
+- **On a graphics card** (RTX 5080 Laptop, Windows' Chrome, 1280x960, strict, on the real clock, 2026-12-30): the same
+  session to its end, 240 frames a second in the mine, which is that display's own rate. 1,016,332 draws in 23,379
+  frames, 16 shader modules, 16 pipelines, none left out, no WebGPU error. In its pictures the player has the pickaxe, and
+  the two blocks before him are gone.
 - **Against Wine** 11.22 (Mesa's software OpenGL, 1280x720), the same line of the first dialogue: 95.2 % of the values
   within 2 of 255, 2.2 % more than 8 apart. All of those are what moves: the speaker breathes, the lamps flicker.
 - **Sound**: the menu's music, recorded from the mixer in Node, is the game's `menu.ogg` in every second of it
@@ -109,12 +116,13 @@ for 30 frames a second, and it took 12 minutes here:
 SW_STRICT=1 SW_CLOCK=33333 target/release/pisco run out/images/steamworld-dig --chrome --session recipes/steamworld-dig/sessions/first-mine.json
 ```
 
-In Node a virtual clock runs ahead of the thread that loads the level, so the host's clock is
-the one to use there.
+In Node a virtual clock runs ahead of the thread that loads the level, and in Chrome on a graphics card it does too: there
+the session ended after 4 seconds, with status 0, in the intro. The host's clock (no `SW_CLOCK`) is the one to use in both.
+The jumps, timed for 30 frames a second, came out right at 240.
 
 ## Not done
 
-- Played by hand: on a real graphics card, past the first mine, with the town's shops and the bosses.
+- Played by hand, and past the first mine: the town's shops and the bosses.
 - A saved game continued. The game writes none in its first mine (under Wine too), and no session gets further yet. The
   profile and the settings it does write are kept.
 - **A gamepad.** The base has one since [VVVVVV](vvvvvv.md), and the game knows many. The two were not tried together.

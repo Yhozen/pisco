@@ -30,6 +30,7 @@ Games, the big ones first, as far as they were seen to run. The speeds are frame
 | [Desire](docs/desire.md) (2026) | Direct3D 12 | from its logo to its ending, by hand | about 38 |
 | [Tag: The Power of Paint](docs/tag.md) (2008) | Direct3D 9 | through level 3, by hand | 60, the game's own limit |
 | [Prey](docs/prey.md) (2006) | OpenGL, ARB programs | from its first level into the Sphere, by hand | not measured |
+| [SteamWorld Dig](docs/steamworld-dig.md) (2013) | SDL 2, OpenGL 2.1 | its first mine, to the pickaxe and two blocks dug, by a script | 240, its display's rate, 1280x960 (on a PC, RTX 5080 Laptop) |
 | [Narbacular Drop](docs/narbacular-drop.md) (2005) | Direct3D 9 | playable, by hand | 103 to 355 |
 | [Grand Theft Auto: San Andreas](docs/gta-san-andreas.md) (2004) | Direct3D 9 | its first streets, by hand | 26, the game's own limit (on a newer Mac) |
 | [Horizon](docs/horizon.md) (2026), Minecraft: Java Edition in Rust | Vulkan (wgpu) | a new world, looked at; not played by hand yet | 172 to 192, its display's limit off, 2560x1440 |
@@ -42,7 +43,6 @@ These have run by scripts only, most of them without a graphics card, so their s
 |---|---|---|
 | [Strife](docs/strife.md) (2015) | Direct3D 11 | its practice match against bots starts; the hero walks and learns an ability |
 | [Crimsonland](docs/crimsonland.md) (2014) | Direct3D 11 | its first quest, to the end |
-| [SteamWorld Dig](docs/steamworld-dig.md) (2013) | SDL 2, OpenGL 2.1 | its first mine, to the pickaxe |
 | [Shadow Warrior Classic Redux](docs/shadow-warrior.md) (2013) | OpenGL | the first levels of both episodes, with its owner's Steam |
 | [Hammerwatch](docs/hammerwatch.md) (2013) | .NET Framework, OpenGL | its menus and first floor |
 | [VVVVVV](docs/vvvvvv.md) (2010) | SDL 2, Direct3D 9 | the intro and its first rooms, a save and a load |

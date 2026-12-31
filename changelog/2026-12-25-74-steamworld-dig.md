@@ -11,5 +11,5 @@ It is the first game here that draws with OpenGL 2.1. The 32-bit Windows runtime
 
 One line of the first dialogue was compared with the game under Wine, at 1280x720: 95.2 % of the values are within 2 of
 255, and what differs more is what moves. The menu's music is the game's file, second by second. Without a graphics
-card the page draws 5 to 6 frames a second; no real card was measured, and nobody has played it by hand. The game's
-saves were not tried: it writes none in its first mine. It was not tried with a gamepad.
+card the page draws 5 to 6 frames a second; on an RTX 5080 Laptop 240, its display's rate. Nobody has played it by
+hand. The game's saves were not tried: it writes none in its first mine. It was not tried with a gamepad.
