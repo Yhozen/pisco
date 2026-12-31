@@ -373,6 +373,10 @@
 #            the module, and what is none left alone; a struct whose first member is past offset 0, as vkQuake's fog
 #            constants: the byte each read ends at, by WGSL's layout and in the WGSL naga writes); what differs is in
 #            tests/spirv-known.txt
+#   spirvinline  tests/spirv-inline.mjs: functions given a ray query put in place of their calls (web/gpu/spirv-inline.js), as wgpu
+#            writes them: a module run by a small interpreter before and after; with naga, such a shader's WGSL is valid. A second
+#   copied   tests/copied.mjs: the bytes of a GPU's buffer known from the copies into it (web/gpu/copied.js), against a model of the
+#            buffer; and which bytes owed to the app a query waits for (web/gpu/counts.js). A second
 #   dxil     tests/dxil.mjs: web/gpu/dxil-prep.js's rewrite of what dxil-spirv makes of a DXIL shader (16-bit halves, a
 #            wave's counts, a discard in the middle of a block, the question for a NaN), on small modules; the WGSL is read by naga
 #   shadow   tests/shadow.mjs: web/gpu/shadow.js, the copies of large mapped Vulkan buffers and their compare with guest
@@ -1009,7 +1013,7 @@
 #   without `build` first makes what `build` makes (its unit tests aside). tests/run.sh parts: each part's steps, a line each
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps gates build layout gen pagebuild spec store steam steam64 bigapp bigfile servecache pagereads stops debugrun node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 pointer win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput smallcalls steer chromeends clockthreads threadsend waits apcs slots heaps loopback streams regions ioport polls dos atari2600 atari800xl linux dotnet avx ffp glffp glarb opengl fna3d sm dxbcdiff gdi d3dreflect changelog spirv dxil shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws viewformats refresh uploads badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx uploadsgfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps gates build layout gen pagebuild spec store steam steam64 bigapp bigfile servecache pagereads stops debugrun node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 pointer win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput smallcalls steer chromeends clockthreads threadsend waits apcs slots heaps loopback streams regions ioport polls dos atari2600 atari800xl linux dotnet avx ffp glffp glarb opengl fna3d sm dxbcdiff gdi d3dreflect changelog spirv spirvinline copied dxil shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws viewformats refresh uploads badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx uploadsgfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
 # where CI's parts 2, 3 and 4 begin: 14 to 18 minutes each, by the steps' medians of eight runs (2026-12-27). A step may stand behind a cut from
 # the one that made its fixture, or from a `...gfx` step's twin in Node: each makes what is missing
 cuts="insnseq waits d3d11queries"
@@ -1825,6 +1829,8 @@ for s in ${*:-$default}; do case $s in
   changelog) step changelog node tools/changelog.mjs ;;
   proofs) if [ -d "${PROOFS_TOOLS:-$HOME/tools/proofs}" ]; then LINES_SHOWN=8 step proofs tools/proofs/run.sh; else echo "skip  proofs: no provers in ${PROOFS_TOOLS:-$HOME/tools/proofs} (tools/proofs/setup.sh)"; fi ;;
   spirv)  LINES_SHOWN=2 step spirv node tests/spirv.mjs ;;
+  spirvinline) step spirvinline node tests/spirv-inline.mjs ;;
+  copied) step copied node tests/copied.mjs ;;
   dxil)   step dxil node tests/dxil.mjs ;;
   shadow) step shadow node tests/shadow.mjs ;;
   sent) step sent node tests/sent.mjs ;;

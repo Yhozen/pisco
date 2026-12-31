@@ -10,11 +10,13 @@
 //                   is bound at a multiple of 256 bytes, an address may be at any word: where the buffer is an array of
 //                   words, the shader adds the address's last 8 bits to its index, and the JSON says so ("words").
 //   rayQueries      each operation on a ray query becomes a call of a function pisco_rq_<what>, with a stand-in body,
-//                   and a ray query a structure PiscoRayQuery, a variable of the function that uses it. raysOut then
+//                   and a ray query a structure PiscoRayQuery, a variable of the function that uses it (a function that is
+//                   given one is put in place of its calls first: spirv-inline.js). raysOut then
 //                   puts in place of each call what a device has: 'hardware', WGSL's ray queries as wgpu has them
 //                   (enable wgpu_ray_query: naga takes them on a function's own variable only, so no functions of
 //                   ours). A top level acceleration structure is `var <name>: acceleration_structure` at the binding
 //                   of a sampled image (srv).
+import { inlineGiven } from './spirv-inline.js';
 export const POINTER_BINDING = 980, RK_STRUCTURE = 16;   // (16: DXIL's kind of a ray tracing acceleration structure)
 const OP = { Name: 5, Extension: 10, MemoryModel: 14, EntryPoint: 15, Capability: 17, TypeVoid: 19, TypeBool: 20, TypeInt: 21, TypeFloat: 22, TypeVector: 23, TypeMatrix: 24, TypeStruct: 30, TypePointer: 32, TypeFunction: 33,
   TypeForwardPointer: 39, ConstantFalse: 42, Constant: 43, ConstantNull: 46, Function: 54, FunctionParameter: 55, FunctionEnd: 56, FunctionCall: 57, Variable: 59, Load: 61, Store: 62, AccessChain: 65, InBoundsAccessChain: 66,
@@ -107,10 +109,15 @@ const ASK = {
 const KEPT = { 6016: 3, 6017: 0, 6029: 4, 6030: 2 }, BEGIN = ['u32', 'u32', 'vec3<f32>', 'f32', 'vec3<f32>', 'f32'];
 const DO = { 4474: ['terminate', []], 4475: ['generate', ['f32']], 4476: ['confirm', []] };
 
+// what says that a module traces rays: a capability, an extension
+const saysRays = (i) => (opOf(i) === OP.Capability ? [4471, 4472, 4478].includes(i[1]) : opOf(i) === OP.Extension && /ray_query|ray_tracing|acceleration/.test(text(i, 1)));
 export function rayQueries(m, B, fixes) {
   const { types, consts } = known(m), queries = [...types.values()].filter((i) => opOf(i) === OP.TypeRayQuery).map((i) => i[1]);
   const tops = [...types.values()].filter((i) => opOf(i) === OP.TypeStructure).map((i) => i[1]);
-  if (!queries.length && !tops.length) return null;
+  // (said by a module that has neither: wgpu says it of each shader of a file in which one traces)
+  if (!queries.length && !tops.length) { drop(m, new Set(m.insts.filter(saysRays))); return null; }
+  // (naga takes a query on a function's own variable only: a function that is given one goes in place of its calls)
+  const inlined = queries.length ? inlineGiven(m, B, (t) => types.get(t)?.[2] === SC.Function && queries.includes(types.get(t)[3])) : 0; if (inlined) fixes.push(`${inlined} calls that give a ray query, put in place`);
   const T = { u32: B.type(OP.TypeInt, 32, 0), f32: B.type(OP.TypeFloat, 32), bool: B.type(OP.TypeBool), void: B.type(OP.TypeVoid) };
   T['vec2<f32>'] = B.type(OP.TypeVector, T.f32, 2); T['vec3<f32>'] = B.type(OP.TypeVector, T.f32, 3);
   if (m.insts.some((i) => opOf(i) === 6031 || opOf(i) === 6032)) T['mat4x3<f32>'] = B.type(OP.TypeMatrix, T['vec3<f32>'], 4);
@@ -132,8 +139,7 @@ export function rayQueries(m, B, fixes) {
     if ((op === OP.Name || op === OP.Decorate) && (structures.has(i[1]) || loaded.has(i[1]))) dead.add(i);
     else if (op === OP.EntryPoint) { let k = 3; while (k < i.length && (i[k] >>> 24) !== 0) k++; k++; const l = i.slice(k).filter((id) => !gone(id)); i.splice(k, i.length - k, ...l); }
     else if (isType(op) && (tops.includes(i[1]) || (op === OP.TypePointer && tops.includes(i[3])))) dead.add(i);
-    else if (op === OP.Capability && (i[1] === 4472 || i[1] === 4478 || i[1] === 4471)) dead.add(i);
-    else if (op === OP.Extension && /ray_query|ray_tracing|acceleration/.test(text(i, 1))) dead.add(i);
+    else if (saysRays(i)) dead.add(i);
     else if (within && !dead.has(i)) {
       if (op === OP.FunctionCall && i.slice(4).some((id) => globals.has(id) || queries.includes(types.get(known(m).defs.get(id)?.[1])?.[3]))) throw new Error('a ray query given to a function');
       for (const id of i.slice(1)) if (globals.has(id) && (op >= 4472 && op <= 6032)) { if (globals.get(id) && globals.get(id) !== within) throw new Error('a ray query of the module that two functions use'); globals.set(id, within); }
