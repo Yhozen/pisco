@@ -51,7 +51,7 @@ static const Method utils[] = {{"SetOverlayNotificationPosition", 10, 4}};
 // the SDKs of 2014 and 2015: the same methods at other places, and a web page of the overlay without its mode
 static const Method friends014[] = {{"GetPersonaName", 0, 0}, {"GetFriendPersonaName", 7, 8}, {"ActivateGameOverlay", 22, 4}, {"ActivateGameOverlayToWebPage014", 24, 4}};
 static const Method friends015[] = {{"GetFriendPersonaName", 7, 8}, {"ActivateGameOverlayToUser", 29, 12}};
-static const Method stats011[] = {{"GetStat", 2, 8}, {"SetStat", 4, 8}, {"GetAchievement", 6, 8}, {"SetAchievement", 7, 4}, {"StoreStats", 10, 0}, {"IndicateAchievementProgress", 13, 12},
+static const Method stats011[] = {{"GetStat", 2, 8}, {"SetStat", 4, 8}, {"GetAchievement", 6, 8}, {"SetAchievement", 7, 4}, {"StoreStats", 10, 0}, {"IndicateAchievementProgress", 13, 12}, {"RequestUserStats", 16, 8},
   {"FindOrCreateLeaderboard", 22, 12}, {"FindLeaderboard", 23, 4}, {"GetLeaderboardEntryCount", 25, 8}, {"DownloadLeaderboardEntries", 28, 20},
   {"DownloadLeaderboardEntriesForUsers", 29, 16}, {"GetDownloadedLeaderboardEntry", 30, 24}, {"UploadLeaderboardScore", 31, 24}};
 static const Method shots002[] = {{"WriteScreenshot", 0, 16}, {"HookScreenshots", 3, 4}};
@@ -235,7 +235,8 @@ IMP(steam_api, ISteamUserStats_SetAchievement) { RET(0); }
 IMP(steam_api, ISteamUserStats_StoreStats) { RET(0); }
 IMP(steam_api, ISteamUserStats_IndicateAchievementProgress) { RET(0); }
 IMP(steam_api, ISteamUserStats_GetAchievement) { RET(0); }
-// (leaderboards: a call Steam answers later is 0, the number of a call that failed, k_uAPICallInvalid; no entries)
+// (a player's statistics and the leaderboards: a call Steam answers later is 0, the number of a call that failed, k_uAPICallInvalid; no entries)
+IMP(steam_api, ISteamUserStats_RequestUserStats) { RET64(0); }
 IMP(steam_api, ISteamUserStats_FindOrCreateLeaderboard) { RET64(0); }
 IMP(steam_api, ISteamUserStats_FindLeaderboard) { RET64(0); }
 IMP(steam_api, ISteamUserStats_GetLeaderboardEntryCount) { RET(0); }

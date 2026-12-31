@@ -260,7 +260,7 @@ The library `steam` answers for `steam_api.dll` (`base/windows-x86`) and `steam_
   false (no need to) only with a yes, and starts nothing.
 - After a yes it is as offline. `ISteamUser::BLoggedOn` is false and the user's id is 0. Achievements and statistics,
   Steam's cloud, the overlay and its screenshots do nothing, and each call says it failed. No Workshop item is asked for,
-  and no crash is reported. No packet comes or goes. A lobby or a leaderboard asked for is a call that failed.
+  and no crash is reported. No packet comes or goes. A lobby, a leaderboard or a player's statistics asked for is a call that failed.
 - An older DLL has a function for each interface (`SteamUser()` and its like), which gives NULL before a yes. Which version
   it gives, only that DLL knows. So the game's own `steam_api.dll` must stay beside the exe in the image: its bytes are
   read for the one name of a version (`SteamUser017`), and nothing else of it is used. No such file, no name in it, or two
