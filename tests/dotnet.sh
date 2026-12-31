@@ -3,8 +3,8 @@
 # tests/dotnet.sh fixture | game: a .NET Framework app on base/dotnet (docs/dotnet.md), from the repository's root.
 #   fixture  fixtures/dotnet-hello, ours: compiled here for .NET Framework 4 by the .NET SDK's compiler, built by
 #            `pisco build`, run in Node and in headless Chrome
-#   game     Hammerwatch from its recipe and the user's own zip: its session in Node, on the virtual clock
-# Environment: DOTNET (the .NET 8 SDK's `dotnet`, default the one of tools/setup-toolchain.sh dotnet), HAMMERWATCH_ZIP
+#   game     Hammerwatch from its recipe and the user's own copy: its session in Node, on the virtual clock
+# Environment: DOTNET (the .NET 8 SDK's `dotnet`, default the one of tools/setup-toolchain.sh dotnet), HAMMERWATCH_DIR
 set -uo pipefail
 dotnet=${DOTNET:-${TOOLS:-$HOME/tools}/dotnet/dotnet}
 image() { # recipe's folder, image, log, input...
@@ -59,7 +59,7 @@ if (!b.drive.node("Hello/note.txt")) no("an archive that is an input of its own:
 game() {
   local d=out/hammerwatch want='session done: 50 steps, 1046 frames'
   mkdir -p $d; rm -rf $d/saves
-  image recipes/hammerwatch $d/image $d/image.log --input game="$HAMMERWATCH_ZIP" || return 1
+  image recipes/hammerwatch $d/image $d/image.log --input game="$HAMMERWATCH_DIR" || return 1
   SW_CLOCK=16667 SW_SAVES=$d/saves SW_SESSION=recipes/hammerwatch/sessions/first-floor.json timeout 300 node web/run-node.mjs $d/image > $d/run.log 2>&1 \
     || { echo "it ended with an error ($d/run.log):"; tail -3 $d/run.log; return 1; }
   grep -q "$want" $d/run.log || { echo "not \"$want\" ($d/run.log)"; tail -3 $d/run.log; return 1; }

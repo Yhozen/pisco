@@ -1,23 +1,32 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # The recipe for Hammerwatch (2013, Crackshell), a .NET Framework 4 game (docs/hammerwatch.md):
-#   pisco build recipes/hammerwatch --input game=<hammerwatch.zip>
+#   pisco build recipes/hammerwatch
 schema = 1
 name = "hammerwatch"
 from = "base/dotnet:1"
 
 [about]
 display_name = "Hammerwatch"
-revision = 1
+revision = 2
 
 [[input]]
-# the user's own copy, its Steam folder as a zip: never stored in the repository, nor in an image that leaves the machine
+# the user's own copy, installed by Steam: never stored in the repository, nor in an image that leaves the machine. Only what
+# the game needs to play: the level editor (editor/, a second program), and the programs' .pdb, stay out
 id = "game"
-file = "hammerwatch.zip"
-sha256 = "be98939c37a6340ad0e8992a1e6809f3d54d92974c0256940265b621c9bebc55"
-where = "the files of the game's folder in Steam (Hammerwatch.exe, assets.bin, levels, ...), as a zip"
+kind = "folder"
+file = "Hammerwatch"
+sha256 = "82e7ba3e62f75e11cbef94253b063b5b9b3cb38e61e07cd742b0f938270156e1"
+where = "your own copy on Steam (app 239070), installed: the game's folder under steamapps/common"
+steam = { app = 239070 }
+files = [
+  "CSteamworks.dll", "FarseerPhysicsOTK.dll", "Hammerwatch.exe", "ICSharpCode.SharpZipLib.dll", "Lidgren.Network.dll", "Pngcs.dll",
+  "SDL2-CS.dll", "SDL2-CS.dll.config", "SDL2.dll", "Steamworks.NET.dll", "TiltedEngine.dll", "assets.bin", "fmod.dll",
+  "levels/campaign.hwm", "levels/campaign2.hwm", "levels/defense.hwm", "levels/old/campaign2_1.2.hwm", "levels/old/campaign_1.0.hwm",
+  "levels/old/campaign_1.2.hwm", "levels/survival.hwm", "steam_api.dll",
+]
 
 [[extract]]
-kind = "zip"
+kind = "folder"
 input = "game"
 app = 'C:\Game'
 
