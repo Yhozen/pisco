@@ -38,6 +38,7 @@ static const WinVer *winver(void) {
   }
   return &v;
 }
+u32 rt_windows_major(void) { return winver()->major; }   // (msvcrt.dll's _winmajor: msvcrt32.c)
 // (OSVERSIONINFOA *, or OSVERSIONINFOEXA * by its size): 148 or 156 bytes
 IMP(kernel32, GetVersionExA) {
   u64 p = ARG(0); u32 size = M32(p); const WinVer *v = winver();
@@ -348,6 +349,7 @@ IMP(kernel32, GetExitCodeProcess) { // (process, &code): this one runs (STILL_AC
 }
 IMP(kernel32, AttachConsole) { SET_LAST_ERROR(6); RET(0); }     // there is no parent console
 IMP(kernel32, SetConsoleMode) { SET_LAST_ERROR(6); RET(0); }    // and no console: what a program writes goes to the log
+IMP(kernel32, SetConsoleTextAttribute) { SET_LAST_ERROR(6); RET(0); }
 // (SYSTEM_POWER_STATUS *): mains power, no battery, nothing known of how long one would last
 IMP(kernel32, GetSystemPowerStatus) {
   u64 p = ARG(0); if (!p) { SET_LAST_ERROR(87); RET(0); return; }

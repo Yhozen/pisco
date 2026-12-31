@@ -26,6 +26,7 @@ int rt_gpu_can(u32 feature);                // whether the back end's device has
 // the same for what is in the ring now, when the process ends: it gives up after 10 s where no back end has begun (a page
 // without WebGPU), and after 60 s in which one that has got no further (it may have stopped)
 void rt_gpu_finish(void);
+int rt_gpu_lost(void);                      // the back end's device is lost (GPU_H_LOST): what is read back from now on does not come
 u32 rt_gpu_settled(void);                   // the position in the ring up to which it has (GPU_H_SETTLED)
 int rt_gpu_settled_past(u32 at);            // ... is at or past `at`, a position the head had
 void rt_gpu_wait_settled(u32 at);           // returns once it is

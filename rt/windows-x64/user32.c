@@ -13,6 +13,7 @@
 void rt_window_origin(u64 h, s32 *x, s32 *y);   // rt/gdk/window.c
 void rt_window_size(u64 h, u32 *w, u32 *ht);
 void rt_window_paint(u64 h, int on);
+u64 gdi_window_dc(Cpu *c, u64 window);   // gdi32.c: a window's DC
 void rt_window_post(u64 hwnd, u32 msg, u64 wp, u64 lp);
 void imp_user32_IsWindow(Cpu *c); void imp_user32_GetForegroundWindow(Cpu *c); void imp_kernel32_GlobalFree(Cpu *c); void imp_kernel32_QueryPerformanceCounter(Cpu *c);
 // another function's answer, with the caller's first argument and result put back
@@ -27,7 +28,7 @@ static u64 fail(Cpu *c, u32 e) { SET_LAST_ERROR(e); return 0; }
 IMP(user32, BeginPaint) { // (window, PAINTSTRUCT *, 72 bytes: the dc, erase (+8), the rectangle (+12))
   u64 p = ARG(1); u32 w, h; if (no_window(c, ARG(0))) { RET(0); return; }
   if (!p) { RET(fail(c, 87)); return; }
-  rt_window_size(ARG(0), &w, &h); memset((void *)GP(p), 0, 72); M64(p) = 0x01010001; M32(p + 20) = w; M32(p + 24) = h; RET(0x01010001);   // (gdi32.c's DC of a window)
+  rt_window_size(ARG(0), &w, &h); memset((void *)GP(p), 0, 72); u64 dc = gdi_window_dc(c, ARG(0)); M64(p) = dc; M32(p + 20) = w; M32(p + 24) = h; RET(dc);
 }
 IMP(user32, EndPaint) { RET(1); }
 IMP(user32, InvalidateRect) { RET(!ARG(0) || !no_window(c, ARG(0))); }   // (window or 0 for all, RECT *, erase)
@@ -38,11 +39,13 @@ IMP(user32, RedrawWindow) { // (window or 0 for the desktop, RECT *, region, RDW
   if (f & 0x12) rt_window_paint(ARG(0), (f & 2) != 0);
   RET(1);
 }
+IMP(user32, GetUpdateRect) { if (ARG(1)) memset((void *)GP(ARG(1)), 0, 16); RET(0); }   // (window, RECT * or 0, erase): nothing is to be painted
+IMP(user32, IsRectEmpty) { u64 r = ARG(0); RET(!r || (s32)M32(r + 8) <= (s32)M32(r) || (s32)M32(r + 12) <= (s32)M32(r + 4)); }
 
 // ---- the clipboard: the program's own, which no other program reads or fills. What is put on it is the clipboard's from then on ----
 enum { CLIPS = 32, LISTENERS = 16, WM_CLIPBOARDUPDATE = 0x31D };
 static struct { u32 format; u64 data; } clips[CLIPS];
-static u64 listeners[LISTENERS]; static u32 clip_thread; static int clip_changed;   // clip_thread: whose it is while it is open
+static u64 listeners[LISTENERS]; static u32 clip_thread, clip_sequence; static int clip_changed;   // clip_thread: whose it is while it is open
 static pthread_mutex_t clip_lock = PTHREAD_MUTEX_INITIALIZER;
 static int clip_mine(Cpu *c) { if (clip_thread == THREAD(c)->id) return 1; SET_LAST_ERROR(1418); return 0; }   // ERROR_CLIPBOARD_NOT_OPEN
 static void clip_free(Cpu *c, int i) { u32 f = clips[i].format; if (f != 2 && f != 9 && f != 14 && clips[i].data) ask(c, imp_kernel32_GlobalFree, clips[i].data); clips[i].format = 0; clips[i].data = 0; }   // (a bitmap, a palette and a metafile are not memory blocks)
@@ -53,7 +56,7 @@ IMP(user32, OpenClipboard) { // (window or 0): ERROR_ACCESS_DENIED while another
 }
 IMP(user32, CloseClipboard) {
   pthread_mutex_lock(&clip_lock); int ok = clip_mine(c), told = ok && clip_changed; u64 to[LISTENERS]; memcpy(to, listeners, sizeof to);
-  if (ok) { clip_thread = 0; clip_changed = 0; }
+  if (ok) { clip_thread = 0; clip_changed = 0; if (told) clip_sequence++; }
   pthread_mutex_unlock(&clip_lock);
   for (int i = 0; told && i < LISTENERS; i++) if (to[i]) rt_window_post(to[i], WM_CLIPBOARDUPDATE, 0, 0);
   RET(ok);
@@ -73,6 +76,7 @@ IMP(user32, GetClipboardData) { // (format): the block, which stays the clipboar
 IMP(user32, IsClipboardFormatAvailable) { // (format): whether there is such data; the clipboard need not be open
   int yes = 0; pthread_mutex_lock(&clip_lock); for (int i = 0; i < CLIPS; i++) yes |= ARG(0) && clips[i].format == (u32)ARG(0); pthread_mutex_unlock(&clip_lock); RET(yes);
 }
+IMP(user32, GetClipboardSequenceNumber) { RET(clip_sequence + 1); }   // (one more after each change; 0 would say the program may not look)
 IMP(user32, AddClipboardFormatListener) { // (window): WM_CLIPBOARDUPDATE after each change
   if (no_window(c, ARG(0))) { RET(0); return; }
   int at = -1; pthread_mutex_lock(&clip_lock);
@@ -133,8 +137,10 @@ IMP(user32, RegisterTouchWindow) { RET(!no_window(c, ARG(0))); }   // as on a PC
 IMP(user32, GetTouchInputInfo) { RET(fail(c, 6)); }
 IMP(user32, CloseTouchInputHandle) { RET(fail(c, 6)); }
 
-// ---- icons and cursors: handles nothing draws, as LoadIcon's and LoadCursor's (rt/gdk/window.c) ----
+// ---- icons and cursors: handles nothing draws, as LoadIcon's and LoadCursor's (rt/gdk/window.c); DestroyIcon is in rt/windows/user32_more.c ----
 IMP(user32, CreateIconIndirect) { u64 i = ARG(0); if (!i || !M64(i + 16)) { RET(fail(c, 87)); return; } RET(M32(i) ? 0x10001 : 0x10002); }   // (ICONINFO *: icon or cursor, the hot spot, the mask (+16), the colours (+24))
+IMP(user32, CreateIconFromResource) { RET(ARG(0) && ARG(1) ? (u32)ARG(2) ? 0x10001 : 0x10002 : fail(c, 87)); }   // (bytes, how many, icon or cursor, version)
+IMP(shell32, ExtractIconExW) { RET(0); }   // (file, index, large, small, count): none is taken out
 IMP(user32, LoadCursorFromFileW) { // (name): one when the file is there
   char *n = ARG(0) ? rt_narrow(GWSTR(ARG(0))) : strdup(""); u32 k = *n ? vfs_stat(n, 0) : 0; free(n); RET(k == 1 ? 0x10002 : fail(c, 2));
 }
@@ -181,6 +187,15 @@ IMP(dwmapi, DwmSetWindowAttribute) {
   RET(!ARG(2) || !a || a > 38 || a == 1 || a == 5 || a == 9 || a == 14 ? E_INVALIDARG : 0);
 }
 IMP(uxtheme, SetWindowTheme) { RET(is_window(c, ARG(0)) ? 0 : E_HANDLE); }   // (window, program, classes): there are no controls to theme
+
+// ---- timers, dialogs and devices ----
+// No WM_TIMER is sent: SetTimer says it failed, once in the log (SDL2 asks for one only while the user drags the window's frame)
+IMP(user32, SetTimer) { static int told; if (!told++) rt_log("user32: SetTimer: no timer is set for a window here"); RET(fail(c, 8)); }
+IMP(user32, KillTimer) { RET(fail(c, 1400)); }
+IMP(user32, DialogBoxIndirectParamW) { rt_log("user32: DialogBoxIndirectParam: a dialog of the program's own is not shown"); RET(fail(c, 50) - 1); }   // -1: it was not made
+// (window, what to be told of, flags): accepted, and nothing comes: no device is added or taken away here (setupapi.c)
+IMP(user32, RegisterDeviceNotificationW) { RET(ARG(0) && ARG(1) ? 0x5E710000 : fail(c, 87)); }
+IMP(user32, UnregisterDeviceNotification) { RET(ARG(0) == 0x5E710000 ? 1 : fail(c, 6)); }
 
 // ---- the shell ----
 // no program and no web page is opened. What was asked for is said without what follows a '?', which may be the user's own

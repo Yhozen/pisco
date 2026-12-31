@@ -6,7 +6,7 @@ sound and gamepad.
 
 **Where it is:** it starts, plays from its first screen through the intro into the game, saves and loads, in Node and in
 headless Chrome, and its pictures are Wine's at 14 checkpoints. Nobody has played it by hand yet: every run was by a
-script, without a real GPU or gamepad.
+script, without a gamepad.
 
 ## Build
 
@@ -88,7 +88,8 @@ So a recorded run of a game on SDL 2's DirectSound needs a step under 10 ms ([se
 ## Speed
 
 With the host's clock the game runs at its 60 frames a second in Node, with no GPU. In headless Chrome, on 4 cores
-drawing in software, it runs at 52 to 58. A frame is about 170 draws in 5 passes. Not measured on a real GPU.
+drawing in software, it runs at 52 to 58. A frame is about 170 draws in 5 passes. On an RTX 5080 Laptop (Windows 11, Chrome,
+2026-12-31), from the title into its first rooms: 60 frames a second, no WebGPU error, no draw left out.
 
 ## Not done
 

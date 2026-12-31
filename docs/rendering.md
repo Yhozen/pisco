@@ -35,7 +35,7 @@ anisotropy 16, the frame 640x480 into 539x404 by area (2x2 samples a pixel, as l
 
 ## The passes of a frame
 
-The apps this is for (Direct3D 9: `rt/windows-x86/d3d9_gpu.c`; OpenGL 1.1: `rt/windows-x86/opengl32.c`) send
+The apps this is for (Direct3D 9: `rt/windows-x86/d3d9_gpu.c`; OpenGL: `rt/windows-x86/opengl32.c`, `rt/windows-x64/opengl32.c`) send
 *explicit records* on the GPU ring (`rt/d3d12_cmd.h`): a pass, a viewport, a draw with its pipeline, buffers,
 bindings and uniform block. The back end (`web/gpu/explicit.js`) keeps the objects and the order. It adds no pass
 between the app's and removes none:
@@ -70,8 +70,8 @@ the app's size beside it:
   `scale` texels, in order with the passes (no submit). A read-back is the average of each pixel's texels.
 - **The half-pixel offset** of Direct3D 9 is given in the app's pixels (`1/width`), so the geometry lands where it
   did: a frame at 2, averaged 2x2, is the frame at 1 but for the edges.
-- **Who sets the flag**: Direct3D 9 and OpenGL, whose shaders (ours, from the fixed function, from shader model 2 or
-  from an ARB program) reach a target only by normalised coordinates. The one exception, an ARB fragment program that
+- **Who sets the flag**: Direct3D 9 and OpenGL, whose shaders (ours, from the fixed function, from shader model 2,
+  from an ARB program or from GLSL) reach a target only by normalised coordinates. The one exception, an ARB fragment program that
   reads `fragment.position` (a heat haze looks up the frame's copy there), divides it by the WGSL override
   `pisco_scale`, which the back end sets to the target's scale when it makes the pipeline: the program gets the app's
   pixels, in steps of 1/`scale`. Direct3D 11, Direct3D 12 and Vulkan do not: their shaders read
@@ -623,7 +623,8 @@ level 1.386 ms a frame before, 1.375 after (-0.8 %), its tutorial +1.4 % (limit 
 - **A real GPU.** No frame rate here is a person's. The render scale's cost on hardware, and the area filter's, are
   to be measured on one (`GPU=host`); until then `present=display` is asked for, not given.
 - **OpenGL with a scale.** Its targets carry the flag, and `tests/run.sh opengl` reads the right pixels back at
-  `scale=2`; no game has been looked at with it.
+  `scale=2`, as `tests/run.sh opengl64` does with GLSL in a 64-bit program (a line is a texel wide there, so half
+  a pixel); no game has been looked at with it.
 - **Tag with a scale.** It needs its installer. It reads targets back and draws into float targets; those paths are
   checked by the fixture only.
 - **Direct3D 11, Direct3D 12, Vulkan**: no render scale (above). Their forced anisotropy is written and not run.

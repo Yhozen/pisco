@@ -115,6 +115,7 @@ static u32 *settled_word(u32 *at) {
   if (!__atomic_load_n(&ring[GPU_H_SETTLES], __ATOMIC_ACQUIRE)) return &ring[GPU_H_TAIL];
   *at = __atomic_load_n(&ring[GPU_H_SETTLED], __ATOMIC_ACQUIRE); return &ring[GPU_H_SETTLED];
 }
+int rt_gpu_lost(void) { return ring && __atomic_load_n(&ring[GPU_H_LOST], __ATOMIC_ACQUIRE); }
 u32 rt_gpu_settled(void) { u32 at = 0; if (ring) settled_word(&at); return at; }
 // (positions wrap: what is not settled is ahead of the word by at most twice the ring's size, any other is behind it)
 static int past(u32 at, u32 settled) { return at - settled - 1u >= 2u * GPU_RING_BYTES; }
