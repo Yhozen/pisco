@@ -24,3 +24,6 @@ opengl lost: before: ffff00ff, error 0
 opengl lost: glReadPixels: 11111111, error 507, then 0
 opengl lost: glGetTexImage: 11111111, error 507, then 0
 opengl lost: five frames more, done
+opengl64 lost: before: ffff00ff, error 0
+opengl64 lost: glReadPixels: 11111111, error 507, then 0
+opengl64 lost: five frames more, done

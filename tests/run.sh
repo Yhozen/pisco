@@ -739,7 +739,7 @@
 #   d3d11queriesgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host), with its read backs held so that
 #            a batch's parts answer one after the other, and with the device lost
 #   devicelostgfx  tests/gfx/device-lost.sh: the GPU's device lost while a texture is read back, in headless Chrome, on
-#            fixtures/device-lost (three programs of our own): Direct3D 11 in a Map, a query's poll and a wait for all
+#            fixtures/device-lost (four programs of our own): Direct3D 11 in a Map, a query's poll and a wait for all
 #            that was sent, Direct3D 9 and OpenGL in a read; and with Chrome's GPU process ended: each is told, and ends
 #   d3d11times  tests/gfx/d3d11-times.sh: Direct3D 11's timestamp queries, on fixtures/d3d11-times (a program of our own that
 #            measures its draws with them), for both widths: strict in Node, where a timestamp is the CPU's time:

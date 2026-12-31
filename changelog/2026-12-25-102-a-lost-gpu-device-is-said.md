@@ -13,9 +13,9 @@ and `TestCooperativeLevel` with `D3DERR_DRIVERINTERNALERROR`: after `D3DERR_DEVI
 device that does not come back. In OpenGL `glReadPixels` and `glGetTexImage` write nothing, and `glGetError` says
 `GL_CONTEXT_LOST`. The picture does not come back: the program has to be started again.
 
-`tests/run.sh devicelostgfx` takes the device from three programs of our own while they read a texture back, five ways,
-and ends Chrome's GPU process under them, three ways. Before, none of the eight came to its end; now all do.
-The native host tells a program the same way; there the device is ended in the five ways.
+`tests/run.sh devicelostgfx` takes the device from four programs of our own while they read a texture back, six ways,
+and ends Chrome's GPU process under them, three ways. Before, none came to its end; now all do.
+The native host tells a program the same way; there the device is ended in the six ways.
 
 Not as on Windows yet: `Present` still succeeds on a lost device, in Direct3D 11 and 12, and Direct3D 12's fences go on
 counting.
