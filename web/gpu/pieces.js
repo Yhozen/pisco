@@ -13,7 +13,7 @@
 // The pieces are kept until the segment ends and are sent then, one after the other: the bytes the segment's work reads are sent
 // before the first of them, as before.
 export const PASSES = 20, FRAMES = 8;
-const SAME = ['clearBuffer', 'copyBufferToBuffer', 'copyBufferToTexture', 'copyTextureToBuffer', 'copyTextureToTexture', 'resolveQuerySet'];
+const SAME = ['clearBuffer', 'copyBufferToBuffer', 'copyBufferToTexture', 'copyTextureToBuffer', 'copyTextureToTexture', 'resolveQuerySet', 'stored'];   // (stored: the native host's)
 
 // How segments are cut. asked: &pieces=, or null: as the device needs it.
 // passes: how many a piece has, 0: a segment is one piece; always: also without occlusion counts; counted: the last frame (a

@@ -96,6 +96,9 @@ makes it a `const` of the module, `pisco_table_<n>`, and drops the copies.
 
 - **A logical and or or of vectors** is a select: `a && b` is `select(a, b, a)`, `a || b` is `select(b, a, a)`, by
   component. Both sides are values already, so nothing is worked out that was not.
+- **The sign of an operation.** SPIR-V has it in the operation, naga takes it from the type. So the operands and the result of a signed
+  one on unsigned numbers are bit casts to and from the signed type: conversions, minimum, maximum, clamp, absolute value, sign, the
+  highest bit, a field of bits, and a shift to the right, that one in both ways round. Atomics are left as they are.
 - **A derivative where the pixels of a quad may part** (a `textureSample` inside an `if`) is undefined in Vulkan and an
   error in WGSL. A pixel shader that takes one says `diagnostic(off, derivative_uniformity)`, as a DXBC one does.
 
@@ -213,6 +216,12 @@ layer of the target, so many do that and no more. The pair is drawn as its verte
 - **Every other one of triangles** is the third kind's: one that calculates, reads a constant buffer, a texture or
   `SV_PrimitiveID`, has a branch or a loop, changes the order of the vertices, leaves one out or makes more.
 
+**In DXIL** the pair is found by `web/gpu/dxil-geometry.js` in the geometry shader's SPIR-V, by the same rules, and one more form is taken:
+several triangles, each the same as the first, the k-th to layer k. The layer's number may be in flat outputs too. The WGSL ends with
+`// (the layer: each of the first <n>)` then, and `layered()` puts the pass's own layer there: each layer's pass draws the triangle once. Such a
+shader has no form for several layers a pass. The layer that a pixel shader reads is a flat input at the register its signature gives it.
+One that calculates is [the third kind](#a-geometry-shader-that-makes-triangles) in DXIL too. `tests/run.sh dxil`.
+
 `tests/run.sh d3d11layers d3d11layersgfx`.
 
 ## A geometry shader that makes triangles
@@ -261,7 +270,11 @@ triangle that the geometry shader may make, and reads the vertices itself.
   by more than 1,024 indices, as each call looks for the strip's start among the indices before its own; an
   indirect draw of an indexed strip; one that writes `SV_IsFrontFace`. `SV_ViewportArrayIndex` is dropped, as [below](#a-layer-of-the-target).
 
-`tests/run.sh d3d11geometry d3d11geometrygfx`; the page's log counts these draws (`gpu geometry: ...`).
+**In DXIL** (`trianglesOfDxil`, `web/gpu/dxil-geometry.js`) the two shaders are translated each for itself, and the WGSL of the geometry shader is
+put into its vertex shader's module. The rules are the same. A geometry shader of shader model 6 has a run-time translation only on the native
+host, or one made from the pair that `SW_SHADER_DUMP` writes.
+
+`tests/run.sh d3d11geometry d3d11geometrygfx dxil d3d12gfx`; the page's log counts these draws (`gpu geometry: ...`).
 
 ## The number of a primitive
 
@@ -620,7 +633,8 @@ have. So a translation takes the view's format (`DXGI_FORMAT`) as a pipeline ove
   that puts the element into its word.
 - A shader of signed integers may have a view of unsigned ones, and the other way round (a `Buffer<int>` with a view of
   `R32_UINT`): the format says how an element is read and stored, and the shader has its bits.
-- **Not done**: such a store in a pixel shader writes nothing. A view of floats for a shader of integers, one of integers
+  It does so for a compute shader and for a pixel shader; a vertex shader's writes nothing.
+- **Not done**: a view of floats for a shader of integers, one of integers
   for a shader of floats, and a format not known here read as zeros. `pisco`'s page says each once for a shader and a format.
 
 ## Structured and raw buffers that start anywhere
@@ -644,7 +658,8 @@ view is depends on what it does with the buffer:
   words too large. So does a geometry shader joined to its vertex shader.
 
 Typed buffers have a rule of their own (above). A shader without a structured or raw buffer has no such form. The form is
-of `pisco`'s own translations of DXBC. Direct3D 11's views go through the translation as it is: one that does not start at
+of `pisco`'s own translations of DXBC, and of DXIL's, whose buffers may have elements of two or four words: an index and
+the place where the view starts are counted in elements then. Direct3D 11's views go through the translation as it is: one that does not start at
 a multiple of 256 is not bound, and what a read past its end gives is the browser's to say: a word of the view, or 0. `tests/run.sh viewplaces d3d12gfx` checks it.
 
 ## Barriers
@@ -862,8 +877,9 @@ time (`web/gpu/pipelines.js`; [rendering.md](../rendering.md#pipelines)). A reci
   ([above](#a-layer-of-the-target)), `|l=<layers>:<location>`, and `:<targets>` after it in a pixel shader, in a pipeline
   that draws several layers a pass (the same place); `|t`, or `|t=<location>` when the pixel shader reads its position, in
   its place in a pipeline that draws depth alone over a strip of the layers (the same place), and `|c=<register>,...` when constant buffers of its are read as
-  storage buffers, in a vertex shader too ([rendering.md](../rendering.md#constants)). The order is `b`, `g`, `p`, `a`, `f`, `e`,
+  storage buffers, in a vertex shader too ([rendering.md](../rendering.md#constants)). The order is `b`, `n`, `g`, `p`, `a`, `f`, `e`,
   `o`, `i`, `m`, `l` or `t`, `c`, `s`.
+  A pixel shader's has `|n=<name>,...` where a compute shader's has it (below).
 - A compute pipeline's `key` is its `GPUComputePipelineDescriptor`, `compute` where a draw's has `vertex`, and its frames
   are those that dispatched with it. Its shader's name has `|b` and `|f=` as above, and between them
   `|n=<name>,...` when it writes to typed buffers through views of elements smaller than a word: the buffers' names. A

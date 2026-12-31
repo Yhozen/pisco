@@ -393,7 +393,8 @@
 #            each vertex format Vulkan offers has its WebGPU one (web/gpu/vertex-formats.js)
 #   uploads  tests/uploads.mjs: web/gpu/uploads.js, buffers' bytes through mapped buffers in place of writeBuffer, on a
 #            stand-in for WebGPU's queue: 3,000 segments of writes over each other, each buffer as writeBuffer alone gives it;
-#            a segment in pieces (web/gpu/pieces.js); render targets a shader may write (web/gpu/storage.js)
+#            the same by the native host's queue; a segment in pieces (web/gpu/pieces.js); render targets a shader may write
+#            (web/gpu/storage.js); sets of descriptors found again (web/gpu/descs.js); translations kept (web/gpu/shader-store.mjs)
 #   badgroup  tests/bad-group.mjs: bind groups WebGPU refuses (web/gpu/group-check.js), on a stand-in for its device: named
 #              once, the draws with one told from the others
 #   pipelines  tests/pipelines.mjs: web/gpu/pipelines.js without a GPU: the policies for a draw whose pipeline is not
@@ -732,7 +733,8 @@
 #            points as triangles; rows.c, a constant buffer read past its declared size; lists.c, unordered access views cleared, command signatures and ExecuteIndirect, array
 #            slices as targets and cleared together. Strict in Node: their lines but the GPU's, and in the GPU trace the
 #            arguments' places and the slices each clear names; needs llvm-mingw, and is skipped without it
-#   d3d12gfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): the bytes a clear leaves in a buffer only
+#   d3d12gfx  the same, and sm6.c (shader model 6: a geometry shader, elements of 16 bits written by a pixel shader), in headless Chrome and, where its add-on
+#            is built, on the native host (WebGPU; SwiftShader without GPU=host): the bytes a clear leaves in a buffer only
 #            the GPU sees, the groups two indirect dispatches ran, the texels of each slice, the rows of a constant buffer
 #   viewplaces  tests/viewplaces.mjs: a structured or raw buffer's view that starts anywhere (web/gpu/dxbc2wgsl.js viewsAnywhere)
 #   uavclear  tests/uavclear.mjs: the bytes a clear of a buffer's view writes, by format (web/gpu/dxbc2wgsl.js bufferClear)

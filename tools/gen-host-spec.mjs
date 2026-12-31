@@ -41,7 +41,10 @@ const SW = {
   SW_GPU_NAME: ['run', 'with `SW_GPU=native`: the GPU whose name has this in it'],
   SW_WINDOW: ['run', 'with `SW_GPU=native`: a window with the picture, the keyboard, the mouse and the sound; `full`, or `<width>x<height>` in the screen\'s pixels ([native-host.md](../native-host.md))'],
   SW_DISPLAY: ['run', 'the screen a 64-bit Windows app is told of, `<w>x<h>@<Hz>` (1920x1080@60 when it is not there); `SW_WINDOW` sets it to the real one'],
+  SW_GPU_MEMORY: ['run', 'the GPU\'s own memory a 64-bit Windows app is told of, in MiB (4096 when it is not there); `SW_WINDOW` sets it to the real one, on Vulkan'],
   SW_GPU_PIPELINES: ['run', 'with `SW_GPU=native`: a file that keeps the pipelines drawn with, for the next run to make while the app starts'],
+  SW_SHADER_STORE: ['run', 'with `SW_GPU=native`: the folder where shaders translated while the app runs are kept for the next run (default: `shaders-made` beside the file of `SW_GPU_PIPELINES`; without either they are translated again)'],
+  SW_GPU_LOAD: ['debug', 'with `SW_GPU=native`: at each shot, how long a frame since the one before kept the ring\'s reader, the add-on\'s thread and the GPU busy; `2`: and the pipelines the GPU spent most of it on'],
   SW_GPU_HITCHES: ['debug', 'with `SW_GPU=native`: say what each frame longer than this many milliseconds waited for'],
   SW_DEBUG_RUN: ['debug', 'with `SW_GPU=native`: a new folder that how the run went is written to, each frame\'s time and the host\'s counters ([debug-runs.md](../debug-runs.md))'],
   SW_DEBUG_TAGS: ['debug', 'with `SW_DEBUG_RUN`: `<name>=<value>` separated by commas, kept with the run to tell it from another'],
@@ -252,7 +255,7 @@ ring is free, and what they ask of guest memory is written, but for one case: an
 are still on the GPU, and what the list writes to buffers whose record carries \`GPU_RESOURCE_READ_LATE\` (Direct3D 11's
 staging buffers that the CPU reads). \`GPU_H_SETTLED\` is how far those are written too. A host that does this sets \`GPU_H_SETTLES\` to 1
 before it reads the first record and then keeps \`GPU_H_SETTLED\`: never past the record at the tail, at most \`GPU_RING_BYTES\` behind the tail,
-with at most \`GPU_ANSWERS_DUE\` (16) segments of lists owed at once; at either bound it waits before it reads on. Counts and
+with at most \`GPU_ANSWERS_DUE\` (16; 96 in the native host) segments of lists owed at once; at either bound it waits before it reads on. Counts and
 bytes are written in the order they were asked for; the bytes of a buffer destroyed since are not, and a host whose
 device is lost moves the word on without them. The runtime answers every Direct3D 11 query, every Map of such a buffer,
 and every wait for the ring to be empty, by that word. So it does a Map that reads a texture: its texels are

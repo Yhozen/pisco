@@ -36,7 +36,7 @@ what a PC without its client is told; the wrapper then says by itself that the g
 
 [recipes/gothic-nyras-prologue](../recipes/gothic-nyras-prologue/recipe.toml) holds the choices above, and:
 
-- `-dx11`: Direct3D 11 with shader model 5. The game's Direct3D 12 path was not tried.
+- `-dx11`: Direct3D 11 with shader model 5, which a browser can draw. Direct3D 12 runs on the native host ([below](#direct3d-12)).
 - `processors = 8` ([below](#the-crash-that-came-rarely)).
 - wasm64, the C in 160 files, and `-enable-gvn-memdep=false`: with it a file of 30 MB compiles in 46 seconds, without it
   not in 420.
@@ -279,10 +279,82 @@ now, and the page's thread stops half as often for its garbage: 6 times in 130 s
 The game does its benchmark again at each start until its settings file says `IsInstallationInitialized=True`. Whether the
 game sets that by itself after a normal first start was not seen yet.
 
+## Direct3D 12
+
+The game's own default is Direct3D 12 with shader model 6 (2026-12-30). There Unreal Engine draws with Nanite, Lumen and virtual shadow
+maps, which its Direct3D 11 path has not. The native host runs that ([native-host.md](native-host.md)); a browser's WebGPU has no 64-bit
+atomics on textures. The PC is an RTX 5080 Laptop with a Core Ultra 9 290HX Plus and Windows 11, the picture 2560x1600. The game picks
+the preset "Gothic" there by itself; "Alkimia Overdose" is the one above it, "High" the one below.
+
+**Against the real game** on the same PC, from the same save in the first camp, turned to the same six views. Each picture is cut into
+16x10 cells, and the number is how far a cell's brightness is from the real one's:
+
+| preset | a cell differs by | all of the picture |
+|---|---|---|
+| High | 3.9 to 5.6 % | 99 % as bright |
+| Gothic | 3.3 to 5.7 % | 98 to 102 % |
+| Alkimia Overdose | 3.3 to 4.0 % | 99 to 102 % |
+
+Two pictures of the real game are 1.9 to 12.8 % from each other: torches flicker and smoke drifts. In 12 more pictures of ours at "Gothic" a cell
+differed by 3.5 to 8.0 %. One, at the first start of a new build, was 15 % too bright, and the next start was not; why is not known.
+
+**The speed** in that camp, in frames a second, from 57 to 65 s after the start:
+
+| preset | ours | the real game |
+|---|---|---|
+| High | 33 to 34.5 | 52.3 |
+| Gothic | 28.2 to 29.1 | 44.7 to 45.2 |
+| Alkimia Overdose | 11.9 to 12.9 | 16.9 (another recording, by a person who played) |
+
+It is the same after four minutes. What makes the difference:
+
+- **Power.** The laptop has about 140 to 160 W for the processor and the GPU together. The real game takes 38 W on the processor and gives the
+  GPU 95 W. Ours takes 90 to 97 W on the processor, and the GPU gets 63 W and runs at 1.6 GHz, not 1.8. With seven busy threads beside it the real
+  game keeps its 95 W; so the firmware gives the GPU its power where the processor needs little, and not otherwise. With the
+  processor's clock held at 4.1 GHz ours makes 32.9 and 33.2 frames a second in the camp, where it makes 28.6 to 28.8 without; it then loads more slowly.
+- **The processor's work** is 5.4 cores: about 3.1 are the app's own code, spread over hundreds of functions, 2.3 the back end's and the driver's.
+- **The GPU's work** is about a quarter more cycles a frame than the real game's, and evenly so: with the fog off, with the shadows off, and
+  with both.
+
+What was tried and gave nothing (under 2 %): reading buffers in whole vectors, no index checks and no robust access, copies of buffers without a wait
+between them, lists in pieces, other limits of the WebAssembly compiler, no bounds checks in it, 5 processors in place of 8, Windows' efficiency mode for
+the threads. Of 319 waits between dispatches a frame that the app asks for, wgpu adds one.
+
+**What it asked for:**
+
+- **Shaders translated while it runs.** The engine makes most of its shaders as it meets a material, and a set translated before never had them
+  all. Their draws and dispatches were left out: black shadows at "Alkimia Overdose", surfaces without their material, and ghosts behind all that moved,
+  as the pass that says how far a pixel moved was missing. The native host translates them now
+  ([native-host.md](native-host.md#shaders-translated-as-an-app-runs)).
+- **Nanite.** The engine turns it on where a device says that it has 64-bit atomics on typed textures (`D3D12_FEATURE_D3D12_OPTIONS11`). Until
+  the evening of 2026-12-30 ours did not, and the game drew its simple meshes; this page said otherwise.
+- **Dispatches side by side.** Nanite has hundreds of them write one texture. wgpu has each wait for the last.
+- **Geometry shaders that make triangles**, for the fog: each triangle into as many slices of Unreal's fog volume as it touches. 20 draws a frame
+  were left out before. The fog takes 7 ms of the GPU in ours, and 5.6 ms in the real game.
+- **Elements of 16 bits written by a pixel shader.** Lumen sorts its distance fields into a grid so. Nothing was written, the grid was
+  empty, and the bounced light at "Alkimia Overdose" was too warm: a cell was 23 % from the real one's.
+- **The GPU's memory.** At "High" and below the engine makes its textures' room smaller by what the adapter says it has. We said 4 GiB always, and they
+  stayed blurred. The native host tells the real figure (`SW_GPU_MEMORY`).
+- **A draw that reads the level it draws into**, once while it loads: it reads a copy.
+- **A shift that keeps the sign.** Lumen marks a light that has shadows with `(x >> 31) & 16384`. naga 31 makes an unsigned shift of it where
+  the type is unsigned, and dxil-spirv writes every integer so. No light had shadows in the bounced light then, and the sun lit the
+  bottom of the canyon: brown walls, where the real ones are blue from the sky. 453 of the shaders had such a shift that
+  mattered. (None of 20,000 of Metro Exodus Enhanced Edition's has.)
+- **160,000 groups in one dispatch.** The engine builds its field of distances with them. wgpu makes a dispatch of more than 65,535 a side
+  nothing, and Direct3D's documentation has the same limit, but the game asks for it. The field stayed full of holes.
+- **The geometry shader of the colour table**: it passes its triangle on and chooses the slice. Without it every picture was black. Another
+  gives its triangle to each of the 6 faces of a cube.
+- **64-bit atomics on a texture**: Nanite's depth and triangle in one number.
+- What a device says it can do, down to where the answer stands: feature level 12_1, shader model 6.6, waves, 64-bit integers.
+
+**To run it**, as [the Enhanced Edition](metro-exodus-enhanced.md#run-it), with `-dx12` and the game's DLLs in `LOAD`; the Visual C++ ones in
+`SW_DLLS`. Shaders without a translation beside the
+game are translated as it runs; `SW_SHADER_STORE=<folder>` keeps them for the next run.
+
 ## What is not known
 
 - Anything past the start of the quest "Finding Jorik": the demo was not played to its end.
 - Its pictures were not compared with Windows'. Five of 1,200 made-up pixel shaders give another picture on the M1's
   graphics card than on the reference (`tools/diffcheck`).
 - Its sound was recorded and measured, not compared with Windows'.
-- Direct3D 12.
+- On Direct3D 12: anything past the first camp, the presets "Low" and "Medium", and why the GPU needs a quarter more cycles.

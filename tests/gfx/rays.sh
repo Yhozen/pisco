@@ -74,12 +74,17 @@ if want native; then
       if grep -q '; ray queries: no$' $dx/rays-native.txt; then skipped "native rays" "no ray queries"
       elif [ $rc = 0 ] && cmp -s <(lines rays < $dx/rays-native.txt) $dxwant && grep -q '^pisco: gpu: .* 0 errors$' $dx/rays-native.txt; then result native rays PASS "Direct3D 12"
       else result native rays FAIL "exit $rc: $dx/rays-native.txt"; diff <(lines rays < $dx/rays-native.txt) $dxwant | head -6; fi
-      rm -rf $dx/shaders-pipeline $dx/shaders-dump; mkdir -p $dx/shaders-pipeline; play_dx $dx/pipeline-dump.txt pipeline SW_GPU=native SW_SHADERS=$dx/shaders-pipeline SW_SHADER_DUMP=$dx/shaders-dump
+      # (its shader three ways: translated as it runs; then by an add-on without the library beside it, which hands it out; then made of that)
+      rm -rf $dx/shaders-pipeline $dx/shaders-dump $dx/addon-alone; mkdir -p $dx/shaders-pipeline $dx/addon-alone; cp "$addon" $dx/addon-alone/; alone=$PWD/$dx/addon-alone/$(basename "$addon")
+      play_dx $dx/pipeline-now.txt pipeline SW_GPU=native SW_SHADERS=$dx/shaders-pipeline; now=$?
+      play_dx $dx/pipeline-dump.txt pipeline SW_GPU=native PISCO_NATIVE_GPU="$alone" SW_SHADERS=$dx/shaders-pipeline SW_SHADER_DUMP=$dx/shaders-dump
       if grep -q '; ray queries: no$' $dx/pipeline-dump.txt; then skipped "native pipeline" "no ray queries"
       else
+        if [ $now = 0 ] && cmp -s <(lines pipeline < $dx/pipeline-now.txt) fixtures/d3d12/expected-pipeline.txt && grep -q '^pisco: gpu: .* 0 errors$' $dx/pipeline-now.txt && grep -q 'translated at run time' $dx/pipeline-now.txt; then result native pipeline PASS "DispatchRays, translated as it runs"
+        else result native pipeline FAIL "translated as it runs, exit $now: $dx/pipeline-now.txt"; diff <(lines pipeline < $dx/pipeline-now.txt) fixtures/d3d12/expected-pipeline.txt | head -6; fi
         node tools/shader-prep.mjs $dx/shaders-dump/*.rays --out $dx/shaders-pipeline > $dx/shader-prep-pipeline.log 2>&1 || result native shaders FAIL "$(grep failed $dx/shader-prep-pipeline.log | tail -1)"
-        play_dx $dx/pipeline-native.txt pipeline SW_GPU=native SW_SHADERS=$dx/shaders-pipeline; rc=$?
-        if [ $rc = 0 ] && cmp -s <(lines pipeline < $dx/pipeline-native.txt) fixtures/d3d12/expected-pipeline.txt && grep -q '^pisco: gpu: .* 0 errors$' $dx/pipeline-native.txt; then result native pipeline PASS "DispatchRays"
+        play_dx $dx/pipeline-native.txt pipeline SW_GPU=native PISCO_NATIVE_GPU="$alone" SW_SHADERS=$dx/shaders-pipeline; rc=$?
+        if [ $rc = 0 ] && cmp -s <(lines pipeline < $dx/pipeline-native.txt) fixtures/d3d12/expected-pipeline.txt && grep -q '^pisco: gpu: .* 0 errors$' $dx/pipeline-native.txt; then result native pipeline PASS "DispatchRays, translated before"
         else result native pipeline FAIL "exit $rc: $dx/pipeline-native.txt"; diff <(lines pipeline < $dx/pipeline-native.txt) fixtures/d3d12/expected-pipeline.txt | head -6; fi
       fi
     fi

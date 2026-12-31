@@ -143,7 +143,7 @@ ring is free, and what they ask of guest memory is written, but for one case: an
 are still on the GPU, and what the list writes to buffers whose record carries `GPU_RESOURCE_READ_LATE` (Direct3D 11's
 staging buffers that the CPU reads). `GPU_H_SETTLED` is how far those are written too. A host that does this sets `GPU_H_SETTLES` to 1
 before it reads the first record and then keeps `GPU_H_SETTLED`: never past the record at the tail, at most `GPU_RING_BYTES` behind the tail,
-with at most `GPU_ANSWERS_DUE` (16) segments of lists owed at once; at either bound it waits before it reads on. Counts and
+with at most `GPU_ANSWERS_DUE` (16; 96 in the native host) segments of lists owed at once; at either bound it waits before it reads on. Counts and
 bytes are written in the order they were asked for; the bytes of a buffer destroyed since are not, and a host whose
 device is lost moves the word on without them. The runtime answers every Direct3D 11 query, every Map of such a buffer,
 and every wait for the ring to be empty, by that word. So it does a Map that reads a texture: its texels are
@@ -367,6 +367,8 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_GPU_COUNTS` | debug | the null GPU back end answers occlusion queries, with one sample a draw inside them, this many milliseconds after their list ran (every third answer three times as many; a `GPU_EXECUTE_LATE` list is answered in parts, where its targets change after 200 draws, each part that long after the part before), and writes what a `GPU_EXECUTE_LATE` list copies into a `GPU_RESOURCE_READ_LATE` buffer then too (another list's, Direct3D 12's into a read back heap, at once); without it they answer 0 |
 | `SW_GPU_DRAWS` | debug | `before`: Direct3D 9's and OpenGL's draws and the GPU ring's reader as they were before their rework, in the page and in Node ([rendering.md](../rendering.md#the-switch)) |
 | `SW_GPU_HITCHES` | debug | with `SW_GPU=native`: say what each frame longer than this many milliseconds waited for |
+| `SW_GPU_LOAD` | debug | with `SW_GPU=native`: at each shot, how long a frame since the one before kept the ring's reader, the add-on's thread and the GPU busy; `2`: and the pipelines the GPU spent most of it on |
+| `SW_GPU_MEMORY` | run | the GPU's own memory a 64-bit Windows app is told of, in MiB (4096 when it is not there); `SW_WINDOW` sets it to the real one, on Vulkan |
 | `SW_GPU_NAME` | run | with `SW_GPU=native`: the GPU whose name has this in it |
 | `SW_GPU_PIPELINES` | run | with `SW_GPU=native`: a file that keeps the pipelines drawn with, for the next run to make while the app starts |
 | `SW_GPU_RAYS` | debug | with `SW_GPU=native`: `0`, as on a GPU without ray queries |
@@ -390,6 +392,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_SESSION` | run | a session to play ([sessions.md](sessions.md)): the host turns it into SW_SESSION_STEPS |
 | `SW_SESSION_STEPS` | run | the steps of a session as the runtime's player reads them, separated by `;` |
 | `SW_SHADER_DUMP` | debug | with `SW_GPU=native`: the folder the shaders without a translation are written to as the app makes them, for tools/shader-prep.mjs (a raytracing pipeline as `<digest>.rays`) |
+| `SW_SHADER_STORE` | run | with `SW_GPU=native`: the folder where shaders translated while the app runs are kept for the next run (default: `shaders-made` beside the file of `SW_GPU_PIPELINES`; without either they are translated again) |
 | `SW_SHADERS` | run | Node, without an image: the folder of the shaders translated ahead (tools/shader-prep.mjs), when it is not `shaders/` beside the app |
 | `SW_SHOT` | test | a React Native app in Node: the last frame presented, as a PNG file |
 | `SW_SHOT_EVERY` | debug | the page saves every nth flip |

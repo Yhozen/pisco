@@ -35,7 +35,7 @@
 // there. So what a list asks early is there before its last part has run. It is at the record's end only when the tail
 // is, and it stays at such a place after the tail has left the record, until what the part from there asked is written:
 // behind the tail it need not be a record's beginning (compare it with a place; do not step records from it). It stays
-// at most GPU_RING_BYTES behind the tail, and at most GPU_ANSWERS_DUE segments of lists are owed at a time: the back end waits before it reads on. A back
+// at most GPU_RING_BYTES behind the tail, and at most GPU_ANSWERS_DUE segments of lists are owed at a time (the native host: 96): the back end waits before it reads on. A back
 // end without it (SETTLES 0) has written it all when the tail moves.
 #define GPU_H_SETTLES 8
 #define GPU_H_SETTLED 9
@@ -55,6 +55,13 @@
 // 16-bit numbers in shaders and in the buffers they read, floats and integers (WebGPU's shader-f16 has the floats only: the
 // native host has both)
 #define GPU_FEATURE_16BIT 16
+// 64-bit integers in shaders, and atomic operations on them in buffers and in textures (no page has the latter)
+#define GPU_FEATURE_INT64 32
+// operations across a wave of a shader's threads (WebGPU's subgroups). How many threads a wave has at least and at most, as
+// powers of 2: the features' bits 16 to 19 and 20 to 23
+#define GPU_FEATURE_WAVES 64
+#define GPU_FEATURE_WAVE_LEAST_SHIFT 16
+#define GPU_FEATURE_WAVE_MOST_SHIFT 20
 // how many times the display has shown a frame, at most about 60 a second (web/gpu/refresh.js), 0 where the host does not
 // say: a present that waits for the display waits for this word to grow (rt_gpu_refresh)
 #define GPU_H_REFRESHES 11
@@ -275,6 +282,8 @@
 #define GPU_L_BLEND_FACTOR 19
 #define GPU_L_STENCIL_REF 20
 #define GPU_L_DISPATCH 21
+// no words: what follows sees what the dispatches before it wrote (a Direct3D 12 barrier of an unordered access). Only a host
+// that runs a pass's dispatches side by side needs it: WebGPU has each wait for the last (docs/spec/host.md)
 #define GPU_L_BARRIER 22
 // D3D12.X: memory as the GPU sees it is guest memory (UMA). These run in order with the list's other work,
 // once the work before them is done. Addresses are guest addresses (lo, hi).

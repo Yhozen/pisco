@@ -7,7 +7,7 @@
 // SW_KEYS=<json> is a scripted keyboard ([[ms, code, keyCode, down], ...], times on the virtual clock, as tools/run-chrome.mjs);
 // SW_GPU=native draws with this machine's GPU (web/gpu/native-host.mjs has its settings); without it nothing is drawn (null.js).
 // SW_WINDOW=full or <width>x<height>: with SW_GPU=native, a window with the picture, the keyboard, the mouse and the sound
-// (web/gpu/window.mjs, docs/native-host.md); the app is told of the screen it is on (SW_DISPLAY).
+// (web/gpu/window.mjs, docs/native-host.md); the app is told of the screen it is on (SW_DISPLAY) and of the GPU's memory (SW_GPU_MEMORY).
 // SW_MAX_FRAMES is the runtime's (videoout). SW_STATE=<file>: the app's state file, an AgentFS database
 // (web/state-node.mjs, imported only then: an app's saves in it). SW_ROOT=<folder> (a Linux app): the folder is the root of its file system and every program
 // in it has its module beside it (bin/bash -> bin/bash.wasm), for execve; with SW_EXE=<path of the first program>.
@@ -143,7 +143,7 @@ if (isMainThread) {
       ready = await (await import('./gpu/native-host.mjs')).prepareNative({ window: process.env.SW_WINDOW, log: say, title: image?.config.about?.display_name ?? image?.config.name ?? path.basename(rest[0] || first, path.extname(rest[0] || first)),
         ended: () => { exitFlag[1] = 0; Atomics.store(exitFlag, 0, 1); Atomics.notify(exitFlag, 0); } });
     } catch (x) { say(`no window: ${x.message}`); process.exit(1); }
-    env.SW_DISPLAY ??= `${ready.window.screen.join('x')}@${ready.window.hz}`;
+    env.SW_DISPLAY ??= `${ready.window.screen.join('x')}@${ready.window.hz}`; if (ready.memory) env.SW_GPU_MEMORY ??= `${ready.memory}`;
   }
   GPU_OPEN.onmessage = async (e) => {
     if (typeof e.data === 'object') { ready?.window?.opened(e.data, memory); return; }   // (what a thread of the app opened: its input, its sound)
@@ -237,6 +237,7 @@ if (isMainThread) {
   const strings = (list, ptrs, buf) => { let p = buf; list.forEach((s, i) => { setP(ptrs + W * i, p); const b = Buffer.from(s + '\0'); u8().set(b, p); p += b.length; }); return 0; };
   const sizes = (list, a, b) => { setP(a, list.length); setP(b, list.reduce((n, s) => n + Buffer.byteLength(s) + 1, 0)); return 0; };
   const sleeper = new Int32Array(new SharedArrayBuffer(4));
+  const REST = 15, rest = process.env.SW_GPU === 'native' ? (await import('./gpu/addon.mjs')).addon().rest : null;   // (microseconds)
   const wasi = {
     args_get: (p, b) => strings(argv, p, b), args_sizes_get: (a, b) => sizes(argv, a, b),
     environ_get: (p, b) => strings(envv, p, b), environ_sizes_get: (a, b) => sizes(envv, a, b),
@@ -263,7 +264,9 @@ if (isMainThread) {
     clock_res_get: (id, out) => { dv().setBigUint64(out, 1000n, true); return 0; },
     // (filled outside the shared memory and copied in: Node 24.23 refuses a view of a SharedArrayBuffer; 64 KiB a call at most)
     random_get: (p, n) => { for (let k = 0; k < n; k += 65536) { const t = new Uint8Array(Math.min(65536, n - k)); crypto.getRandomValues(t); u8().set(t, p + k); } return 0; },
-    sched_yield: () => 0,
+    // (threads of an app wait for each other in loops of yields. In the native host a yield is a short rest of the core
+    // (crates/native-gpu/src/rest.rs): a laptop's processor and GPU share their power, and those loops took it from the GPU)
+    sched_yield: rest ? () => { rest(REST); return 0; } : () => 0,
     poll_oneoff: (subs, events, n, nevents) => {
       // only clock subscriptions (nanosleep): block this worker
       let ns = 0n;
@@ -339,7 +342,8 @@ if (isMainThread) {
     now_us: () => clock() * 1000,
     read_file: (name, nlen, off, len, dst) => {
       // (SW_DLLS: a DLL lifted with the app that a PC has in its system folder, as Visual C++'s libraries, and the app's own has not)
-      let fd = open(text(name, nlen)); if (fd < 0 && process.env.SW_DLLS && /^[^\\/]+\.dll$/i.test(text(name, nlen))) { try { systemDlls.has(text(name, nlen)) || systemDlls.set(text(name, nlen), fs.openSync(path.join(process.env.SW_DLLS, text(name, nlen)), 'r')); fd = systemDlls.get(text(name, nlen)); } catch {} }
+      let fd = open(text(name, nlen)); const dll = fd < 0 && process.env.SW_DLLS ? /^(?:c:[\\/]windows[\\/]system32[\\/])?([^\\/]+\.dll)$/i.exec(text(name, nlen))?.[1].toLowerCase() : null;
+      if (dll) { try { systemDlls.has(dll) || systemDlls.set(dll, fs.openSync(path.join(process.env.SW_DLLS, dll), 'r')); fd = systemDlls.get(dll); } catch {} }
       if (fd < 0) { if (process.env.SW_DEBUG_READ) console.error(`read_file ${text(name, nlen)}: not found`); return 0; }
       const got = fs.readSync(fd, new Uint8Array(memory.buffer, Number(dst), Number(len)), 0, Number(len), Number(off));
       if (got < Number(len) && process.env.SW_DEBUG_READ) console.error(`read_file ${text(name, nlen)} off ${off} len ${len} dst ${dst} -> ${got}`);
