@@ -9,7 +9,7 @@ name: caches
 on:
   push:
     branches: [main]
-    paths: ['packaging/toolchain.lock', 'tools/setup-toolchain.sh', 'tools/publish.sh', 'packaging/registry.toml', 'recipes/*/recipe.toml', '.github/workflows/caches.yml']
+    paths: ['packaging/toolchain.lock', 'tools/setup-toolchain.sh', 'tools/proofs/setup.sh', 'tools/publish.sh', 'packaging/registry.toml', 'recipes/*/recipe.toml', '.github/workflows/caches.yml']
   schedule:
     - cron: "41 3 * * 1"
   workflow_dispatch:
@@ -87,3 +87,30 @@ jobs:
         if: steps.toolchains.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with: { path: ~/tools, key: "${{ steps.toolchains.outputs.cache-primary-key }}" }
+
+  # proofs.yml's job prove: the archives of CBMC and the TLA+ tools, as they are fetched (its setup checks and unpacks them)
+  proofs:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: proofs-tools (restored, when there)
+        id: provers
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/tools/proofs/cbmc.deb
+            ~/tools/proofs/tla2tools.jar
+          key: proofs-tools-${{ hashFiles('tools/proofs/setup.sh') }}
+      - name: made
+        if: steps.provers.outputs.cache-hit != 'true'
+        run: tools/proofs/setup.sh cbmc tla
+      - name: saved
+        if: steps.provers.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/tools/proofs/cbmc.deb
+            ~/tools/proofs/tla2tools.jar
+          key: ${{ steps.provers.outputs.cache-primary-key }}
