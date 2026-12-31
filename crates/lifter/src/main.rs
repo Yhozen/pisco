@@ -1979,8 +1979,8 @@ fn decode_until(img: &Image, entry: u64, entries: &BTreeSet<u64>, ends: &BTreeSe
                     FlowControl::Call => {
                         if !m32 {
                             calls.insert(ins.near_branch_target());
-                            // 64-bit `call thunk` to a setjmp import: a longjmp resumes after the call (rt/msvcrt.c)
-                            if SETJMP64.iter().any(|n| is_import_thunk(img, ins.near_branch_target(), n)) { f.pads.insert(next); work.push(next); }
+                            // 64-bit `call thunk` to a setjmp import, or to one inside the image: a longjmp resumes after the call (rt/msvcrt.c)
+                            if SETJMP64.iter().any(|n| is_import_thunk(img, ins.near_branch_target(), n)) || is_own_setjmp64(img, ins.near_branch_target()) { f.pads.insert(next); work.push(next); }
                         } else if is_near(&ins) && ins.near_branch_target() != next {
                             calls.insert(ins.near_branch_target()); // (`call $+5` only pushes its return address)
                             if is_setjmp_thunk(img, ins.near_branch_target()) { f.pads.insert(next); work.push(next); }   // (a longjmp resumes there)
@@ -5445,6 +5445,23 @@ fn is_import_thunk(img: &Image, at: u64, name: &str) -> bool {
 /// 64-bit: the setjmps (MSVC's compiler calls `__intrinsic_setjmp`; MinGW's headers `_setjmp` and `_setjmpex`); a call
 /// to one returns twice, the second time from a longjmp, so its return address is a landing pad
 const SETJMP64: [&str; 4] = ["__intrinsic_setjmp", "_setjmp", "setjmp", "_setjmpex"];
+/// 64-bit: is the code at `at` a setjmp linked into the image (MSVC's C runtime with /MT)? Known by what it does: from its
+/// first instruction on it only stores registers, each at its place in the documented _JUMP_BUFFER at rcx (the frame in
+/// rdx at 0, rbx at 8, rbp at 18h, rsi, rdi, r12 to r15 up to 48h), and it returns
+fn is_own_setjmp64(img: &Image, at: u64) -> bool {
+    const PLACES: [(Register, u64); 9] = [(Register::RDX, 0), (Register::RBX, 8), (Register::RBP, 0x18), (Register::RSI, 0x20), (Register::RDI, 0x28), (Register::R12, 0x30), (Register::R13, 0x38), (Register::R14, 0x40), (Register::R15, 0x48)];
+    let Some(b) = img.bytes(at) else { return false };
+    if !b.starts_with(&[0x48, 0x89, 0x11]) { return false }   // mov [rcx], rdx
+    let mut found = 0u32;
+    for i in Decoder::with_ip(64, &b[..b.len().min(256)], at, DecoderOptions::NONE).iter().take(48) {
+        if i.is_invalid() { return false }
+        match i.flow_control() { FlowControl::Next => {} FlowControl::Return => return found == (1 << PLACES.len()) - 1, _ => return false }
+        if i.mnemonic() == Mnemonic::Mov && i.op0_kind() == OpKind::Memory && i.op1_kind() == OpKind::Register && i.memory_base() == Register::RCX && i.memory_index() == Register::None {
+            if let Some(k) = PLACES.iter().position(|(r, d)| *r == i.op1_register() && *d == i.memory_displacement64()) { found |= 1 << k; }
+        }
+    }
+    false
+}
 /// 32-bit: is `at` an import slot of a setjmp, or a thunk (`jmp [slot]`) to one? A call to it returns twice.
 fn is_setjmp_slot(img: &Image, slot: u64) -> bool {
     img.imports.iter().any(|(s, n)| *s == slot && ["!_setjmp3", "!_setjmp", "!setjmp"].iter().any(|x| n.ends_with(x)))

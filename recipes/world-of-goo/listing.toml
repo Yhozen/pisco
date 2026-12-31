@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "World of Goo"
+year = 2008
+maker = "2D BOY"
+blurb = "Towers built of balls of goo (2008), from your Steam copy. Its first level plays."
+about = """
+A puzzle game about building towers and bridges out of living balls of goo, in its 64-bit build for Windows.
+
+We may not give it to you. If you own it on Steam, PISCO builds it from the Windows version's folder, on your computer.
+The game asks Steam at its start whether it may run: Steam must be open there, signed in to your account. PISCO passes
+the question on, and never answers for Steam. Without Steam's yes the game ends before it opens its window.
+
+Its first level was played to the end by a script, and the save was there at the next start. The levels after it were not tried yet.
+"""
+devices = ["mouse", "keyboard"]
+controls = [
+  ["Mouse", "point and look around at the edges"],
+  ["Hold the left button", "carry a ball of goo; let go to build"],
+  ["Keyboard", "type your name"],
+]
+
+[get.game]
+how = "Your own copy from Steam, the Windows version: the folder that holds Win64 and game. Steam installs another version on a Mac or Linux; its console downloads this one (download_depot 22000 22001 1462139760387439166), and PISCO finds it there."
+page = "https://store.steampowered.com/app/22000/"
+
+# How the launcher draws its title card (docs/spec/catalogue.md#card): a gradient, the title's ink and type, a motif.
+[card]
+colours = ["#3b4a3a", "#12160f"]
+ink = "#e9e4c8"
+motif = "rocks"
+face = "wide"

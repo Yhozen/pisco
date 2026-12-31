@@ -534,6 +534,11 @@ static void providers(void) {
   void *dll = LoadLibraryA("secur32.dll"); u32 *(__stdcall *init)(void) = (void *)GetProcAddress(dll, "InitSecurityInterfaceA"); u32 *t = init();
   u32 creds[2], expiry[2]; s32 (__stdcall *acquire)(const char *, const char *, u32, void *, void *, void *, void *, u32 *, u32 *) = (void *)t[3];
   P("InitSecurityInterfaceA: a table of version 1 or later %d, the same one again %d; a package there is not: %08x\n", t[0] >= 1, init() == t, (u32)acquire(0, "NoSuchPackage", 2, 0, 0, 0, 0, creds, expiry));
+  // psapi.dll by its name, as SDL 2 finds the program's folder; each function called twice, so that a wrong size of its arguments shows
+  dll = LoadLibraryA("psapi.dll"); u32 (__stdcall *place)(void *, void *, u16 *, u32) = (void *)GetProcAddress(dll, "GetModuleFileNameExW"); int (__stdcall *all)(u32 *, u32, u32 *) = (void *)GetProcAddress(dll, "EnumProcesses"), (__stdcall *memory)(void *, void *, u32) = (void *)GetProcAddress(dll, "GetProcessMemoryInfo");
+  u16 at[300]; char own[300]; static u32 ids[4096]; u32 got = 0, held[10], len = GetModuleFileNameA(0, own, 300), same = 0; for (int k = 0; k < 2; k++) { u32 m = place(GetCurrentProcess(), 0, at, 300), i = 0; while (i < m && at[i] == (u8)own[i]) i++; same += m == len && i == m; }
+  int one = all(ids, sizeof ids, &got) && all(ids, sizeof ids, &got), two = memory(GetCurrentProcess(), held, 40) && memory(GetCurrentProcess(), held, 40);
+  P("psapi.dll: the program's own path %u of 2, EnumProcesses %d with some %d, GetProcessMemoryInfo %d with some %d\n", same, one, got >= 4, two, held[3] > 0);
   void *station = CreateWindowStationA(0, 0, 0x37F, 0); int ok = CloseWindowStation(station); SetLastError(0); int again = CloseWindowStation((void *)0x7F000000);
   P("CreateWindowStationA: %d, closed %d; a handle that is none: %d error %u\n", station != 0, ok, again, GetLastError());
   void *crt = LoadLibraryA("msvcrt.dll"); vsnw = (void *)GetProcAddress(crt, "_vsnwprintf"); mblen_ = (void *)GetProcAddress(crt, "_mbstrlen");

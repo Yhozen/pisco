@@ -578,7 +578,8 @@ What `base/windows-x64` answers of user32, gdi32 and the DLLs beside them, besid
   - **One draw** brings at most 256 MiB of vertices (16 bytes for each attribute of each) and as much of indices. A larger one is left out, with `GL_OUT_OF_MEMORY`.
   - **GLSL's**: functions other than `main`, arrays, structures, `ivec` and `bvec` types, samplers but `sampler2D`, `do` loops, `++`, `--` and `=` within
     an expression, a uniform's own value, `texture2D` in a vertex shader, the fixed-function pipeline's variables, `gl_FragCoord`,
-    `gl_FragData`, derivatives, macros with arguments. Such a shader does not compile: its log has the line and the reason.
+    `gl_FragData`, derivatives, macros with arguments; of GLSL's own functions `texture2DProj` and the `Lod` forms, `refract`, `faceforward`,
+    `matrixCompMult`, `outerProduct`, `transpose`, the comparisons of vectors (`lessThan` and its kin, `equal`, `any`, `all`, `not`), `noise1` to `noise4`, `ftransform`. Such a shader does not compile: its log has the line and the reason.
   - Contexts share no objects (`wglShareLists` fails).
 - A window has a DC of its own, the same at every `GetDC` until `DestroyWindow`; the screen's is another. A window past the 64th that asks while 64 have one gets the screen's.
 - A hook (`SetWindowsHookExW`) is accepted and never called; the log says so.

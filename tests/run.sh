@@ -602,6 +602,8 @@
 #            consistent; in Chrome, plain and with scale=2, every pixel it reads back is the one OpenGL's rules give
 #            (fixtures/opengl64/expected.txt). Then its second scene (expected-more.txt): two contexts, mipmaps, textures
 #            without alpha, large draws, and what GLSL's expressions mean. Half a minute once built. Skipped without llvm-mingw
+#   longjmp64 tests/longjmp64.sh: setjmp and longjmp of a C runtime inside a 64-bit exe, and unwinding through a function in two parts
+#            (fixtures/longjmp64), against what the same exe prints on Windows 11. A few seconds. Skipped without llvm-mingw
 #   sdl64    tests/sdl64.sh: what SDL2, SDL2_mixer and mingw's C library ask of a 64-bit program's processor and system at
 #            their start (fixtures/sdl64): RFLAGS through the stack, the x87's sine and cosine, hid.dll and opengl32.dll by
 #            name, WASAPI at 44.1 kHz. Strict in Node. A quarter of a minute once built. Skipped without llvm-mingw
@@ -868,6 +870,10 @@
 #            back end stops says where it stands, and the null back end wakes the ring's writer a few times for 3,000
 #            records that wait for nothing, its trace as it was; pipelines with a stencil test in both back ends
 #            (tests/replay.mjs)
+#   drawcost tests/drawcost/run.sh: the page's back end (web/gpu/backend.js) in Node over a device that only counts,
+#            drawing captures of fixtures/d3d11-many's record64 (a game's counts: 2,353 draws a frame), pools32 and
+#            many64 again, twice each: the same calls to the device, in the same order (a hash of them all), the
+#            same draws, no WebGPU error; the back end's time a frame and a draw printed, not checked
 #   gpureplaygfx  the same captured in headless Chrome and replayed there (tools/gpu-replay.mjs --chrome): the
 #            replay's last frame is the live run's, byte for byte; and the Node capture draws the page's. Not a
 #            default step
@@ -1059,7 +1065,7 @@
 #   without `build` first makes what `build` makes (its unit tests aside). tests/run.sh parts: each part's steps, a line each
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps gates build layout gen pagebuild spec store steam steam64 bigapp bigfile servecache pagereads stops debugrun node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 pointer win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi sdl64 xaudio2 winaudio xaudio27 dsound3d ring soundreturn rawinput smallcalls codepages steer chromeends clockthreads threadsend waits apcs slots heaps loopback streams regions ioport polls dos dos16 atari2600 atari800xl linux dotnet avx ffp glffp glarb glglsl32 opengl glglsl64 opengl64 fna3d sm dxbcdiff gdi d3dreflect changelog spirv spirvinline copied dxil shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws viewformats refresh uploads badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx devicelostgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx uploadsgfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps gates build layout gen pagebuild spec store steam steam64 bigapp bigfile servecache pagereads stops debugrun node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 pointer win32sdl win64 win64api unreal64 win64libs longjmp64 vfs seh32 seh32dll ucrt wasapi sdl64 xaudio2 winaudio xaudio27 dsound3d ring soundreturn rawinput smallcalls codepages steer chromeends clockthreads threadsend waits apcs slots heaps loopback streams regions ioport polls dos dos16 atari2600 atari800xl linux dotnet avx ffp glffp glarb glglsl32 opengl glglsl64 opengl64 fna3d sm dxbcdiff gdi d3dreflect changelog spirv spirvinline copied dxil shadow sent explicit folded d3d11many d3d11pools gpureplay drawcost d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws viewformats refresh uploads badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx devicelostgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx uploadsgfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
 # where CI's parts 2, 3 and 4 begin: 14 to 18 minutes each, by the steps' medians of eight runs (2026-12-27). A step may stand behind a cut from
 # the one that made its fixture, or from a `...gfx` step's twin in Node: each makes what is missing
 cuts="insnseq waits d3d11queries"
@@ -2063,6 +2069,8 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW D3D11PIPES_PARTS=chrome LINES_SHOWN=4 step d3d11pipesgfx tests/gfx/d3d11-pipes.sh; fi ;;
   gpureplay) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  gpureplay: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW GPU_REPLAY_PARTS=node LINES_SHOWN=5 step gpureplay tests/gfx/gpu-replay.sh; fi ;;
+  drawcost) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  drawcost: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW LINES_SHOWN=10 step drawcost bash tests/drawcost/run.sh; fi ;;
   gpureplaygfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  gpureplaygfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW GPU_REPLAY_PARTS=chrome LINES_SHOWN=5 step gpureplaygfx tests/gfx/gpu-replay.sh; fi ;;
   vulkan) if MINGW=$MINGW can vulkan fixtures/vulkan/build.sh; then MINGW=$MINGW LINES_SHOWN=2 step vulkan tests/gfx/vulkan.sh; fi ;;
@@ -2087,6 +2095,7 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW LINES_SHOWN=3 step ddraw tests/gfx/ddraw.sh; fi ;;
   audio)  step audio tests/audio/run.sh ;;
   wasapi) LINES_SHOWN=3 step wasapi tests/audio/wasapi.sh ;;
+  longjmp64) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then MINGW=$MINGW step longjmp64 tests/longjmp64.sh; else echo "skip  longjmp64: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   sdl64) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then MINGW=$MINGW step sdl64 tests/sdl64.sh; else echo "skip  sdl64: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   xaudio2) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then MINGW=$MINGW step xaudio2 tests/audio/xaudio2.sh; else echo "skip  xaudio2: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   soundreturn) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then MINGW=$MINGW step soundreturn tests/audio/after-return.sh; else echo "skip  soundreturn: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;

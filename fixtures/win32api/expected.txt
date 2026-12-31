@@ -207,6 +207,7 @@ SignalObjectAndWait: an event 0, a semaphore 0, a mutex and an event nobody set 
 GetNumaHighestNodeNumber: 1, 0
 RegisterTraceGuidsW: 0, a handle 1; with no callback 87; UnregisterTraceGuids 0
 InitSecurityInterfaceA: a table of version 1 or later 1, the same one again 1; a package there is not: 80090305
+psapi.dll: the program's own path 2 of 2, EnumProcesses 1 with some 1, GetProcessMemoryInfo 1 with some 1
 CreateWindowStationA: 1, closed 1; a handle that is none: 0 error 6
 msvcrt's _vsnwprintf: 5 "42-ab", too long for 4: -1, starts '123', into just 5: 5, '4b', no zero 1; _mbstrlen 4
 _initterm_e: 0, called "ac"
