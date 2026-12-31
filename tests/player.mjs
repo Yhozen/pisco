@@ -20,13 +20,17 @@
 //   6. the code of its own address only: a link that names a script of another one, to the player (`agentfs=`) or to
 //      the builder's page (`bundle=`), fetches nothing from there
 import { spawn } from 'node:child_process'; import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import crypto from 'node:crypto';
-import { leave } from '../web/leave.mjs';
+import { leave } from '../web/leave.mjs'; import { words, asText } from '../web/image.mjs';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const [tree, drawApp = 'doom', textApp = 'fastfetch'] = process.argv.slice(2).map((a, i) => (i === 0 ? path.resolve(a) : a));
 const version = process.env.VERSION || fs.readdirSync(path.join(tree, 'play'))[0];
 let failed = 0;
 const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); if (!cond) failed++; return cond; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---- a text of arguments as words (no browser) ----
+for (const [text, want] of [['', []], ['  a  b ', ['a', 'b']], ['"C:\\my dir\\\\" x', ['C:\\my dir\\', 'x']], ['"two words" x', ['two words', 'x']], ['a"b c"d ""', ['ab cd', '']], ['C:\\dir\\ [{\\"n\\":1}]', ['C:\\dir\\', '[{"n":1}]']]])
+  ok(JSON.stringify(words(text)) === JSON.stringify(want) && JSON.stringify(words(asText(want))) === JSON.stringify(want), `the arguments ${JSON.stringify(text)} are ${JSON.stringify(want)}, and back`);
 
 // ---- an image of our own whose module saves a file, then traps (unreachable), exported into the tree ----
 {

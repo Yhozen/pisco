@@ -24,7 +24,7 @@ Range headers against byte offsets written by hand:
 ## 2. Behaviour over HTTP: the real Worker in workerd
 
 The Worker is tested as a browser sees it: bundled with rolldown and run in miniflare (the same workerd and R2 as
-local Cloudflare), through `LocalSite.layer` in `apps/site/test/local-site.ts`. Assert on what a client receives:
+local Cloudflare), through `LocalSite.layer` in `apps/site/scripts/local-site.ts`. Assert on what a client receives:
 status, headers, bytes. Do not fake R2: its ranges, conditions and metadata are what is being tested.
 
 The checks a deployed site must pass are in `apps/site/test/smoke-checks.ts`, and the same functions run against

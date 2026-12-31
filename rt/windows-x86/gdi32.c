@@ -13,6 +13,7 @@ typedef struct {
   u8 type, stock; u32 handle;
   // a bitmap: a DIB section's pixels, or the 1x1 one a new memory DC holds
   s32 width, height; u32 bits_per_pixel, pitch, compression, masks[3]; u8 *bits; int top_down;
+  u32 words;      // a bitmap that is no DIB: the bytes of a row as GetObject tells them, in whole 16-bit words. A DIB section: 0
   // a font: LOGFONTA, and the face and size it gets
   u8 logfont[60]; FontSize fs;
   // a brush or a pen
@@ -42,7 +43,7 @@ static void init_stock(void) { // GetStockObject's: brushes 0..5, pens 6..8, fon
   for (unsigned i = 0; i < 6; i++) { stock[i].type = T_BRUSH; stock[i].color = i < 5 ? gray[i] : 0; stock[i].style = i == 5; }   // BS_SOLID 0, BS_NULL 1
   for (unsigned i = 6; i < 9; i++) { stock[i].type = T_PEN; stock[i].color = i == 6 ? 0xFFFFFF : 0; stock[i].style = i == 8 ? 5 : 0; } // PS_NULL 5
   for (unsigned i = 10; i < 18; i++) if (i != 15) { stock[i].type = T_FONT; s32 h = i == 17 ? -11 : 16; memcpy(stock[i].logfont, &h, 4); strcpy((char *)stock[i].logfont + 28, i == 17 ? "Tahoma" : "System"); measure(&stock[i]); } // 17: DEFAULT_GUI_FONT
-  stock[20].type = T_BITMAP; stock[20].width = stock[20].height = 1; stock[20].bits_per_pixel = 1; stock[20].pitch = 4; stock[20].bits = calloc(1, 4);
+  stock[20].type = T_BITMAP; stock[20].width = stock[20].height = 1; stock[20].bits_per_pixel = 1; stock[20].pitch = 4; stock[20].words = 2; stock[20].bits = calloc(1, 4);
   for (unsigned i = 0; i < 32; i++) { stock[i].stock = 1; stock[i].handle = STOCK + i; }
 }
 IMP(gdi32, GetStockObject) { init_stock(); u32 n = (u32)ARG(0); RET(n < 20 && stock[n].type ? STOCK + n : 0); }
@@ -113,17 +114,36 @@ IMP(gdi32, CreateDIBSection) {
 // a bitmap of w x h, its rows from the bottom up, black; 0 with ERROR_NOT_ENOUGH_MEMORY
 static Gdi *bitmap(Cpu *c, s32 w, s32 h, u32 bpp) {
   u32 pitch = (((u32)w * bpp + 31) / 32) * 4; u8 *bits = calloc(pitch, (size_t)h); if (!bits) { SET_LAST_ERROR(8); return 0; }
-  Gdi *b = make(T_BITMAP); b->width = w; b->height = h; b->bits_per_pixel = bpp; b->pitch = pitch; b->bits = bits;
+  Gdi *b = make(T_BITMAP); b->width = w; b->height = h; b->bits_per_pixel = bpp; b->pitch = pitch; b->bits = bits; b->words = (((u32)w * bpp + 15) / 16) * 2;
   if (bpp == 16) { b->masks[0] = 0x7C00; b->masks[1] = 0x3E0; b->masks[2] = 0x1F; }
   else if (bpp >= 24) { b->masks[0] = 0xFF0000; b->masks[1] = 0xFF00; b->masks[2] = 0xFF; }
   return b;
+}
+// Whether rows [from, to) of a bitmap hold `with` (0 or 0xFF) in every pixel, whichever way its rows lie: a cursor's mask or colours
+static int all_pixels(const Gdi *b, s32 from, s32 to, u8 with) {
+  u32 bits = (u32)b->width * b->bits_per_pixel, last = bits & 7;
+  for (s32 y = from; y < to; y++) {
+    const u8 *row = b->bits + (size_t)b->pitch * (size_t)(b->top_down ? y : b->height - 1 - y);
+    for (u32 i = 0; i < bits / 8; i++) if (row[i] != with) return 0;
+    if (last && ((row[bits / 8] ^ with) >> (8 - last))) return 0;
+  }
+  return 1;
+}
+// Whether a cursor of this mask and these colours (0: the mask's lower half) changes no pixel of the screen, as a program makes
+// one to hide the pointer (SDL 2): its mask keeps every pixel (ones), its colours turn none over (zero, their alpha too)
+int gdi_cursor_blank(u32 mask, u32 colors) {
+  const Gdi *m = get(mask, T_BITMAP), *k = get(colors, T_BITMAP); if (!m || m->bits_per_pixel != 1 || (colors && !k)) return 0;
+  s32 h = !k ? m->height / 2 : m->height < k->height ? m->height : k->height;   // (of a mask with a lower half beside colours, the upper)
+  return all_pixels(m, 0, h, 0xFF) && (k ? all_pixels(k, 0, k->height, 0) : all_pixels(m, h, m->height, 0));
 }
 static int bitmap_size(s32 *w, s32 *h) { if (*w < 0) *w = -*w; if (*h < 0) *h = -*h; return *w && *h && *w <= 16384 && *h <= 16384; }
 // (dc, width, height): the screen's format, or that of the bitmap a memory DC holds (a new one's is of one bit, as documented)
 IMP(gdi32, CreateCompatibleBitmap) {
   s32 w = (s32)ARG(1), h = (s32)ARG(2); Gdi *d = get(ARG(0), T_DC), *held = d ? get(d->bitmap, T_BITMAP) : 0;
   if (!bitmap_size(&w, &h)) { RET(w && h ? 0 : STOCK + 20); return; }
-  Gdi *b = bitmap(c, w, h, held ? held->bits_per_pixel : 32); RET(b ? b->handle : 0);
+  Gdi *b = bitmap(c, w, h, held ? held->bits_per_pixel : 32);
+  if (b && held && !held->words) { b->words = 0; b->compression = held->compression; memcpy(b->masks, held->masks, sizeof b->masks); }   // a DIB section, like the one the DC holds
+  RET(b ? b->handle : 0);
 }
 // (width, height, planes, bits a pixel, bits or 0): rows from the top, each a whole number of 16-bit words
 IMP(gdi32, CreateBitmap) {
@@ -131,7 +151,7 @@ IMP(gdi32, CreateBitmap) {
   if (!bitmap_size(&w, &h)) { RET(w && h ? 0 : STOCK + 20); return; }
   if ((u32)ARG(2) != 1 || (bpp != 1 && bpp != 4 && bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32)) { SET_LAST_ERROR(87); RET(0); return; }
   Gdi *b = bitmap(c, w, h, bpp); if (!b) { RET(0); return; }
-  b->top_down = 1; u32 row = (((u32)w * bpp + 15) / 16) * 2;
+  b->top_down = 1; u32 row = b->words;
   if (in) for (s32 y = 0; y < h; y++) memcpy(b->bits + (size_t)b->pitch * (size_t)y, (void *)GP(in + (u64)row * (u64)y), row);
   RET(b->handle);
 }
@@ -145,7 +165,7 @@ IMP(gdi32, GetDIBits) {
     if (!M16(bi + 14)) {
       M32(bi + 4) = (u32)b->width; M32(bi + 8) = (u32)b->height; M16(bi + 12) = 1; M16(bi + 14) = (u16)b->bits_per_pixel;
       M32(bi + 16) = b->bits_per_pixel == 16 || b->bits_per_pixel == 32 ? 3 : 0; M32(bi + 20) = b->pitch * (u32)b->height;
-      M32(bi + 24) = M32(bi + 28) = M32(bi + 32) = M32(bi + 36) = 0;
+      M32(bi + 24) = M32(bi + 28) = M32(bi + 32) = M32(bi + 36) = 0; RET(b->height); return;   // (as Wine: the rows there are)
     } else if (M32(bi + 16) == 3) memcpy((void *)GP(bi + 40), b->masks, 12);
     RET(1); return;
   }
@@ -176,7 +196,7 @@ IMP(gdi32, CreateDIBitmap) {
     spitch = (((u32)sw * sbpp + 31) / 32) * 4;
   }
   Gdi *b = make(T_BITMAP);
-  b->width = w; b->height = h; b->bits_per_pixel = 32; b->pitch = 4 * (u32)w; b->bits = calloc(b->pitch, (size_t)h);
+  b->width = w; b->height = h; b->bits_per_pixel = 32; b->pitch = b->words = 4 * (u32)w; b->bits = calloc(b->pitch, (size_t)h);
   b->masks[0] = 0xFF0000; b->masks[1] = 0xFF00; b->masks[2] = 0xFF;
   if (init) {
     u64 pal = bi + M32(bi);   // RGBQUAD: blue, green, red, reserved
@@ -215,6 +235,16 @@ int gdi_fill_rect(u32 hdc, const s32 *r, u32 hbrush) {
   }
   return 1;
 }
+// PatBlt(dc, x, y, width, height, operation): BLACKNESS, WHITENESS, and PATCOPY with the DC's brush. A window's DC is
+// not drawn into (the page shows what a graphics API presents), and any other operation is said and refused.
+IMP(gdi32, PatBlt) {
+  u32 dc = (u32)ARG(0), op = (u32)ARG(5); s32 x = (s32)ARG(1), y = (s32)ARG(2), w = (s32)ARG(3), h = (s32)ARG(4);
+  s32 r[4] = {w < 0 ? x + w + 1 : x, h < 0 ? y + h + 1 : y, w < 0 ? x + 1 : x + w, h < 0 ? y + 1 : y + h};   // (back from the pixel at x, y, itself with them)
+  init_stock(); Gdi *d = get(dc, T_DC);
+  if (!d) { RET(dc >> 24 == 1); return; }   // (user32's GetDC: the window's handle with this bit)
+  if (op != 0x42 && op != 0xFF0062 && op != 0xF00021) { rt_log("gdi32: PatBlt: operation 0x%x: not implemented", op); SET_LAST_ERROR(87); RET(0); return; }
+  RET(gdi_fill_rect(dc, r, op == 0x42 ? STOCK + 4 : op == 0xFF0062 ? STOCK + 0 : d->brush));   // (the stock's black and white brushes)
+}
 // GetObject(object, size, buffer): BITMAP (24 bytes) or DIBSECTION (84) for a DIB section, LOGFONT for a font,
 // LOGBRUSH (12) for a brush. With no buffer: the size the object's description has.
 static u32 get_object(Cpu *c, int wide) {
@@ -225,11 +255,11 @@ static u32 get_object(Cpu *c, int wide) {
     if (!out) return 24;
     u8 ds[84] = {0}; u32 v;   // BITMAP: type, width, height, row bytes, planes (16 bit), bits a pixel (16 bit), bits; then BITMAPINFOHEADER, the masks, section, offset
     #define PUT(off, val) (v = (u32)(val), memcpy(ds + (off), &v, 4))
-    PUT(4, o->width); PUT(8, o->height); PUT(12, o->pitch); ds[16] = 1; ds[18] = (u8)o->bits_per_pixel; PUT(20, (uptr)o->bits);
+    PUT(4, o->width); PUT(8, o->height); PUT(12, o->words ? o->words : o->pitch); ds[16] = 1; ds[18] = (u8)o->bits_per_pixel; PUT(20, o->words ? 0 : (uptr)o->bits);   // (a bitmap that is no DIB tells no address)
     PUT(24, 40); PUT(28, o->width); PUT(32, o->top_down ? -o->height : o->height); ds[36] = 1; ds[38] = (u8)o->bits_per_pixel; PUT(40, o->compression); PUT(44, o->pitch * (u32)o->height);
     memcpy(ds + 64, o->masks, 12);
     #undef PUT
-    u32 n = size >= 84 && !o->stock ? 84 : size >= 24 ? 24 : 0;
+    u32 n = size >= 84 && !o->stock && !o->words ? 84 : size >= 24 ? 24 : 0;
     memcpy((void *)GP(out), ds, n); return n;
   }
   if (o->type == T_FONT) {
@@ -347,6 +377,58 @@ static u32 text_call(Cpu *c, int wide, int ext) {   // TextOutA(dc, x, y, text, 
 IMP(gdi32, TextOutA) { RET(text_call(c, 0, 0)); }
 IMP(gdi32, ExtTextOutA) { RET(text_call(c, 0, 1)); }
 IMP(gdi32, ExtTextOutW) { RET(text_call(c, 1, 1)); }
+// GetTextExtentPoint32(dc, text, count, SIZE *): the text's width as its advances add up, with no kerning (as Windows'
+// and Wine's), and the font's height
+static int text_extent(Gdi *f, u64 str, u32 n, int wide, s32 *w) {
+  static u32 glyphs[TEXT_MAX]; static s32 dx[TEXT_MAX];
+  if (n > TEXT_MAX || (n && !str)) return 0;
+  n = glyphs_of(f, str, n, wide, 0, glyphs); *w = n ? font_place(&f->fs, glyphs, n, 0, dx) : 0;
+  return 1;
+}
+static u32 text_extent_call(Cpu *c, int wide) {
+  Gdi *f = font_of(ARG(0)); s32 w;
+  if (!f || !ARG(3) || !text_extent(f, ARG(1), (u32)ARG(2), wide, &w)) return 0;
+  M32(ARG(3)) = (u32)w; M32(ARG(3) + 4) = (u32)f->fs.height;
+  return 1;
+}
+IMP(gdi32, GetTextExtentPoint32A) { RET(text_extent_call(c, 0)); }
+IMP(gdi32, GetTextExtentPoint32W) { RET(text_extent_call(c, 1)); }
+// user32's DrawText(dc, text, count or -1, RECT *, flags): the lines of a text, broken where it breaks them (not at the
+// words: DT_WORDBREAK is not done), drawn from the rectangle's top (DT_CENTER 1, DT_RIGHT 2; DT_VCENTER and DT_BOTTOM
+// are not done, and a text wider than the rectangle is not cut) or, with DT_CALCRECT (0x400), only measured: the
+// rectangle's right and bottom become the text's. An & is a character (as with DT_NOPREFIX). Returns the lines'
+// height. A break at the end begins no line, and nothing to draw answers one line's height, as Wine has it
+// (fixtures/desktop32)
+IMP(user32, DrawTextW) {
+  u64 hdc = ARG(0), str = ARG(1), rect = ARG(3); u32 flags = (u32)ARG(4), n = (u32)ARG(2); Gdi *f = font_of(hdc);
+  if (!f || !str || !rect) { RET(0); return; }
+  if (!n && GWSTR(str)[0]) { RET((u32)f->fs.height); return; }
+  if (n == 0xFFFFFFFFu) {
+    for (n = 0; GWSTR(str)[n]; n++) {}
+    if (!n) {
+      if (flags & 0x400) { M32(rect + 8) = M32(rect); M32(rect + 12) = M32(rect + 4) + (flags & 0x20 ? (u32)f->fs.height : 0); }
+      RET((u32)f->fs.height); return;
+    }
+  }
+  s32 left = (s32)M32(rect), top = (s32)M32(rect + 4), right = (s32)M32(rect + 8), y = top, widest = 0;
+  for (u32 at = 0;; ) {
+    u32 end = at, next; s32 w;
+    while (end < n && ((flags & 0x20) || (GWSTR(str)[end] != '\n' && GWSTR(str)[end] != '\r'))) end++;   // DT_SINGLELINE 0x20
+    if (!text_extent(f, str + 2 * at, end - at, 1, &w)) { RET(0); return; }
+    if (w > widest) widest = w;
+    if (!(flags & 0x400) && end > at) {
+      static u32 glyphs[TEXT_MAX]; u32 k = glyphs_of(f, str + 2 * at, end - at, 1, 0, glyphs);
+      text_out(c, hdc, flags & 2 ? right - w : flags & 1 ? left + (right - left - w) / 2 : left, y, 0, 0, glyphs, k, 0);
+    }
+    y += f->fs.height;
+    if (end >= n) break;
+    next = end + 1; if (GWSTR(str)[end] == '\r' && next < n && GWSTR(str)[next] == '\n') next++;
+    if (next >= n) break;
+    at = next;
+  }
+  if (flags & 0x400) { M32(rect + 8) = (u32)(left + widest); M32(rect + 12) = (u32)y; }
+  RET((u32)(y - top));
+}
 // GetCharacterPlacement(dc, text, count, widest extent, GCP_RESULTS *, flags), as Wine does it without
 // GCP_REORDER: the text in order, the face's glyphs, each glyph's advance (adjusted by the kerning pair it starts
 // with GCP_USEKERNING, 8), the caret positions. GCP_RESULTS: size, output string, order, advances, caret

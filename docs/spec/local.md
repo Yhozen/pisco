@@ -29,7 +29,7 @@ installed on this computer, so that the store's pages and the player are of one 
 | `/images/<app>/<version>/index.json`, `drive.json`, `blobs/sha256/<d>` | an installed app's image (its manifest, config and modules; its files are in `drive.json`) |
 | `/files/sha256/<hex>` | a file of an installed app's drive, by the sha256 of its bytes |
 | `/launcher/` | the launcher's built pages ([launcher/README.md](../../launcher/README.md)), when this `pisco` has them (`PISCO_LAUNCHER`, a kit made with `--launcher`, or a checkout's `cloud/apps/launcher/dist`; else `404`). An address below it with no file is its `index.html` (the page reads the address), except a name with a dot, which is `404` |
-| `/`, and every address below no other root here (`/v1/`, `/play/`, `/images/`, `/files/`, `/launcher/`, `/catalogue/`, `/media/`) | the store's built pages ([cloud/apps/store](../../cloud/apps/store/AGENTS.md)), when this `pisco` has them (`PISCO_STORE_PAGES`, a checkout's `cloud/apps/store/dist`, or a kit made with `--store`); else `/` is a line of text and the rest `404`. The addresses are the site's: `/` is `index.html`, an address whose last segment has no dot is that `.html` (`/apps/doom` is `apps/doom.html`, `/library` is `library.html`), one with a dot is that file (`/assets/index-1a2b.js`); the query is not part of it. A segment is `[A-Za-z0-9][A-Za-z0-9._~+-]*`, or the answer is `404`. A page that is not there is the store's `404.html` with status `404`; a file that is not there is `404`. Files under `assets/` are `Cache-Control: public, max-age=31536000, immutable` (named by their content), the rest `no-cache` |
+| `/`, and every address below no other root here (`/v1/`, `/play/`, `/images/`, `/files/`, `/launcher/`, `/catalogue/`, `/media/`) | the store's built pages ([cloud/apps/store](../../cloud/apps/store/)), when this `pisco` has them (`PISCO_STORE_PAGES`, a checkout's `cloud/apps/store/dist`, or a kit made with `--store`); else `/` is a line of text and the rest `404`. The addresses are the site's: `/` is `index.html`, an address whose last segment has no dot is that `.html` (`/apps/doom` is `apps/doom.html`, `/library` is `library.html`), one with a dot is that file (`/assets/index-1a2b.js`); the query is not part of it. A segment is `[A-Za-z0-9][A-Za-z0-9._~+-]*`, or the answer is `404`. A page that is not there is the store's `404.html` with status `404`; a file that is not there is `404`. Files under `assets/` are `Cache-Control: public, max-age=31536000, immutable` (named by their content), the rest `no-cache` |
 | `/catalogue/index.json` | the catalogue as this `pisco` reads it (the same as `GET /v1/catalogue`), for the store's pages, which read it from their own origin as on the web |
 | `/media/<app>/<version>/<name>` | a picture or a recording of the catalogue (its `media`), fetched once from the store's site (`PISCO_STORE`) and kept in the cache; `404` when the site has not it. Opened as a page it is no page of this origin (`Content-Security-Policy: sandbox`) |
 
@@ -71,12 +71,13 @@ the status. A path or field may be added in version 1; none is removed or change
 |---|---|---|
 | `GET /v1/version` | no | `{ pisco, abi, api, port }`: the version of `pisco`, the host interface its images are for (`pisco.host/0`), the API's version (1) |
 | `GET /v1/token` | no | `{ token }` (see above) |
-| `GET /v1/apps` | no | `{ apps: [...] }`: the installed apps, each with its `name`, `display_name`, `version`, `platform`, `base`, `display`, `abi`, `manifest` (its digest), `source` (where it came from), `bytes` (what its blobs take) and `own_bytes` (what no other app shares), `saves` (whether it has saved anything on this computer), and `catalogue`: the catalogue's entry of that name, as it is (or null) |
+| `GET /v1/apps` | no | `{ apps: [...] }`: the installed apps, each with its `name`, `display_name`, `version`, `platform`, `base`, `display`, `abi`, `manifest` (its digest), `source` (where it came from), `bytes` (what its blobs take) and `own_bytes` (what no other app shares), `saves` (whether it has saved anything on this computer), `window` (whether this computer plays it [in a window of its own](#a-window-of-its-own)), and `catalogue`: the catalogue's entry of that name, as it is (or null) |
 | `GET /v1/apps/<name>` | no | one of those |
-| `DELETE /v1/apps/<name>` | yes | the app removed, and the blobs no other app names; its saves are kept. `409` while it is being installed |
+| `DELETE /v1/apps/<name>` | yes | the app removed, and the blobs no other app names; its saves are kept. `409` while it is being installed, or runs in its window |
+| `POST /v1/apps/<name>/run` | yes | the app started [in a window of its own](#a-window-of-its-own); no body. The answer is a stream that lasts as long as it runs. `404` when it is not here or is not for the native host, `409` when it runs already, or this computer has no native host |
 | `GET /v1/space` | no | what PISCO keeps on this computer, in bytes: `apps`, `compiler` (the toolchain `pisco` fetched), `cache` (the build's), `inputs` (the files installs were given or fetched), `saves`, and `home`, the one folder all of it is in |
 | `GET /v1/catalogue` | no | the catalogue's `index.json`, as `pisco search` reads it (read again at most once a minute); `502` when it cannot be read |
-| `GET /v1/steam` | no | `{ libraries, apps }`: Steam's libraries on this computer (their folders), and each app whose input Steam ships ([`[input.steam]`](recipe.md#steam): this checkout's recipes, else the catalogue's), `{ app, input, steam, depot, found, install, depot_line }`: `found` is where Steam has it (`path`, `library`, `how`: `installed` or `depot`, `build`, `manifest`, `complete`, `same_manifest`: whether that manifest is the recipe's, null when either is not known) or null; `install` is the `steam://` link that installs the app, `depot_line` the console's line that downloads its depot (or null). `POST /v1/install` with the app's name then finds the input there. `502` when the catalogue cannot be read |
+| `GET /v1/steam` | no | `{ libraries, apps }`: Steam's libraries on this computer (their folders), and each app whose input Steam ships ([`[input.steam]`](recipe.md#steam): this checkout's recipes, else the catalogue's), `{ app, input, steam, depot, found, install, depot_line, other }`: `found` is where Steam has it (`path`, `library`, `how`: `installed` or `depot`, `build`, `manifest`, `complete`, `same_manifest`: whether that manifest is the recipe's, null when either is not known) or null; `install` is the `steam://` link that installs the app, `depot_line` the console's line that downloads its depot (or null), `other` an install of the app without the recipe's depot, which is never `found` (its `path` and the `depots` it has; or null). `POST /v1/install` with the app's name then finds the input there. `502` when the catalogue cannot be read |
 | `POST /v1/apps/<name>/steam` | yes | whether the Steam client on this computer accepts the app's game: `{ app, accepted, why }` ([below](#steams-answer)); no body. `404` when the app is not here, or does not ask Steam |
 | `POST /v1/install` | yes | an install, queued: the body is `{ "app": "<name>", "inputs": { "<id>": "<path>" }, "fetch": true }` or `{ "file": "<path>" }`; the answer is its events as a stream (below), or with `?stream=0` the job (`202`) |
 | `PUT /v1/inputs` | yes | the body is a file's bytes (a file dropped on the page), kept in the store's inputs by its sha256 if a recipe PISCO knows names it; answers `{ sha256, size, kept, apps: [{ app, input }] }`. A file no recipe names is not kept |
@@ -95,6 +96,22 @@ recipe names that file's sha256. A page, which cannot know a dropped file's path
 `PUT /v1/inputs` and then installs by the app's name: the build finds the file in the store's inputs.
 
 Installs run one at a time, in the order they were asked for. Two installs of one app are refused (`400`).
+
+### A window of its own
+
+An app whose recipe has [`run.native`](recipe.md#the-keys) is played on the native host ([native-host.md](../native-host.md))
+where there is one: `window` is then true, and `POST /v1/apps/<name>/run` starts it, as `pisco run <name> --window`. What
+is run is the image's, with the image's arguments: a request with a body is refused (`400`). The answer is a stream of
+lines, as an install's:
+
+- `{ event: "run", app, state: "running" }` at once;
+- `{ event: "wait" }` every 15 s;
+- `{ event: "run", app, state: "ended", code, seconds, line, log }` when its window is closed: its exit code (null when
+  a signal ended it), and, when the code is not 0, the last line it printed. `log` is the file with all it printed,
+  `$PISCO_HOME/logs/<name>.log`, written anew by each run.
+
+The app is a program of its own: it goes on when the page or the server is gone. One app has one window at a time.
+What it saves is in `$PISCO_HOME/saves/<name>`, as with `pisco run`, and not in the page's storage.
 
 ### Steam's answer
 

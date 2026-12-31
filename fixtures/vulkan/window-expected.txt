@@ -1,0 +1,18 @@
+# what vkwindow.exe says on Windows 11 (NVIDIA's driver, 2026-12-29) with the input of tests/gfx/window.mjs
+vkwindow: shown
+vkwindow: key 17 down
+vkwindow: key 17 up
+vkwindow: key 331 down
+vkwindow: key 331 up
+vkwindow: moved 25 29
+vkwindow: button 1 down
+vkwindow: button 1 up
+vkwindow: button 2 down
+vkwindow: button 2 up
+vkwindow: wheel 120 
+vkwindow: wheel -120 
+vkwindow: key 30 down
+vkwindow: key 30 up
+vkwindow: asked to close
+vkwindow: gone
+vkwindow: end

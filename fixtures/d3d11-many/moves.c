@@ -5,6 +5,10 @@
 // 64 a row, a square each, its positions from slot 0 and its colours (64 bytes) from slot 1. Rise of the Tomb Raider
 // writes such a buffer of 64 bytes three times or more in a batch, and waited twice a frame for the GPU.
 //
+// The buffers a cell's bytes are written to are 4,096 bytes longer than those: default buffers of up to 4,096 bytes have
+// slots of the slabs from the start (rt/windows/d3d11.c, in_slabs), larger ones move there. --small: without them, so
+// that they are of the first kind; the same pictures.
+//
 // moves (this file alone): buffers the runtime moves to its slabs, and what must hold after that. Rows:
 //   0  positions and colours written whole before each draw: each draw has the bytes written before it
 //   1  colours, bound to slot 1 once and never again while they are written 64 times
@@ -39,7 +43,7 @@
 // the GPU to write a buffer, what it moved, and the memory of the slabs are the runtime's to say (SW_D3D11_STATS=1).
 // --late (moves): every other frame a buffer is read back after each 16 cells, in a batch of its own (late.h); the
 // frames between are one batch, which the page sends in two parts.
-// --frames N (default 12; 4 for stays and clears). The lines with " gpu " are what the GPU made.
+// --small: as said above. --frames N (default 12; 4 for stays and clears). The lines with " gpu " are what the GPU made.
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -134,12 +138,18 @@ static void positions(int cell, float *v) {
   static const float corner[8] = {0, 0, 1, 0, 0, 1, 1, 1};
   for (int k = 0; k < 4; k++) { v[2 * k] = x + corner[2 * k] * sx; v[2 * k + 1] = y + corner[2 * k + 1] * sy; }
 }
+#define SMALL 4096
+static UINT more = SMALL;                    // (--small: 0)
 static ID3D11Buffer *make(UINT bytes, UINT bind, UINT misc, const void *data) {
-  D3D11_BUFFER_DESC d = {0}; d.ByteWidth = bytes; d.Usage = D3D11_USAGE_DEFAULT; d.BindFlags = bind; d.MiscFlags = misc;
+  D3D11_BUFFER_DESC d = {0}; d.ByteWidth = bytes + (!data && bytes < SMALL ? more : 0); d.Usage = D3D11_USAGE_DEFAULT; d.BindFlags = bind; d.MiscFlags = misc;
   D3D11_SUBRESOURCE_DATA init = {data, 0, 0}; ID3D11Buffer *b;
   check(ID3D11Device_CreateBuffer(dev, &d, data ? &init : 0, &b), "CreateBuffer"); return b;
 }
-static void write(ID3D11Buffer *b, const void *data) { ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)b, 0, 0, data, 0, 0); writes++; }
+static void write(ID3D11Buffer *b, const void *data) {
+  static unsigned char whole[2 * SMALL]; D3D11_BUFFER_DESC d; ID3D11Buffer_GetDesc(b, &d);
+  if (d.ByteWidth > SMALL && d.ByteWidth < 2 * SMALL) { memcpy(whole, data, d.ByteWidth - SMALL); data = whole; }   // (one that make() made longer)
+  ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)b, 0, 0, data, 0, 0); writes++;
+}
 static void write_part(ID3D11Buffer *b, UINT lo, UINT n, const void *data) {
   D3D11_BOX box = {lo, 0, 0, lo + n, 1, 1}; ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)b, 0, &box, data, 0, 0); writes++;
 }
@@ -332,7 +342,7 @@ static int frame_of(int cell, int last) { (void)cell; return last; }
 
 int main(int argc, char **argv) {
   int frames = FRAMES, reads = 0;
-  for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = atoi(argv[i + 1]); else if (!strcmp(argv[i], "--late")) reads = 1;
+  for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = atoi(argv[i + 1]); else if (!strcmp(argv[i], "--late")) reads = 1; else if (!strcmp(argv[i], "--small")) more = 0;
   WNDCLASSA wc = {0}; wc.lpfnWndProc = window_proc; wc.hInstance = GetModuleHandleA(0); wc.lpszClassName = "d3d11" NAME; RegisterClassA(&wc);
   RECT wr = {0, 0, W, H}; AdjustWindowRect(&wr, WS_OVERLAPPEDWINDOW, FALSE);
   HWND hwnd = CreateWindowExA(0, "d3d11" NAME, NAME, WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, wr.right - wr.left, wr.bottom - wr.top, 0, 0, wc.hInstance, 0);

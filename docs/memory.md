@@ -177,6 +177,10 @@ runs trapped in `calloc`, in Node; with the reserve, none of 60, which was too f
   slow run). On the virtual clock a stall of a second is answered with "the frame thread has waited a second of the
   host's time", and the clock moves. Not seen in a run's first 320 threads, nor on a Mac (8 cores). Why: not known.
 
+  All of that is from before 2026-12-27, when the worker of an ended thread stayed until the app ended. Since then it goes, and
+  2,000 threads, eight at a time, had no such stall on another machine (4 vCPUs, Node 24.22): the slowest round took 0.4 s. Not measured
+  again on CI's.
+
 - **The page keeps 32 workers ready for new threads** (`POOL`, `web/browser/main.js`), and starts the next one only when one
   is taken. An app that starts more at once waits for the next worker, some 20 ms, inside `CreateThread` (`spawn`,
   `web/browser/worker.js`). Until 2026-12-25 it was refused instead: `CreateThread` returned 0, which Windows does not do
@@ -300,6 +304,25 @@ Measured in Chrome on an M1 with 16 GB, two minutes after the start, in the same
 
 `tests/run.sh memgrow` takes 3,000 small regions, lets every second one go and takes 1,500 more: each is zero when it is
 given, nothing lies on another, nine in ten lie beside each other, and nine in ten of the later ones are in places let go.
+
+## Small blocks of a 64-bit app (2026-12-30)
+
+`HeapAlloc`, `HeapFree` and `HeapReAlloc` took two locks of the whole process for each block: `malloc`'s, and that of the
+table with the size each block was asked for. `HeapReAlloc` held the second while it copied. In Horizon's flight
+([horizon.md](horizon.md#fewer-long-frames)) the threads waited for them for 1.7 of the 11.9 s they were busy.
+
+- **Blocks up to 1 KiB** that are freed stay with the thread, for its next one of that size (`rt/kernel32.c`,
+  `heap_take` and `heap_give`). A thread keeps at most 64 of a size. It gives the others 32 at a time to a store all
+  threads take from, which holds up to 1 MiB of a size; the rest goes back to `malloc`. A thread that ends gives back all.
+- **The table of sizes** is in 64 parts by address, each with its lock.
+- `HeapReAlloc` leaves a block where it is when it has the room and stays at least half full.
+
+They are `malloc`'s own blocks still, so `free` takes them anywhere in the runtime.
+
+A 32-bit app's heap is as it was: its blocks stay where `malloc` lays them out, and its table is one part.
+
+`fixtures/heaps` (`tests/run.sh heaps`): eight threads that free each other's blocks, 122 to 124 ms and 289 to 297 before
+(M1, Node, three runs each).
 
 ## wasm64 images and the high heap (MEM3, 2026-12-06)
 
