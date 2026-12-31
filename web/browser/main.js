@@ -430,6 +430,10 @@ const savePipelines = async (text) => {
   const w = await pipelinesFile.createWritable(); await w.write(gz); await w.close();
 };
 addEventListener('pagehide', () => { window.swGpu?.saveRecord?.(); debugRun?.leave(); });
+// (a debug run: a page that is hidden may never be seen again, so it sends what it has; who runs the page may end the run while
+// the app still runs, tools/run-chrome.mjs when its time is over)
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') debugRun?.hidden(); });
+window.swDebugEnd = () => debugRun?.end({ stopped: true }).then(() => true) ?? null;
 // the record as a file the player can hand on (shader digests and pipeline state only): a longer play than a run of
 // tools/run-chrome.mjs, for tools/pipelines-record.mjs. Nothing is sent anywhere
 window.swSavePipelines = () => {
@@ -739,7 +743,7 @@ async function run(image) {
   // a debug run (&SW_DEBUG_RUN=1): what is started, as the Node host says it
   if (debugPage) {
     const c = image?.config, about = c ? { app: { name: c.name ?? image.settings.name, version: c.about?.version ?? null, revision: c.about?.revision ?? null, image: image.digest } } : { app: { name: (q.get('exe') || q.get('wasm') || '').split('/').pop().replace(/\.[^.]*$/, ''), module: wasm.byteLength } };
-    try { debugRun = debugPage.openPageRun({ q, origin: location.origin, about: { ...about, args }, say: log }); } catch (e) { log(e.message); ended(2); console.log('pisco exit 2'); return; }
+    try { debugRun = debugPage.openPageRun({ q, search: location.search, origin: location.origin, about: { ...about, args }, say: log }); } catch (e) { log(e.message); ended(2); console.log('pisco exit 2'); return; }
   }
   status.textContent = 'running';
   ctl = new Int32Array(new SharedArrayBuffer(16 * POOL + 4));   // (four words a worker; the last: 1 when none came, worker.js, spawn)

@@ -71,7 +71,7 @@ export function said(folder, range = {}, reading = {}) {
     else if (all.length && Object.keys(part).length) lines.push(`  ${of.padEnd(6)}${which} none in the part asked for (the run has ${all.length}, to ${n(all.at(-1).at / 1000)} s)`);
   }
   if (last) { const t = last.total, r = t.rays; lines.push(`  whole run: ${t.errors.count} errors, ${t.pipelines.made} pipelines (${t.pipelines.waits} waits, the longest ${t.pipelines.longest} ms)${r ? `, rays: ${r.built} structures built, ${r.updated} updated, ${r.tops} of instances` : ''}${last.memory.process == null ? `, the app's memory ${n(last.memory.app / 2 ** 30)} GiB` : `, ${n(last.memory.process / 2 ** 30)} GiB`}`); }
-  if (end) lines.push(`  ended ${end.left ? 'when its page was left,' : end.late ? `by the launcher, which waits ${end.late} s,` : end.signal ? `by ${end.signal}` : `with ${end.code}`} after ${n(end.seconds)} s${end.marks.length ? `; marks: ${marksOf(end.marks).join(', ')}` : ''}${end.power && machine?.power && end.power.source !== machine.power.source ? `; at its end on ${end.power.source === 'ac' ? 'power' : 'its battery'}` : ''}`);
+  if (end) lines.push(`  ended ${end.left ? 'when its page was left,' : end.stopped ? 'when it was stopped,' : end.late ? `by the launcher, which waits ${end.late} s,` : end.signal ? `by ${end.signal}` : `with ${end.code}`} after ${n(end.seconds)} s${end.marks.length ? `; marks: ${marksOf(end.marks).join(', ')}` : ''}${end.power && machine?.power && end.power.source !== machine.power.source ? `; at its end on ${end.power.source === 'ac' ? 'power' : 'its battery'}` : ''}`);
   // (what a run says of itself goes to a terminal: nothing in it moves the cursor or sets the window's title)
   return lines.map(plain);
 }

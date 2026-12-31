@@ -230,16 +230,39 @@ node tools/debug-run.mjs out/debug-runs                  # the same reader
 |---|---|
 | `SW_DEBUG_RUN=1` | record this run; or the run's own name |
 | `SW_DEBUG_TAGS=<name>=<value>,...` | its tags |
-| `mark=<name>=<pattern>` | a moment: the first and every later line the app or the page printed that the pattern finds (more than once) |
+| `mark=<name>=<pattern>` | a moment: the first and every later line the app or the page printed that the pattern finds (more than once). The pattern is read as the address has it: a `+` is a `+`; write `&` as `%26`, `#` as `%23` and `%` as `%25` |
 | `power=ac` or `battery` | the power source, where the browser does not say it (only Chrome's kind does) |
 
 A phone reaches the server through `tailscale serve`, as it reaches the page: `tools/serve.mjs` listens on this computer alone,
 and takes runs only with `--runs`. A server that takes none refuses the first file, and nothing more is recorded: the game goes on.
+The folder of `--runs` is none the server serves (it refuses one that is): what a page put there would come back as a page of
+its address. In `tools/run-chrome.mjs`, `SW_DEBUG_RUN` names that folder of runs; on the native host the same variable names the
+one run's own folder. With `URL=` the address is used as it is written, so the run is recorded when it has `&SW_DEBUG_RUN=1`
+itself. `pisco run --chrome` from a kit records none: a kit has the server and not `tools/debug/`.
 
 What a page writes differs in three things. It has no file to write at its end, so the log comes in parts,
 `files/log-<number>.txt.gz`, one every 30 s. It does not know the process: a sample's `memory` has the app's own memory and the
-page's heap where the browser says it, and no `cpu`. And a page that is left (closed, or its phone locked) sends `end.json` with
-`"left": true` in a request that outlives it; the last sample may not come.
+page's heap where the browser says it, and no `cpu`. And no program beside it outlives it, so how a run ends depends on how the
+page does:
+
+| The page | The run has |
+|---|---|
+| its app ended | its last sample, the rest of the log, and `end.json` with the app's code |
+| was stopped by `tools/run-chrome.mjs` (`DURATION`, `TIMEOUT`) while the app ran | the same, and `"stopped": true` in place of a code: the page ends the run before Chrome is closed (15 s for it) |
+| was hidden (another tab, a locked phone) | a sample and the log so far, sent at that moment; the run goes on if the page is shown again |
+| was left (closed, or another address) | `end.json` with `"left": true`, sent in a request that outlives the page: its last 512 marks and its last 20 lines, each cut at 200 characters, so that it stays under the 64 KiB such a request may be. The last sample and the last part of the log seldom come: Chrome 159 sent neither |
+| was thrown away by the system while hidden, or crashed | no `end.json`: what came until it was hidden, or until the last sample and the last part of the log |
+
+A page that is left sends its end first and the rest after, so the server prints `debug run: <folder> has its end` and the
+reader may still say `(cut short)` of the same run: both are right.
+
+Only what the app printed and what the page said through its own log are in the log: not the browser's console, and not what
+the page said before the run was opened (a browser without WebGPU says so before that). A part of the log holds 20,000 lines
+and 4 MiB at most; the lines beyond are counted in `end.json`. A file the server finds too large is left out and said, and the
+run goes on.
+
+A debug run turns on the page's timing of long frames (from 50 ms), in the page and its workers. What that costs in a page was
+not measured: the cost under "What it costs" is the native host's.
 
 It is masked as the native host's is, with one difference: a page does not know this computer's names, so only the folder below
 `Users` or `home` in a path is written as `~`.
@@ -257,7 +280,7 @@ They are named as the Worker names them. A file has its name once it is whole.
 | `files/log.txt.gz` | the launcher, at the end | what the app and its host printed, a line each: `<ms since the run began>`, a tab, `1` (its output) or `2` (its errors), a tab, the line. Of more than 16 MiB, the first 4 and the last 12 |
 | `files/log-<number>.txt.gz` | a page, every 30 s and at the end | the same lines, in parts: `1` is what the app printed, `2` what the page said. Of more than 20,000 lines in a part, the first 20,000 |
 | `files/<name>` | the launcher, at the end | a file `--add` named, as it is |
-| `files/end.json` | the launcher, last | `code` and `signal`: how the app ended; `seconds`; `marks`: `{ name, at }`, the moments `--mark` found, in ms since the run began; `log`: its lines, and how many were left out; `added`; `power` again; `note`; `last`: its last 20 lines when it did not end with 0, each cut at 2,000 characters; `failed`: why it did not start. `ended` and `seconds` are of the moment the app ended; `late`: the seconds `--most` gave it, when it was ended for taking longer; `part`: the part its figures are read of |
+| `files/end.json` | the launcher, last | `code` and `signal`: how the app ended; `seconds`; `marks`: `{ name, at }`, the moments `--mark` found, in ms since the run began; `log`: its lines, and how many were left out; `added`; `power` again; `note`; `last`: its last 20 lines when it did not end with 0, each cut at 2,000 characters; `failed`: why it did not start. `ended` and `seconds` are of the moment the app ended; `late`: the seconds `--most` gave it, when it was ended for taking longer; `part`: the part its figures are read of. `marks_left_out`: the moments beyond the 4,096 kept. A page's own: `left` or `stopped` in place of a code ("A game in a page") |
 
 The first three are the recorder's: a run made by hand has only them. A run without `gpu.json` never drew. A run whose last sample
 has no `"last": true` was cut short, and up to 10 s of it are lost: `end.json` then says how the app ended. A run without `end.json`
@@ -327,5 +350,6 @@ It says what the app says: of the 4,122 frames of one flight Horizon gives a mid
 
 - How busy the GPU and the add-on's thread are.
 - A page's run goes to the page's own server only. Sent on from there by hand: `node tools/debug.mjs send <its folder>`.
-- A page in a browser by hand on a phone was not tried yet: headless Chrome on a Mac was.
+- A page in a browser by hand on a phone was not tried yet: headless Chrome on a Mac was. What a phone does with a hidden
+  page (how long it lets it send, when it throws it away) is therefore read from the browsers' documents, not seen.
 - Traces, and what holds the game's own data (a frame's GPU commands): they will go to a developer's computer only.

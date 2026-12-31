@@ -61,11 +61,11 @@ const tidy = (waits = {}) => Object.fromEntries(Object.entries(waits).filter(([,
 // where the browser says it), or nothing. What a file says is its host's to mask (maskIn): the recorder writes it as it is.
 // The clock is the host's: now(), in ms
 export function recorder({ keep, host = () => ({}), now = () => performance.now(), every = EVERY, most = MOST }) {
-  const began = now(), since = (t) => t - began, frames = new Moments(most); let n = 0, stopped = false;
+  const began = now(), since = (t) => t - began, frames = new Moments(most); let n = 0, stopped = false, ended = false;
   let backend = null, memory = null, window = null, timer = null, told = 0, sampled = 0, shown = null, shownFrom = 0;
   const json = (name, what) => { if (!stopped) keep('files', name, JSON.stringify(what, null, 1)); };
   const sample = (last = false) => {
-    if (stopped || !backend) return;
+    if (stopped || ended || !backend) return;
     const to = now(), { memory: held = {}, ...busy } = host() ?? {};
     if (shown) for (const t of window.times()) shown.add(since(shownFrom + t));
     const long = (backend.stops?.() ?? []).filter((f) => f.n >= told).map((f) => ({ frame: f.n, at: tenths(since(f.to)), ms: tenths(f.ms), waits: tidy(f.waits), own: tidy(f.own), counts: f.counts, meanwhile: tidy(f.meanwhile) }));
@@ -88,8 +88,8 @@ export function recorder({ keep, host = () => ({}), now = () => performance.now(
     // the app gave a frame
     frame() { if (frames.add(since(now()))) sample(); },
     sample,
-    // the app ended: the last sample
-    end() { clearInterval(timer); sample(true); },
+    // the app ended: the last sample, and none after it (a page may go on drawing)
+    end() { clearInterval(timer); sample(true); ended = true; },
     // nothing more is recorded (its host could not keep a file)
     stop() { stopped = true; clearInterval(timer); },
   };

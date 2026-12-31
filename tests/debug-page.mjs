@@ -24,25 +24,25 @@ const until = async (what, ms = 5000) => { const end = Date.now() + ms; while (D
 try {
   assert.equal(LONG, 50);
   { // a run: what was started, the power, what draws it, its samples, what was printed, its end: each file once, in the order made
-    const m = make({ query: 'SW_DEBUG_RUN=1&SW_DEBUG_TAGS=test=one,host=page&power=battery&scale=2&SW_CLOCK=16667&SW_SAVES=x&mark=loaded=^level \\d&mark=never=xyz' });
+    const m = make({ query: 'SW_DEBUG_RUN=1&SW_DEBUG_TAGS=test=one,host=page&power=battery&scale=2&SW_CLOCK=16667&SW_SAVES=x&SW_GPU_BACKEND=metal&SW_GPU_HITCHES=5&mark=loaded=^level \\d&mark=never=xyz', most: 4 });   // (what the native host alone reads is no setting of a page's run)
     assert.match(m.run.run, RUN); assert.equal(m.run.long, 50); assert.deepEqual(m.lines, [`debug run ${m.run.run}: its files go to http://a.place`]);
     m.clock.t = 1100; m.run.drawn({ backend: m.backend, memory, gpu });
     m.run.printed(1, 'starting\nlevel 1 of /Users/somebody/x\r\nhalf a '); m.clock.t = 1150; m.run.printed(1, 'line\n'); m.run.printed(2, 'the page says\n');
     m.at(200); m.at(203.333); m.at(206.666); m.at(209.999); m.backend.presents = 4; m.clock.t = 1300; m.run.printed(1, 'no line break at the end');
     await m.run.end({ code: 0 });
     // (the power comes when the browser says it: here, at the end)
-    assert.deepEqual(m.names(), ['files/start.json', 'files/gpu.json', 'samples/000001.json.gz', 'files/log-000001.txt.gz', 'files/machine.json', 'files/end.json']);
+    assert.deepEqual(m.names(), ['files/start.json', 'files/gpu.json', 'samples/000001.json.gz', 'samples/000002.json.gz', 'files/log-000001.txt.gz', 'files/machine.json', 'files/end.json']);
     assert(m.asked.every((a) => a.run === m.run.run && a.place.url === 'http://a.place' && a.place.key === null));
-    const [start, drawn, sample, log, machine, end] = m.got;
+    const [start, drawn, sample, lastSample, log, machine, end] = m.got; assert.equal(json(lastSample).last, true); assert.equal(json(lastSample).total.presents, 4);
     assert.deepEqual({ ...json(start), began: null }, { format: 'pisco-debug-run', version: 1, began: null, tags: { test: 'one', host: 'page' }, app: { name: 'an app' }, args: ['/Users/~/a game', '--x'], page: true,
       settings: { SW_CLOCK: '16667', scale: '2' }, computer: { system: 'a system', agent: 'a browser', threads: 8, memory: 4 * 2 ** 30, screen: [800, 600], ratio: null } });
     assert.deepEqual(json(machine), { power: { source: 'battery', percent: null } }); assert.deepEqual(json(drawn), { at: 100, ...gpu });
-    const s = json(sample); assert.deepEqual(s.frames, { from: 200, each: [333, 334, 333] }); assert.equal(s.last, true); assert.deepEqual(s.memory, { process: null, heap: null, app: 65536 }); assert.equal(s.total.presents, 4); assert.equal(s.page, undefined);
+    const s = json(sample); assert.deepEqual(s.frames, { from: 200, each: [333, 334, 333] }); assert.equal(s.last, undefined); assert.deepEqual(s.memory, { process: null, heap: null, app: 65536 }); assert.equal(s.page, undefined); assert.equal(s.cpu, undefined);
     assert.equal(text(log), '100\t1\tstarting\n100\t1\tlevel 1 of /Users/~/x\n150\t1\thalf a line\n150\t2\tthe page says\n300\t1\tno line break at the end\n');
     const e = json(end); assert.deepEqual({ ...e, ended: null }, { ended: null, code: 0, signal: null, seconds: 0.3, marks: [{ name: 'loaded', at: 100 }], log: { lines: 5, left_out: 0 }, added: [], power: { source: 'battery', percent: null } });
     assert.equal(m.lines.at(-1), `debug run ${m.run.run}: all of it is sent`); assert.equal(m.lines.length, 2);
-    // after its end nothing more is made
-    m.run.printed(1, 'late\n'); m.run.frame(); m.run.leave(); await m.run.end({ code: 1 }); await m.run.settled(); assert.equal(m.got.length, 6);
+    // after its end nothing more is made: a page may go on drawing, and no sample follows the last
+    m.run.printed(1, 'late\n'); for (let i = 0; i < 9; i++) m.run.frame(); m.run.hidden(); m.run.leave(); await m.run.end({ code: 1 }); await m.run.settled(); assert.equal(m.got.length, 7);
   }
   { // the run's name, when the address gives one; an app that failed: its last lines, and why
     const m = make({ query: 'SW_DEBUG_RUN=20261231-010203-abcdef', nav: { getBattery: async () => ({ charging: true, level: 0.805 }) } });
@@ -74,6 +74,31 @@ try {
     // (any other file that was there is the same file, sent twice: its first answer was lost)
     const n = make({ answers: [{ kept: true, there: false }, { kept: true, there: true }] }); await n.run.end({ code: 0 }); assert.equal(n.lines.at(-1), `debug run ${n.run.run}: all of it is sent`);
   }
+  { // the first file's answer was lost, and the place has it when asked again: it is this page's own, and the run goes on
+    const m = make({ answers: [{ later: true, wait: null }, { kept: true, there: true }] }); await m.run.end({ code: 0 }); assert.equal(m.lines.at(-1), `debug run ${m.run.run}: all of it is sent`); assert.deepEqual(m.names(), ['files/start.json', 'files/machine.json', 'files/end.json']);
+    // a later file too large for the place is left out, said, and the rest goes on; any other refusal ends the recording, and does not blame the server's options
+    const big = make({ answers: [{ kept: true }, { refused: 413 }] }); big.run.printed(1, 'a line\n'); await big.run.end({ code: 0 }); assert.deepEqual(big.names(), ['files/start.json', 'files/machine.json', 'files/end.json']);
+    assert.match(big.lines[1], /^debug run: http:\/\/a\.place takes no file as large as files\/log-000001\.txt\.gz \(\d+ bytes\): it is left out$/); assert.equal(big.lines.at(-1), `debug run ${big.run.run}: all of it is sent`);
+    const shut = make({ answers: [{ kept: true }, { refused: 507 }] }); shut.run.printed(1, 'a line\n'); await shut.run.end({ code: 0 }); assert.deepEqual(shut.lines.slice(1), ['debug run: http://a.place refused files/log-000001.txt.gz (507): nothing more is recorded']);
+    const first = make({ answers: [{ refused: 413 }] }); await first.run.end({ code: 0 }); assert.match(first.lines[1], /refused files\/start\.json \(413: is it tools\/serve\.mjs --runs\?\): nothing more is recorded/);
+  }
+  { // a mark's pattern as the address has it: a "+" is a "+"; more moments than are kept are counted
+    const m = make({ query: 'SW_DEBUG_RUN=1', search: '?SW_DEBUG_RUN=1&mark=report=frames:%20\\d+%20in&x=1&mark=any=^a+$' }); m.run.printed(1, 'frames: 1234 in 10 s\naaa\na a\n'); await m.run.end({ code: 0 });
+    assert.deepEqual(json(m.got.at(-1)).marks.map((x) => x.name), ['report', 'any']); assert.equal(json(m.got.at(-1)).marks_left_out, undefined);
+    assert.throws(() => make({ search: '?mark=a=(' }), /mark=a=\(: /); assert.throws(() => make({ search: '?mark=%E0%A4%A' }), /<name>=<pattern>/);
+    const many = make({ query: 'SW_DEBUG_RUN=1&mark=m=^line' }); many.run.printed(1, 'line\n'.repeat(4100)); await many.run.end({ code: 0 }); const e = json(many.got.at(-1)); assert.equal(e.marks.length, 4096); assert.equal(e.marks_left_out, 4);
+  }
+  { // the power at the end is read again; a browser that does not answer then holds the end a second, and the end has what was known
+    let n = 0; const m = make({ nav: { getBattery: async () => (n++ ? { charging: false, level: 0.35 } : { charging: true, level: 0.9 }) } }); await m.run.settled(); await m.run.end({ code: 0 });
+    assert.deepEqual(json(m.got.find((f) => f.name === 'machine.json')), { power: { source: 'ac', percent: 90 } }); assert.deepEqual(json(m.got.at(-1)).power, { source: 'battery', percent: 35 });
+    let k = 0; const slow = make({ nav: { getBattery: () => (k++ ? new Promise(() => {}) : Promise.resolve({ charging: true, level: 0.5 })) } }); await slow.run.settled(); const t0 = Date.now(); await slow.run.end({ code: 0 });
+    assert(Date.now() - t0 >= 900 && Date.now() - t0 < 4000, String(Date.now() - t0)); assert.deepEqual(json(slow.got.at(-1)).power, { source: 'ac', percent: 50 });
+  }
+  { // who runs the page stops it while the app runs: the run has its last sample, its log and an end that says so
+    const m = make(); m.run.drawn({ backend: m.backend, memory, gpu }); m.at(10); m.at(20); m.run.printed(1, 'a line\n'); await m.run.end({ stopped: true });
+    const e = json(m.got.at(-1)); assert.equal(e.stopped, true); assert.equal(e.code, null); assert.equal(json(m.got.find((f) => f.kind === 'samples')).last, true); assert.deepEqual(e.last, ['a line']);
+    assert.equal(json((await (async () => { const x = make(); await x.run.end({ code: 0 }); return x; })()).got.at(-1)).stopped, undefined);
+  }
   { // a place that gives no answer: the app's end waits for it only so long, and what is left is said; more files than may wait end the recording
     const m = make({ send: () => new Promise(() => {}), patience: 30, every: 1 }); m.run.drawn({ backend: m.backend, memory, gpu });
     const t0 = Date.now(); await m.run.end({ code: 0 }); assert(Date.now() - t0 < 2000); assert.match(m.lines.at(-1), /^debug run \S+: not all of it is sent \(\d+ files are left\)$/);
@@ -83,16 +108,31 @@ try {
   { // what its place throws ends the recording, never the app
     const m = make({ send: async () => { throw new Error('a broken place'); } }); await m.run.settled(); m.at(1); await m.run.end({ code: 0 }); assert.deepEqual(m.lines.slice(1), ['debug run: a broken place: nothing more is recorded']);
   }
+  { // a page that is hidden sends what it has, and goes on: a sample that is not the last, the log so far
+    const m = make(); m.run.drawn({ backend: m.backend, memory, gpu }); m.at(10); m.at(20); m.run.printed(1, 'a line\n'); m.run.hidden(); await m.run.settled();
+    assert.deepEqual(m.names(), ['files/start.json', 'files/gpu.json', 'samples/000001.json.gz', 'files/log-000001.txt.gz', 'files/machine.json']); assert.equal(json(m.got[2]).last, undefined); assert.equal(json(m.got[2]).frames.each.length, 1); assert.equal(text(m.got[3]), '20\t1\ta line\n');
+    m.at(30); m.run.printed(1, 'another\n'); m.run.hidden(); m.run.hidden(); await m.run.end({ code: 0 }); const names = m.names();
+    assert.deepEqual(names.filter((x) => x.startsWith('samples/')), ['samples/000001.json.gz', 'samples/000002.json.gz', 'samples/000003.json.gz', 'samples/000004.json.gz']); assert.deepEqual(names.filter((x) => x.includes('log-')), ['files/log-000001.txt.gz', 'files/log-000002.txt.gz']); assert.equal(json(m.got.at(-1)).log.lines, 2);
+  }
+  { // a left page's end is small enough for a request that outlives the page, whatever the run held: its last moments and lines
+    const m = make({ query: 'SW_DEBUG_RUN=1&mark=m=^line&power=battery' }); await m.run.settled(); m.run.printed(1, 'line\n'.repeat(4100)); m.run.printed(1, `${'y'.repeat(60_000)}\n`.repeat(25)); m.run.leave();
+    const sent = m.asked.find((a) => a.name === 'end.json' && a.options.keepalive), e = json(m.got.find((f) => f.name === 'end.json')), bytes = m.got.find((f) => f.name === 'end.json').bytes.length;
+    assert(sent); assert(bytes < 60_000, String(bytes)); assert.equal(e.marks.length, 512); assert.equal(e.marks_left_out, 4 + 4096 - 512); assert.equal(e.marks.at(-1).at, e.marks[0].at); assert.equal(e.last.length, 20); assert.equal(e.last[0], `${'y'.repeat(200)} (59800 more)`);
+    assert.deepEqual(e.power, { source: 'battery', percent: null }); assert.equal(e.left, true); assert.deepEqual(e.log, { lines: 4125, left_out: e.log.left_out });
+  }
   { // a page that is left while its app runs: the run's end goes at once, in a request that outlives the page; then what is left
     const m = make(); m.run.drawn({ backend: m.backend, memory, gpu }); m.at(10); m.at(20); m.run.printed(1, 'a line\nhalf'); await m.run.settled(); m.clock.t = 3500;
     const before = m.asked.length; m.run.leave(); const first = m.asked[before]; assert.equal(first.name, 'end.json'); assert.deepEqual(first.options, { keepalive: true });
-    await m.run.settled(); const e = json(m.got.find((f) => f.name === 'end.json')); assert.equal(e.left, true); assert.equal(e.code, null); assert.equal(e.seconds, 2.5);
+    await m.run.settled(); const e = json(m.got.find((f) => f.name === 'end.json')); assert.equal(e.left, true); assert.equal(e.code, null); assert.equal(e.seconds, 2.5); assert.deepEqual(e.last, ['a line']); assert.equal(e.power, null);
     assert.deepEqual(m.names().slice(-3).sort(), ['files/end.json', 'files/log-000001.txt.gz', 'samples/000001.json.gz']); assert.equal(m.got.filter((f) => f.name === 'end.json').length, 1);
     m.run.leave(); await m.run.end({ code: 0 }); await m.run.settled(); assert.equal(m.got.filter((f) => f.name === 'end.json').length, 1);
   }
   { // a log longer than a part holds: its lines are counted, and those left out said; a line without end is cut
     const m = make(); m.run.printed(1, `${'a line\n'.repeat(20_010)}`); m.run.printed(1, 'y'.repeat(70_000)); await m.run.end({ code: 0 });
     const log = text(m.got.find((f) => f.name === 'log-000001.txt.gz')).split('\n'), e = json(m.got.at(-1)); assert.equal(log.length, 20_001); assert.deepEqual(e.log, { lines: 20_011, left_out: 11 });
+    // (a part has a size too: 4 MiB of lines, so that no place refuses it for its size; after it is sent the next begins empty)
+    const wide = make(); wide.run.printed(1, `${'z'.repeat(65_536)}\n`.repeat(70)); wide.run.hidden(); wide.run.printed(1, 'after\n'); await wide.run.end({ code: 0 });
+    const parts = wide.got.filter((f) => f.name.startsWith('log-')).map((f) => text(f).split('\n').length - 1); assert.deepEqual(parts, [64, 1]); assert.deepEqual(json(wide.got.at(-1)).log, { lines: 71, left_out: 6 });
   }
 
   { // the page's own server keeps the run, as a collector does; the reader reads it; a server that keeps none refuses it
@@ -110,7 +150,7 @@ try {
       const folder = path.join(runs, run.run), r = readRun(folder), words = said(folder).join('\n');
       assert.deepEqual(fs.readdirSync(path.join(folder, 'files')).sort(), ['end.json', 'gpu.json', 'log-000001.txt.gz', 'machine.json', 'start.json']); assert.equal(r.samples.length, 1); assert.equal(r.start.page, true);
       assert.match(words, /^an app {3}test=page {2}a gpu \(webgpu, ray queries: no\) {2}a system, in a page {2}on power /); assert.match(words, /frames +100 in 1\.0 s: 100\.0 a second/); assert.match(words, /the app's memory 0\.0 GiB/); assert.match(words, /ended with 0 after 1\.2 s/);
-      await until(() => here.out.join('').includes(`debug run: ${folder} is whole: node tools/debug-run.mjs ${folder}`));
+      await until(() => here.out.join('').includes(`debug run: ${folder} has its end: node tools/debug-run.mjs ${folder}`));
       // the page's files as before; a run's address answers as a collector's does: to a page of another address, and to what is no run's
       assert.equal(await (await fetch(`${here.origin}/index.html`)).text(), 'a page'); assert.equal((await fetch(`${here.origin}/runs/x`)).status, 404);
       const at = `${here.origin}/runs/${run.run}/files/more.txt`;
@@ -119,6 +159,9 @@ try {
       // a page that was left
       const gone = openPageRun({ q: new URLSearchParams('SW_DEBUG_RUN=1'), origin: here.origin, about, say() {}, now: () => clock.t, nav: {}, screen: null }); gone.drawn({ backend, memory, gpu }); await gone.settled(); clock.t += 2000; gone.leave(); await gone.settled();
       await until(() => fs.existsSync(path.join(runs, gone.run, 'samples/000001.json.gz'))); assert.match(said(path.join(runs, gone.run)).join('\n'), /ended when its page was left, after 2\.0 s/);
+      // one that was stopped while its app ran
+      const cut = openPageRun({ q: new URLSearchParams('SW_DEBUG_RUN=1'), origin: here.origin, about, say() {}, now: () => clock.t, nav: {}, screen: null }); cut.drawn({ backend, memory, gpu }); clock.t += 3000; await cut.end({ stopped: true });
+      assert.match(said(path.join(runs, cut.run)).join('\n'), /ended when it was stopped, after 3\.0 s/); assert(!said(path.join(runs, cut.run))[0].includes('cut short'));
       // a server that keeps no runs
       const no = [], lost = openPageRun({ q: new URLSearchParams('SW_DEBUG_RUN=1'), origin: other.origin, about, say: (s) => no.push(s), nav: {}, screen: null }); await lost.end({ code: 0 });
       assert.deepEqual(no.slice(1), [`debug run: ${other.origin} refused files/start.json (404: is it tools/serve.mjs --runs?): nothing more is recorded`]);
@@ -126,6 +169,16 @@ try {
     // --runs without its folder
     const bad = spawn(process.execPath, [path.join(root, 'tools/serve.mjs'), '0', web, '--runs'], { stdio: ['ignore', 'ignore', 'pipe'] }); let err = ''; bad.stderr.on('data', (d) => { err += d; });
     assert.equal(await new Promise((go) => bad.on('close', go)), 2); assert.match(err, /serve: --runs <folder>/);
+    // a folder of runs inside what is served: refused, since what a page put there would come back as a page
+    const ends = (args) => new Promise((go) => { const c = spawn(process.execPath, args, { stdio: ['ignore', 'ignore', 'pipe'] }); let e = ''; c.stderr.on('data', (d) => { e += d; }); c.on('close', (code) => go({ code, e })); });
+    for (const inside of [path.join(web, 'taken'), web, path.join(web, 'a', '..', 'b', 'c')]) { const r = await ends([path.join(root, 'tools/serve.mjs'), '0', web, '--runs', inside]); assert.equal(r.code, 2, inside); assert.match(r.e, /is in .*web, which this server serves: a folder outside of it/); } assert(!fs.existsSync(path.join(web, 'taken')));
+    if (process.platform !== 'win32') { fs.symlinkSync(web, path.join(top, 'by-link')); const r = await ends([path.join(root, 'tools/serve.mjs'), '0', web, '--runs', path.join(top, 'by-link', 'taken')]); assert.equal(r.code, 2); }
+    // a kit has this server and none of tools/debug/ (packaging/kit.toml): it serves as before, and says so of --runs
+    const kit = path.join(top, 'kit'), listed = fs.readFileSync(path.join(root, 'packaging/kit.toml'), 'utf8'); assert.match(listed, /"tools\/serve\.mjs"/); assert(!/"tools\/debug[/"]/.test(listed), 'the kit has tools/debug now: this case is for one that has not');
+    fs.mkdirSync(path.join(kit, 'tools'), { recursive: true }); fs.copyFileSync(path.join(root, 'tools/serve.mjs'), path.join(kit, 'tools/serve.mjs')); fs.symlinkSync(path.join(root, 'web'), path.join(kit, 'web'), 'junction');
+    const k = await new Promise((go, no) => { const c = spawn(process.execPath, [path.join(kit, 'tools/serve.mjs'), '0', web], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'] }); let e = ''; c.stderr.on('data', (d) => { e += d; }); c.once('message', (m) => go({ c, port: m.port })); c.once('exit', (code) => no(new Error(`a kit's server ended with ${code}: ${e}`))); });
+    try { assert.equal(await (await fetch(`http://127.0.0.1:${k.port}/index.html`)).text(), 'a page'); assert.equal((await fetch(`http://127.0.0.1:${k.port}/runs/20261231-010203-abcdef/files/start.json`, { method: 'PUT', body: '{}' })).status, 404); } finally { k.c.removeAllListeners('exit'); k.c.kill(); }
+    const none = await ends([path.join(kit, 'tools/serve.mjs'), '0', web, '--runs', path.join(top, 'kit-runs')]); assert.equal(none.code, 2); assert.match(none.e, /serve: --runs needs tools\/debug\/ of a checkout \(ERR_MODULE_NOT_FOUND\): a kit's server takes no runs/);
   }
   console.log('a debug run of a page: its files in order and once, the power, the marks and the log, a place that puts off, refuses, has the run or gives no answer, a page that is left; and the run as the page\'s server keeps it and the reader reads it');
 } finally { fs.rmSync(top, { recursive: true, force: true }); }

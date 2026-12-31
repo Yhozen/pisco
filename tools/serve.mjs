@@ -24,10 +24,11 @@
 // With --runs <folder>, the debug run of a game in a page (&SW_DEBUG_RUN=1, web/debug/page.js; docs/debug-runs.md) is kept there
 // as a collector keeps one (PUT /runs/<run>/...: tools/debug/collect.mjs, with its answers), <folder>/<run>/, which
 // tools/debug-run.mjs reads and tools/debug.mjs send sends on. A phone reaches this server through `tailscale serve`.
+// The folder is none this server serves: what a page put there would come back as a page of this address. The collector's
+// code is loaded only then: a kit (packaging/kit.toml) has this file and none of tools/debug/, and its server takes no runs.
 // With --parent, the server ends once that process is gone (tools/run-chrome.mjs's: killed by a timeout, it would
 // leave the server holding its port, and a later run given the same PORT would find it taken).
 import { isImageDir, openImageDir } from '../web/image.mjs';
-import { taker } from './debug/collect.mjs'; import { LAST } from '../web/debug/names.js';
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import zlib from 'node:zlib'; import { spawn } from 'node:child_process'; import { promisify } from 'node:util';
 const argv = process.argv.slice(2);
 const ci = argv.indexOf('--capture'); const captureOut = ci >= 0 ? argv.splice(ci, 2)[1] : null;
@@ -35,11 +36,19 @@ const si = argv.indexOf('--shots'); const shotsDir = si >= 0 ? argv.splice(si, 2
 const gi = argv.indexOf('--gpu-capture'); const gpuCaptureDir = gi >= 0 ? argv.splice(gi, 2)[1] : null; let gpuCaptureFd = -1;
 const ri = argv.indexOf('--runs'); const runsDir = ri >= 0 ? argv.splice(ri, 2)[1] : null;
 if (ri >= 0 && !runsDir) { console.error('serve: --runs <folder>'); process.exit(2); }
-// (1 MiB free is asked of the disk, not the collector's 1 GiB: a run of a page is small, and this is a developer's own run)
-const takeRun = runsDir ? taker({ runs: runsDir, least: 1 << 20, say: (l) => console.error(l), kept: ({ run, name }) => { if (name === LAST) console.log(`debug run: ${path.join(runsDir, run)} is whole: node tools/debug-run.mjs ${path.join(runsDir, run)}`); } }) : null;
 const pi = argv.indexOf('--parent'); const parent = pi >= 0 ? +argv.splice(pi, 2)[1] : 0;
 if (parent) setInterval(() => { try { process.kill(parent, 0); } catch (e) { if (e.code === 'ESRCH') process.exit(0); } }, 1000).unref();
 const [port, root, ...extra] = argv;
+// --runs: (a folder as the disk has it, also one that is not there yet)
+const real = (d) => { let at = path.resolve(d), rest = ''; for (;;) { try { return path.join(fs.realpathSync(at), rest); } catch { if (path.dirname(at) === at) return path.resolve(d); rest = path.join(path.basename(at), rest); at = path.dirname(at); } } };
+let takeRun = null;
+if (runsDir) {
+  const at = real(runsDir), inside = [root, ...extra].filter(Boolean).find((d) => { const rel = path.relative(real(d), at); return !rel.startsWith('..') && !path.isAbsolute(rel); });
+  if (inside) { console.error(`serve: --runs ${runsDir} is in ${inside}, which this server serves: a folder outside of it`); process.exit(2); }
+  let taker, LAST; try { ({ taker } = await import('./debug/collect.mjs')); ({ LAST } = await import('../web/debug/names.js')); } catch (e) { console.error(`serve: --runs needs tools/debug/ of a checkout (${e.code ?? e.message}): a kit's server takes no runs`); process.exit(2); }
+  // (1 MiB free is asked of the disk, not the collector's 1 GiB: a run of a page is small, and this is a developer's own run)
+  takeRun = taker({ runs: runsDir, least: 1 << 20, say: (l) => console.error(l), kept: ({ run, name }) => { if (name === LAST) console.log(`debug run: ${path.join(runsDir, run)} has its end: node tools/debug-run.mjs ${path.join(runsDir, run)}`); } });
+}
 const npmDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../out/npm');
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json', '.wgsl': 'text/plain',
   '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.mp4': 'video/mp4', '.webm': 'video/webm', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8' };
