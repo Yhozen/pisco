@@ -17,7 +17,7 @@
 
 // ---- memory below 1 MiB (start.c) ----
 #define PSP_LINEAR 0x1000          // the PSP (256 bytes), the environment after it
-#define ENV_LINEAR 0x1100
+#define ENV_LINEAR (dos_real ? 0x600 : 0x1100)   // (a real-mode program is loaded right after its PSP)
 #define DTA_DEFAULT (PSP_LINEAR + 0x80)
 #define DOS_HEAP_LO 0x10000        // conventional memory DPMI 0100h hands out, in paragraphs
 #define DOS_HEAP_HI 0x9F000
@@ -68,6 +68,10 @@ void dos_vga_out(u16 port, u8 v);
 void dos_vga_present(void);                // the frame as it is now in video memory, to the page
 void dos_vga_frame_due(void);              // called from the poll: presents at 60 frames a second of the app's clock
 extern u8 dos_pal[256][3];
+void dos_vga_vbe(u32 mode, u32 w, u32 h);        // a VESA mode's picture, and where it is in guest memory
+void dos_vga_vbe_start(u32 at, u32 pitch);
+void dos_vbe(RealRegs *r, u32 at);         // int 10h AH = 4Fh (vbe.c)
+void dos_vbe_off(void);
 
 // ---- the mouse (bios.c) ----
 void dos_mouse_poll(void);
@@ -82,10 +86,33 @@ void dos_sb_out(u16 port, u8 v);
 u32 dos_dma_in(u16 port);
 void dos_dma_out(u16 port, u8 v);
 void dos_sb_init(void);
-int dos_sb_irq(void);
-u32 dos_opl_in(u16 port); void dos_opl_out(u16 port, u8 v);   // the FM chip at 388h (opl.c)   // an IRQ the card raised that its handler has not acknowledged
+int dos_sb_irq(void);                      // an IRQ the card raised that its handler has not acknowledged
+extern u16 dos_sb_base; extern int dos_sb_line;   // the card's port and IRQ
+const char *dos_blaster(void);             // the environment's BLASTER
+int dos_dma_byte(int channel, u8 *out); int dos_dma_word(int channel, u16 *out);   // the next one of a channel's transfer; 0: masked
+u32 dos_opl_in(u16 port); void dos_opl_out(u16 port, u8 v);   // the FM chip at 388h (opl.c)
+// the Sound Blaster 16 (sb16.c), when the recipe's run.blaster names one
+extern int dos_sb16;
+void dos_sb16_init(int dma8, int dma16);
+u32 dos_sb16_in(u16 port); void dos_sb16_out(u16 port, u8 v);
+int dos_sb16_run(u64 now); int dos_sb16_irq(void);
+float dos_sb16_fm_gain(int right);         // what its mixer leaves of the FM chip's sound
 
 extern const char *dos_exe;                // the program's file in the app's folder
+const char *dos_folder(void);              // the app's folder as DOS names it, without a drive: "\\DAGGER", or "" for the root
+
+// ---- a 16-bit program in real mode (real.c; the lifted code's side is real.h) ----
+extern int dos_real;                       // segments are paragraphs, offsets 16 bits, and the interrupt table is at 0
+extern u32 d16_ip;                         // ... and where in CS it goes on
+int d16_present(void);                     // the lifted program is one
+void d16_start(Cpu *c, int argc, char **argv) __attribute__((noreturn));
+void d16_vector(Cpu *c, u32 n);            // the program's handler of an interrupt, run to its iret
+void dos_irq_default(Cpu *c, u32 n);       // what the BIOS does at a vector nobody set (irq.c)
+void dos_low_memory(int argc, char **argv);   // the BIOS's data area, the PSP, the environment (start.c)
+void dos_smc_init(void);
+void dos_mem_program(u32 paragraphs);      // the program's own block of memory, its PSP in it (int21.c)
+u16 dos_mem_end(void);                     // the first paragraph after it
+#define OFF(r) (dos_real ? (u32)(u16)R[r] : (u32)R[r])   // an offset in a register
 void dos_exit(u32 code) __attribute__((noreturn));
 int dos_strict(void);                      // SW_STRICT=1: a service not answered stops the app
 #define DOS_LOG(...) do { if (rt_trace) rt_log(__VA_ARGS__); } while (0)

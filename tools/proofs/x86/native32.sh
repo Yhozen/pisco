@@ -81,7 +81,7 @@ test_() {
   lift "$o" || return 1
   [ -x "$w/bin/clang" ] && command -v node > /dev/null || wasm=
   for kind in win dos; do
-    dos=; [ $kind = dos ] && dos=-DGUEST_DOS=1
+    dos=; [ $kind = dos ] && dos="-DGUEST_DOS=1 -DDOS_RING=3"
     # (no PIE: call32.s and the stack it runs 32-bit code on are below 4 GiB)
     clang -O1 -w -no-pie $dos -DGUEST_BITS=32 -I "$o/stub" -I "$R/rt" -I "$H" -DLIFTED="\"$o/$kind/forms.c\"" -DGLUE="\"$o/glue.h\"" \
       -DTEXT_BIN="\"$o/forms.bin\"" -DTEXT_AT=0x20001000u -o "$o/native32-$kind" "$H/native32.c" "$H/call32.s" -lm || return 1

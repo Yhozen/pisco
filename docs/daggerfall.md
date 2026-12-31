@@ -59,6 +59,9 @@ province, race, gender, class, name, face, stats, skills, reflexes, then the int
   - The lighting routines are patched, then copied to the heap, once for each light. A `rep movs` from a lifted
     function's first byte is noted. A call into the copy runs the original's lifted code, with its fields read from
     the copy.
+  - A written byte that is no such field is compared, where the instruction runs, with the byte that was lifted; the app
+    stops when it is another. Only the copied routine reads the copy, not what it calls or an interrupt meanwhile.
+    Both came with NAM. A game in the first dungeon was played with them (see Status).
 - **Overlapping instructions.** Watcom's `test ax, imm` hides a `mov edi, ecx` that a jump reaches. Falling into an
   instruction that is already lifted goes to its label.
 - **Calls that are jumps.** The span loop "calls" a sentinel whose code discards the call's return address and the
@@ -83,10 +86,22 @@ province, race, gender, class, name, face, stats, skills, reflexes, then the int
 | Main menu, keyboard, in Chrome | yes (headless Chrome, WebGPU page): S starts a new game |
 | Character creation | yes, all of it, in Node and in Chrome (the same session, the same frames) |
 | The first dungeon | Privateer's Hold: lit and textured walls, floor, the HUD and compass; walking and turning. Node and Chrome match the DOSBox oracle |
+| Playing on | in headless Chrome (2026-12-31): doors, torches and lit walls through several rooms and corridors, stairs, the automap, a fight with a giant bat (hits given and taken, and a death with its film). No fault was seen in the pictures, and nothing stopped |
+| Saving and loading | yes, in Chrome: a game saved in the dungeon loads after the page is loaded again, and from the game's own menu |
 | Sound | digital effects through the lifted HMI Sound Blaster driver (the intro's, the dungeon's), and the dungeon's FM music through the lifted HMI MIDI driver into an OPL3, in Node and in Chrome (the same spectrogram). The intro and main menu play no music, as on DOSBox |
 
 A full run from the main menu to walking in the dungeon takes about 6 minutes in Node and about 8 in headless
 Chrome, at 60 frames a second on the virtual clock (`SW_CLOCK=16667`).
+
+### What does not work yet
+
+- **The inventory** (F6) stops the app. The game writes a routine that scales a picture, as code of its own making in
+  memory it allocated, and calls it. No lifted code matches it, and the log says "indirect call or jump to ..., which
+  is no lifted function".
+- **Walking backwards and sideways, and blows with the mouse.** The keys for backwards and sideways move nothing, and
+  a slow stroke of the mouse does nothing, while one within a frame strikes. In the game's code a step backwards is `step * 255 / 256`, rounded down, and one forwards
+  `step * 255 / 220`: a step of 1 unit becomes 0 backwards and stays 1 forwards. Why the step is so small here is not
+  known. The virtual clock (`SW_CLOCK=16667`) does not change it.
 
 ## Sound
 

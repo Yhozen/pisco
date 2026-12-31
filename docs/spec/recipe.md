@@ -100,6 +100,8 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `run.cwd` | string | no | Windows: the current folder at the start, a folder of `C:` (default: `C:\title`, the folder of `run.exe`), for a game its shop starts in another folder than its program's. What it writes there is kept ([platforms/windows.md](platforms/windows.md#what-is-kept)) |
 | `run.display` | string | no | windows: the screen, `<width>x<height>` or `<width>x<height>@<hz>`: its size, and its refresh rate in Hz (1 to 1000; 60 when not said), which a Direct3D 9 present that waits for the display waits for ([Windows](platforms/windows.md#a-present-and-the-display)). Its size is the largest mode a DXGI output offers ([Windows](platforms/windows.md)) |
 | `run.args` | list of strings | no | its arguments (a host's own arguments replace them, as a container's command does) |
+| `run.env` | table of strings | no | dos: variables of the environment the program starts with, after the runtime's own: `env = { NAME = 'value' }`, what a player's setup would `SET` ([DOS](platforms/dos.md)) |
+| `run.blaster` | string | no | dos: the app's sound card is a Sound Blaster 16 with these settings, written as the `BLASTER` line of a DOS environment: `A220 I7 D1 H5 T6` ([DOS](platforms/dos.md#the-sound-card)) |
 | `run.native` | list of strings | no | windows, with `run.display`: the app gains from a native host (ray tracing, which no browser has: [native-host.md](../native-host.md)), and these are its arguments there, in place of `run.args`. Where there is such a host the launcher plays it on that; elsewhere the key changes nothing |
 | `cpu.features` | list of strings | no | the virtual CPU's features: [the list](#cpu-features). Default: the base's |
 | `cpu.processors` | integer | no | windows: the processors the system reports to the app, 1 to 32 (default 1): [Windows](platforms/windows.md#the-processors) |
@@ -108,9 +110,9 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `registry` | table of tables | no | `'HKLM\Key' = { Name = value }`: a number is a REG_DWORD (0 to 4294967295), a string a REG_SZ. Added to the base's; the recipe's wins |
 | `files` | table of strings | no | small text files a setup step would write: `'<path>' = "<text>"`. A file of the same path is replaced |
 | `quirks` | table | no | behaviour one app depends on: [the list](#quirks) |
-| `code.entries` | list | no | addresses (hex strings or integers) where code starts that the binary does not show |
+| `code.entries` | list | no | addresses (hex strings or integers) where code starts that the binary does not show; of a real-mode DOS program, CS in the high 16 bits and IP in the low ([DOS](platforms/dos.md)) |
 | `code.base` | string | no | where the exe is loaded, in hex, if not where it was linked |
-| `code.load` | list of strings | no | DLLs the app loads itself (LoadLibrary): one in the folder of `run.exe` or below it by its path from there, one elsewhere by its whole path (`'C:\Games\X\Plugins\y.dll'`) |
+| `code.load` | list of strings | no | DLLs the app loads itself (LoadLibrary): one in the folder of `run.exe` or below it by its path from there, one elsewhere by its whole path (`'C:\Games\X\Plugins\y.dll'`); of a real-mode DOS program, its Miles sound drivers (`*.ADV`, [DOS](platforms/dos.md)) |
 | `warmup.frames` | integer | `warmup` | the app is run until it has shown this many frames; what it compiles (shaders) may be kept |
 | `warmup.session` | string | no | the session it is run with (a file of the recipe) |
 | `shaders.translate` | list of strings | no | places on the drive (`'C:\...'`) of the app's own shader bytecode: a file, or every file below a folder; [translated](#shaders) when the image is built |
