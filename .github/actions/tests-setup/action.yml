@@ -30,7 +30,7 @@ runs:
         # lld-link: the Rust fixtures' linker; glslangValidator, Vulkan's headers and loader: tests/run.sh vulkan (without
         # the recommended packages: a driver of Mesa's; Chrome's SwiftShader is the step's oracle here)
         sudo apt-get install -y -q --no-install-recommends lld glslang-tools libvulkan-dev
-        tools/setup-toolchain.sh wasi mingw rust naga reuse musl spirv
+        tools/setup-toolchain.sh wasi mingw rust naga reuse musl spirv clang-wasm wasi-archive   # (pagebuild, store: the last two)
     - name: cargo (cached)
       id: cargo
       uses: actions/cache/restore@v4
