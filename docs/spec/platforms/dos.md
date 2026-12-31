@@ -76,6 +76,17 @@ load = ["SBDIG.ADV", "SBFM.ADV"]
 
 A host shows the picture at the mode's own size, mode 13h at 640x400.
 
+## The timer
+
+The timer's interrupt (IRQ 0) comes at the rate the program sets, one at a time. The recipe's
+[quirk](../recipe.md#quirks) `ticks_at_once = <n>` has `n` of them come together, when the last of them is due: the
+program's handler is called `n` times in a row. As many come in a second as without it, so the program's clock and its
+music keep their time, the music in steps of `n` ticks.
+
+It is for a game that waits for the next tick, draws a picture, and moves everything by the time since the last one, in
+whole units. A computer of its day needed several ticks for a picture. Where a picture takes less than a tick, the time
+is one tick each time, and what moves slowly does not move.
+
 ## The sound card
 
 Without `run.blaster` the card is a Sound Blaster 2.0 (DSP 2.01) at port 220h, IRQ 5, DMA 1.

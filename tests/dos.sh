@@ -4,7 +4,8 @@
 # with its address leads to. The fourth writes over its own code as the Build engine and Apogee's sound library do, and
 # uses a VESA mode, a Sound Blaster 16 and a file opened for reading and writing; it ends with 42, or with the number of
 # the check that failed. The others make an instruction the lifter did not lift: each must stop where it is, and not run
-# what was linked.
+# what was linked. `made` runs code it makes in its data. `ticks` counts the timer's interrupts: one at a time and, by a
+# recipe's quirk, five.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -54,6 +55,30 @@ hook[header + 0xE0:header + 0xE8] = bytes((0, 0, 1, 0, 0, 0, 2, 0))
 struct.pack_into("<3I", hook, header + 0xE8, 0, len(fixups), len(fixups))
 hook[header + 0xF4:header + 0xF4 + len(fixups)] = fixups
 (out / "hook.exe").write_bytes(hook + code.ljust(0x1000, b"\0") + module)
+
+# Code the program makes as it runs, as Daggerfall scales a picture: a row of three columns, each `mov al,[esi+n]`, a `jz`
+# over the rest for 0 and one for 255, a table, and stores of 3 bytes. Its bytes lie in the data in disguise. Only the
+# third column may draw: 3 times 14. The CF its last compare leaves is looked at too. In `made-stop` a `nop`, which that
+# code never has, stands for the `ret`: the app must stop there. `made-empty` is a row of no columns, a `ret` alone: it
+# returns with the flags as they were, which this program ends with 1 for.
+row = b"".join(bytes.fromhex("8a86") + struct.pack("<I", n) + bytes.fromhex("0ac0 7414 3cff 7410 d7 8887") + struct.pack("<I", 3 * n)
+               + bytes.fromhex("8ae0 668987") + struct.pack("<I", 3 * n + 1) for n in range(3))
+code = bytes.fromhex("be 00000000 bf 00000000 b9 60000000 ac 3455 8807 47 e2f8 83ef60 bd 00000000 897d3c"
+                     "be 00000000 bf 00000000 bb 00000000 ff553c 7315 31c0 b9 09000000 31d2 8a540fff 01d0 e2f8 b44c cd21 b001 ebf8")
+targets = (0, 0x80, 0x24, 0x70, 0xF0, 0x100)   # the row in disguise; where it is made; a field 3Ch behind; the picture; the screen; the table
+places = [1, 6, 27, 35, 40, 45]
+fixups = b"".join(struct.pack("<BBHBH", 7, 0, at, 2, target) for at, target in zip(places, targets))
+made = bytearray(hook)
+struct.pack_into("<I", made, header + 0x2C, 0x200)
+struct.pack_into("<3I", made, header + 0xE8, 0, len(fixups), len(fixups))
+made[header + 0xF4:header + 0xF4 + len(fixups)] = fixups
+for name, row, last in ("made", row, 0xC3), ("made-empty", b"", 0xC3), ("made-stop", row, 0x90):
+    module = bytearray(0x200)
+    module[:0x60] = bytes(b ^ 0x55 for b in (row + bytes([last])).ljust(0x60, b"\0"))
+    module[0x70:0x73] = bytes((0, 255, 2))
+    module[0x100], module[0x102], module[0x1FF] = 1, 14, 1
+    (out / (name + ".exe")).write_bytes(made + code.ljust(0x1000, b"\0") + module)
+(out / "made-stop.at").write_text(f"not known, at 0x{0x120080 + len(row):x}\n")   # (loaded 1 MiB up)
 
 # The programs below: bytes in hex, `name:` a label, `<name+n>` its address (with a fixup), `>name` a 32-bit distance.
 selector = '''31c0 b901000000 cd31 89c6 89c3 b807000000 b911000000 ba00100000 cd31 b808000000 31c9 baff0f0000 cd31 89e7 8cd1'''
@@ -156,8 +181,13 @@ stops = {   # what each writes is no field and no instruction lifted beside the 
     "stop-flags": "bd01000000 bf<data> b8005a0000 c605<L+1>27 L: 3a07 0f85>fail",                 # cmp al made cmp ah
     "stop-div": "bd01000000 b80a000000 31d2 b901000000 bb02000000 c605<L+1>f3 L: f7f1 83f805 0f85>fail",
 }
+# how many of the timer's interrupts have come when the program first sees one: its own handler counts them
+ticks = "bd01000000 b805020000 b308 8cc9 ba<tick> cd31 fb a1<count> 85c0 74f7 b44c cd21 tick: 50 ff05<count> b020 e620 58 cf count: 00000000"
+# how many come in three seconds of the clock (int 21h, 2Ch): as many with the quirk as without
+rate = """bd01000000 b805020000 b308 8cc9 ba<tick> cd31 fb b42c cd21 88f3 w1: b42c cd21 38de 0f84>w1 31c0 a3<count> b703 next: 88f3
+  w2: b42c cd21 38de 0f84>w2 fecf 0f85>next a1<count> b44c cd21 tick: 50 ff05<count> b020 e620 58 cf count: 00000000"""
 cases = " ".join(f"b1{k:02x} e9>after align:" for k in range(32))
-for program, text in {"written": source, **{name: text + end for name, text in stops.items()}}.items():
+for program, text in {"written": source, "ticks": ticks + end, "rate": rate + end, **{name: text + end for name, text in stops.items()}}.items():
     words = [w for line in text.splitlines() for w in line.split(";")[0].replace("CASES", cases).split()]
     code, labels, refs = bytearray(), {"stack": 0x1000}, []
     for word in words:
@@ -186,7 +216,7 @@ for program, text in {"written": source, **{name: text + end for name, text in s
     if "L" in labels: (out / (program + ".at")).write_text(f"at 0x{0x110000 + labels['L']:x}\n")   # (loaded 1 MiB up)
 PY
 
-for method in jump fallthrough hook written; do
+for method in jump fallthrough hook made written; do
   exe=$out/$method.exe
   tools/build-app.sh "$exe" "$out/$method"
   status=0
@@ -194,13 +224,43 @@ for method in jump fallthrough hook written; do
   SW_STRICT=1 SW_CLOCK=16667 timeout 30 node web/run-node.mjs "$out/$method/app.wasm" "$exe" || status=$?
   [ "$status" = 42 ] || { echo "$method: got exit $status, expected 42" >&2; exit 1; }
 done
-echo "DOS: carry flag survives a jump and fall-through into a lifted entry; a routine behind a table is called through a field"
+tools/build-app.sh "$out/made-empty.exe" "$out/made-empty"
+status=0; SW_STRICT=1 SW_CLOCK=16667 timeout 30 node web/run-node.mjs "$out/made-empty/app.wasm" "$out/made-empty.exe" || status=$?
+[ "$status" = 1 ] || { echo "made-empty: got exit $status, expected 1" >&2; exit 1; }
+echo "DOS: carry flag survives a jump and fall-through into a lifted entry; a routine behind a table is called through a field; a row of a picture is drawn by code the program made"
 stop() {   # it must trap, not end by itself with what the linked code gives
   tools/build-app.sh "$out/$1.exe" "$out/$1" > "$out/$1.build.log" 2>&1 || { echo "$1: build failed ($out/$1.build.log)"; return 1; }
   SW_STRICT=1 SW_CLOCK=16667 timeout 30 node web/run-node.mjs "$out/$1/app.wasm" "$out/$1.exe" > "$out/$1.log" 2>&1 || true
   grep -qwFf "$out/$1.at" "$out/$1.log" && ! grep -q 'the program ends' "$out/$1.log" || { echo "$1: it did not stop where its code changed ($out/$1.log)"; return 1; }
 }
-for program in stop-jump stop-register stop-flags stop-div; do stop $program & done
+for program in stop-jump stop-register stop-flags stop-div made-stop; do stop $program & done
 for job in $(jobs -p); do wait "$job"; done
-echo "DOS: code written into what was not lifted stops the app (4 programs)"
+echo "DOS: code written into what was not lifted stops the app (4 programs), and so does code the program made with an instruction that is not known"
 echo "DOS: written code (a count, a ModRM byte, a field through a register), spaced cases, popfd, a based stack, VESA, an SB16, a file read then written"
+mkdir -p "$out/ticks"
+cat > "$out/ticks/recipe.toml" <<'T'
+schema = 1
+name = "ticks"
+from = "base/dos:1"
+[[input]]
+id = "exe"
+file = "ticks.exe"
+unpinned = "tests/dos.sh makes it"
+[[extract]]
+kind = "file"
+input = "exe"
+[run]
+exe = 'C:\TICKS\TICKS.EXE'
+[quirks]
+ticks_at_once = 5
+T
+run() { status=0; SW_STRICT=1 SW_CLOCK=16667 timeout 60 node web/run-node.mjs "$out/$1/app.wasm" "$out/$2.exe" || status=$?; }
+for n in 1 5; do
+  r=$([ $n = 5 ] && echo "$out/ticks/recipe.toml" || true)
+  for p in ticks rate; do RECIPE=$r tools/build-app.sh "$out/$p.exe" "$out/$p$n"; done
+  run "ticks$n" ticks   # (its exit status is how many it saw at first)
+  [ "$status" = $n ] || { echo "ticks: $status of the timer's interrupts at once, expected $n" >&2; exit 1; }
+  run "rate$n" rate     # 18.2 a second for 3 seconds are 54 or 55; the first and the last group may be cut
+  [ "$status" -ge $((54 - n)) ] && [ "$status" -le $((55 + n)) ] || { echo "rate: $status of the timer's interrupts in 3 seconds, $n at once: expected 54 or 55, give or take $n" >&2; exit 1; }
+done
+echo "DOS: the timer's interrupts come one at a time, and five together with the quirk ticks_at_once = 5, as many in a second"
