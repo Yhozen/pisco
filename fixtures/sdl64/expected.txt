@@ -1,0 +1,9 @@
+flags: ID toggles 1, the carry 1
+x87: 0.5: sine 0.479425538604, cosine 0.877582561890, both at once 1
+x87: 1: sine 0.841470984808, cosine 0.540302305868, both at once 1
+x87: -2.25: sine -0.778073196888, cosine -0.628173622723, both at once 1
+x87: 100: sine -0.506365641110, cosine 0.862318872288, both at once 1
+rcr: 80000002, the carry 1
+hid: found 12 of 12; no device: 0, error 6; hidapi.dll 0
+opengl: 1, wglGetProcAddress 1, a pixel format 1
+sound: 44.1 kHz with RATEADJUST 0x00000000, without 0x88890008, with it in one channel 0x88890008
