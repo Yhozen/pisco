@@ -211,6 +211,7 @@ static inline u32 dos_copy(u32 f) { return f - dos_copy_src < dos_copy_bytes ? d
 extern u32 dos_blob_delta;   // an HMI driver's patched fields: where the program loaded it - its home (rt/dos/blob.c)
 void dos_note_copy(u32 dst, u32 src, u32 bytes);
 int dos_call_copy(struct Cpu *c, u64 t);
+int dos_call_made(struct Cpu *c, u32 t);
 void dos_call_far(struct Cpu *c, u16 sel, u32 off);   // a far call: to the program, or to a driver it loaded (rt/dos/blob.c)
 #define DOS_POLL() do { if (__builtin_expect(--dos_budget < 0, 0)) dos_poll(c); } while (0)
 #endif

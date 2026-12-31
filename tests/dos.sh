@@ -3,7 +3,7 @@
 # Build and run small LE programs. Two must carry CF into a separate lifted entry. One calls a routine that only a field
 # with its address leads to. The fourth writes over its own code as the Build engine and Apogee's sound library do; it
 # ends with 42, or with the number of the check that failed. The others make an instruction the lifter did not lift: each
-# must stop where it is, and not run what was linked.
+# must stop where it is, and not run what was linked. (`made`: code the program makes in its data.)
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -53,6 +53,29 @@ hook[header + 0xE0:header + 0xE8] = bytes((0, 0, 1, 0, 0, 0, 2, 0))
 struct.pack_into("<3I", hook, header + 0xE8, 0, len(fixups), len(fixups))
 hook[header + 0xF4:header + 0xF4 + len(fixups)] = fixups
 (out / "hook.exe").write_bytes(hook + code.ljust(0x1000, b"\0") + module)
+
+# Code the program makes as it runs, as Daggerfall scales a picture: a row of three columns, each `mov al,[esi+n]`, a `jz`
+# over the rest for 0 and one for 255, a table, and stores of 3 bytes. Its bytes lie in the data in disguise. Only the
+# third column may draw: 3 times 14. The CF its last compare leaves is looked at too. In `made-stop` a `nop`, which that
+# code never has, stands for the `ret`: the app must stop there.
+row = b"".join(bytes.fromhex("8a86") + struct.pack("<I", n) + bytes.fromhex("0ac0 7414 3cff 7410 d7 8887") + struct.pack("<I", 3 * n)
+               + bytes.fromhex("8ae0 668987") + struct.pack("<I", 3 * n + 1) for n in range(3))
+code = bytes.fromhex("be 00000000 bf 00000000 b9 60000000 ac 3455 8807 47 e2f8 83ef60 bd 00000000 897d3c"
+                     "be 00000000 bf 00000000 bb 00000000 ff553c 7315 31c0 b9 09000000 31d2 8a540fff 01d0 e2f8 b44c cd21 b001 ebf8")
+targets = (0, 0x80, 0x24, 0x70, 0xF0, 0x100)   # the row in disguise; where it is made; a field 3Ch behind; the picture; the screen; the table
+places = [1, 6, 27, 35, 40, 45]
+fixups = b"".join(struct.pack("<BBHBH", 7, 0, at, 2, target) for at, target in zip(places, targets))
+made = bytearray(hook)
+struct.pack_into("<I", made, header + 0x2C, 0x200)
+struct.pack_into("<3I", made, header + 0xE8, 0, len(fixups), len(fixups))
+made[header + 0xF4:header + 0xF4 + len(fixups)] = fixups
+for name, last in ("made", 0xC3), ("made-stop", 0x90):
+    module = bytearray(0x200)
+    module[:0x60] = bytes(b ^ 0x55 for b in (row + bytes([last])).ljust(0x60, b"\0"))
+    module[0x70:0x73] = bytes((0, 255, 2))
+    module[0x100], module[0x102], module[0x1FF] = 1, 14, 1
+    (out / (name + ".exe")).write_bytes(made + code.ljust(0x1000, b"\0") + module)
+(out / "made-stop.at").write_text(f"not known, at 0x{0x120080 + len(row):x}\n")   # (loaded 1 MiB up)
 
 # The programs below: bytes in hex, `name:` a label, `<name+n>` its address (with a fixup), `>name` a 32-bit distance.
 selector = '''31c0 b901000000 cd31 89c6 89c3 b807000000 b911000000 ba00100000 cd31 b808000000 31c9 baff0f0000 cd31 89e7 8cd1'''
@@ -174,20 +197,20 @@ for program, text in {"written": source, **{name: text + end for name, text in s
     if "L" in labels: (out / (program + ".at")).write_text(f"at 0x{0x110000 + labels['L']:x}\n")   # (loaded 1 MiB up)
 PY
 
-for method in jump fallthrough hook written; do
+for method in jump fallthrough hook made written; do
   exe=$out/$method.exe
   tools/build-app.sh "$exe" "$out/$method"
   status=0
   SW_STRICT=1 SW_CLOCK=16667 timeout 30 node web/run-node.mjs "$out/$method/app.wasm" "$exe" || status=$?
   [ "$status" = 42 ] || { echo "$method: got exit $status, expected 42" >&2; exit 1; }
 done
-echo "DOS: carry flag survives a jump and fall-through into a lifted entry; a routine behind a table is called through a field"
+echo "DOS: carry flag survives a jump and fall-through into a lifted entry; a routine behind a table is called through a field; a row of a picture is drawn by code the program made"
 stop() {   # it must trap, not end by itself with what the linked code gives
   tools/build-app.sh "$out/$1.exe" "$out/$1" > "$out/$1.build.log" 2>&1 || { echo "$1: build failed ($out/$1.build.log)"; return 1; }
   SW_STRICT=1 SW_CLOCK=16667 timeout 30 node web/run-node.mjs "$out/$1/app.wasm" "$out/$1.exe" > "$out/$1.log" 2>&1 || true
   grep -qwFf "$out/$1.at" "$out/$1.log" && ! grep -q 'the program ends' "$out/$1.log" || { echo "$1: it did not stop where its code changed ($out/$1.log)"; return 1; }
 }
-for program in stop-jump stop-register stop-flags stop-div; do stop $program & done
+for program in stop-jump stop-register stop-flags stop-div made-stop; do stop $program & done
 for job in $(jobs -p); do wait "$job"; done
-echo "DOS: code written into what was not lifted stops the app (4 programs)"
+echo "DOS: code written into what was not lifted stops the app (4 programs), and so does code the program made with an instruction that is not known"
 echo "DOS: written code (a count, a ModRM byte, a field through a register), spaced cases, popfd, a based stack"

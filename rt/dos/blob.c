@@ -43,3 +43,36 @@ void dos_call_far(Cpu *c, u16 sel, u32 off) {
   }
   dos_blob_home = home; dos_blob_size = size; dos_blob_delta = delta; c->sel[1] = cs;
 }
+
+// ---- code a 32-bit program makes as it runs ----
+// Daggerfall scales a picture (an item of the inventory) by writing the code of one row, for each column the byte to
+// read, its tests and its stores, into memory it allocated (0x1C094A of its code), and calling it for each row. The
+// lifter cannot have seen that code: this runs it, an instruction at a time. Only the forms that routine writes are here.
+// Any other ends the program with its bytes, as a call to no lifted function always did.
+int dos_call_made(Cpu *c, u32 t) {
+  const u32 ds = (u32)c->sb[3], esi = (u32)R[RSI], edi = (u32)R[RDI], ebx = (u32)R[RBX];
+  u32 ip = t, eax = (u32)R[RAX]; int zf = 0, last = 0, n = 0; u8 seen = 0;   // last: what set the flags last (1 or, 2 cmp), on seen
+  #define B(k) M8(ip + (k))
+  if (B(0) != 0x8A || B(1) != 0x86) return 0;   // (each row begins so: another program's fault is told as before)
+  for (;; n++) switch (B(0)) {
+    case 0x8A:
+      if (B(1) == 0x86) { eax = (eax & ~0xFFu) | M8(ds + esi + M32(ip + 2)); ip += 6; continue; }   // mov al,[esi+n]
+      if (B(1) == 0xE0) { eax = (eax & ~0xFF00u) | (eax & 0xFF) << 8; ip += 2; continue; }            // mov ah,al
+      goto unknown;
+    case 0x0A: if (B(1) != 0xC0) goto unknown; seen = (u8)eax; last = 1; zf = !seen; ip += 2; continue;   // or al,al
+    case 0x3C: if (B(1) != 0xFF) goto unknown; seen = (u8)eax; last = 2; zf = seen == 0xFF; ip += 2; continue;   // cmp al,0FFh
+    case 0x74: if (!last) goto unknown; ip += 2 + (zf ? (u32)(s32)(s8)B(1) : 0); continue;                  // jz
+    case 0xD7: eax = (eax & ~0xFFu) | M8(ds + ebx + (eax & 0xFF)); ip++; continue;                         // xlatb
+    case 0x88: if (B(1) != 0x87) goto unknown; M8(ds + edi + M32(ip + 2)) = (u8)eax; ip += 6; continue;        // mov [edi+n],al
+    case 0x66: if (B(1) != 0x89 || B(2) != 0x87) goto unknown; M16(ds + edi + M32(ip + 3)) = (u16)eax; ip += 7; continue;   // mov [edi+n],ax
+    case 0xC3: {                                                                                         // ret
+      Flags f; eflags_set(c, &f, c->eflags);
+      if (last == 1) (void)logic8(&f, seen); else if (last == 2) (void)sub8(&f, seen, 0xFF, 0);
+      c->eflags = eflags_get(c, &f); R[RAX] = eax; dos_budget -= n;
+      dos_ret(c, POP32()); return 1;
+    }
+    default: unknown:
+      rt_log("dos: code the program made at 0x%x runs into an instruction that is not known, at 0x%x: %02x %02x %02x %02x", t, ip, B(0), B(1), B(2), B(3)); return 0;
+  }
+  #undef B
+}
