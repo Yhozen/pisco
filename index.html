@@ -16,6 +16,14 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Steam says yes on Windows <span class="d">2026-12-30</span><span class="tag">PR #692</span></h3>
+<p>A game that asks Steam whether it may start can now be answered on Windows. <code>pisco-steam</code> puts the question to the Steam
+the person is signed in to there, with the same calls and the same rules as on Linux: only its yes is a yes. Before, the
+answer on Windows was always no.</p>
+<p><code>pisco</code> also finds the games Steam has installed on Windows by itself. In WSL without a Steam for Linux, the
+question goes to the Steam of the Windows around it when Windows' <code>pisco-steam.exe</code> lies beside the Linux one. No
+release brings both yet.</p>
+
 <h3>Horizon with ray traced shadows <span class="d">2026-12-30</span><span class="tag">PR #671</span></h3>
 <p>Minecraft rewritten in Rust, its Windows program recompiled, now traces the shadows of the sun and the moon on the native host. On an M1 the
 picture is that of its own macOS build: 0.2 % of the pixels compared differ.</p>
