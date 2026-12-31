@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "Super Meat Boy"
+year = 2010
+maker = "Team Meat"
+blurb = "A 2010 platform game, in its 32-bit Windows version. It builds from your own copy."
+about = """
+A platform game of short, hard levels, in the 32-bit Windows version on Direct3D 9 that Steam installs.
+
+We may not give it to you. If you own it on Steam, PISCO builds it from the folder Steam installed, on your computer.
+The files never leave your computer. It runs as on a PC where Steam is not running: no achievements, no leaderboards.
+"""
+devices = ["keyboard", "gamepad"]
+
+[get.game]
+how = "Your own copy, installed by Steam: the folder steamapps/common/Super Meat Boy."
+
+[get.directx]
+how = "Microsoft's DirectX End-User Runtimes (June 2010), directx_Jun2010_redist.exe: unpack it into a folder."
+
+# How the launcher draws its title card (docs/spec/catalogue.md#card): a gradient, the title's ink and type, a motif.
+[card]
+colours = ["#2b2f36", "#101215"]
+ink = "#e8e4da"
+motif = "stripes"
+face = "sans"

@@ -33,13 +33,13 @@ d3d9pixels: stencil test: never 99336666; less ff336666; equal 99ff6666; lessequ
 d3d9pixels: stencil test: greaterequal 99ffff66; always ffffff66
 d3d9pixels: stencil: keep 05ff0066; zero 00000066; replace 2a2a2a66; incrsat 06ff0166; decrsat 04fe0066; invert fa00ff66
 d3d9pixels: stencil: incr 06000166; decr 04feff66; which operation fa060466; read mask ff336666; write mask 3df0aa66; two sides 06040566
-d3d9pixels: vs_1_1: mov 336699cc; def 996633ff; add cc99ffff; sub 66000033; mad 527ad6ff; dp3 70707070
-d3d9pixels: vs_1_1: dp4 70707070; min 333366cc; max 336699cc; slt 00ff0000; sge ff00ffff; rcp cccccccc
-d3d9pixels: vs_1_1: rsq 66666666; lit ff6640ff; dst ff1499ff; negated, swizzled 00336600; c[a0.x + n] 993366ff; c[a0.x + n], below 0 336699cc
-d3d9pixels: vs_1_1: clamped 66666666; oD1 99ffcccc; oT0 3c64c8ff; oT0, projected 3c64c8ff; color input 336699cc; ubyte4 input 336699cc
-d3d9pixels: vs_1_1: short2 input 333300cc
+d3d9pixels: vs_1_1: mov 336699cc; def 996633ff; c81, a def's number 66cc3399; add cc99ffff; sub 66000033; mad 527ad6ff
+d3d9pixels: vs_1_1: dp3 70707070; dp4 70707070; min 333366cc; max 336699cc; slt 00ff0000; sge ff00ffff
+d3d9pixels: vs_1_1: rcp cccccccc; rsq 66666666; lit ff6640ff; dst ff1499ff; negated, swizzled 00336600; c[a0.x + n] 993366ff
+d3d9pixels: vs_1_1: c[a0.x + n], below 0 336699cc; clamped 66666666; oD1 99ffcccc; oT0 3c64c8ff; oT0, projected 3c64c8ff; color input 336699cc
+d3d9pixels: vs_1_1: ubyte4 input 336699cc; short2 input 333300cc
 d3d9pixels: vs_2_0: mova 66cc3399; lrp ebada3ff; nrm 9900cccc; crs 330a00cc; pow cccccccc; sincos 99cc99cc
-d3d9pixels: vs_2_0: rep i0 cc669933; loop i1 33669966; if b0 336699cc; if b1 993366ff
+d3d9pixels: vs_2_0: rep i0 cc669933; loop i1 33669966; a rep in a loop 33669966; a number like a comment 669933ff; if b0 336699cc; if b1 993366ff
 d3d9pixels: ps_1_1: tex, mul 1f147a52; v1 66339933; lrp 5c3da38f; dp3 _bx2 1f1f1f1f; _bias 00006633; 1 - x 33660000
 d3d9pixels: ps_1_1: _x2 3d29f5a3; _d2 0f0a3d29; cnd, over 0.5 993366ff; cnd, under 0.5 66cc3399; constants at most 1 66666666; texcoord 33ff00ff
 d3d9pixels: ps_1_1: texkill, kept 336699cc; texkill 99336666
@@ -48,9 +48,13 @@ d3d9pixels: ps_2_0: mad 527ad6ff; dp3 70707070; dp2add cccccccc; cmp 996666cc; f
 d3d9pixels: ps_2_0: log 99999999; exp 66666666; texld 3c64c8ff; texldp 3c64c8ff; cube 786400ff; volume 8c64c8ff
 d3d9pixels: ps_2_0: texkill, kept 336699cc; texkill 99336666; alpha test, kept 336699cc; alpha test 99336666; oDepth 336699cc
 d3d9pixels: ps_2_x: if b0 336699cc; rep i0 cc669933
+d3d9pixels: ps_3_0: color0 336699cc; color1 in v5 66339933; texcoord1 3366cc99; texcoord5 993366ff; vPos 6040ffff; vFace, front 336699cc
+d3d9pixels: ps_3_0: vFace, back 993366ff; texldl 3c64c8ff; texldl, level 1 66cc3399; texldl, level 2 993366ff; texkill, predicated 99336666; the same, false 336699cc
+d3d9pixels: ps_3_0: sampler's swizzle ffc8643c; c200 339966cc; no texture 000000ff; no cube texture 000000ff; fog is the shader's own 336699cc
 d3d9pixels: draw: first 604033ff; first indexed 604033ff; first indexed fan 604033ff; list 604033ff; fan 604033ff; list, 16-bit 604033ff
 d3d9pixels: draw: list, 32-bit 604033ff; strip, 16-bit 604033ff; strip, 32-bit 604033ff; fan of one, 16-bit 604033ff; fan, 32-bit 604033ff; first vertex 604033ff
 d3d9pixels: draw: fan, first vertex 604033ff; stream offset 604033ff; base vertex, first index 604033ff; the same, 32-bit 604033ff; fan, base, first 604033ff; fan, the same, 32-bit 604033ff
 d3d9pixels: draw: point 336699cc; vertex's point size 336699cc; point scale 336699cc; point sprite 643cc8ff; line list 336699cc; line strip 336699cc
 d3d9pixels: draw: before 604033ff; before, indexed 604033ff; before, indexed fan 604033ff; after 604033ff; after, indexed 604033ff; after, indexed fan 604033ff
-d3d9pixels: 277 squares
+d3d9pixels: a depth buffer smaller than its target: behind its depth 336699cc; with a target of its size, behind 99336666, before 336699cc
+d3d9pixels: 297 squares
