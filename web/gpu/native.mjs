@@ -218,8 +218,10 @@ class GPUDevice {
   answer(what, id, ask) { if (this.over) return new Promise((resolve, reject) => GPUDevice.ends(what, { resolve, reject })); const p = new Promise((resolve, reject) => { this.waiting.set(`${what} ${id}`, { resolve, reject }); }); this.stay(1); try { ask(); } catch (e) { this.waiting.delete(`${what} ${id}`); this.stay(-1); throw e; } return p; }
   // (Node ends when nothing is left to do: while an answer is due, there is)
   stay(n) { this.due = (this.due ?? 0) + n; if (this.due && !this.timer) this.timer = setInterval(() => {}, 1 << 30); else if (!this.due && this.timer) { clearInterval(this.timer); this.timer = null; } }
+  // (an error after the loss is not counted: bytes for a lost device have no staging buffer. A page's device says none then)
   heard(events) {
     for (const e of events) {
+      if (e.what === 'error' && this.over) continue;
       if (e.what === 'error') { if (this.onuncapturederror) this.onuncapturederror({ error: { message: e.message } }); else console.error(`gpu: ${e.message}`); continue; }
       if (e.what === 'lost') {
         this.over = true; this.sayLost({ reason: e.why, message: e.message });

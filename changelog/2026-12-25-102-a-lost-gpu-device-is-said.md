@@ -17,5 +17,8 @@ device that does not come back. In OpenGL `glReadPixels` and `glGetTexImage` wri
 and ends Chrome's GPU process under them, three ways. Before, none of the eight came to its end; now all do.
 The native host tells a program the same way; there the device is ended in the five ways.
 
-Also: a Direct3D 11 program that read a texture, gave it new bytes with `UpdateSubresource` and read it again got the old
-bytes, in 4 of 4 tries of `tests/run.sh d3d11queriesgfx`. It gets the new ones.
+Not as on Windows yet: `Present` still succeeds on a lost device, in Direct3D 11 and 12, and Direct3D 12's fences go on
+counting.
+
+Also: Direct3D 11's `UpdateSubresource` writes nothing to a staging texture or a staging buffer, as on Windows, where we
+measured it (`tests/run.sh d3d11queriesgfx`). It wrote both before.

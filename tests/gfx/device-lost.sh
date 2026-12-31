@@ -14,7 +14,10 @@
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root"
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; fi
-d=out/device-lost; fail=0
+d=out/device-lost; fail=0; bad=''; runs=0
+ran() { # line, failed: a run's line; the failed ones are said again at the end, where they are seen
+  runs=$((runs + 1)); echo "$1"; [ "$2" = 0 ] || { fail=$((fail + 1)); bad+=$1$'\n'; }
+}
 chrome=${CHROME:-}; [ -n "$chrome" ] || { [ "$(uname)" = Darwin ] && chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || chrome=google-chrome; }
 if [ ! -x "$chrome" ] && ! command -v "$chrome" > /dev/null; then echo "chrome: skipped (no $chrome)"; echo FAIL; exit 1; fi
 mkdir -p $d
@@ -37,7 +40,7 @@ for w in map:d3d11:--map query:d3d11:--query drain:d3d11:--drain d3d9:d3d9: open
   elif ! grep -q '^gpu: device lost' $o; then why="the device was not lost"
   elif grep -q '^page exception' $o; then why=$(grep -m1 '^page exception' $o | cut -c1-200)
   elif ! cmp -s <(grep '^lost: ' $o | tr -d '\r') <(sed -n "s/^$name //p" fixtures/device-lost/expected.txt); then why="prints otherwise than fixtures/device-lost/expected.txt"; fi
-  if [ -n "$why" ]; then fail=1; printf 'chrome %-13s FAIL (%s: %s)\n' "$name${crash:+ $crash}" "$why" $o; else printf 'chrome %-13s PASS (told that the device is lost, and it ends)\n' "$name${crash:+ $crash}"; fi
+  if [ -n "$why" ]; then ran "$(printf 'chrome %-13s FAIL (%s: %s)' "$name${crash:+ $crash}" "$why" $o)" 1; else ran "$(printf 'chrome %-13s PASS (told that the device is lost, and it ends)' "$name${crash:+ $crash}")" 0; fi
 done
 addon=${PISCO_NATIVE_GPU:-target/native-gpu/pisco-native-gpu-$(node -p 'process.platform + "-" + process.arch').node}
 if [ ! -f "$addon" ]; then echo "native: skipped (no $addon: tools/build-native-gpu.sh)"
@@ -45,10 +48,11 @@ else for w in map:d3d11:--map map:d3d11:--map:never query:d3d11:--query drain:d3
   IFS=: read -r name p how maps <<< "$w"; o=$d/native-$name${maps:+-$maps}.txt
   env LOST_MAPS=$maps SW_GPU=native SW_CLOCK=16667 timeout 60 node --import ./tests/gfx/device-lost-native.mjs web/run-node.mjs $d/$p/app.wasm $d/$p.exe $how > $o 2>&1; rc=$?
   if grep -q 'no GPU found' $o; then echo "native: skipped (no GPU found)"; break; fi
+  if grep -q '^test: the add-on is too old' $o; then echo "native: skipped, the add-on is too old ($addon: tools/build-native-gpu.sh)"; break; fi
   why=""
   if [ $rc != 0 ]; then why="exit $rc"
   elif ! grep -q '^test: the device is ended' $o; then why="the device was not ended"
   elif ! cmp -s <(grep '^lost: ' $o | tr -d '\r') <(sed -n "s/^$name //p" fixtures/device-lost/expected.txt); then why="prints otherwise than fixtures/device-lost/expected.txt"; fi
-  if [ -n "$why" ]; then fail=1; printf 'native %-13s FAIL (%s: %s)\n' "$name${maps:+ $maps}" "$why" $o; else printf 'native %-13s PASS (told that the device is lost, and it ends)\n' "$name${maps:+ $maps}"; fi
+  if [ -n "$why" ]; then ran "$(printf 'native %-13s FAIL (%s: %s)' "$name${maps:+ $maps}" "$why" $o)" 1; else ran "$(printf 'native %-13s PASS (told that the device is lost, and it ends)' "$name${maps:+ $maps}")" 0; fi
 done; fi
-[ $fail = 0 ] && echo PASS || { echo FAIL; exit 1; }
+[ $fail = 0 ] && echo PASS || { printf %s "$bad"; echo "FAIL ($fail of $runs runs)"; exit 1; }
