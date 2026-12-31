@@ -97,14 +97,16 @@ static void class_info(Cpu *c, int wide) {
   M32(p + 24) = k->icon; M32(p + 28) = k->cursor; M32(p + 32) = k->brush; M32(p + 36) = 0; M32(p + 40) = (u32)ARG(1); M32(p + 44) = 0;
   RET(k->atom);
 }
-// (instance, class, WNDCLASSW *): the same without the size before it and the small icon after it
-IMP(user32, GetClassInfoW) {
-  WndClass *k = class_named(ARG(1), 1); u64 p = ARG(2);
+// (instance, class, WNDCLASS *): the same without the size before it and the small icon after it
+static void class_info_old(Cpu *c, int wide) {
+  WndClass *k = class_named(ARG(1), wide); u64 p = ARG(2);
   if (!k || !p) { SET_LAST_ERROR(1411); RET(0); return; }
   M32(p) = k->style; M32(p + 4) = k->proc; M32(p + 8) = 0; M32(p + 12) = k->wnd_extra; M32(p + 16) = k->instance;
   M32(p + 20) = k->icon; M32(p + 24) = k->cursor; M32(p + 28) = k->brush; M32(p + 32) = 0; M32(p + 36) = (u32)ARG(1);
   RET(k->atom);
 }
+IMP(user32, GetClassInfoA) { class_info_old(c, 0); }
+IMP(user32, GetClassInfoW) { class_info_old(c, 1); }
 IMP(user32, GetClassInfoExA) { class_info(c, 0); }
 IMP(user32, GetClassInfoExW) { class_info(c, 1); }
 
@@ -544,6 +546,7 @@ IMP(user32, PostThreadMessageW) {
   if (!queue_message(id, 0, (u32)ARG(1), (u32)ARG(2), (u32)ARG(3), 0)) { SET_LAST_ERROR(1816); RET(0); return; }   // ERROR_NOT_ENOUGH_QUOTA
   RET(1);
 }
+IMP(user32, PostThreadMessageA) { imp_user32_PostThreadMessageW(c); }
 IMP(user32, SetTimer) { // (window, id, ms, procedure): the id (a new one for a window of 0)
   u32 hwnd = (u32)ARG(0), id = (u32)ARG(1);
   int k = -1; for (int i = 0; i < 16; i++) if (timers[i].used && timers[i].hwnd == hwnd && timers[i].id == id && hwnd) k = i;
@@ -700,7 +703,13 @@ IMP(user32, TrackMouseEvent) {
   if (!window_of(M32(t + 8))) { SET_LAST_ERROR(1400); RET(0); return; }
   RET(1);
 }
-IMP(user32, SetWindowRgn) { RET(window_of(ARG(0)) != 0); }   // (window, region, redraw): the page shows the whole client area whatever its shape
+// (window, region, redraw): the page shows the whole client area whatever its shape. The region is the system's from then on
+int rt_region_taken(u64 h);   // gdi32.c
+IMP(user32, SetWindowRgn) {
+  if (!window_of(ARG(0))) { SET_LAST_ERROR(1400); RET(0); return; }
+  if (ARG(1) && !rt_region_taken(ARG(1))) { SET_LAST_ERROR(6); RET(0); return; }
+  RET(1);
+}
 IMP(user32, GetTopWindow) { Window *w = focus_window(); RET(!ARG(0) && w ? w->hwnd : 0); }
 IMP(user32, GetWindow) { RET(0); }   // no window has another next to it, above it or inside it
 IMP(user32, GetParent) { Window *w = window_of(ARG(0)); RET(w ? w->parent : 0); }   // the parent or the owner the window was made with
