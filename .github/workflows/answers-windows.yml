@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # The oracle of the lines fixtures/win64api and fixtures/ucrt have for what a program with libuv in it or an older one asks
-# for, and of those of fixtures/win32sdl that do not depend on the PC. The programs, built on Linux for 32 and for 64 bits as tests/run.sh builds them, are run on Windows itself, and
+# for, of those of fixtures/win32sdl that do not depend on the PC, of fixtures/loopback's sockets, and of fixtures/streams and fixtures/apcs. The programs, built on Linux for 32 and for 64 bits as tests/run.sh builds them, are run on Windows itself, and
 # those lines there must be the ones our own runs are compared with. Runs when the fixtures or this file change; no game
 # file, no SDK.
 name: answers on Windows
 on:
   pull_request:
-    paths: ['fixtures/win64api/**', 'fixtures/ucrt/**', 'fixtures/win32sdl/**', 'fixtures/smallcalls/**', '.github/workflows/answers-windows.yml']
+    paths: ['fixtures/win64api/**', 'fixtures/ucrt/**', 'fixtures/win32sdl/**', 'fixtures/smallcalls/**', 'fixtures/loopback/**', 'fixtures/streams/**', 'fixtures/apcs/**', '.github/workflows/answers-windows.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,7 +20,7 @@ jobs:
       - name: llvm-mingw (packaging/toolchain.lock's, fetched; this runs only when the fixtures change)
         run: tools/setup-toolchain.sh mingw
       - name: the fixtures' build.sh
-        run: fixtures/win64api/build.sh out/exe && fixtures/ucrt/build.sh out/exe && fixtures/win32sdl/build.sh out/exe && fixtures/smallcalls/build.sh out/exe
+        run: fixtures/win64api/build.sh out/exe && fixtures/ucrt/build.sh out/exe && fixtures/win32sdl/build.sh out/exe && fixtures/smallcalls/build.sh out/exe && fixtures/loopback/build.sh out/exe && fixtures/streams/build.sh out/exe && fixtures/apcs/build.sh out/exe
       - uses: actions/upload-artifact@v4
         with: { name: answers-exe, path: "out/exe/*.exe", retention-days: 7 }
   windows:
@@ -68,5 +68,19 @@ jobs:
             if [ -s expected$w.small ] && diff small.all.small expected$w.small; then echo "ok    smallcalls$w: $(wc -l < expected$w.small) lines on Windows"; else echo "FAIL  smallcalls$w: Windows (<) against the expected (>)"; fail=1; fi
             cat small.all
           done
+          # loopback: sockets that talk to each other (the lines before are the arguments, which tests/widths.sh gives)
+          tr -d '\r' < fixtures/loopback/expected.txt | sed -n '/^WSAStartup/,$p' > net.txt
+          for w in 64 32; do
+            exe/loopback$w.exe > net.all || echo "loopback, $w bits: exit status $?"; tr -d '\r' < net.all | sed -n '/^WSAStartup/,$p' > net.got
+            if [ -s net.txt ] && diff net.got net.txt; then echo "ok    loopback, $w bits: $(wc -l < net.txt) lines on Windows"; else echo "FAIL  loopback, $w bits: Windows (<) against the expected (>)"; fail=1; fi
+          done
+          # streams: all of it. apcs: all but the service control manager, which lets this runner, an administrator, do more
+          for t in streams apcs; do for w in 64 32; do
+            for f in exe/$t$w.got fixtures/$t/expected.txt; do
+              [ $f = exe/$t$w.got ] && { exe/$t$w.exe > $f || echo "$t, $w bits: exit status $?"; }
+              tr -d '\r' < $f | sed '/^OpenSCManagerA/,/^CloseServiceHandle/d' > $(basename $f .txt).part
+            done
+            if [ -s expected.part ] && diff $t$w.got.part expected.part; then echo "ok    $t, $w bits: $(wc -l < expected.part) lines on Windows"; else echo "FAIL  $t, $w bits: Windows (<) against the expected (>)"; fail=1; fi
+          done; done
           echo "win32sdl, all of it on this PC:"; cat sdl.all
           exit $fail

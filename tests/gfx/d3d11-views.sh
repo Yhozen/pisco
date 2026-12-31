@@ -68,7 +68,7 @@ if has chrome; then
     elif [ -n "$tier1" ] && ! grep -q '^gpu skipped: {"a rgb10a2unorm texture written as texture_storage_2d<rgba16float, write>":1}' $o; then result chrome views FAIL "the draw left out is not named: $o"
     elif [ -n "$tier1" ] && ! grep -q '^gpu: a texture of rg16float .* has a view of DXGI format 35 (rg16unorm)' $o; then result chrome views FAIL "the view not read is not named: $o"
     elif [ "$(grep -o 'levels of depth buffers read as floats [0-9]*' $o)" != 'levels of depth buffers read as floats 18' ]; then result chrome views FAIL "not 18 levels and layers of depth buffers copied: $(grep -o 'levels of depth buffers read as floats [0-9]*' $o) $o"
-    elif ! grep -q '^gpu constants: 2 pipelines with a layout of their own' $o; then result chrome views FAIL "the two compute shaders with constants have no layout of ours: $(grep '^gpu constants' $o) ($o)"
+    elif ! grep -q '^gpu constants: 9 pipelines with a layout of their own' $o; then result chrome views FAIL "the two compute shaders with constants and the seven draws that write from their pixel shaders have no layout of ours: $(grep '^gpu constants' $o) ($o)"
     elif ! grep -q 'levels of float textures compared as depths 30 ' $o; then result chrome views FAIL "not 30 levels of float textures copied: $(grep -o 'levels of float textures compared as depths [0-9]*' $o) $o"
     elif [ "$(grep -o 'copies of depths: .*' $o | tail -1)" != 'copies of depths: 6 made, 6 destroyed' ]; then result chrome views FAIL "the copies of depth buffers and float textures are not destroyed with them: $(grep -o 'copies of depths: .*' $o | tail -1) ($o)"
     elif ! awk '/^gpu compute: / { ok = $3 == 127 && $6 <= 116 } END { exit !ok }' $o; then result chrome views FAIL "not 127 dispatches in at most 116 passes: $(grep '^gpu compute' $o) ($o)"
@@ -77,9 +77,10 @@ if has chrome; then
     rm -rf "$d/profile"; for n in 1 2; do CHROME="$chrome" CHROME_PROFILE=$d/profile PORT=${PORT:-8671} SW_STRICT=1 SW_CLOCK=16667 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $app $d/views.exe > $d/again$n.txt 2>&1; rc=$?; done
     # (made: by the warm-up; before: a draw asked for one first, which is as good)
     w=$(grep -o 'warm-up: [0-9]* of [0-9]* recorded made.*; foresight' $d/again2.txt); n=$(($(grep -c -e '64 pixels' -e "a pixel shader's floats" $want) + 9))   # (and a depth buffer's levels, and its stencil, and two colours into a texture of floats; and five that read or write a depth buffer beside a colour)
+    c=$(sed -n 's/^gpu compute: .* passes; \([0-9]*\) pipelines.*/\1/p' $d/again1.txt); n=$((n + ${c:-0}))   # (and the compute pipelines the first run made: they are in its record too)
     made=$(sed -n 's/^warm-up: \([0-9]*\) of.*/\1/p' <<< "$w"); before=$(sed -n 's/.*, \([0-9]*\) drawn with before.*/\1/p' <<< "$w"); of=$(sed -n 's/^warm-up: [0-9]* of \([0-9]*\) .*/\1/p' <<< "$w")
-    if [ $rc != 0 ] || ! cmp -s <(lines $d/again2.txt) $want || [ "$of" != "$n" ] || [ "$((made + before))" != "$n" ] || grep -q failed <<< "$w"; then result chrome warm-up FAIL "$w: $d/again2.txt"
-    else result chrome warm-up PASS "$n recorded pipelines made, none failed"; fi
+    if [ $rc != 0 ] || ! cmp -s <(lines $d/again2.txt) $want || [ "${c:-0}" = 0 ] || [ "$of" != "$n" ] || [ "$((made + before))" != "$n" ] || grep -q failed <<< "$w"; then result chrome warm-up FAIL "$w: $d/again2.txt"
+    else result chrome warm-up PASS "$n recorded pipelines made, $c of them compute, none failed"; fi
     ran=1
   fi
 fi

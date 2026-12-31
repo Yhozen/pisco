@@ -58,6 +58,7 @@ if has node; then
     SW_STRICT=1 timeout 120 node web/run-node.mjs $d/app$b/app.wasm $d/$exe > $d/none$b.txt 2>&1; SW_STRICT=1 timeout 120 node web/run-node.mjs $d/app$b/app.wasm $d/$exe > $d/none$b.txt 2>&1
     cmp -s <(lines $d/none$b.txt) $f/expected/1.txt || { result node $b FAIL "without SW_SAVES a second run is not as the first: $d/none$b.txt"; continue; }
     # ended from outside, on the host's clock: 60 values in a row, stored once, within three seconds
+    : > $d/wait$b.txt   # (an earlier run's line is not this one's)
     SW_TRACE=1 SW_SAVES=$s SW_STRICT=1 node web/run-node.mjs $d/app$b/app.wasm $d/$exe wait > $d/wait$b.txt 2>&1 & p=$!
     for _ in $(seq 100); do [ "$(stored $d/wait$b.txt)" = 0 ] || break; sleep 0.1; done
     sleep 2; kill -9 $p; wait $p 2> /dev/null; n=$(stored $d/wait$b.txt)

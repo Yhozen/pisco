@@ -14,3 +14,12 @@ qsort 1000 (sorted): in order, 218939f4
 qsort 1000 (reversed): in order, 0f9e0874
 qsort 40 records of 300 bytes: in order, whole
 qsort of 1 and 0 items: 5 9, 0 comparisons
+_fstat64 0: type 8000, 1 links, 5 bytes, written just now 1, after it a5a5a5a5
+_fstat64i32 0: type 8000, 1 links, 5 bytes, written just now 1, after it a5a5a5a5
+the name's times are the descriptor's: 1 1 (0 0)
+_fstat64 of a closed one: -1; _fstat64i32: -1
+_fstat64 of -1: -1; _fstat64i32: -1
+_fstat64 of 77: -1; _fstat64i32: -1
+_fstat64 of 100000: -1; _fstat64i32: -1
+errno after each: 9 9 9 9 9 9 9 9; sizes left in the buffers 0
+msvcrt.dll has _stat64i32 1, _fstat64i32 1

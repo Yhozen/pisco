@@ -8,9 +8,16 @@ import { Story } from "effect/ui/testing";
 import type { InstallEvent } from "@pisco-cloud/local/events";
 import { readEvents } from "@pisco-cloud/local/events";
 import { MoveFocus } from "../src/pad/Pads.ts";
-import { CancelJob, FindPlay, GamePageMessage, GamePageNoDeps, InstallGame } from "../src/pages/GamePage.ts";
+import {
+  CancelJob,
+  FindPlay,
+  GamePageMessage,
+  GamePageNoDeps,
+  InstallGame,
+  OpenWindow,
+} from "../src/pages/GamePage.ts";
 import { Play } from "../src/play/chain.ts";
-import { shelf } from "./fixture.ts";
+import { shelf, windowed } from "./fixture.ts";
 
 // hello32's real install (packages/local/test/fixtures), as the server sends it.
 const recorded = readEvents(
@@ -24,10 +31,13 @@ const job = (state: "queued" | "running" | "done" | "failed" | "cancelled"): Ins
   state,
 });
 
+const run = (event: { state: "running" | "ended"; code?: number; line?: string | null }) =>
+  GamePageMessage.ReceivedRunEvent({ event: { event: "run", app: "rays", ...event } });
+
 const heard = (event: InstallEvent) => GamePageMessage.ReceivedInstallEvent({ event });
 
 const open = (name: string, then?: "play") =>
-  Effect.map(Story.make(GamePageNoDeps, { name, then }), (s) => s.loaded("shelf", shelf));
+  Effect.map(Story.make(GamePageNoDeps, { name, then }), (s) => s.loaded("shelf", [...shelf, windowed]));
 
 const tag = (play: Play) =>
   Play.match(play, {
@@ -37,6 +47,7 @@ const tag = (play: Play) =>
     Installing: () => "Installing",
     Starting: () => "Starting",
     Running: () => "Running",
+    Window: () => "Window",
     Ended: () => "Ended",
     Failed: () => "Failed",
   });
@@ -65,6 +76,45 @@ describe("the chain", () => {
       }),
   );
 
+  it.effect("on the native host: Play opens its window, and the page is as before once it is closed", () =>
+    Effect.gen(function* () {
+      const s = yield* open("rays");
+      s.send(GamePageMessage.ClickedPlay()).expectExact(OpenWindow.make({ name: "rays" }));
+      s.next(OpenWindow, run({ state: "running" }));
+      assert.deepStrictEqual(s.model.play, Play.Window());
+      // The pad is the game's, and a second Play starts no second window.
+      assert.deepStrictEqual(s.subscriptions, []);
+      s.send(GamePageMessage.ClickedPlay());
+      assert.strictEqual(tag(s.model.play), "Window");
+
+      s.next(OpenWindow, run({ state: "ended", code: 0, line: null }))
+        .next(OpenWindow, GamePageMessage.EndedRun())
+        .end(OpenWindow);
+      assert.deepStrictEqual(s.model.play, Play.Idle());
+      assert.deepStrictEqual(s.subscriptions, ["pad"]);
+
+      // One that did not end well says its last line, and Play tries again.
+      s.send(GamePageMessage.ClickedPlay()).next(
+        OpenWindow,
+        run({ state: "ended", code: 1, line: "no window: no GPU" }),
+      );
+      assert.deepStrictEqual(
+        s.model.play,
+        Play.Failed({ message: "It stopped unexpectedly (exit 1): no window: no GPU" }),
+      );
+      s.next(OpenWindow, GamePageMessage.EndedRun()).end(OpenWindow);
+      assert.strictEqual(tag(s.model.play), "Failed");
+
+      // PISCO says no (it runs already), or goes away while the game runs.
+      s.send(GamePageMessage.ClickedPlay())
+        .next(OpenWindow, GamePageMessage.FailedRun({ message: "rays is running already, in a window of its own" }))
+        .end(OpenWindow);
+      assert.strictEqual(tag(s.model.play), "Failed");
+      s.send(GamePageMessage.ClickedPlay()).next(OpenWindow, GamePageMessage.EndedRun()).end(OpenWindow);
+      assert.strictEqual(tag(s.model.play), "Failed");
+    }),
+  );
+
   it.effect("ready to pull: Play installs at once, the steps follow the events, then it starts", () =>
     Effect.gen(function* () {
       const s = yield* open("maze2");
@@ -82,7 +132,7 @@ describe("the chain", () => {
       }
 
       s.expectHas(FindPlay.make({ name: "maze2" }))
-        .resolve(FindPlay, GamePageMessage.SucceededFindPlay({ play: "/play/0.3.0/?app=maze2" }))
+        .resolve(FindPlay, GamePageMessage.SucceededFindPlay({ play: "/play/0.3.0/?app=maze2", window: false }))
         // The stream ends after the job's last event: that changes nothing.
         .next(InstallGame, GamePageMessage.EndedInstall())
         .end(InstallGame);

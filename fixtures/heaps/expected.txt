@@ -1,0 +1,6 @@
+eight threads: bytes wrong 0, sizes wrong 0, not zero 0, refused 0, not freed 0
+200 threads that end: bytes wrong 0, sizes wrong 0, not zero 0, refused 0, not freed 0
+a block of 0 bytes: there, its size 0
+100 bytes grown to 5000: kept 1, the rest zero 1, size 5000
+shrunk in its place: yes, size 50
+grown in its place to 1 MiB: no

@@ -103,6 +103,10 @@ typed: gpu R32G32B32_UINT of a dynamic buffer, write 3: 16 of 16 right, its firs
 typed: gpu R32G32B32_UINT of a default buffer, write 1: 16 of 16 right, its first word 10009
 typed: gpu R32G32B32_UINT of a default buffer, write 2: 16 of 16 right, its first word 20009
 typed: gpu R32G32B32_UINT of a default buffer, write 3: 16 of 16 right, its first word 30009
+typed: gpu 16 small buffers side by side: 16 right; written in part and copied into each other: 16; half of them made anew: 16
+typed: gpu 8 small raw and structured buffers side by side: 8 right
 typed: gpu a draw, t0 of another format in each stage: 16 of 16 pixels right
 typed: gpu 16 draws whose views begin at 16 places: 16 of 16 pixels right
+typed: gpu 480 draws, each of a buffer made before it, in four formats: 48 of 48 pixels right
+typed: gpu 16 draws whose views are at 16 places, with 12 constant buffers: 16 of 16 pixels right
 typed: done

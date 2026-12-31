@@ -100,18 +100,21 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `run.cwd` | string | no | Windows: the current folder at the start, a folder of `C:` (default: `C:\title`, the folder of `run.exe`), for a game its shop starts in another folder than its program's. What it writes there is kept ([platforms/windows.md](platforms/windows.md#what-is-kept)) |
 | `run.display` | string | no | windows: the screen, `<width>x<height>` or `<width>x<height>@<hz>`: its size, and its refresh rate in Hz (1 to 1000; 60 when not said), which a Direct3D 9 present that waits for the display waits for ([Windows](platforms/windows.md#a-present-and-the-display)). Its size is the largest mode a DXGI output offers ([Windows](platforms/windows.md)) |
 | `run.args` | list of strings | no | its arguments (a host's own arguments replace them, as a container's command does) |
+| `run.native` | list of strings | no | windows, with `run.display`: the app gains from a native host (ray tracing, which no browser has: [native-host.md](../native-host.md)), and these are its arguments there, in place of `run.args`. Where there is such a host the launcher plays it on that; elsewhere the key changes nothing |
 | `cpu.features` | list of strings | no | the virtual CPU's features: [the list](#cpu-features). Default: the base's |
 | `cpu.processors` | integer | no | windows: the processors the system reports to the app, 1 to 32 (default 1): [Windows](platforms/windows.md#the-processors) |
+| `cpu.ordered` | `true` | no | windows: each load and store of the app's code is done, in the order the code has them ([Windows](platforms/windows.md#order-between-threads)). For an app with several threads whose image does not list its ordered instructions |
 | `dll` | table of strings | no | a shipped DLL (lower-case name) and the [choice](#dll-choices) for it |
 | `registry` | table of tables | no | `'HKLM\Key' = { Name = value }`: a number is a REG_DWORD (0 to 4294967295), a string a REG_SZ. Added to the base's; the recipe's wins |
 | `files` | table of strings | no | small text files a setup step would write: `'<path>' = "<text>"`. A file of the same path is replaced |
 | `quirks` | table | no | behaviour one app depends on: [the list](#quirks) |
 | `code.entries` | list | no | addresses (hex strings or integers) where code starts that the binary does not show |
 | `code.base` | string | no | where the exe is loaded, in hex, if not where it was linked |
-| `code.load` | list of strings | no | DLLs the app loads itself (LoadLibrary), from its folder or below it |
+| `code.load` | list of strings | no | DLLs the app loads itself (LoadLibrary): one in the folder of `run.exe` or below it by its path from there, one elsewhere by its whole path (`'C:\Games\X\Plugins\y.dll'`) |
 | `warmup.frames` | integer | `warmup` | the app is run until it has shown this many frames; what it compiles (shaders) may be kept |
 | `warmup.session` | string | no | the session it is run with (a file of the recipe) |
 | `shaders.translate` | list of strings | no | places on the drive (`'C:\...'`) of the app's own shader bytecode: a file, or every file below a folder; [translated](#shaders) when the image is built |
+| `shaders.without` | list of strings | no | shaders among `shaders.translate`'s, by digest, that have no translation and that the app never uses ([below](#shaders)) |
 | `shaders.pipelines` | string | no | a file of the recipe: a [record of the pipelines](shaders.md#the-pipelines-record) a run of the app drew with, shipped in the image as `shaders/pipelines.txt`; the page makes them when the app starts ([below](#shaders)) |
 | `shaders.pipeline_wait` | integer | no | milliseconds, 0 to 1000: how long a frame may take, from the last one shown, while the page waits for pipelines its draws need; past it, a draw whose pipeline is not made is not drawn until it is (0: never waited for). The image's config has it as `run.pipeline_wait`; the page's `&pipelines=` overrides it ([below](#shaders)) |
 | `hints` | table | no | `[hints.<builder>]`: one builder's own options; others ignore them |
@@ -233,6 +236,7 @@ Where a builder looks, as Steam lays its files out:
 folder it took and why. **An install without the recipe's depot is not taken**: when the recipe names a `depot` and the
 app's `InstalledDepots` lists others but not that one, its files are another platform's (Steam installs a game's own Linux
 or Mac build there) or another edition's. With no downloaded depot beside it, `pisco` says so and gives the console's line.
+All this is the same for an input that a `copy` step places.
 An app that Steam still installs or updates counts as unfinished then, and one that lists no depot is taken as before.
 It says when the installed depot's manifest is not the recipe's. `PISCO_STEAM` (folders, `:` between them) names
 Steam's folders in place of those places. `pisco steam` lists the libraries it found and the apps of the recipes it
@@ -491,14 +495,19 @@ the SHA-256 of its bytes, in hex), in `shaders/` in the folder of the app's exe.
 `shaders`, with what the [warm-up](#warm-up) compiled, never part of the tree digest. A place that holds none of the
 app's files is an error; a container of a stage WebGPU does not have (a geometry, hull or domain shader) is left out, and a geometry shader that
 can be drawn is translated by the host ([shaders.md](shaders.md#a-geometry-shader-of-points), [and](shaders.md#a-geometry-shader-that-passes-a-triangle-on), [and](shaders.md#a-geometry-shader-that-makes-triangles)).
+Any other shader that has no translation stops the build, unless `[shaders] without` names its digest: the recipe then says
+that the app does not use it. A digest that none of the files has is an error too.
 `pisco` translates with `tools/shader-prep.mjs` (docs/ezengine.md#the-shaders-sh), and keeps the result by the
 files' sha256 and the tools'. What a DXBC shader's translation is: [shaders.md](shaders.md).
 
 `[shaders] pipelines` names a file of the recipe's folder: a [record of the pipelines](shaders.md#the-pipelines-record)
-a run of the app drew with (`node tools/run-chrome.mjs` with `PIPELINES=<file>` writes one; the page keeps one of
+a run of the app drew and dispatched with (`node tools/run-chrome.mjs` with `PIPELINES=<file>` writes one; the page keeps one of
 each app's runs in its own storage). It goes into the same layer as `shaders/pipelines.txt`, beside the
 translations. It holds shader digests and pipeline state only. A host may make its pipelines when the app starts,
-before the app asks for them; one whose shaders are not in the image is passed over. A Direct3D 9 app's has another
+before the app asks for them; one whose shaders are not in the image is made once the app has made its shaders
+(Direct3D 11's vertex and pixel shaders), and passed over if it never does. `node tools/pipelines-record.mjs
+<record>... --shaders <folder>` makes one record of several runs' and names the shaders it needs that the folder has no
+translation of. A page gives its record out as a download when asked in its console (`swSavePipelines()`). A Direct3D 9 app's has another
 form ([shaders.md](shaders.md#direct3d-9s-record)), and `node tools/d3d9-record.mjs <log>...` writes it.
 
 Each form has one reader. The page reads its own when the app sends its first pipeline state, and only Direct3D 11,
