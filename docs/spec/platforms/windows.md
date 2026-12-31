@@ -458,7 +458,8 @@ host's clock and on a virtual one (`tests/run.sh poolfirst`).
 On the host's clock an app's time is the host's: a frame that took 300 ms took 300 ms, whoever was slow, the app or
 the host (a pipeline being made, a page that is not shown, a slow disk). A thread that reads the clock 4,096 times
 within 20 ms has the host write its clock to memory (`clock_ticker`, [host.md](../host.md)): from then on the clock
-moves by the host's ticks, about 0.1 ms each, and never goes back, on any thread. A recipe's `[quirks] longest_frame = <ms>`
+moves by the host's ticks, about 0.1 ms each, and never goes back, on any thread. Where the host's timers are later than
+0.5 ms (Windows) it does not, and every read is the host's. A recipe's `[quirks] longest_frame = <ms>`
 holds the clock instead:
 
 - From a presented frame on, the clock runs as the host's for `<ms>`, then stands until the next frame is

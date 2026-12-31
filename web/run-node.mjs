@@ -62,8 +62,8 @@ const STACK_MB = +(process.env.PISCO_STACK_MB || 64); // wasm frames of recursiv
 module.enableCompileCache?.();
 // The first process's worker starts first, and is given its data when the main thread has it: a worker takes about
 // 33 ms to start, which then overlaps the main thread's imports and compile (docs/speed.md, change 10; docs/folded.md#daisy-speed-196).
-// the clock's ticker (web/clock-ticker.mjs), a worker of this file: it writes the clock until the process ends
-if (workerData?.ticker) tick(workerData.ticker.memory, workerData.ticker.word, workerData.ticker.t0);
+// the clock's ticker (web/clock-ticker.mjs), a worker of this file: it writes the clock until the process ends, or rests
+if (workerData?.ticker) { tick(workerData.ticker.memory, workerData.ticker.word, workerData.ticker.t0); process.exit(); }
 const early = isMainThread ? new Worker(new URL(import.meta.url), { workerData: { early: true }, resourceLimits: { stackSizeMb: STACK_MB } }) : null;
 // (imported after that start, in both threads)
 const [{ sessionEnv, sessionSteps }, { isImageDir, openImageDir, driveName, blobPath, rootedApp, rootedName, isWindowsExe }, { createKernel, processImports }] =

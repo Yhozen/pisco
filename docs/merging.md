@@ -121,6 +121,7 @@ What tests/gates.json says (`node tools/gate.mjs --table`; `tests/run.sh gates` 
 | `fixtures/memgrow/**` | fast | `memgrow` |
 | `fixtures/x87/**`, `fixtures/mmx/**`, `fixtures/crt32/**` | fast | `win32` |
 | `fixtures/crt64/**` | fast | `win64` |
+| `fixtures/clockreads/**`, `tests/clockreads/**` | fast | `clockreads` |
 | `fixtures/win32api/**` | fast | `win32api` |
 | `fixtures/win32sdl/**` | fast | `win32sdl` |
 | `fixtures/desktop32/**`, `tests/gfx/desktop32-pad.sh` | fast | `desktop32` |

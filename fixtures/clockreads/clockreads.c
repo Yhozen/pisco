@@ -48,6 +48,11 @@ static double short_waits_median(void) {   // the same, the median of the 50
 static volatile LONG spin_stop;
 static DWORD WINAPI spinner(void *arg) { (void)arg; uint64_t x = 0; while (!spin_stop) x += __rdtsc() & 1; return (DWORD)x; }
 
+// two reads around some 3 ms of work, 100 times, after the bursts above: how many saw no time pass (a clock written by a
+// ticker that is woken every 15.6 ms, as Windows wakes one: most of them)
+static volatile uint32_t sink;
+static void work(int n) { uint32_t x = sink; for (int i = 0; i < n; i++) x = x * 1664525u + 1013904223u; sink = x; }
+
 int main(void) {
   LARGE_INTEGER f; QueryPerformanceFrequency(&f); freq = (uint64_t)f.QuadPart;
   uint64_t last;
@@ -76,6 +81,12 @@ int main(void) {
   for (int i = 0; i < THREADS; i++) h[i] = CreateThread(0, 0, reader, (void *)(intptr_t)i, 0, 0);
   WaitForMultipleObjects(THREADS, h, TRUE, INFINITE);
   printf("across %d threads: a read before another thread's next read was after it %ld times\n", THREADS, (long)across_back);
+
+  int n3 = 1000000, none = 0;
+  for (int k = 0; k < 8; k++) { uint64_t a = qpc(); work(n3); uint64_t b = qpc(); if (b > a) n3 = (int)(n3 * 3.0 / ms(b - a)); if (n3 < 100000 || n3 > 50000000) n3 = 5000000; }
+  Sleep(20);
+  for (int k = 0; k < 100; k++) { uint64_t a = qpc(); work(n3); if (qpc() == a) none++; }
+  printf("work between two reads: no time passed %d times of 100\n", none);
 
   uint64_t s0 = qpc(); Sleep(50); uint64_t s1 = qpc();
   printf("Sleep(50): %.1f ms by QueryPerformanceCounter\n", ms(s1 - s0));

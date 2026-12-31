@@ -85,33 +85,39 @@ u64 rt_clock_held_lost_us(void) { if (!rt_clock_held()) return 0; pthread_mutex_
 // most a tick behind the host's. A thread that finds the word unchanged after TICK_STALE reads looks at the host's
 // clock itself and moves the word on: a wait shorter than a tick (Unreal's 53 cycles of rdtsc, 40 times over) ends as
 // it does on the host's clock and not at the next tick, and a ticker held up by busy threads, or stopped, holds
-// nobody. The fence: a guest's load of what another thread read is a plain one, which ARM may do after the word's.
+// nobody. A ticker that cannot tick that often (Windows' timers wake a thread every 15.6 ms: two reads around 3 ms of
+// work were the same) never writes the word, and one whose word nobody reads rests: the word is 0 again, reads go to the
+// host, and a thread that reads that often wakes it. The fence: a guest's load of what another thread read is a plain one, which ARM may do after the word's.
 #define TICKER_READS 4096
 #define TICKER_SPAN 20000
 #define TICK_STALE 64
-static u64 tick __attribute__((aligned(8)));   // the host's clock in µs, written by its ticker; 0 while there is none
-static int ticker_asked;
+// the host's clock in µs, written by its ticker (0 while there is none), and what the two tell each other (web/clock-ticker.mjs)
+static struct { u64 word; s32 state, read; } ticker __attribute__((aligned(8)));   // state: 0 not asked for, 1 asked for, 2 at rest; read: a thread has seen a new word
+#define tick ticker.word
 static __thread double burst_at; static __thread u32 burst_reads, same_reads; static __thread u64 same_word;
 static u64 tick_raise(u64 to) {   // the word to at least `to`; what it is now
   u64 w = __atomic_load_n(&tick, __ATOMIC_RELAXED);
-  while (w < to && !__atomic_compare_exchange_n(&tick, &w, to, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+  while (w && w < to && !__atomic_compare_exchange_n(&tick, &w, to, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
   return w < to ? to : w;
 }
 static __thread double host_last;   // what this thread read last: a read before the ticker's first word may be after it
 double rt_host_us(void) {
-  __atomic_thread_fence(__ATOMIC_SEQ_CST);
   u64 w = __atomic_load_n(&tick, __ATOMIC_RELAXED);
+  if (w) { __atomic_thread_fence(__ATOMIC_SEQ_CST); w = __atomic_load_n(&tick, __ATOMIC_RELAXED); }   // (no ticker, no fence: some 20 ns on x86)
   if (w) {
     if (w == same_word && ++same_reads >= TICK_STALE) {
       same_reads = 0; double now = host_now_us();
       if (now > (double)w) w = tick_raise((u64)now);
-    } else if (w != same_word) { same_word = w; same_reads = 0; }
+    } else if (w != same_word) { same_word = w; same_reads = 0; __atomic_store_n(&ticker.read, 1, __ATOMIC_RELAXED); }
     double v = (double)w; if (v < host_last) v = host_last;
     return host_last = v;
   }
   double now = host_now_us();
   if (++burst_reads >= TICKER_READS) {
-    if (now - burst_at < TICKER_SPAN && !__atomic_exchange_n(&ticker_asked, 1, __ATOMIC_RELAXED)) host_clock_ticker((uptr)&tick);
+    if (now - burst_at < TICKER_SPAN && __atomic_load_n(&ticker.state, __ATOMIC_RELAXED) != 1) {
+      s32 was = __atomic_exchange_n(&ticker.state, 1, __ATOMIC_SEQ_CST);
+      if (was == 0) host_clock_ticker((uptr)&ticker); else if (was == 2) __builtin_wasm_memory_atomic_notify(&ticker.state, 1);
+    }
     burst_reads = 0; burst_at = now;
   }
   return host_last = now;
@@ -119,7 +125,7 @@ double rt_host_us(void) {
 
 // a fork's child: a copy of the parent's memory, the word with it, and no ticker writes into it. It reads the host
 // until it reads that often itself (rt/linux-x64/process.c)
-void rt_clock_forked(void) { __atomic_store_n(&tick, 0, __ATOMIC_RELAXED); ticker_asked = 0; burst_reads = 0; }
+void rt_clock_forked(void) { __atomic_store_n(&tick, 0, __ATOMIC_RELAXED); ticker.state = ticker.read = 0; burst_reads = 0; }
 
 u64 rt_now_us(void) {
   if (rt_clock_virtual()) return 1104580800000000ull + __atomic_load_n(&clock_virtual, __ATOMIC_SEQ_CST);

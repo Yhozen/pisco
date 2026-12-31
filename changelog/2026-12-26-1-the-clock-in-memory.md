@@ -14,5 +14,8 @@ clock (`longest_frame`) are as they were.
 
 In headless Chrome on an M1 a read went from 260 to 280 ns to 21; in Node on our x86 machine from 87 to 46, where the
 fence before each read is an `mfence`. Gothic's frames at the low preset took 35.3 ms against 35.5 with the host's clock,
-in one run: no faster there yet. The ticker costs some 6 % of a processor core while it runs. `tests/run.sh clockreads`
+in one run: no faster there yet. The ticker costs some 6 % of a processor core while it runs. It rests when few of its
+ticks are read, and wakes when a thread reads that often again. On Windows a thread that waits 0.1 ms is woken after
+15.6, so there the ticker ends at once and the clock is read from the host as before: with it, two reads around 3 ms of
+work were the same four times of five. `tests/run.sh clockreads`
 reads the clock as an engine does, and fails above 60 ns a read or above 20 us for a wait of 53 cycles.
