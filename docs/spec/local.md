@@ -119,7 +119,8 @@ What it saves is in `$PISCO_HOME/saves/<name>`, as with `pisco run`, and not in 
 The server starts `pisco-steam <app>`, the program beside `pisco`, with the app of the image's config. That program
 loads the client library of the person's own Steam (`~/.steam/sdk64/steamclient.so`, or
 `~/.local/share/Steam/linux64/steamclient.so`; on a Mac the one in `Steam.AppBundle`; the home folder is the system's
-record of it, not `$HOME`), connects to the signed-in user as that app, and lets go. The client refuses the connection
+record of it, not `$HOME`; on Windows `steamclient64.dll`, where the running Steam has written it in the person's
+registry, `HKCU\Software\Valve\Steam\ActiveProcess`), connects to the signed-in user as that app, and lets go. The client refuses the connection
 when the account may not play the app.
 
 - `accepted` is true only when `pisco-steam` ended with code 0 and its last line is `pisco-steam: accepted <app>`. It
@@ -133,7 +134,9 @@ when the account may not play the app.
 - It never starts Steam, reads no login or cookie, and prints nothing of the account. Steam's own library talks to
   Steam's own client on the computer; PISCO sends nothing to Steam's servers.
 
-A Steam from Flatpak or Snap is not looked for yet: the answer is then no.
+A Steam from Flatpak or Snap is not looked for yet: the answer is then no. In WSL without a Steam for Linux,
+`pisco-steam` passes the question to the `pisco-steam.exe` in its own folder, if there is one, which asks the Steam of
+the Windows around it; no other place is looked in.
 
 ### Stopping is safe
 

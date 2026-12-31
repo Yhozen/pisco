@@ -16,7 +16,7 @@ const ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs(20);
 /// setting names another
 pub fn helper() -> Option<PathBuf> {
     let me = std::env::current_exe().ok()?;
-    Some(std::fs::canonicalize(&me).unwrap_or(me).with_file_name("pisco-steam")).filter(|p| p.is_file())
+    Some(std::fs::canonicalize(&me).unwrap_or(me).with_file_name(format!("pisco-steam{}", std::env::consts::EXE_SUFFIX))).filter(|p| p.is_file())
 }
 /// Whether the Steam client on this computer accepts the account signed in to it for `app`; Err says why not. Asked
 /// anew each time, nothing kept. Whatever is not exactly a yes is a no. One question at a time
@@ -29,7 +29,10 @@ pub fn accepted(app: u32) -> R<()> {
 fn ask(helper: &Path, app: u32, within: std::time::Duration) -> R<()> {
     use std::process::{Command, Stdio};
     // (an empty environment: what it needs it finds out itself, and nothing of the caller's reaches it, LD_PRELOAD included)
-    let mut child = Command::new(helper).arg(app.to_string()).env_clear().stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("{}: {e}", helper.display()))?;
+    let mut cmd = Command::new(helper); cmd.arg(app.to_string()).env_clear();
+    // (Windows loads no library without its own folder's name, which it gives itself; and no console window is opened)
+    #[cfg(windows)] { cmd.env("SystemRoot", crate::winreg::windows()); std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000); }
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("{}: {e}", helper.display()))?;
     let mut pipe = child.stdout.take().ok_or("pisco-steam: no output")?;
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || { let mut s = Vec::new(); let _ = std::io::Read::read_to_end(&mut pipe, &mut s); let _ = tx.send(s); });
@@ -119,9 +122,11 @@ pub fn parse(text: &str) -> R<Kv> {
 fn read(p: &Path) -> Option<Kv> { parse(&std::fs::read_to_string(p).ok()?).ok() }
 
 /// Where Steam keeps its files on this computer: PISCO_STEAM (folders, : between them) when set, else Steam's own
-/// places on macOS and on Linux (its .deb or distribution package, Flatpak and Snap). Only those with a steamapps folder
+/// places on macOS and on Linux (its .deb or distribution package, Flatpak and Snap), on Windows the folder it has written in
+/// the person's registry. Only those with a steamapps folder
 pub fn roots() -> Vec<PathBuf> {
     let list: Vec<PathBuf> = if let Some(v) = std::env::var_os("PISCO_STEAM") { std::env::split_paths(&v).collect() } else {
+        #[cfg(windows)] if let Some(p) = crate::winreg::text(r"Software\Valve\Steam", "SteamPath") { return dedupe(std::iter::once(PathBuf::from(p)).filter(|r| r.join("steamapps").is_dir())); }
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
         if cfg!(target_os = "macos") { vec![home.join("Library/Application Support/Steam")] } else {
             [".local/share/Steam", ".steam/steam", ".steam/root", ".var/app/com.valvesoftware.Steam/.local/share/Steam",
