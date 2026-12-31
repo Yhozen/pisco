@@ -54,6 +54,19 @@ closed and started again.</p>
 <p>The picture is as dark as the game means it. The game's own brightness keys do nothing yet, and nobody has played it by
 hand or finished a mission.</p>
 
+<h3>a debug run says how busy the GPU and the threads were <span class="d">2026-12-31</span><span class="tag">PR #704</span></h3>
+<p>For development: <code>node tools/debug.mjs run --level gpu &lt;image&gt;</code> keeps, in every sample of the run, how long the GPU and the native
+host's threads were busy. <code>tools/debug-run.mjs</code> says it for a frame of the part asked for, and how much of the time the GPU
+worked: for an app that draws as fast as it can, near all of it means the GPU is what a frame waits for, and far below means
+the threads are.</p>
+<ul>
+<li><b>Levels</b> name how much a run records: <code>run</code> (the default) and <code>gpu</code> are there; <code>trace</code> and <code>capture</code> are named and not made yet.</li>
+<li><b>The meter is the native host's own</b> (<code>SW_GPU_LOAD</code>): the GPU's time from its timestamps at each submission. With <code>SW_GPU_LOAD=2</code> the run's end names the pipelines the GPU spent most of its time on.</li>
+<li><b>On an Apple GPU it has the threads' times only</b>: Metal gives no timestamps between a submission's commands. A run on a GPU that gives them was not made yet.</li>
+<li><b>A sample is of the time since the one before</b>, and the first of the time since the app opened its GPU: its <code>from</code> is that moment, no longer 0, and its <code>page</code> and <code>cpu</code> no longer have the app's loading.</li>
+<li><b>A step of a kit takes it too</b>: <code>"level": "gpu"</code>.</li>
+</ul>
+
 <h3>One clock for every thread in the page, and a cheaper one <span class="d">2026-12-31</span><span class="tag">PR #702</span></h3>
 <p>In Chrome on Windows one thread of an app could read a time before one that another thread had already read. Each worker's
 clock is rounded by the browser on its own, in steps of 5 us, so two threads' clocks could stand one step apart. Four
@@ -90,6 +103,18 @@ picture stands still. What fills the memory is not known yet, and Strife's page 
 <p>In headless Chrome a saved game was loaded, an axe taken from the inventory and swung, and the player walked back down
 the corridor he had come, and sideways (Ctrl with Left or Right).</p>
 
+<h3>a debug run of a game in a page <span class="d">2026-12-31</span><span class="tag">PR #701</span></h3>
+<p>For development: <code>&amp;SW_DEBUG_RUN=1</code> in a page's address records the run as the native host does, and sends its files to the server
+the page came from. <code>SW_DEBUG_RUN=&lt;folder&gt; node tools/run-chrome.mjs ...</code> does both ends, and <code>tools/debug-run.mjs</code> reads the run
+as any other.</p>
+<ul>
+<li><b>One recorder</b> for Node and the page (<code>web/debug/record.js</code>): each frame's time, the long frames with what they waited for, the back end's counters.</li>
+<li><b>The page's server keeps the run</b> with the collector's own code: <code>node tools/serve.mjs &lt;port&gt; &lt;dir&gt; --runs &lt;folder&gt;</code>. A server that takes no runs refuses the first file, and the game goes on without a recording.</li>
+<li><b>What a page cannot do is said in the run</b>: its log comes in parts of 30 s, it has no processor time, and a page that is left says so in its end.</li>
+<li><b>A run ends as its page does</b>: a headless run that is stopped (<code>DURATION</code>, <code>TIMEOUT</code>) is ended first, so it is whole; a hidden page (another tab, a locked phone) sends what it has at that moment; a left page's end is small enough for the one request that outlives it. <code>docs/debug-runs.md</code> has the table.</li>
+<li>A kit's <code>pisco run --chrome</code> is as it was: the page's server loads the collector's code only with <code>--runs</code>.</li>
+</ul>
+
 <h3>Hammerwatch is taken from Steam's own folder <span class="d">2026-12-31</span><span class="tag">PR #697</span></h3>
 <video src="https://github.com/Yhozen/pisco/releases/download/hammerwatch-video-2026-12-31/hammerwatch.mp4" poster="https://github.com/Yhozen/pisco/releases/download/hammerwatch-video-2026-12-31/poster.png" controls playsinline preload="metadata"></video>
 <p>Hammerwatch's recipe asked for a zip that only one person had. It now takes the game where Steam installed it, like the
@@ -97,6 +122,17 @@ other Steam games here, and leaves the level editor out.</p>
 <p>It also ran on a graphics card for the first time, as did VVVVVV, POSTAL and Crimsonland, played by scripted keys in
 Chrome on an RTX 5080 Laptop. Hammerwatch's first floor runs at about 89 frames a second, VVVVVV at its own 60, POSTAL
 at 59, and Crimsonland at about 65 in 1920x1080.</p>
+
+<h3>a test for another computer, as one archive <span class="d">2026-12-31</span><span class="tag">PR #699</span></h3>
+<p>For development: <code>node tools/debug.mjs kit --for win32-x64 --to &lt;this computer's address&gt; a.steps.json</code> makes a kit, and prints the
+line to paste on the other computer. That is how Horizon's rays were measured on an M5 Pro and an RTX 5080, by hand then.</p>
+<ul>
+<li><b>It carries what it needs</b>: its own Node, the hosts, the native host's add-on, the app, and the steps. Nothing is installed, and macOS asks nothing of what <code>curl</code> and <code>tar</code> put there.</li>
+<li><b>A steps file</b> says what to run, in order: an app as a debug run, the same once for each value of a list (<code>rays</code> 1, 0, 0, 1), a small program many times against the lines it must print, the real game beside it. What is wrong in the file is said when the kit is made.</li>
+<li><b>Each step is a debug run</b>, tagged with its session: <code>tools/debug-run.mjs --tag session=&lt;it&gt; &lt;folder&gt;</code> reads them in order.</li>
+<li><b>The developer's collector hands the kit out</b> and takes its runs, and prints what each said when it ended. A kit carries no key.</li>
+<li><b>A step that takes too long is ended with every program it started</b>, and a Ctrl-C ends the steps, not one of them. A collector that gives no answer is waited for once: the runs stay in the kit, and <code>send</code> sends them later.</li>
+</ul>
 
 <h3>Duke Nukem 3D: Megaton Edition and Super Hexagon play <span class="d">2026-12-31</span><span class="tag">PR #695</span></h3>
 <p>Both ask Steam at their start, and had never been seen past that question. On a Windows PC whose signed-in Steam has them they
@@ -128,6 +164,22 @@ player and the finished level were there at the next start.</p>
 <p>At its start the game asks Steam whether it may run. PISCO passes that question to the Steam client on your computer, and only Steam's yes is a yes.</p>
 <p>The levels after the first were not tried, and nobody has played it by hand yet. The details are in
 <a href="https://github.com/Yhozen/pisco/blob/main/docs/world-of-goo.md">docs/world-of-goo.md</a>.</p>
+
+<h3>a debug run is started, kept and sent by one launcher <span class="d">2026-12-30</span><span class="tag">PR #696</span></h3>
+<p>For development: <code>node tools/debug.mjs run &lt;image&gt;</code> starts an app on the native host as a debug run and sends its files as they
+come. PISCO Play and <code>pisco</code> never start it, and send nothing.</p>
+<ul>
+<li><b>It is still there when the app is not.</b> It keeps what the app printed, each line with its time, and how the app ended: a driver's crash no longer loses the end of a run.</li>
+<li><b>Marks</b> name moments by a line the app prints, so that a benchmark's frames are read without the loading before them: <code>--mark begin='flight begins'</code>, then <code>tools/debug-run.mjs --from-mark begin</code>.</li>
+<li><b>The computer's power</b> is in the run: on its charger or on its battery.</li>
+<li><b>A developer's own computer takes runs</b>: <code>node tools/debug.mjs collect</code>, with the addresses and the answers of the debug Worker. One table of requests is sent to both in the tests. Behind <code>tailscale serve</code> the other computers of a tailnet send to it without a key, and it passes their runs on to the Worker.</li>
+<li><b>The real game</b> is a run too (<code>--outside</code>): its log, its end and its own report, to compare with.</li>
+<li><b>A run goes to the places it was started for</b>, and to no other: one sent to a developer's computer is not sent to the Worker because a later run is.</li>
+<li><b>This computer's own names</b> (its user, the user's folder, the computer) are written as <code>~</code> in a run, wherever they stand as a word; before, only the folder below <code>Users</code> or <code>home</code> was. Only what a computer or an app wrote is masked: a run's own words (its format, its tags, a mark's name) stay, whoever the person is.</li>
+<li><b>A Ctrl-C is the app's alone.</b> At a terminal the launcher gives the app no second one. A program the app left behind is not ended for printing to nobody: the run is written at the app's end, and the launcher stays while that program has the output.</li>
+<li><b>A place that gives no answer</b> has ten seconds, also when it takes the request and says nothing.</li>
+<li>The debug Worker answers an address of two slashes (<code>PUT //</code>) with 404, as any address that is none. It answered 500.</li>
+</ul>
 
 <h3>the native host builds on a Mac again <span class="d">2026-12-30</span><span class="tag">PR #673</span></h3>
 <p>What came with Gothic 1 Remake uses Vulkan by name, which wgpu leaves out on a Mac unless it is asked for: the add-on did not compile there. It does
