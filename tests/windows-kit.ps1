@@ -92,3 +92,4 @@ try {
 }
 if ($bad) { Write-Host "$bad failed"; exit 1 }
 Write-Host 'the kit for Windows: all as expected'
+exit 0   # (else a caller sees the exit code of the last program that was meant to fail)
