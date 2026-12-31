@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "LUFTRAUSERS"
+year = 2014
+maker = "Vlambeer"
+publisher = "Devolver Digital"
+blurb = "One plane, one gun, and everything else in the sky or on the sea wants it down."
+about = """
+Vlambeer's dogfight in four colours: take off, turn, fall, fire, and see how long you last. Better parts for the plane
+open as you play. It is a 32-bit Windows game on OpenGL.
+
+We may not give it to you. If you have it on Steam, PISCO reads your installed game on your computer and builds it
+there, with Microsoft's C++ runtime fetched from Microsoft. The files never leave your computer, and PISCO never says
+that Steam is running: the game plays as it does on a PC without it, with no achievements and no leaderboards.
+"""
+devices = ["keyboard"]
+controls = [
+  ["Up", "take off, and thrust"],
+  ["Left and Right", "turn"],
+  ["X", "fire, and confirm in the menus"],
+  ["Down", "from the title: your results; the hangar, once you have won a new part"],
+  ["O", "options, and back"],
+  ["P", "pause"],
+]
+saves = "Your scores, parts and settings, in this browser; with pisco, on your computer."
+
+[get.game]
+how = "Your own copy on Steam, installed (Windows): the folder steamapps/common/LUFTRAUSERS."
+page = "https://store.steampowered.com/app/233150/LUFTRAUSERS/"
+
+[get.vc2010]
+how = "Microsoft's Visual C++ 2010 runtime: PISCO fetches it from Microsoft"
+
+# How the launcher draws its title card (docs/spec/catalogue.md#card): a gradient, the title's ink and type, a motif.
+[card]
+colours = ["#8e4a4e", "#5c0018"]
+ink = "#e5dcab"
+motif = "stripes"
+face = "wide"

@@ -1,0 +1,10 @@
+no frame register: frame 8, rbx 10, rbp 12, back to 13, stack 14
+the function's only: frame 8, rbx 10, rbp 42, back to 43, stack 44
+the part's only: frame 38, rbx 40, rbp 12, back to 13, stack 14
+both: frame 38, rbx 40, rbp 42, back to 43, stack 44
+both, in the part's prologue: frame 38, rbx 99, rbp 42, back to 43, stack 44
+ends: no jump
+jumps: value 7, the register as setjmp saved it 1, handlers told 0, of an unwind 0
+jumps out of a function in two parts: value 7, the register as setjmp saved it 1, handlers told 1, of an unwind 1
+out of two: value 7, the register as setjmp saved it 1, handlers told 2, of an unwind 2
+again: value 7, the register as setjmp saved it 1, handlers told 0, of an unwind 0

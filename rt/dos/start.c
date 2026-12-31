@@ -66,7 +66,7 @@ static void load(const ModuleDef *m) {
   }
 }
 
-static void low_memory(int argc, char **argv) {
+void dos_low_memory(int argc, char **argv) {
   memset((void *)GP(0), 0, 0x500);
   // the interrupt table: each real-mode vector points at an iret in the BIOS's segment
   for (int i = 0; i < 256; i++) M32(4 * i) = 0xF000FF53u;
@@ -80,42 +80,59 @@ static void low_memory(int argc, char **argv) {
   memcpy((void *)GP(0xFFFF5), "08/30/96", 8); M8(0xFFFFE) = 0xFC;   // the BIOS's date, the machine: an AT
   // the PSP: int 20h, the top of memory, the environment's selector (as DOS/4GW leaves it), the command line
   u32 p = PSP_LINEAR;
+  if (dos_real) M16(BDA(0x13)) = 639;
   memset((void *)GP(p), 0, 256);
-  M16(p) = 0x20CD; M16(p + 2) = 0x9FFF; M16(p + 0x2C) = SEL_ENV; M8(p + 0x50) = 0xCD; M8(p + 0x51) = 0x21; M8(p + 0x52) = 0xCB;
-  M16(p + 0x32) = 20; M32(p + 0x34) = p + 0x18; memset((void *)GP(p + 0x18), 0xFF, 20);   // the job file table
+  M16(p) = 0x20CD; M16(p + 2) = dos_real ? dos_mem_end() : 0x9FFF; M16(p + 0x2C) = dos_real ? ENV_LINEAR >> 4 : SEL_ENV; M8(p + 0x50) = 0xCD; M8(p + 0x51) = 0x21; M8(p + 0x52) = 0xCB;
+  M16(p + 0x32) = 20; M32(p + 0x34) = dos_real ? (p >> 4) << 16 | 0x18 : p + 0x18; memset((void *)GP(p + 0x18), 0xFF, 20);   // the job file table
   char line[128] = ""; size_t n = 0;
   for (int i = 1; i < argc && n < 120; i++) n += (size_t)snprintf(line + n, sizeof line - n, " %s", argv[i]);
   if (n > 126) n = 126;
   M8(p + 0x80) = (u8)n; memcpy((void *)GP(p + 0x81), line, n); M8(p + 0x81 + n) = 0x0D;
   // the environment, then a count of 1 and the program's full name
-  static const char env[] = "COMSPEC=C:\\COMMAND.COM\0PATH=C:\\;C:\\DOS\0PROMPT=$P$G\0DOS4G=QUIET\0BLASTER=A220 I5 D1 H5 T6\0\0";
+  static const char env[] = "COMSPEC=C:\\COMMAND.COM\0PATH=C:\\;C:\\DOS\0PROMPT=$P$G\0DOS4G=QUIET\0BLASTER=";
   u32 e = ENV_LINEAR;
-  memcpy((void *)GP(e), env, sizeof env - 1); e += sizeof env - 1;
+  const char *own = getenv("SW_DOS_ENV");   // the recipe's own (run.env): NAME=value, one a line
+  int set = 0;
+  for (const char *v = env; v < env + sizeof env - 1; v += strlen(v) + 1) {   // the runtime's, but those the recipe sets
+    size_t l = strcspn(v, "=") + 1; set = 0;
+    for (const char *o = own; o && *o; o += strcspn(o, "\n"), o += *o == '\n') set |= !strncmp(o, v, l);
+    if (!set) { memcpy((void *)GP(e), v, strlen(v)); e += (u32)strlen(v); if (v[l]) M8(e++) = 0; }   // (BLASTER, the last, has its value next)
+  }
+  if (!set) { strcpy((char *)GP(e), dos_blaster()); e += (u32)strlen(dos_blaster()) + 1; }
+  for (const char *v = own; v && *v;) {
+    size_t l = strcspn(v, "\n");
+    if (e + l > ENV_LINEAR + 1024) { rt_log("dos: the environment is full"); break; }
+    if (l) { memcpy((void *)GP(e), v, l); e += (u32)l; M8(e++) = 0; }
+    v += l + (v[l] == '\n');
+  }
+  M8(e++) = 0;
   M16(e) = 1; e += 2;
-  char full[80]; const char *base = strrchr(dos_exe, '/'); base = base ? base + 1 : dos_exe;
-  snprintf(full, sizeof full, "C:\\DAGGER\\%s", base);
+  char full[160]; const char *base = strrchr(dos_exe, '/'); base = base ? base + 1 : dos_exe;
+  snprintf(full, sizeof full, "C:%s\\%s", dos_folder(), base);
   for (char *q = full; *q; q++) if (*q >= 'a' && *q <= 'z') *q -= 32;
   strcpy((char *)GP(e), full);
 }
 
 // SW_SMC=1 (a debugging aid): the code objects as loaded, to find code the program writes over (irq.c dos_smc_check)
-u8 *dos_smc_copy;
+u8 *dos_smc_copy; u32 dos_smc_at = 0x110000, dos_smc_size = 0x160000;
 void dos_smc_init(void) {
   const char *e = getenv("SW_SMC"); if (!e || !*e || *e == '0') return;
-  dos_smc_copy = malloc(0x160000); memcpy(dos_smc_copy, (void *)GP(0x110000), 0x160000);
+  if (dos_real) { dos_smc_at = 0x1100; dos_smc_size = 0x9E000; }   // (conventional memory: its data changes too)
+  dos_smc_copy = malloc(dos_smc_size); memcpy(dos_smc_copy, (void *)GP(dos_smc_at), dos_smc_size);
 }
 int main(int argc, char **argv) {
   const char *e = getenv("SW_TRACE"); rt_trace = e ? atoi(e) : 0;
   const ModuleDef *m = &rt_modules[0];
   dos_exe = m->name;
+  if (d16_present()) d16_start(&cpu, argc, argv);
   load(m);
   dos_smc_init();
-  low_memory(argc, argv);
+  dos_files_init();   // (the app's folder and the sound card: the environment says both)
+  dos_sb_init();
+  dos_low_memory(argc, argv);
   Cpu *c = &cpu;
   dos_seg_init(c);
   dos_irq_init();
-  dos_files_init();
-  dos_sb_init();
   dos_vga_set_mode(3);
   R[RSP] = rt_dos_stack;
   c->fcw = 0x037F; c->mxcsr = 0x1F80; c->eflags = 0x202;
