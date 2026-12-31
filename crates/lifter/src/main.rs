@@ -1649,8 +1649,8 @@ impl Values<'_> {
 ///   A 0 does not: a case the source says never comes. Where the first slot is none, or lies before a jump the read goes
 ///   on behind, the index's lower bound may be what is lost: what is read starts in the function's code, and an address
 ///   there (the jump's own, a `push offset f`) says nothing about where the table ends. (Not covered: such a read that starts
-///   behind the jump, on an entry of an earlier table of the function. The lower bound would have to be known for that; in
-///   a DOS program, whose tables lie before their jumps, low_bound looks for it);
+///   behind the jump, on an entry of an earlier table of the function. The lower bound would have to be known for that.
+///   In a DOS program, whose tables lie before their jumps, the same holds for the entry of any table before this one);
 /// - the same behind `movzx I, byte ptr [J+index_table]`: the bound is the index table's;
 /// - `jmp reg`: the code addresses the register was loaded with in this function, or the position-independent
 ///   table LLVM makes (`call $+5; pop R; add R,[I*4+table]; jmp R`).
@@ -1712,7 +1712,6 @@ fn jump_tables32(img: &Image, f: &Func, pending: &[u64]) -> Vec<(u64, Vec<u64>, 
             let named = img.relocated(jmp.next_ip() - 4);   // (the displacement is the jump's last field)
             let slot = |k: &i64| (table + 4 * k) as u64 & 0xFFFF_FFFF;
             let (lowest, highest) = (slot(set.first().unwrap()), slot(set.last().unwrap()));
-            let low = if img.dos { low_bound(f, at, index) } else { 0 };
             let mut held: Option<(u64, u64)> = None;   // from the first entry that is one to the last: the table's bytes
             for &k in &set {
                 let at = slot(&k);
@@ -1722,7 +1721,7 @@ fn jump_tables32(img: &Image, f: &Func, pending: &[u64]) -> Vec<(u64, Vec<u64>, 
                     None => {
                         if debug { eprintln!("table at 0x{ip:x}: entry {k} (0x{at:x}) is no code address"); }
                         let starts = held.is_some_and(|h| h.0 == lowest) && (img.dos || lowest >= jmp.next_ip() || highest < ip);   // (Watcom C puts a table before its jump)
-                        if named && starts && k >= low && entry != Some(0) { break; }
+                        if named && starts && entry != Some(0) { break; }
                     }
                 }
             }
@@ -1801,18 +1800,6 @@ fn table_index(img: &Image, f: &Func, sources: &BTreeMap<u64, Vec<u64>>, jmp: &I
         next = at;
     }
     None
-}
-/// The N of a `cmp I,N; jb` (or `jl`) shortly before a table's jump: the index is N or more. What `Values` finds leaves it out, so the
-/// entries below N that are read may be anything, and say nothing about where the table ends. 0 where there is none.
-fn low_bound(f: &Func, at: u64, index: Register) -> i64 {
-    let mut next = None;
-    for (_, i) in f.insns.range(..at).rev().take(16) {
-        if matches!(next, Some(Mnemonic::Jb | Mnemonic::Jl)) && i.mnemonic() == Mnemonic::Cmp && i.op0_kind() == OpKind::Register && i.op0_register().full_register() == index && is_imm(i.op_kind(1)) {
-            return i64::from(i.immediate(1) as u32 as i32).max(0);
-        }
-        next = Some(i.mnemonic());
-    }
-    0
 }
 /// `jmp dword ptr [I*4+table]`: the form of a `switch` in 32-bit code. Watcom C (DOS) writes it with the prefix CS. In a
 /// program's own code CS's base is the flat 0 as DS's is. Not in a driver HMI's library loads: there it is where the driver
