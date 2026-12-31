@@ -33,6 +33,8 @@ winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "
 cpal = "0.18.2"
 # a Mac told that a game is played (window.rs)
 [target.'cfg(target_os = "macos")'.dependencies]
+# (raw.rs, order.rs and twins.rs name wgpu's Vulkan, which it has on a Mac only when asked. Metal is what is used there: lib.rs, open)
+wgpu = { version = "31", features = ["vulkan-portability"] }
 # (nothing of it is used here: wgpu-hal-metal.patch needs its fences, a feature wgpu does not ask for)
 objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLFence"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString", "NSObject"] }

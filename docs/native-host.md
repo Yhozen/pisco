@@ -80,7 +80,8 @@ for the GPU at each such build. Where the app copied them there from its own mem
 use of them, and wgpu 31 does no more (gfx-rs/wgpu#9215). So one could be built before what it holds was there, and rays missed those
 things: `vkrays` was wrong in 7 of 60 runs on an M1. By that issue an M5 Pro misses all of them when the two are in different submissions.
 `tools/build-native-gpu.sh` builds the add-on on a Mac with `crates/native-gpu/wgpu-hal-metal.patch`: each build waits for the one before it, by
-a fence. Then 0 of 80, and 0 of 20 on an M5 Pro. It goes once wgpu has this itself.
+a fence. Then 0 of 80, and 0 of 20 on an M5 Pro. The lists are encoded on several threads, so the fence is signalled once by a list of its own
+before any other can wait for it. It goes once wgpu has this itself.
 
 **A raytracing pipeline becomes a compute shader** (DXR 1.0: a state object and `DispatchRays`). wgpu 31 has such pipelines on Vulkan
 alone, and has no arguments in their shader tables. So none is made. The ray generation shader is called for each ray of a compute

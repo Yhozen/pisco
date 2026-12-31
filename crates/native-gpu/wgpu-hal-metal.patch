@@ -3,13 +3,17 @@
 # order on Metal (gfx-rs/wgpu#9215; docs/native-host.md). tools/build-native-gpu.sh applies it on a Mac.
 --- a/src/metal/command.rs
 +++ b/src/metal/command.rs
-@@ -154,6 +154,29 @@
-     }
- }
- 
+@@ -151,6 +151,40 @@
+                 Self::Compute(enc) => enc.setTexture_atIndex(texture, index),
+             }
+         }
++    }
++}
++
 +/// PISCO: each encoder of acceleration structures waits for the one before it, in this command buffer or an earlier one.
 +/// Metal orders by the resources an encoder names, and a top level build names the structures in it by numbers only
-+/// (gfx-rs/wgpu#9215). One fence for the process: the add-on has one device, and encodes and submits on one thread.
++/// (gfx-rs/wgpu#9215). One fence for the process: the add-on has one device and one queue. Its lists are encoded on several
++/// threads, in any order; a fence is about the order they are submitted in.
 +struct Builds {
 +    fence: std::sync::OnceLock<Retained<ProtocolObject<dyn objc2_metal::MTLFence>>>,
 +}
@@ -19,29 +23,36 @@
 +    fence: std::sync::OnceLock::new(),
 +};
 +impl Builds {
-+    // (none before the first has ended: a fence nobody updates is waited for without end)
-+    fn wait(&self, encoder: &ProtocolObject<dyn MTLAccelerationStructureCommandEncoder>) {
-+        if let Some(fence) = self.fence.get() {
-+            encoder.waitForFence(fence);
-+        }
++    // (a fence nobody has updated is waited for without end: a list of its own does so first, before any other can be submitted)
++    fn fence(&self, list: &ProtocolObject<dyn MTLCommandBuffer>) -> &ProtocolObject<dyn objc2_metal::MTLFence> {
++        self.fence.get_or_init(|| {
++            let fence = list.device().newFence().unwrap();
++            let first = list.commandQueue().commandBuffer().unwrap();
++            let encoder = first.blitCommandEncoder().unwrap();
++            encoder.updateFence(&fence);
++            encoder.endEncoding();
++            first.commit();
++            fence
++        })
++    }
++    fn wait(&self, list: &ProtocolObject<dyn MTLCommandBuffer>, encoder: &ProtocolObject<dyn MTLAccelerationStructureCommandEncoder>) {
++        encoder.waitForFence(self.fence(list));
 +    }
 +    fn update(&self, encoder: &ProtocolObject<dyn MTLAccelerationStructureCommandEncoder>) {
-+        encoder.updateFence(self.fence.get_or_init(|| encoder.device().newFence().unwrap()));
-+    }
-+}
-+
- impl super::CommandEncoder {
-     pub fn raw_command_buffer(&self) -> Option<&ProtocolObject<dyn MTLCommandBuffer>> {
-         self.raw_cmd_buf.as_deref()
-@@ -277,6 +300,7 @@
++        // (there: each has waited for it)
++        encoder.updateFence(self.fence.get().unwrap());
+     }
+ }
+ 
+@@ -277,6 +311,7 @@
              autoreleasepool(|_| {
                  self.state.acceleration_structure_builder =
                      cmd_buf.accelerationStructureCommandEncoder().to_owned();
-+                BUILDS.wait(self.state.acceleration_structure_builder.as_ref().unwrap());
++                BUILDS.wait(cmd_buf, self.state.acceleration_structure_builder.as_ref().unwrap());
              });
          }
          self.state.acceleration_structure_builder.clone().unwrap()
-@@ -284,6 +308,7 @@
+@@ -284,6 +319,7 @@
  
      pub(super) fn leave_acceleration_structure_builder(&mut self) {
          if let Some(encoder) = self.state.acceleration_structure_builder.take() {
@@ -49,7 +60,7 @@
              encoder.endEncoding();
          }
      }
-@@ -1954,6 +1979,8 @@
+@@ -1954,6 +1990,8 @@
          &mut self,
          _barriers: crate::AccelerationStructureBarrier,
      ) {
