@@ -61,7 +61,8 @@ target/release/pisco build recipes/thief-gold --input game="<...>/steamapps/comm
 node tools/serve.mjs 8000 web out/images/thief-gold   # then http://127.0.0.1:8000/browser/index.html?image=/files/0/
 ```
 
-Where Steam has it installed `--input` is not needed: `pisco build` finds the folder.
+Where Steam has it installed `--input` is not needed: `pisco build` finds the folder. In WSL it does not find Windows'
+Steam by itself: there `PISCO_STEAM` names Steam's folder, the one with `steamapps/` in it.
 
 In a desktop browser with WebGPU. Click the page to give it the mouse. The keys are the game's (`DARK.BND`): W forward,
 A and D turn, Z and C step aside, Q and E lean, 1 the sword, 3 the bow, the left button uses it (hold it to draw
