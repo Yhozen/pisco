@@ -135,8 +135,9 @@ impl Image {
         let all: Vec<u64> = code_in_data.iter().chain(&offsets_in_data).copied().collect();
         let hard = img.flood(&all);
         let inside = |t: u64| hard.range(..t).next_back().is_some_and(|(_, &e)| t < e);
+        let hooks = img.called_through_fields(&all, entry, &offsets_in_data);
         for &t in &offsets_in_data {
-            if inside(t) { continue; }
+            if inside(t) && !hooks.contains(&t) { continue; }
             let Some(sec) = img.sections.iter().find(|(a, d, _)| t >= *a + 2 && t < *a + d.len() as u64) else { continue };
             let o = (t - sec.0) as usize;
             // (or right after a jump or a return found in that code: a routine the program reaches only through a pointer
@@ -146,11 +147,32 @@ impl Image {
                 matches!(i.flow_control(), iced_x86::FlowControl::UnconditionalBranch | iced_x86::FlowControl::Return | iced_x86::FlowControl::IndirectBranch)
             });
             let padded = after_jump || (sec.1[o - 2] == 0x87 && sec.1[o - 1] == 0xDB) || matches!(sec.1[o - 1], 0x90 | 0xC3 | 0xCF | 0xCB);
-            if padded && decodes_to_return(&sec.1[o..], t) { code_in_data.push(t); }
+            if (padded || hooks.contains(&t)) && decodes_to_return(&sec.1[o..], t) { code_in_data.push(t); }
         }
         img.code_in_data(&code_in_data);
         img.stores_into_code(entry);
         Ok(img)
+    }
+
+    /// Those of `offsets` that the code reached from `starts` and `entry` stores in a field it also calls or jumps through
+    /// (`mov [esi+3Ch], offset routine`, `call [esi+3Ch]`: Daggerfall's texture mappers): routines, whatever is before
+    /// them. Theirs is a table of words, which read as code has an instruction over the routine's first byte.
+    fn called_through_fields(&self, starts: &[u64], entry: u64, offsets: &[u64]) -> BTreeSet<u64> {
+        use iced_x86::{Decoder, DecoderOptions, FlowControl, Mnemonic, OpKind};
+        let (mut stored, mut called) = (BTreeSet::new(), BTreeSet::new());
+        for (&ip, _) in &self.flood(&starts.iter().copied().chain([entry]).collect::<Vec<_>>()) {
+            let Some((a, d, _)) = self.sections.iter().find(|(a, d, _)| ip >= *a && ip < *a + d.len() as u64) else { continue };
+            let i = Decoder::with_ip(32, &d[(ip - a) as usize..], ip, DecoderOptions::NONE).decode();
+            if i.op_count() == 0 || i.op0_kind() != OpKind::Memory || i.memory_index() != Register::None { continue; }
+            let field = (i.memory_base() as u32, i.memory_displacement32());
+            if i.mnemonic() == Mnemonic::Mov && i.op1_kind() == OpKind::Immediate32 {
+                let t = u64::from(i.immediate32());
+                if offsets.binary_search(&t).is_ok() { stored.insert((field, t)); }
+            } else if matches!(i.flow_control(), FlowControl::IndirectCall | FlowControl::IndirectBranch) {
+                called.insert(field);
+            }
+        }
+        stored.into_iter().filter(|(f, _)| called.contains(f)).map(|(_, t)| t).collect()
     }
 
     /// Self-modifying code in the code objects (the Build engine's A.ASM: its texture-mapping loops hold their shift

@@ -1,9 +1,10 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Build and run small LE programs. Two must carry CF into a separate lifted entry. The third writes over its own code
-# as the Build engine and Apogee's sound library do, and uses a VESA mode, a Sound Blaster 16 and a file opened for
-# reading and writing; it ends with 42, or with the number of the check that failed. The
-# others make an instruction the lifter did not lift: each must stop where it is, and not run what was linked.
+# Build and run small LE programs. Two must carry CF into a separate lifted entry. One calls a routine that only a field
+# with its address leads to. The fourth writes over its own code as the Build engine and Apogee's sound library do, and
+# uses a VESA mode, a Sound Blaster 16 and a file opened for reading and writing; it ends with 42, or with the number of
+# the check that failed. The others make an instruction the lifter did not lift: each must stop where it is, and not run
+# what was linked.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -39,6 +40,20 @@ for name, entry in {
     code = entry + check_carry
     struct.pack_into("<I", image, header + 0x2C, len(code))
     (out / (name + ".exe")).write_bytes(image + code)
+
+# A routine in a data object, behind a table of words that read as code has an instruction over its first byte. Its
+# address is only stored in a field and called there, as Daggerfall's texture mappers are. It gives the 42.
+code = bytes.fromhex("be 00000000 c7463c 00000000 0fb71d 00000000 ff563c b44c cd21")
+module = bytes.fromhex("0000 0500 b82a000000 c3").ljust(0x200, b"\0")
+hook = bytearray(image)
+for offset, value in {0x14: 2, 0x2C: len(module), 0x44: 2, 0x48: 0xE0, 0x68: 0xE8, 0x6C: 0xF4}.items():
+    struct.pack_into("<I", hook, header + offset, value)
+struct.pack_into("<12I", hook, header + 0xB0, 0x2000, 0x10000, 7, 1, 1, 0, 0x1000, 0x20000, 3, 2, 1, 0)
+fixups = b"".join(struct.pack("<BBHBH", 7, 0, at, 2, target) for at, target in ((1, 0x100), (8, 4), (15, 0)))
+hook[header + 0xE0:header + 0xE8] = bytes((0, 0, 1, 0, 0, 0, 2, 0))
+struct.pack_into("<3I", hook, header + 0xE8, 0, len(fixups), len(fixups))
+hook[header + 0xF4:header + 0xF4 + len(fixups)] = fixups
+(out / "hook.exe").write_bytes(hook + code.ljust(0x1000, b"\0") + module)
 
 # The programs below: bytes in hex, `name:` a label, `<name+n>` its address (with a fixup), `>name` a 32-bit distance.
 selector = '''31c0 b901000000 cd31 89c6 89c3 b807000000 b911000000 ba00100000 cd31 b808000000 31c9 baff0f0000 cd31 89e7 8cd1'''
@@ -128,6 +143,9 @@ source = '''
   b8<sz> ffd0 83f82b 0f85>fail b8<st> ffd0 3d90909068 0f85>fail c705<sh+1>07000000 31c9 b8<sx> ffd0 83f807 0f85>fail
   b8<sh+1> bb08000000 e8>patch 31c9 b8<sx> ffd0 83f808 0f85>fail e9>son align: sx: e8>sy c3 align:
   sy: 53 51 31c9 sh: b8e80f0000 00c9 bb909090b8 59 5b c3 align: st: b890909068 c3 sz: 909090 b82b000000 c3 align: son:
+  bd1f000000                          ; 31: loop, loope and jcxz with the prefix 67h count in CX, and leave the rest of ECX
+  b903000100 31c0 lx: 40 67e2fc 83f803 0f85>fail 81f900000100 0f85>fail 67e302 eb05 b801000000
+  83f801 0f85>fail 6631c9 6649 41 66b90200 31c0 ly: 39c0 67e1fb 6685c9 0f85>fail
 '''.replace("SELECTOR", selector) + end
 stops = {   # what each writes is no field and no instruction lifted beside the linked one
     "stop-jump": "bd01000000 66c705<L>0f85 31c0 L: 0f84>fail",                                    # je made jne
@@ -165,7 +183,7 @@ for program, text in {"written": source, **{name: text + end for name, text in s
     if "L" in labels: (out / (program + ".at")).write_text(f"at 0x{0x110000 + labels['L']:x}\n")   # (loaded 1 MiB up)
 PY
 
-for method in jump fallthrough written; do
+for method in jump fallthrough hook written; do
   exe=$out/$method.exe
   tools/build-app.sh "$exe" "$out/$method"
   status=0
@@ -173,7 +191,7 @@ for method in jump fallthrough written; do
   SW_STRICT=1 SW_CLOCK=16667 timeout 30 node web/run-node.mjs "$out/$method/app.wasm" "$exe" || status=$?
   [ "$status" = 42 ] || { echo "$method: got exit $status, expected 42" >&2; exit 1; }
 done
-echo "DOS: carry flag survives a jump and fall-through into a lifted entry"
+echo "DOS: carry flag survives a jump and fall-through into a lifted entry; a routine behind a table is called through a field"
 stop() {   # it must trap, not end by itself with what the linked code gives
   tools/build-app.sh "$out/$1.exe" "$out/$1" > "$out/$1.build.log" 2>&1 || { echo "$1: build failed ($out/$1.build.log)"; return 1; }
   SW_STRICT=1 SW_CLOCK=16667 timeout 30 node web/run-node.mjs "$out/$1/app.wasm" "$out/$1.exe" > "$out/$1.log" 2>&1 || true
