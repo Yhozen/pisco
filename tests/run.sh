@@ -572,7 +572,7 @@
 #            by name, its shaders compiled at run time by Microsoft's HLSL compiler, lifted. Strict in Node, every
 #            record consistent; in Chrome the pixels it reads back are Wine's (fixtures/fna3d/expected.txt). Skipped
 #            without llvm-mingw or D3DCOMPILER32 (Microsoft's 32-bit d3dcompiler_47.dll: default ~/games/d3dcompiler32's,
-#            then, in WSL, Windows' own); fetches SDL2 and FNA3D once;
+#            then, in WSL, Windows' own, but not one that needs msvcp_win.dll, as Windows 11's); fetches SDL2 and FNA3D once;
 #            minutes the first time
 #   desire   tests/gfx/desire.sh: Desire's sessions in headless Chrome, strict: a PNG at every checkpoint, the still
 #            screens close to the oracle's screenshots (needs out/img-desire: the desireplay step; half an hour)
@@ -1717,7 +1717,12 @@ DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
 SYSWOW64=${SYSWOW64:-/mnt/c/Windows/SysWOW64}
 VC110=${VC110:-$HOME/games/vc110}; [ -f "$VC110/msvcr110.dll" ] || [ ! -f "$SYSWOW64/msvcr110.dll" ] || VC110=$SYSWOW64
 D3DCOMPILER32=${D3DCOMPILER32:-$HOME/games/d3dcompiler32/d3dcompiler_47.dll}
-for f in "$SYSWOW64/d3dcompiler_47.dll" "$SYSWOW64/D3DCompiler_47.dll" "$SYSWOW64/D3DCOMPILER_47.dll"; do [ -f "$D3DCOMPILER32" ] || [ ! -f "$f" ] || D3DCOMPILER32=$f; done; export D3DCOMPILER32
+# (Windows' own is passed over where it takes functions from msvcp_win.dll, as Windows 11's does: the 32-bit runtime does not know all that such a one asks for)
+D3DCOMPILER32_WHY=
+for f in "$SYSWOW64/d3dcompiler_47.dll" "$SYSWOW64/D3DCompiler_47.dll" "$SYSWOW64/D3DCOMPILER_47.dll"; do
+  if [ -f "$D3DCOMPILER32" ] || [ ! -f "$f" ]; then continue; fi
+  if LC_ALL=C grep -qa 'msvcp_win\.dll' "$f"; then D3DCOMPILER32_WHY="; the one in $SYSWOW64 is passed over: it needs functions the 32-bit runtime does not know yet"; else D3DCOMPILER32=$f; fi
+done; export D3DCOMPILER32
 case " $p " in "  "|*" build "*) ;; *)   # a part whose steps need what `build` makes
   BUILD_ONLY=1 step made build ;; esac
 for s in ${*:-$default}; do case $s in
@@ -1977,7 +1982,7 @@ for s in ${*:-$default}; do case $s in
   opengl) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  opengl: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW LINES_SHOWN=5 step opengl tests/gfx/opengl.sh; fi ;;
   fna3d)  if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  fna3d: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
-          elif [ ! -f "${D3DCOMPILER32:-}" ]; then echo "skip  fna3d: no 32-bit d3dcompiler_47.dll at D3DCOMPILER32=$D3DCOMPILER32 (a Windows PC has it in C:\\Windows\\SysWOW64: not ours to ship)"
+          elif [ ! -f "${D3DCOMPILER32:-}" ]; then echo "skip  fna3d: no 32-bit d3dcompiler_47.dll at D3DCOMPILER32=$D3DCOMPILER32 (Microsoft's, not ours to ship$D3DCOMPILER32_WHY)"
           else MINGW=$MINGW LINES_SHOWN=3 step fna3d tests/gfx/fna3d.sh; fi ;;
   picture) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  picture: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW LINES_SHOWN=2 step picture tests/gfx/picture.sh; fi ;;
