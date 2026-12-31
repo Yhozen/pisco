@@ -298,18 +298,17 @@ int main(int argc, char **argv) {
   }
   printf("queries: a layer of a texture mapped to be written after a copy into it, twice without waiting and twice waiting: %d of 4 answers there after it\n", right);
   printf("queries: gpu the layer has the bytes written: %d of 4\n", kept);
-  // a texture that was read, given new bytes with UpdateSubresource and read again, waiting or not: a layer whole, then a part of it
-  kept = 0;
+  // UpdateSubresource writes nothing to a staging texture, whole or in part, read before and after it, waiting or not (Windows does so)
+  kept = right = 0;
   for (int i = 0; i < 4; i++) {
-    D3D11_BOX part = {8, 8, 0, 16, 16, 1}; memset(texels, 0x20 + i, sizeof texels);
-    check(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)mapped, 0, D3D11_MAP_READ, 0, &m), "Map (before)"); ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)mapped, 0);
+    D3D11_BOX part = {8, 8, 0, 16, 16, 1}; memset(texels, 0x60 + i, sizeof texels); unsigned char was, is;
+    check(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)mapped, 0, D3D11_MAP_READ, 0, &m), "Map (before)"); was = ((unsigned char *)m.pData)[8 * m.RowPitch + 4 * 8]; ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)mapped, 0);
     ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)mapped, 0, i % 2 ? &part : 0, texels, 4 * W, 0);
     while ((hr = ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)mapped, 0, D3D11_MAP_READ, i < 2 ? 0 : D3D11_MAP_FLAG_DO_NOT_WAIT, &m)) == (HRESULT)0x887A000A) Sleep(0);
-    check(hr, "Map (updated)");
-    kept += ((unsigned char *)m.pData)[8 * m.RowPitch + 4 * 8] == 0x20 + i && ((unsigned char *)m.pData)[0] == (i % 2 ? 0x1F + i : 0x20 + i);
-    ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)mapped, 0);
+    check(hr, "Map (updated)"); is = ((unsigned char *)m.pData)[8 * m.RowPitch + 4 * 8]; ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)mapped, 0);
+    right += is == 0x60 + i; kept += is == was;
   }
-  printf("queries: gpu a texture read, updated and read again has the new bytes: %d of 4\n", kept);
+  printf("queries: gpu a staging texture given bytes with UpdateSubresource has them: %d of 4, and its own still: %d of 4\n", right, kept);
 
   // let go before the answer: their memory is the program's again two presents later, and no count is written there then
   for (int i = 0; i < MANY; i++) ID3D11Query_Release(many[i]);

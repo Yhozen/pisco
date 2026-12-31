@@ -104,10 +104,10 @@ int main(int argc, char **argv) {
   // the CPU's writes after a copy, before the copy's bytes are there: they are newer
   set(src, 1); copy(to, src); flush(); check(map(to, D3D11_MAP_WRITE, 0, &p), "Map (write)"); for (int i = 0; i < N / 2; i++) p[i] = 3000 + i; unmap(to);
   check(map(to, D3D11_MAP_READ, 0, &p), "Map"); a = is(p, 3, 0, N / 2) && is(p, 1, N / 2, N); unmap(to);
-  copy(to, src); flush(); set(to, 4); b = holds(to, 4); Sleep(60); b &= holds(to, 4);
+  copy(to, src); flush(); set(to, 4); b = holds(to, 4); int own = holds(to, 1); Sleep(60); b |= holds(to, 4); own &= holds(to, 1);   // (which writes nothing to a staging buffer: Windows does so)
   copy(to, src); flush(); check(map(to, D3D11_MAP_READ_WRITE, 0, &p), "Map (read and write)"); c = is(p, 1, 0, N); p[0] = 3000; unmap(to); copy_part(to, other, N / 2, N);
   check(map(to, D3D11_MAP_READ, 0, &p), "Map"); c = c && is(p, 3, 0, 1) && is(p, 1, 1, N / 2) && is(p, 2, N / 2, N); unmap(to);
-  printf("reads: written by the CPU after a copy: by Map: %d, by UpdateSubresource: %d, by Map and then another copy: %d\n", a, b, c);
+  printf("reads: written by the CPU after a copy: by Map: %d, by UpdateSubresource: %d (the copy's bytes stay: %d), by Map and then another copy: %d\n", a, b, own, c);
 
   // a buffer whose bytes are still due is what the next copy reads
   copy(to, src); flush(); copy(to2, to); a = holds(to2, 1);
