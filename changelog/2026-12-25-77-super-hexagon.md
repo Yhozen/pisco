@@ -1,10 +1,12 @@
 ---
-title: Super Hexagon builds, as far as Steam's question
+title: Super Hexagon, which asks your Steam
+video: super-hexagon-video-2026-12-31
 ---
 
 Super Hexagon has a recipe: `pisco build` makes its image from the folder Steam installed. The game asks Steam at its
 start whether it may run, and the runtime passes the question to the Steam client on the same computer. Without a yes it
-ends. Past that question it has not run yet.
+ends. With it the game plays: rounds of Hexagon by scripted
+keys, on a PC whose signed-in Steam has the game (2026-12-31, the video).
 
 What the game stands on works. A program of our own on the game's own SDL 2.0.22 and on FNA3D 22.06, 32-bit, opens its window
 and its sound device, compiles its shaders with Microsoft's HLSL compiler, lifted with it, and draws through Direct3D 11
