@@ -74,6 +74,11 @@
 #            tools/debug.mjs and tools/debug-run.mjs as a person types them (a run sent, the places a run was started for, send,
 #            collect passing on, what is wrong said in a line), a signal passed on, a reader of its output that goes away; the
 #            computer's power as its own tools say it. Ten seconds
+#   debugkit tests/debug-kit.mjs: a test for another computer (docs/debug-runs.md#a-kit): a program run many times against the
+#            lines it must print; a steps file, and what is wrong in one said with its step; its steps as debug runs, tagged by
+#            session; the kit made of it, unpacked in another folder and run there by its own files, its runs at a collector,
+#            which hands the archive out and nothing else of the disk; Node for a kit as packaging/toolchain.lock names it.
+#            Nothing is fetched. Twenty seconds
 #   node     tests/regress.sh: every app in Node (XCL's app and Stockfish too when their files are there)
 #   bench    the benchmark app's checksums against the same work built natively; its five times said with the load
 #            average, and kept in out/bench.txt
@@ -1082,7 +1087,7 @@
 #   without `build` first makes what `build` makes (its unit tests aside). tests/run.sh parts: each part's steps, a line each
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps gates build layout gen pagebuild spec store steam steam64 bigapp bigfile servecache pagereads stops debugrun debugsend node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 pointer win32sdl win64 win64api unreal64 win64libs longjmp64 vfs seh32 seh32dll ucrt wasapi sdl64 xaudio2 winaudio xaudio27 dsound3d ring soundreturn rawinput smallcalls codepages steer chromeends clockthreads threadsend waits apcs slots heaps loopback streams regions ioport polls dos dos16 atari2600 atari800xl linux dotnet avx ffp glffp glarb glglsl32 opengl glglsl64 opengl64 fna3d sm dxbcdiff gdi d3dreflect changelog spirv spirvinline copied dxil shadow sent explicit folded d3d11many d3d11pools gpureplay drawcost d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws viewformats refresh uploads badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx devicelostgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx uploadsgfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps gates build layout gen pagebuild spec store steam steam64 bigapp bigfile servecache pagereads stops debugrun debugsend debugkit node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 pointer win32sdl win64 win64api unreal64 win64libs longjmp64 vfs seh32 seh32dll ucrt wasapi sdl64 xaudio2 winaudio xaudio27 dsound3d ring soundreturn rawinput smallcalls codepages steer chromeends clockthreads threadsend waits apcs slots heaps loopback streams regions ioport polls dos dos16 atari2600 atari800xl linux dotnet avx ffp glffp glarb glglsl32 opengl glglsl64 opengl64 fna3d sm dxbcdiff gdi d3dreflect changelog spirv spirvinline copied dxil shadow sent explicit folded d3d11many d3d11pools gpureplay drawcost d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws viewformats refresh uploads badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx devicelostgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx uploadsgfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
 # where CI's parts 2, 3 and 4 begin: 14 to 18 minutes each, by the steps' medians of eight runs (2026-12-27). A step may stand behind a cut from
 # the one that made its fixture, or from a `...gfx` step's twin in Node: each makes what is missing
 cuts="insnseq waits d3d11queries"
@@ -1950,6 +1955,7 @@ for s in ${*:-$default}; do case $s in
   d3dreflect) step d3dreflect d3dreflect ;;
   debugrun) step debugrun node tests/debug-run.mjs ;;
   debugsend) step debugsend timeout 180 node tests/debug-send.mjs ;;
+  debugkit) step debugkit timeout 180 node tests/debug-kit.mjs ;;
   changelog) step changelog node tools/changelog.mjs ;;
   proofs) if [ -d "${PROOFS_TOOLS:-$HOME/tools/proofs}" ]; then LINES_SHOWN=8 step proofs tools/proofs/run.sh; else echo "skip  proofs: no provers in ${PROOFS_TOOLS:-$HOME/tools/proofs} (tools/proofs/setup.sh)"; fi ;;
   spirv)  LINES_SHOWN=2 step spirv node tests/spirv.mjs ;;

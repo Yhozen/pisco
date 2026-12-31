@@ -18,6 +18,7 @@ node tools/debug.mjs collect                                                    
 node tools/debug-run.mjs out/debug-collected/<run> <another>                       # their frames, a run beside the other
 node tools/debug-run.mjs --from 12 --to 24 <run>                                   # a part of it, in seconds since it began
 node tools/debug-run.mjs --to-mark report --last 12 <run>                          # the 12 s before a moment the launcher marked
+node tools/debug.mjs kit --for win32-x64 --to https://<this computer> a.steps.json # a test for another computer, as one archive
 ```
 
 Of a part, `--from` or `--from-mark` says where it begins and `--to` or `--to-mark` where it ends; `--last <s>` is the seconds before
@@ -46,6 +47,8 @@ recorder, and stays until the app has ended and the run is sent. The app's own s
 | `--note <text>` | kept with the run's end |
 | `--mark <name>=<pattern>` | each line the app prints that the pattern (a regular expression) finds is a moment of that name. `tools/debug-run.mjs --from-mark <name> --to-mark <name>` then reads the frames between two: a benchmark's flight, without the loading before it |
 | `--add <name>=<path>` | after the app ended, the file at the path is kept in the run as `files/<name>`: the app's own report, a picture. Of a folder, the newest file this run wrote there: an older one is not this run's, and a link in the folder is not followed. 8 MiB at most |
+| `--most <seconds>` | the app is ended when it takes longer, and the run's end says so |
+| `--from-mark <name>`, `--to-mark <name>`, `--last <seconds>` | the part of the run its figures are read of, kept with it: between two of its marks, or the seconds before one (`--to-mark report --last 12`: a benchmark's flight, which ends where the app prints its report). Whoever reads the run reads that part, unless told another |
 | `--to <url>`, `--key <file>` | a place, and the file with its key if it asks for one; more than once. Without `--to`: `--places <file>`, else `debug.json` in PISCO's home folder |
 | `--runs <folder>` | where runs are kept |
 
@@ -133,6 +136,85 @@ The collector and the Worker answer the same requests alike: `tests/debug-addres
 | 421 | a request that asks for it by a name that is not this computer's (`127.0.0.1`, `localhost`) or a tailnet's (`*.ts.net`). `--host <name:port>` adds a name. A page in a browser cannot reach it under a name of its own |
 | 403 | a request a page of another address made (its `Origin`) |
 
+When a run's end has come, the collector prints what the run says, as `tools/debug-run.mjs` would.
+
+## A kit
+
+A test for another computer, as one archive: a Mac with other hardware, a PC with another GPU. Nothing is installed there: its
+runs, and what a step writes in `{temp}`, stay in the kit's folder (`runs/`). Node keeps what it compiled of the hosts in the
+system's temporary folder, as for any program it runs.
+
+```sh
+node tools/debug.mjs collect                                                          # this computer takes the runs, and hands the kit out
+node tools/debug.mjs kit --for win32-x64 --to https://<this computer>.<tailnet>.ts.net:8460 horizon.steps.json
+```
+
+The second prints the line to paste on the other computer:
+
+```sh
+curl -f https://<this computer>.<tailnet>.ts.net:8460/kits/horizon-darwin-arm64.tgz | tar xz && ./horizon-darwin-arm64/run        # macOS, Linux
+curl.exe -fo horizon-win32-x64.tgz https://.../kits/horizon-win32-x64.tgz; tar -xf horizon-win32-x64.tgz; .\horizon-win32-x64\run.cmd  # Windows
+```
+
+`curl` and `tar` leave no mark of a download on the files, so macOS asks nothing. No Docker: a container has no Metal.
+
+**What it carries:** the Node that runs it (`packaging/toolchain.lock` names it by its sha256; fetched once into `~/tools/node`),
+the hosts (`web/`), the native host's add-on for that computer with the libraries it loads from beside it
+(`tools/build-native-gpu.sh [windows]` builds it; `--addon <file>` names another, of any name), the launcher, the steps of that
+system, and what they name of what the steps file holds. `--node none`: the other computer's own Node runs it (24 or later);
+`--node <program>`: that one, without Node's notice, which goes only with the lock's. A kit carries no key: it sends to the
+collector whose address `--to` gives, which passes the runs on.
+
+A folder is carried with the links in it, as long as they point inside it (a Mac's app is full of those). A link that points out
+of the folder, or at nothing, is refused when the kit is made: a kit carries files. The archive does not name who made it.
+
+**The steps file** says what to run, in order. Each step is a debug run of its own, tagged `kit`, `session` and `step`:
+
+```json
+{ "name": "horizon",
+  "holds": { "image": "out/images/horizon", "check": "out/vulkan/wasm-vkrays/app.wasm", "check-exe": "out/vulkan/game/vkrays.exe",
+             "expected": "fixtures/vulkan/rays-expected.txt", "game": "../horizon/build/windows" },
+  "steps": [
+    { "name": "rays test", "check": ["{check}", "{check-exe}"], "expect": "{expected}", "lines": "^vkrays: ", "times": 20, "most": 60 },
+    { "name": "forest", "run": ["{image}", "--benchmark", "forest"], "each": { "rays": ["1", "0", "0", "1"] },
+      "tags": { "benchmark": "forest" }, "env": { "SW_SAVES": "{temp}/saves" }, "environ": { "HORIZON_RAY_TRACING": "{rays}" },
+      "add": { "report.json": "{temp}/saves/@game/benchmarks" }, "most": 240 },
+    { "name": "the game itself", "outside": ["{game}/horizon-client.exe", "--benchmark", "forest"], "on": "win32" }
+  ] }
+```
+
+| In a step | Is |
+|---|---|
+| `"run": [...]` | an app on the native host, recorded: what follows `tools/debug.mjs run` |
+| `"check": [...]` | the same app `"times"` times, not recorded. A time is right when the lines `"lines"` finds of what it printed are those of the file `"expect"`, and it ended with 0. The run's log has every time; its end is 0 when all were right |
+| `"outside": [...]` | a program of that computer: the real game, to compare with. `"cwd"`: the folder it runs in |
+| `"each": { "<word>": [...] }` | the step once for each value, in that order: `{<word>}` is the value, and a tag of the run |
+| `"on"` | only on those systems: `darwin`, `win32`, `linux` |
+| `"tags"`, `"marks"`, `"add"` | as `--tag`, `--mark` and `--add`. A path of `"add"` may begin with `~`, the person's own folder. What `"copies"` put there keeps its age: of a folder a step adds, only a file the step itself wrote is taken |
+| `"env"`, `"environ"` | the environment of the host or the program; the app's own (`SW_ENVIRON`) |
+| `"most"` | seconds: it is ended when it takes longer (of a check, each time), with every program it started |
+| `"part": { "to-mark": "report", "last": 12 }` | the part of a run its figures are read of, as `--from-mark`, `--to-mark` and `--last` |
+| `"copies": { "<a place in {temp}>": "<from>" }` | put there before it starts: a game's settings, in a home of its own |
+
+`"holds"` names the files and folders the steps need, from the steps file's folder: `{<word>}` in a step is where the kit has it.
+`{temp}` is a folder made for one run (in `runs/.temp/`) and removed after it. What is wrong in a steps file is said when the kit
+is made, not on the other computer: also an app, an `"expect"` or a `"copies"` that is a path of this computer and no `{word}` of
+`"holds"`, which the other computer would not have. A program of the other computer (`"outside"`) is named as it is there.
+`node tools/debug.mjs steps <steps.json> [a step's name...]` runs the steps here, without a kit.
+
+On the other computer `run` goes through the steps and says of each whether it was as it should be: an app that ended with 0 in
+its time and left every file the step adds, a check with every time right. It ends with 0 when all were. `run "<a step's name>"`
+runs that step alone. A Ctrl-C ends the step that runs, and the steps after it do not run. A collector that gives no answer is
+waited for once, ten seconds: the steps after that one keep their runs in the kit, and `send` sends them when it answers again.
+Where the runs came, a session is read by its tag:
+
+```sh
+node tools/debug-run.mjs --tag session=20261231-051234 out/debug-collected
+```
+
+**A kit holds the app.** It is made of a game's own files, so it goes to your own computers only: the collector hands kits out to
+whoever reaches it, which behind `tailscale serve` is your tailnet. A kit is never put in this repository, nor on the Worker.
+
 ## The files
 
 They are named as the Worker names them. A file has its name once it is whole.
@@ -145,7 +227,7 @@ They are named as the Worker names them. A file has its name once it is whole.
 | `files/machine.json` | the launcher, at the start | `power`: whether the computer is on its charger (`ac`) or its battery, and how full that is; `nvidia`: an NVIDIA card's name, driver, watts and degrees, as `nvidia-smi` says them, and only where there is one. `power` is null where the system's own tool does not say |
 | `files/log.txt.gz` | the launcher, at the end | what the app and its host printed, a line each: `<ms since the run began>`, a tab, `1` (its output) or `2` (its errors), a tab, the line. Of more than 16 MiB, the first 4 and the last 12 |
 | `files/<name>` | the launcher, at the end | a file `--add` named, as it is |
-| `files/end.json` | the launcher, last | `code` and `signal`: how the app ended; `seconds`; `marks`: `{ name, at }`, the moments `--mark` found, in ms since the run began; `log`: its lines, and how many were left out; `added`; `power` again; `note`; `last`: its last 20 lines when it did not end with 0, each cut at 2,000 characters; `failed`: why it did not start. `ended` and `seconds` are of the moment the app ended |
+| `files/end.json` | the launcher, last | `code` and `signal`: how the app ended; `seconds`; `marks`: `{ name, at }`, the moments `--mark` found, in ms since the run began; `log`: its lines, and how many were left out; `added`; `power` again; `note`; `last`: its last 20 lines when it did not end with 0, each cut at 2,000 characters; `failed`: why it did not start. `ended` and `seconds` are of the moment the app ended; `late`: the seconds `--most` gave it, when it was ended for taking longer; `part`: the part its figures are read of |
 
 The first three are the recorder's: a run made by hand has only them. A run without `gpu.json` never drew. A run whose last sample
 has no `"last": true` was cut short, and up to 10 s of it are lost: `end.json` then says how the app ended. A run without `end.json`
@@ -214,5 +296,4 @@ It says what the app says: of the 4,122 frames of one flight Horizon gives a mid
 
 - How busy the GPU and the add-on's thread are.
 - A game in a page: the recorder is the native host's.
-- A package for a test on another computer: the launcher, an app and what to run, in one archive.
 - Traces, and what holds the game's own data (a frame's GPU commands): they will go to a developer's computer only.

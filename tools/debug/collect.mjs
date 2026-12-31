@@ -4,7 +4,7 @@
 // listens on this computer alone, and who else reaches it is the tailnet's to say (`tailscale serve`). It only adds: a file that is
 // there stays as it was. A run is kept as its sender has it, <runs>/<run>/files/ and <run>/samples/, which tools/debug-run.mjs reads.
 // Two answers are its own: 421 to a name that is not this computer's or a tailnet's, 403 to a page of another address.
-import fs from 'node:fs'; import http from 'node:http'; import path from 'node:path'; import crypto from 'node:crypto';
+import fs from 'node:fs'; import http from 'node:http'; import path from 'node:path'; import crypto from 'node:crypto'; import { pipeline } from 'node:stream';
 import { MOST, placeOf } from '../../web/debug/names.js';
 
 const text = (res, status, line, headers = {}) => { res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', ...headers }); res.end(`${line}\n`); };
@@ -16,6 +16,17 @@ function refuse(req, res, whole, status, line, headers = {}) {
   if (whole && !req.complete) { req.on('end', () => text(res, status, line, headers)); req.resume(); }
   else text(res, status, line, req.complete ? headers : { ...headers, connection: 'close' });
 }
+
+// What a collector answers beside the runs' addresses: that it is there (GET /), and the kits of a folder (GET /kits/<archive>:
+// tools/debug.mjs kit makes them). An archive by its own name, and nothing else of the disk
+export const beside = ({ kits, say = () => {} }) => (req, res, pathname) => {
+  if (!['GET', 'HEAD'].includes(req.method)) return false;
+  if (pathname === '/') { text(res, 200, 'pisco debug collector: ready'); return true; }
+  const kit = /^\/kits\/([a-z0-9][a-z0-9.-]{0,95}\.tgz)$/.exec(pathname)?.[1]; let size = null; try { if (kit) size = fs.statSync(path.join(kits, kit)).size; } catch {} if (size === null) return false;
+  res.writeHead(200, { 'content-type': 'application/gzip', 'content-length': size, 'cache-control': 'no-store' });
+  if (req.method === 'HEAD') res.end(); else { say(`debug: ${kit} is fetched`); pipeline(fs.createReadStream(path.join(kits, kit)), res, () => {}); }   // (whoever fetches it may go away: the file is closed then)
+  return true;
+};
 
 // The names a collector is asked by: this computer's own, and a tailnet's (`tailscale serve` passes the name it was asked by).
 // A page that a browser was led to under another name (a name of somebody's that is made to mean 127.0.0.1) is not answered
