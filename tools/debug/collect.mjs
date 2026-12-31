@@ -17,6 +17,17 @@ function refuse(req, res, whole, status, line, headers = {}) {
   else text(res, status, line, req.complete ? headers : { ...headers, connection: 'close' });
 }
 
+// What a collector answers beside the runs' addresses: that it is there (GET /), and the kits of a folder (GET /kits/<archive>:
+// tools/debug.mjs kit makes them). An archive by its own name, and nothing else of the disk
+export const beside = ({ kits, say = () => {} }) => (req, res, pathname) => {
+  if (!['GET', 'HEAD'].includes(req.method)) return false;
+  if (pathname === '/') { text(res, 200, 'pisco debug collector: ready'); return true; }
+  const kit = /^\/kits\/([a-z0-9][a-z0-9.-]{0,95}\.tgz)$/.exec(pathname)?.[1]; let size = null; try { if (kit) size = fs.statSync(path.join(kits, kit)).size; } catch {} if (size === null) return false;
+  res.writeHead(200, { 'content-type': 'application/gzip', 'content-length': size, 'cache-control': 'no-store' });
+  if (req.method === 'HEAD') res.end(); else { say(`debug: ${kit} is fetched`); fs.createReadStream(path.join(kits, kit)).on('error', () => res.destroy()).pipe(res); }
+  return true;
+};
+
 // The names a collector is asked by: this computer's own, and a tailnet's (`tailscale serve` passes the name it was asked by).
 // A page that a browser was led to under another name (a name of somebody's that is made to mean 127.0.0.1) is not answered
 const HERE = /^(127\.0\.0\.1|localhost|\[::1\]|[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net)(:\d+)?$/i;

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// node tools/debug-run.mjs [--from <s>] [--to <s>] [--last <s>] [--from-mark <name>] [--to-mark <name>] <folder>...: what debug runs
-// (SW_DEBUG_RUN, docs/debug-runs.md) say of their frames, a run beside the other. --from and --to: seconds since the run began;
-// --last: the last seconds of it, as for a benchmark that ends the app; --from-mark and --to-mark: the first moment of that name the
-// launcher kept (tools/debug.mjs run --mark), and the first of the other after it. A folder is one SW_DEBUG_RUN or the launcher
-// wrote, one a collector keeps (tools/debug.mjs collect), or one `pnpm debug:runs pull` fetched (<run>/<label>)
+// node tools/debug-run.mjs [--from <s>] [--to <s>] [--last <s>] [--from-mark <name>] [--to-mark <name>] [--tag <name>=<value>] <folder>...:
+// what debug runs (SW_DEBUG_RUN, docs/debug-runs.md) say of their frames, a run beside the other. --from and --to: seconds since the
+// run began; --last: the last seconds of it, as for a benchmark that ends the app; --from-mark and --to-mark: the first moment of that
+// name the launcher kept (tools/debug.mjs run --mark), and the first of the other after it; --last with an end is the seconds before
+// that end. Without any of them, the part the run's launcher was given, if it was given one. A folder is one SW_DEBUG_RUN or the
+// launcher wrote, one a collector keeps (tools/debug.mjs collect), or one `pnpm debug:runs pull` fetched (<run>/<label>); or a folder
+// of such, which is all of them in the order they began. --tag: only the runs with that tag (a kit's session=...); more than once
 import fs from 'node:fs'; import path from 'node:path'; import zlib from 'node:zlib'; import { fileURLToPath } from 'node:url';
 
 // `most`: the bytes its samples may unpack to in all. A collector reads what anybody who reaches it sent, in its own process: a
@@ -44,18 +46,28 @@ function marksOf(marks) {
   const t = (m) => `${(m.at / 1000).toFixed(1)} s`, of = (name) => marks.filter((m) => m.name === name), often = (name) => of(name).length > 3;
   return marks.filter((m) => !often(m.name) || of(m.name)[0] === m).map((m) => (often(m.name) ? `${m.name} ${t(m)} to ${t(of(m.name).at(-1))} (${of(m.name).length} times)` : `${m.name} ${t(m)}`));
 }
-// What a run says, in lines
+// The runs the folders name, in the order given: a folder that is no run is the runs in it, by when they began. `tags`: only those
+// that have each of them
+export function runsOf(folders, tags = {}) {
+  const began = (d) => { try { const s = JSON.parse(fs.readFileSync(path.join(d, 'files', 'start.json'), 'utf8')); return s.format === 'pisco-debug-run' ? s : null; } catch { return null; } };
+  const all = folders.flatMap((d) => (began(d) ? [d] : fs.readdirSync(d).map((n) => path.join(d, n)).filter(began).sort((a, b) => String(began(a).began).localeCompare(String(began(b).began)))));
+  return all.filter((d) => Object.entries(tags).every(([k, v]) => began(d).tags?.[k] === v));
+}
+// What a run says, in lines. Without a range, of the part its launcher was told the figures are of (tools/debug.mjs run --to-mark)
 export function said(folder, range = {}, reading = {}) {
-  const run = readRun(folder, reading), { start, gpu, end, machine } = run, last = run.samples.at(-1), n = (x, d = 1) => x.toFixed(d), part = { ...range, ...between(run, range) };
+  const run = readRun(folder, reading), { start, gpu, end, machine } = run, last = run.samples.at(-1), n = (x, d = 1) => x.toFixed(d), own = !Object.keys(range).length && end?.part ? end.part : null;
+  // (a run that ended before the marks of its own part came is read whole, and says so; a part asked for here must be there)
+  let part = range, which = '';
+  if (own) { try { part = { ...own, ...between(run, own) }; which = ` (${[own.fromMark && `from ${own.fromMark}`, own.last !== undefined && `the ${own.last} s`, own.toMark && `${own.last !== undefined ? 'before' : 'to'} ${own.toMark}`].filter(Boolean).join(' ')})`; } catch { part = {}; which = ' (the whole run: the marks of its part did not come)'; } } else part = { ...range, ...between(run, range) };
   const drawn = gpu ? `${gpu.name} (${gpu.backend}, ray queries: ${gpu.rays ? 'yes' : 'no'})` : start.outside ? 'a program of the computer\'s own' : 'it never opened its GPU', power = machine?.power ? `  on ${machine.power.source === 'ac' ? 'power' : 'its battery'}` : '';
   const lines = [`${start.app.name} ${start.app.version ?? ''}  ${Object.entries(start.tags).map(([k, v]) => `${k}=${v}`).join(' ')}  ${drawn}  ${start.computer.system}${power}  ${start.began}${start.outside || last?.last || (end && !last) ? '' : '  (cut short)'}`];   // (cut short: its recorder did not end, so up to its last 10 s are not there)
   for (const of of ['frames', 'shown']) {
     const all = framesOf(run, of), f = figures(within(all, part));
-    if (f) lines.push(`  ${of.padEnd(6)} ${f.frames} in ${n(f.seconds)} s: ${n(f.fps)} a second, the slowest 1 % ${n(f.low)}; ms: half within ${n(f.p50, 2)}, 95 % ${n(f.p95, 2)}, 99 % ${n(f.p99, 2)}, the longest ${n(f.longest)}`);
-    else if (all.length && Object.keys(part).length) lines.push(`  ${of.padEnd(6)} none in the part asked for (the run has ${all.length}, to ${n(all.at(-1).at / 1000)} s)`);
+    if (f) lines.push(`  ${of.padEnd(6)}${which} ${f.frames} in ${n(f.seconds)} s: ${n(f.fps)} a second, the slowest 1 % ${n(f.low)}; ms: half within ${n(f.p50, 2)}, 95 % ${n(f.p95, 2)}, 99 % ${n(f.p99, 2)}, the longest ${n(f.longest)}`);
+    else if (all.length && Object.keys(part).length) lines.push(`  ${of.padEnd(6)}${which} none in the part asked for (the run has ${all.length}, to ${n(all.at(-1).at / 1000)} s)`);
   }
   if (last) { const t = last.total, r = t.rays; lines.push(`  whole run: ${t.errors.count} errors, ${t.pipelines.made} pipelines (${t.pipelines.waits} waits, the longest ${t.pipelines.longest} ms)${r ? `, rays: ${r.built} structures built, ${r.updated} updated, ${r.tops} of instances` : ''}, ${n(last.memory.process / 2 ** 30)} GiB`); }
-  if (end) lines.push(`  ended ${end.signal ? `by ${end.signal}` : `with ${end.code}`} after ${n(end.seconds)} s${end.marks.length ? `; marks: ${marksOf(end.marks).join(', ')}` : ''}${end.power && machine?.power && end.power.source !== machine.power.source ? `; at its end on ${end.power.source === 'ac' ? 'power' : 'its battery'}` : ''}`);
+  if (end) lines.push(`  ended ${end.late ? `by the launcher, which waits ${end.late} s,` : end.signal ? `by ${end.signal}` : `with ${end.code}`} after ${n(end.seconds)} s${end.marks.length ? `; marks: ${marksOf(end.marks).join(', ')}` : ''}${end.power && machine?.power && end.power.source !== machine.power.source ? `; at its end on ${end.power.source === 'ac' ? 'power' : 'its battery'}` : ''}`);
   // (what a run says of itself goes to a terminal: nothing in it moves the cursor or sets the window's title)
   return lines.map(plain);
 }
@@ -64,11 +76,14 @@ export function said(folder, range = {}, reading = {}) {
 export const plain = (line) => String(line).replace(/[\x00-\x1f\x7f-\x9f]/g, '?');
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const range = {}, folders = [], a = process.argv.slice(2), usage = () => { console.error('node tools/debug-run.mjs [--from <s>] [--to <s>] [--last <s>] [--from-mark <name>] [--to-mark <name>] <folder>...'); process.exit(2); };
-  while (a.length) { const x = a.shift(), m = /^--(from|to|last)$/.exec(x), k = /^--(from|to)-mark$/.exec(x); if (m) range[m[1]] = +a.shift(); else if (k) range[`${k[1]}Mark`] = a.shift() ?? usage(); else if (x.startsWith('--')) usage(); else folders.push(x); }
+  const range = {}, tags = {}, folders = [], a = process.argv.slice(2), usage = () => { console.error('node tools/debug-run.mjs [--from <s>] [--to <s>] [--last <s>] [--from-mark <name>] [--to-mark <name>] [--tag <name>=<value>] <folder>...'); process.exit(2); };
+  while (a.length) {
+    const x = a.shift(), m = /^--(from|to|last)$/.exec(x), k = /^--(from|to)-mark$/.exec(x);
+    if (m) range[m[1]] = +a.shift(); else if (k) range[`${k[1]}Mark`] = a.shift() ?? usage(); else if (x === '--tag') { const t = /^([^=]+)=(.*)$/.exec(a.shift() ?? '') ?? usage(); tags[t[1]] = t[2]; } else if (x.startsWith('--')) usage(); else folders.push(x);
+  }
   // (a part begins at one thing and ends at one)
   for (const [x, y] of [['from', 'fromMark'], ['to', 'toMark'], ['last', 'from'], ['last', 'fromMark']]) if (range[x] !== undefined && range[y] !== undefined) { console.error(`--${x} and --${y.replace('Mark', '-mark')}: one of the two`); process.exit(2); }
   if (['from', 'to', 'last'].some((k) => range[k] !== undefined && !Number.isFinite(range[k]))) usage();
   if (!folders.length || ['from', 'to', 'last'].some((k) => k in range && !(range[k] >= 0))) usage();
-  try { for (const folder of folders) for (const line of said(folder, range)) console.log(line); } catch (e) { console.error(plain(e.message)); process.exit(1); }
+  try { const runs = runsOf(folders, tags); if (!runs.length) throw new Error('no debug run there'); for (const folder of runs) for (const line of said(folder, range)) console.log(line); } catch (e) { console.error(plain(e.message)); process.exit(1); }
 }

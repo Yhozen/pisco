@@ -112,8 +112,9 @@ What tests/gates.json says (`node tools/gate.mjs --table`; `tests/run.sh gates` 
 | `fixtures/bigread/**` | fast | `bigapp`, `bigfile`, `pagereads` |
 | `tests/serve-cache.mjs` | fast | `servecache` |
 | `tests/page-reads.sh`, `tests/page-reads.mjs`, `tests/page-ahead.mjs` | fast | `pagereads` |
-| `tools/debug-run.mjs`, `tests/debug-run.mjs` | fast | `debugrun`, `debugsend`: what is read of a debug run |
-| `tools/debug.mjs`, `tools/debug/**`, `tests/debug-send.mjs`, `tests/debug-addresses.json` | fast | `debugsend`: a debug run on its way: the launcher, the sender, the collector |
+| `tools/debug-run.mjs`, `tests/debug-run.mjs` | fast | `debugrun`, `debugsend`, `debugkit`: what is read of a debug run |
+| `tools/debug.mjs`, `tools/debug/**`, `tests/debug-send.mjs`, `tests/debug-addresses.json` | fast | `debugsend`, `debugkit`: a debug run on its way: the launcher, the sender, the collector; a kit is made of them |
+| `tests/debug-kit.mjs` | fast | `debugkit`: a test for another computer: its steps, its kit |
 | `tests/page-stops.sh`, `tests/page-stops.mjs`, `tests/stops.mjs` | fast | `stops` |
 | `tests/regress.sh`, `fixtures/switch/**` | fast | `node` |
 | `fixtures/loops/**` | fast | `loops` |
