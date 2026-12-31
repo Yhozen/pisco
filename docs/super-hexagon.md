@@ -6,9 +6,11 @@ x86 runtime, and how they are tested without it. The game's files, lifted code, 
 repository: this page holds names, counts, sizes and hashes only.
 
 Where it stands: `pisco build` makes its image from the installed folder. Its `main` asks Steam whether it may run before
-it makes a window, and `pisco` passes the question to the person's own Steam client ([below](#steam)). **It has not run
-past that question yet**: that needs a computer whose Steam has the game. No menu, level or music of it has been seen on
-PISCO. What it stands on works: a program of our own on the same libraries draws in Chrome what it draws under Wine, with
+it makes a window, and `pisco` passes the question to the person's own Steam client ([below](#steam)). **With its yes it
+plays**: on 2026-12-31, on a Windows 11 PC with an RTX 5080 Laptop, in Chrome, by scripted keys: the menu, the choice of a level, rounds
+of Hexagon with the triangle turned and walls hit, the music, a record of 8:15 that is there after a restart. 60 frames a second, which is
+the game's own pace, no WebGPU error and no draw left out; in Node, strict, no call without an answer. It has not been played by
+hand. What it stands on is tested without it: a program of our own on the same libraries draws in Chrome what it draws under Wine, with
 the game's own shaders too ([the stand-in](#the-stand-in)).
 
 ## The files
@@ -31,6 +33,8 @@ hand to compare it with. Its 22,708,311 bytes are the size a public list gives f
 Of the 43, the exe asks for one, `_except1`, which its maths calls for a floating-point error. SDL2 asks for six (shaped
 windows, the list of processes), the C++ runtime for nine (a thread pool's timers, links) and the HLSL compiler for 27.
 `_except_handler4_common` of `msvcrt.dll` is one of those: a `__try` in the compiler that catches something has no handler.
+These are the counts of this port. Two of SDL2's six, `CreateRectRgn` and `CombineRgn`, came later with
+[SteamWorld Dig](steamworld-dig.md).
 
 It loads three DLLs by name: `d3d11.dll` and `dxgi.dll`, which are the runtime's (the library `d3d11`), and Microsoft's
 HLSL compiler, `d3dcompiler_47.dll`. FNA3D turns the effect into HLSL while the game runs and compiles it, so the
@@ -104,7 +108,7 @@ SW_STRICT=1 target/release/pisco run out/images/super-hexagon   # draws nothing:
 target/release/pisco open out/images/super-hexagon              # in the browser, to see and play it
 ```
 
-Steam has to run, signed in, on the same computer: Linux, or a Mac, where asking it has not been tried yet. One from
+Steam has to run, signed in, on the same computer: Windows, Linux, or a Mac, where asking it has not been tried yet. One from
 Flatpak or Snap is not found, and the answer is then no. `pisco run` is the Node host: it draws nothing. `pisco open`
 needs a browser with WebGPU; a click on the page gives it the keyboard.
 

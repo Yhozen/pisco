@@ -24,7 +24,7 @@ static void g_cpuinfo(Buf *b) {
   char brand[49]; cpu_brand(brand);
   unsigned f = rt_cpu_features;
   put(b, "processor\t: 0\nvendor_id\t: GenuineIntel\ncpu family\t: 6\nmodel\t\t: 158\nmodel name\t: %s\nstepping\t: 10\n", brand);
-  put(b, "cpu MHz\t\t: 3000.000\ncache size\t: 0 KB\nphysical id\t: 0\nsiblings\t: 1\ncore id\t\t: 0\ncpu cores\t: 1\napicid\t\t: 0\nfpu\t\t: yes\nfpu_exception\t: yes\ncpuid level\t: 13\nwp\t\t: yes\n");
+  put(b, "cpu MHz\t\t: 3000.000\ncache size\t: 12288 KB\nphysical id\t: 0\nsiblings\t: 1\ncore id\t\t: 0\ncpu cores\t: 1\napicid\t\t: 0\nfpu\t\t: yes\nfpu_exception\t: yes\ncpuid level\t: 13\nwp\t\t: yes\n");
   put(b, "flags\t\t:%s%s%s%s%s%s%s%s syscall nx lm%s%s%s%s%s%s%s lahf_lm\n", f & CPU_FPU ? " fpu" : "", f & CPU_TSC ? " tsc" : "", f & CPU_CX8 ? " cx8" : "", f & CPU_CMOV ? " cmov" : "",
       f & CPU_MMX ? " mmx" : "", f & CPU_FXSR ? " fxsr" : "", f & CPU_SSE ? " sse" : "", f & CPU_SSE2 ? " sse2" : "", f & CPU_SSE3 ? " pni" : "", f & CPU_PCLMUL ? " pclmulqdq" : "",
       f & CPU_SSSE3 ? " ssse3" : "", f & CPU_CX16 ? " cx16" : "", f & CPU_SSE41 ? " sse4_1" : "", f & CPU_SSE42 ? " sse4_2" : "", f & CPU_POPCNT ? " popcnt" : "");

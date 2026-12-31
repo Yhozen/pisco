@@ -11,8 +11,7 @@ about = """
 You pick a hero and fight through a castle's floors, hordes at a time, looking for keys, gold and the way on.
 
 This recipe takes the files of your own Steam copy. The first floor of Castle Hammerwatch has been played by a script
-in Node, and by hand in Chrome on a machine with no graphics card. It has not been played on a real one, nor further
-in. There is no multiplayer yet: the runtime has no network. It loads for about 20 seconds.
+in Node, and in Chrome on an RTX 5080 Laptop, at about 89 frames a second. Nobody has played further in. There is no multiplayer yet: the runtime has no network. It loads for about 20 seconds.
 """
 devices = ["keyboard", "mouse"]
 controls = [
@@ -27,7 +26,7 @@ controls = [
 saves = "Your settings and saves are kept in this browser, or on your computer with pisco."
 
 [get.game]
-how = "Your Steam copy of Hammerwatch: its folder, as a zip"
+how = "Your own copy on Steam, installed: the folder steamapps/common/Hammerwatch."
 page = "https://store.steampowered.com/app/239070/Hammerwatch/"
 
 [card]

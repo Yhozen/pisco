@@ -1,0 +1,15 @@
+0.00 0.50 s: 440 Hz, left -15.1 dB, right -15.1 dB, worst step -68 dB
+0.61 1.11 s: 550 Hz, left -15.1 dB, right -15.1 dB, worst step -25 dB
+1.21 1.70 s: 1100 Hz, left -15.1 dB, right -15.1 dB, worst step -22 dB
+1.81 1.99 s: 660 Hz, left -15.1 dB, right -15.1 dB, worst step -37 dB
+2.10 2.60 s: 770 Hz, left -15.1 dB, right -15.1 dB, worst step -60 dB
+2.71 3.21 s: 880 Hz, left -21.1 dB, right -180.0 dB, worst step -58 dB
+3.32 3.82 s: 990 Hz, left -27.1 dB, right -27.1 dB, worst step -62 dB
+3.93 4.16 s: 605 Hz, left -15.1 dB, right -15.1 dB, worst step -25 dB
+4.26 4.75 s: 1210 Hz, left -15.1 dB, right -15.1 dB, worst step -21 dB
+4.86 4.96 s: 440 Hz, left -15.1 dB, right -15.1 dB, worst step -68 dB
+5.07 5.57 s: 1540 Hz, left -15.1 dB, right -15.1 dB, worst step -49 dB
+5.71 5.81 s: 1540 Hz, left -15.1 dB, right -15.1 dB, worst step -49 dB
+6.35 6.45 s: 440 Hz, left -15.1 dB, right -15.1 dB, worst step -68 dB
+6.56 7.06 s: 1320 Hz, left -15.1 dB, right -15.1 dB, worst step -52 dB
+7.17 7.67 s: 1430 Hz, left -15.1 dB, right -15.1 dB, worst step -50 dB
