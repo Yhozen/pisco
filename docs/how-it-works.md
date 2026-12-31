@@ -211,7 +211,8 @@ A session plays its steps by the clock from the start, and drifts where an app's
 run. To find the way in an app that is open, `STEER=1 node tools/run-chrome.mjs ...` prints Chrome's DevTools port;
 `node tools/steer.mjs <port> 'tap Enter ; wait 500 ; snap out/page'` sends it keys, mouse motion and buttons and
 takes pictures, step by step, and `node tools/where.mjs <port>` samples its threads and prints where each is (an
-app that stopped answering). The commands are at the head of each file.
+app that stopped answering). `node tools/record.mjs <port> <out.mp4> <seconds> '<commands>'` films it meanwhile, with its
+sound, at its own speed. The commands are at the head of each file.
 
 ## What the test apps check
 

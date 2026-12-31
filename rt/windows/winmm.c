@@ -27,6 +27,7 @@ IMP(winmm, midiOutShortMsg) { RET(MMSYSERR_BADDEVICEID); }
 IMP(winmm, midiOutLongMsg) { RET(MMSYSERR_BADDEVICEID); }
 IMP(winmm, midiOutPrepareHeader) { RET(MMSYSERR_BADDEVICEID); }
 IMP(winmm, midiOutUnprepareHeader) { RET(MMSYSERR_BADDEVICEID); }
+IMP(winmm, midiOutSetVolume) { RET(MMSYSERR_BADDEVICEID); }
 // (a MIDI stream: events with their times, played by the device)
 IMP(winmm, midiStreamOpen) { if (ARG(0)) MP(ARG(0)) = 0; RET(MMSYSERR_BADDEVICEID); }   // (&stream, &device, 1, callback, its value, flags)
 IMP(winmm, midiStreamClose) { RET(MMSYSERR_INVALHANDLE); }   // no stream was ever given out

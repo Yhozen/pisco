@@ -222,7 +222,7 @@ person's Steam login.
 Where a builder looks, as Steam lays its files out:
 
 - **The libraries.** Steam's folder (on Linux `~/.local/share/Steam`, or Flatpak's and Snap's; on a Mac
-  `~/Library/Application Support/Steam`) is a library, and its `steamapps/libraryfolders.vdf` names the others.
+  `~/Library/Application Support/Steam`; on Windows the `SteamPath` of `HKCU\Software\Valve\Steam`) is a library, and its `steamapps/libraryfolders.vdf` names the others.
   Each library's `steamapps/appmanifest_<app>.acf` says the app's folder (`installdir`, below `steamapps/common/`),
   its build (`buildid`), whether Steam has all of it (`StateFlags` has 4) and each installed depot's manifest.
 - **A downloaded depot.** Steam does not install a Windows game on a Mac, nor on Linux without Steam Play. A person
@@ -511,7 +511,7 @@ form ([shaders.md](shaders.md#direct3d-9s-record)), and `node tools/d3d9-record.
 
 Each form has one reader. The page reads its own when the app sends its first pipeline state, and only Direct3D 11,
 Direct3D 12 and Vulkan send one: the runtimes of `base/windows-x64` and `base/xbox-series`, and the `d3d11` library
-of `base/windows-x86`. The `d3d9` library of `base/windows-x86` reads Direct3D 9's. That base's `opengl32` draws
+of `base/windows-x86`. The `d3d9` library of `base/windows-x86` reads Direct3D 9's. Either Windows base's `opengl32` draws
 through the same records as Direct3D 9, sends no pipeline state and reads no record. A record that nothing reads is
 shipped for nothing, and every pipeline is still made at its draw. So a builder must refuse a recipe whose file is:
 

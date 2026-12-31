@@ -5,10 +5,11 @@ import { Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import { BuildSteps, expect } from "@pisco-cloud/local/BuildSteps";
 import type { Game } from "../shelf/shelf.ts";
+import { fromMakers, missing } from "../shelf/shelf.ts";
 
 export const Play = UiSchema.TaggedEnum({
   Idle: {},
-  // It will download from its maker: the person says yes or no first.
+  // It will download something, from its maker or another one: the person says yes or no first.
   Consent: {},
   // Its file is the person's, and PISCO cannot find it: where to get it, and the command that builds it from it.
   NeedsFile: {},
@@ -52,9 +53,11 @@ export const firstStep = (game: Game): FirstStep => {
     pull: () => FirstStep.Install({ fetch: false, build: expect([]) }),
     publisher: () => FirstStep.Ask(),
     yours: () =>
-      game.inSteam
-        ? FirstStep.Install({ fetch: false, build: expect(building.filter((id) => id !== "fetch")) })
-        : FirstStep.Tell({ play: Play.NeedsFile() }),
+      missing(game).length > 0
+        ? FirstStep.Tell({ play: Play.NeedsFile() })
+        : fromMakers(game).length > 0
+          ? FirstStep.Ask()
+          : FirstStep.Install({ fetch: false, build: expect(building.filter((id) => id !== "fetch")) }),
     checkout: () =>
       FirstStep.Tell({
         play: Play.Failed({ message: `${game.app.title} is built only from PISCO’s source for now.` }),

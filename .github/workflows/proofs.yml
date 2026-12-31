@@ -40,9 +40,6 @@ concurrency: { group: "proofs-${{ github.ref }}", cancel-in-progress: "${{ githu
 defaults:
   run:
     shell: bash   # (-eo pipefail: a command's failure is not hidden by the tee after it)
-env:
-  # outside ~/tools, which is tests.yml's cache (restored here, never saved)
-  PROOFS_TOOLS: ${{ github.workspace }}/../proofs-tools
 jobs:
   prove:
     runs-on: ubuntu-24.04
@@ -79,9 +76,16 @@ jobs:
             fixtures/*/target
           key: cargo-${{ hashFiles('**/Cargo.lock') }}-${{ hashFiles('crates/**', 'fixtures/**') }}
           restore-keys: cargo-${{ hashFiles('**/Cargo.lock') }}-
+      - name: the provers' archives (caches.yml's, restored)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/tools/proofs/cbmc.deb
+            ~/tools/proofs/tla2tools.jar
+          key: proofs-tools-${{ hashFiles('tools/proofs/setup.sh') }}
       - name: setup
         run: |
-          tools/proofs/setup.sh cbmc tla
+          tools/proofs/setup.sh cbmc tla   # (checks the archives' sha256, the cache's too)
           if [ "$CBMC_LEG" = true ]; then
             sudo apt-get update -q && sudo apt-get install -y -q llvm   # llvm-mc, llvm-objcopy (rv64, a64)
             tools/setup-toolchain.sh wasi   # (the forms' lifted C again as wasm; there when the cache was)
