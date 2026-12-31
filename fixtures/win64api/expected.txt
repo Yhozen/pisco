@@ -74,6 +74,7 @@ a window by the ANSI functions: class yes, title "first" (5), then 1 "second" (6
 a control it has not: text of 0 characters "" (error 1421), set 0 (error 1421); ValidateRect 1; a format no one put on the clipboard 0; SetRect 1: 1 -2 3 4; SetCursor's one before: none, the arrow, none
 the processors: 4 processors in 4 cores, 1 package, 1 node, 1 group; 13 caches: 32 and 32 KiB of data and instructions, 256 KiB, 12288 KiB
 the older form: 4 processors in 4 cores, 1 package, 1 node, 0 group; 13 caches: 32 and 32 KiB of data and instructions, 256 KiB, 12288 KiB
+CPUID's caches are those: yes; lines of 64 bytes: yes; the second level's in leaf 0x80000006 too: yes
 MulDiv: 4 -4 -4 4 2147483647 3; by 0 -1; too large -1
 CharLowerW: "mixed case 123", where it was, an accented letter too: yes; of one character: 0x61 0x7a 0xe9 0x31
 CharUpperW: "MIXED CASE 123", where it was, an accented letter too: yes; of one character: 0x41 0x5a 0xc9 0x31

@@ -44,6 +44,8 @@ These have run by scripts only, most of them without a graphics card, so their s
 | [Strife](docs/strife.md) (2015) | Direct3D 11 | its practice match against bots starts; the hero walks and learns an ability |
 | [Crimsonland](docs/crimsonland.md) (2014) | Direct3D 11 | its first quest, to the end |
 | [Shadow Warrior Classic Redux](docs/shadow-warrior.md) (2013) | OpenGL | the first levels of both episodes, with its owner's Steam |
+| [Duke Nukem 3D: Megaton Edition](docs/duke-nukem-3d-megaton.md) (2013) | OpenGL | the first level, a game saved and loaded, with its owner's Steam |
+| [Super Hexagon](docs/super-hexagon.md) (2012) | Direct3D 11 | rounds of its first level, with its owner's Steam |
 | [Hammerwatch](docs/hammerwatch.md) (2013) | .NET Framework, OpenGL | its menus and first floor |
 | [VVVVVV](docs/vvvvvv.md) (2010) | SDL 2, Direct3D 9 | the intro and its first rooms, a save and a load |
 | [Medal of Honor: Allied Assault's demo](docs/mohaa.md) (2001) | OpenGL | its menus and its level |
@@ -52,8 +54,7 @@ These have run by scripts only, most of them without a graphics card, so their s
 | [Daggerfall](docs/daggerfall.md) (1996) | DOS, VGA | a new character, into the first dungeon |
 
 **What this does not say.** None of these games was played to its end but Desire. The pictures of Gothic on Direct3D 11, both Tomb
-Raiders and BioShock were not compared with those of a Windows PC. [Super Hexagon](docs/super-hexagon.md) and
-[Duke Nukem 3D: Megaton Edition](docs/duke-nukem-3d-megaton.md) build, and were not seen past their question to Steam.
+Raiders and BioShock were not compared with those of a Windows PC.
 How far each recipe is checked, and by which test: [the levels](docs/status.md#levels).
 
 ## Runtimes

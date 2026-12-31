@@ -64,7 +64,7 @@ root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 P=$root/target/release/pisco; T=$root/out/store-test; fail=0
 rm -rf $T; mkdir -p $T/elsewhere
 export PISCO_HOME=$T/home
-export PISCO_PORT=$((20000 + RANDOM % 20000))   # PISCO's one port on this computer (7472) is a port of the test's own here
+export PISCO_PORT=$((20000 + RANDOM % 12000))   # PISCO's one port on this computer (7472) is a port of the test's own here
 cargo build -q --release -p pisco -p pisco-lifter || { echo "cargo build failed"; exit 1; }
 [ -f fixtures/hello/target/i686-pc-windows-msvc/release/hello.exe ] || { echo "skipped: hello's 32-bit build is not there (tests/run.sh build)"; exit 0; }
 bad() { echo "FAIL: $*"; fail=1; }
