@@ -36,6 +36,12 @@ with a Core Ultra 9 290HX (24 cores), all threads reading in a loop, the median 
 <p><code>tests/run.sh clockthreads</code> reads the page's clock from four threads whose clocks are 5 us apart, also beside one 2 s
 ahead and one 2 s behind.</p>
 
+<h3>Strife on a graphics card, until its memory is full <span class="d">2026-12-31</span><span class="tag">PR #705</span></h3>
+<p>Strife's practice match ran on a real graphics card for the first time, played by a scripted mouse in Chrome on an RTX
+5080 Laptop. It draws about 39 frames a second at 1280x720, with nothing left out.</p>
+<p>It does not last. A minute or two into the match the game has used all 4 GB of memory that a 32-bit program can have, and the
+picture stands still. What fills the memory is not known yet, and Strife's page says so.</p>
+
 <h3>Daggerfall's inventory opens, and its player walks backwards and sideways <span class="d">2026-12-31</span><span class="tag">PR #700</span></h3>
 <p>Two things that stopped a player of <a href="docs/daggerfall.md">Daggerfall</a> work now.</p>
 <ul>
