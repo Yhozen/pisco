@@ -10,7 +10,9 @@ printed, how it ended. One thing makes it, one thing sends it, and every place t
 - **The places** are the [debug Worker](../cloud/README.md#debug-runs) and a developer's own computer, while the **collector** runs
   on it.
 
-PISCO Play and `pisco` never set the variable, never start the launcher, and send nothing.
+PISCO Play and `pisco` never set the variable, never start the launcher, and send nothing. A page has the recorder's files
+beside it and loads them only when its own address says `SW_DEBUG_RUN`: whoever writes that in the address of a published
+page makes it send the run's first file to the site it came from, which takes no runs and refuses it, and nothing more is sent.
 
 ```sh
 node tools/debug.mjs run --tag benchmark=forest --tag rays=0 <image> [arguments]   # a run, sent to the places of ~/.pisco/debug.json
@@ -228,10 +230,14 @@ node tools/debug-run.mjs out/debug-runs                  # the same reader
 
 | In the page's address | Is |
 |---|---|
-| `SW_DEBUG_RUN=1` | record this run; or the run's own name |
+| `SW_DEBUG_RUN=1` | record this run; or the run's own name, as `20261231-010203-abcdef`. `0` or nothing: no run. Anything else is said and the app does not start |
 | `SW_DEBUG_TAGS=<name>=<value>,...` | its tags |
 | `mark=<name>=<pattern>` | a moment: the first and every later line the app or the page printed that the pattern finds (more than once). The pattern is read as the address has it: a `+` is a `+`; write `&` as `%26`, `#` as `%23` and `%` as `%25` |
-| `power=ac` or `battery` | the power source, where the browser does not say it (only Chrome's kind does) |
+| `power=ac` or `battery` | the power source, for a browser that does not say it (only Chrome's kind does). It wins over what the browser says |
+| `hitches=<ms>` | from how long a frame is a long one (50 ms; the native host's `SW_GPU_HITCHES` is not read by a page) |
+
+To `tools/run-chrome.mjs` the last three are given as `PAGE='mark=...&power=...'`. A tag, a mark, a power or a run's name that
+is none is said by the page before the app starts, and the app does not start (the page ends with 2), as on the native host.
 
 A phone reaches the server through `tailscale serve`, as it reaches the page: `tools/serve.mjs` listens on this computer alone,
 and takes runs only with `--runs`. A server that takes none refuses the first file, and nothing more is recorded: the game goes on.
@@ -254,15 +260,32 @@ page does:
 | was thrown away by the system while hidden, or crashed | no `end.json`: what came until it was hidden, or until the last sample and the last part of the log |
 
 A page that is left sends its end first and the rest after, so the server prints `debug run: <folder> has its end` and the
-reader may still say `(cut short)` of the same run: both are right.
+reader may still say `(cut short)` of the same run: both are right. The reader says it of a page left before its first sample
+too: what it drew is not there.
+
+What the page says of its run, each once (`debug run: ...`, in the page's own log and the console):
+
+| It says | When |
+|---|---|
+| `<run>: its files go to <address>` | the run began |
+| `<address> refused files/start.json (404: is it tools/serve.mjs --runs?): nothing more is recorded` | the server takes no runs |
+| `... (421: its server takes runs as 127.0.0.1, localhost or a tailnet's name only)` | the page was opened under another name of the computer (`my-mac.local`, an address of the network): `tools/serve.mjs` has no option for more names |
+| `<address> has a run named <run> already: nothing more is recorded` | the address named a run that is there: a page loaded again with the same name |
+| `<address> does not take the files: nothing more is recorded` | 256 files wait for a server that does not answer |
+| `<address> takes no file as large as <file>: it is left out` | one file is over the server's size for it; the run goes on |
+| `<run>: all of it is sent` or `not all of it is sent (<n> files are left)` | the app ended. It waits up to 10 s for the server before the page reports the app's end |
+
+The server keeps nothing more with less than 1 MiB free on the runs' disk (a collector asks for 1 GiB).
 
 Only what the app printed and what the page said through its own log are in the log: not the browser's console, and not what
 the page said before the run was opened (a browser without WebGPU says so before that). A part of the log holds 20,000 lines
-and 4 MiB at most; the lines beyond are counted in `end.json`. A file the server finds too large is left out and said, and the
-run goes on.
+and 4 MiB at most; the lines beyond are counted in `end.json`. A line longer than 65,536 characters is cut there (the launcher
+cuts such a line into lines). A file the server finds too large is left out and said, and the run goes on. The run begins when
+the app's files are fetched and compiled: that time and the page's lines until then are not in it.
 
-A debug run turns on the page's timing of long frames (from 50 ms), in the page and its workers. What that costs in a page was
-not measured: the cost under "What it costs" is the native host's.
+A debug run turns on the page's timing of long frames (from 50 ms), in the page and its workers, and with it the line the page
+writes to the console for each (`gpu: a frame of 95 ms ...`). What that costs in a page was not measured: the cost under "What
+it costs" is the native host's.
 
 It is masked as the native host's is, with one difference: a page does not know this computer's names, so only the folder below
 `Users` or `home` in a path is written as `~`.
@@ -276,19 +299,21 @@ They are named as the Worker names them. A file has its name once it is whole.
 | `files/start.json` | at the start | the tags, the app (name, version, its image's digest), its arguments, the settings below, the computer: system, processor, threads, memory, load, Node's version |
 | `files/gpu.json` | when the app opens its GPU | its name, driver and back end, whether it has ray queries, the window's screen |
 | `samples/<number>.json.gz` | every 10 s, and at the end | below |
-| `files/machine.json` | the launcher, at the start | `power`: whether the computer is on its charger (`ac`) or its battery, and how full that is; `nvidia`: an NVIDIA card's name, driver, watts and degrees, as `nvidia-smi` says them, and only where there is one. `power` is null where the system's own tool does not say |
+| `files/machine.json` | the launcher, at the start; a page, once the browser has said its power | `power`: whether the computer is on its charger (`ac`) or its battery, and how full that is; `nvidia`: an NVIDIA card's name, driver, watts and degrees, as `nvidia-smi` says them, and only where there is one. `power` is null where the system's own tool does not say. A page's has `power` alone |
 | `files/log.txt.gz` | the launcher, at the end | what the app and its host printed, a line each: `<ms since the run began>`, a tab, `1` (its output) or `2` (its errors), a tab, the line. Of more than 16 MiB, the first 4 and the last 12 |
-| `files/log-<number>.txt.gz` | a page, every 30 s and at the end | the same lines, in parts: `1` is what the app printed, `2` what the page said. Of more than 20,000 lines in a part, the first 20,000 |
+| `files/log-<number>.txt.gz` | a page, every 30 s, when it is hidden and at the end | the same lines, in parts: `1` is what the app printed, `2` what the page said in its own log. Of more than 20,000 lines or 4 MiB in a part, the first |
 | `files/<name>` | the launcher, at the end | a file `--add` named, as it is |
-| `files/end.json` | the launcher, last | `code` and `signal`: how the app ended; `seconds`; `marks`: `{ name, at }`, the moments `--mark` found, in ms since the run began; `log`: its lines, and how many were left out; `added`; `power` again; `note`; `last`: its last 20 lines when it did not end with 0, each cut at 2,000 characters; `failed`: why it did not start. `ended` and `seconds` are of the moment the app ended; `late`: the seconds `--most` gave it, when it was ended for taking longer; `part`: the part its figures are read of. `marks_left_out`: the moments beyond the 4,096 kept. A page's own: `left` or `stopped` in place of a code ("A game in a page") |
+| `files/end.json` | the launcher, last; a page writes its own | `code` and `signal`: how the app ended; `seconds`; `marks`: `{ name, at }`, the moments `--mark` found, in ms since the run began; `log`: its lines, and how many were left out; `added`; `power` again; `note`; `last`: its last 20 lines when it did not end with 0, each cut at 2,000 characters; `failed`: why it did not start (in a page's run: what its host said of a crash). `ended` and `seconds` are of the moment the app ended; `late`: the seconds `--most` gave it, when it was ended for taking longer; `part`: the part its figures are read of. `marks_left_out`: the moments beyond the 4,096 kept. A page's own: `left` or `stopped` in place of a code ("A game in a page") |
 
 The first three are the recorder's: a run made by hand has only them. A run without `gpu.json` never drew. A run whose last sample
 has no `"last": true` was cut short, and up to 10 s of it are lost: `end.json` then says how the app ended. A run without `end.json`
-had no launcher, or the launcher itself was ended.
+had no launcher, or the launcher itself was ended; a page's, when the page was thrown away or crashed.
 
 A `start.json` with `"launcher": true` is the launcher's own: of a program of this computer (`"outside": true`), or of an app that
-ended before its host could write one. One with `"page": true` is a page's: its `computer` is what the browser says (its system,
-its own name for itself, the threads, the screen), and its settings are those of the page's address.
+ended before its host could write one. One with `"page": true` is a page's: its `computer` is what the browser says (`system`;
+`agent`, the whole of its name for itself; `threads`; `memory`, which a browser rounds and caps at 8 GiB; `screen` and `ratio`),
+and its settings are those of its own list that the page's address has: `SW_CLOCK`, `SW_PACE`, `SW_ENVIRON`, `scale`, `aniso`,
+`present`, `pipelines`, `warmup`, `foresight`, `pieces`, `storage`, `without`, `pace`, `hitches`.
 
 Of a sample, times are milliseconds since the run began (`start.json`'s `began`) unless said otherwise:
 
@@ -299,16 +324,16 @@ Of a sample, times are milliseconds since the run began (`start.json`'s `began`)
 | `shown` | the same for the frames the window showed; only with `SW_WINDOW` |
 | `page`, `cpu` | how long the page's thread was busy, and the processor time of the whole process. Not in a page's run: a browser says neither |
 | `memory` | bytes: the process's (`process`; null in a page's run), the app's own memory (`app`), and in a page what its scripts hold (`heap`), where the browser says it |
-| `long` | the frames of 50 ms and more (`SW_GPU_HITCHES` sets another length), each with [what it waited for](rendering.md#a-long-frame-named) |
+| `long` | the frames of 50 ms and more (`SW_GPU_HITCHES` sets another length; in a page, `hitches=` in its address), each with [what it waited for](rendering.md#a-long-frame-named) |
 | `total` | counted since the run began, so that a lost sample loses no count: frames, draws, dispatches, errors by kind, pipelines and waits for them, structures for rays, sound |
 
 Every frame's time is kept, not percentiles: those of 10 s cannot be put together into one for a run.
 
 ## What is in them of the person
 
-The settings kept are `SW_GPU_BACKEND`, `SW_GPU_NAME`, `SW_GPU_RAYS`, `SW_GPU_HITCHES`, `SW_WINDOW`, `SW_DISPLAY`, `SW_CLOCK`,
+The settings kept on the native host are `SW_GPU_BACKEND`, `SW_GPU_NAME`, `SW_GPU_RAYS`, `SW_GPU_HITCHES`, `SW_WINDOW`, `SW_DISPLAY`, `SW_CLOCK`,
 `SW_PACE` and `SW_ENVIRON` (what the app is given as its environment: no secret belongs there). The app's files, its saves and its
-shaders are not in them.
+shaders are not in them. A page keeps its own list ("The files", above).
 
 Who the person is, is written as `~` where that can be told: this computer's own names (its user, the user's folder, the computer)
 wherever they stand as a word, and of anybody else the folder below `Users` or `home`, as far as its name's first space. A name

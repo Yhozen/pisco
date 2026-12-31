@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // A static server with the headers shared memory needs (cross-origin isolation).
-// node tools/serve.mjs <port> <dir>... [--capture <out.mp4>] [--shots <dir>] [--parent <pid>] — the first dir is the root;
+// node tools/serve.mjs <port> <dir>... [--capture <out.mp4>] [--shots <dir>] [--runs <folder>] [--parent <pid>] — the first dir is the root;
 // /files/<n>/ maps to the n-th extra dir. With --capture, the page's presented frames (POST /capture/frame) go to
 // ffmpeg at a fixed frame rate by their timestamps (a frame is repeated or dropped so the video runs in real
 // time; a frame smaller than 640 wide is doubled; one of another size than the first is dropped), the audio (POST

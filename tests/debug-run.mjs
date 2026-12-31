@@ -3,7 +3,7 @@
 // with a clock, a back end and a window made up here. No GPU, no app.
 import assert from 'node:assert/strict'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import { masked, maskedIn, maskFor, openRun, tagsOf } from '../web/gpu/debug-run.mjs';
-import { figures, framesOf, readRun, within } from '../tools/debug-run.mjs';
+import { figures, framesOf, readRun, said, within } from '../tools/debug-run.mjs';
 
 const top = fs.mkdtempSync(path.join(os.tmpdir(), 'pisco-debug-run-')); let made = 0;
 const memory = { buffer: { byteLength: 65536 } }, gpu = { name: 'A GPU', driver: '1', backend: 'metal', rays: true };
@@ -47,6 +47,19 @@ try {
     assert.deepEqual(s.total, { presents: 4, draws: 0, dispatches: 2, skipped: {}, errors: { count: 0, kinds: {} }, pipelines: { made: 3, waits: 1, waited: 12.3, longest: 12.3 }, rays: { built: 4, updated: 1, triangles: 10, tops: 2, instances: 7 }, shown: 3, sound: { given: 100, silent: 1 } });
     assert.deepEqual(fs.readdirSync(m.folder, { recursive: true }).sort(), ['files', path.join('files', 'gpu.json'), path.join('files', 'start.json'), 'samples', path.join('samples', '000001.json.gz')]); assert.deepEqual(m.said, []);
     assert.throws(() => openRun({ folder: m.folder, about: {}, say() {} }), /has a run in it/);
+  }
+  { // what the native host says of itself in each sample: the time its thread was busy and its processor time since the sample
+    // before, in ms, and the process's memory. Of the computer, its system and never its name; every setting of its list
+    const all = ['SW_GPU_BACKEND', 'SW_GPU_NAME', 'SW_GPU_RAYS', 'SW_GPU_HITCHES', 'SW_WINDOW', 'SW_DISPLAY', 'SW_CLOCK', 'SW_PACE', 'SW_ENVIRON'];
+    const m = make({ most: 2, env: Object.fromEntries([...all, 'SW_SAVES', 'PATH'].map((k) => [k, 'v'])) }); m.run.drawn({ backend: m.backend, memory, gpu });
+    const busy = Date.now() + 80; let x = 0; while (Date.now() < busy) x += Math.sqrt(x + 1);
+    m.at(1); m.at(2); await new Promise((go) => setTimeout(go, 40)); m.at(3); m.at(4); await m.run.end();
+    const r = readRun(m.folder), [one, two] = r.samples;
+    assert(one.page >= 60 && one.page < 5000, `page ${one.page}`); assert(one.cpu >= 20 && one.cpu < 5000, `cpu ${one.cpu}`); assert(two.page < one.page / 2, `page ${two.page} after ${one.page}`); assert(two.cpu < one.cpu, `cpu ${two.cpu} after ${one.cpu}`);
+    assert(one.memory.process > 16 << 20 && one.memory.process < 2 ** 36, `memory ${one.memory.process}`); assert.equal(one.memory.app, 65536); assert.equal(one.memory.heap, undefined);
+    assert.deepEqual(Object.keys(r.start.settings).sort(), [...all].sort()); assert.equal(r.start.computer.system, process.platform); assert.equal(typeof r.start.computer.load, 'number'); assert.equal(r.start.page, undefined);
+    // (the reader says the process's memory, in GiB)
+    const words = said(m.folder).join('\n'); assert(words.includes(`, ${(r.samples.at(-1).memory.process / 2 ** 30).toFixed(1)} GiB`), words); assert(!words.includes("the app's memory")); assert(!words.includes('in a page'));
   }
   { // more frames than a sample holds: it ends early, and no frame is lost or counted twice between two
     const m = make({ most: 4 }); m.run.drawn({ backend: m.backend, memory, gpu }); let t = 0; const want = [];

@@ -81,8 +81,10 @@
 #            Nothing is fetched. Twenty seconds
 #   debugpage tests/debug-page.mjs: a debug run of a game in a page (docs/debug-runs.md#a-game-in-a-page): the page's recorder
 #            with a place made up (its files in order and once, the power, the marks, the log in parts, a place that puts off,
-#            refuses, has the run already or gives no answer, a page that is left), and with the page's own server
-#            (tools/serve.mjs --runs), whose run the reader reads. No browser: the page's half runs in Node
+#            refuses, has the run already or gives no answer, a page that is hidden, left or stopped, what its address has
+#            wrong), and with the page's own server (tools/serve.mjs --runs: as a kit has it too, and a folder it would serve
+#            back), whose run the reader reads. No browser: the page's half runs in Node. The page itself with a run is in
+#            the chrome step
 #   node     tests/regress.sh: every app in Node (XCL's app and Stockfish too when their files are there)
 #   bench    the benchmark app's checksums against the same work built natively; its five times said with the load
 #            average, and kept in out/bench.txt
@@ -1593,6 +1595,15 @@ chrome() {
     out=$(TIMEOUT=300 node tools/run-chrome.mjs "out/regress-$n/app.wasm" "$exe" 2>&1); pass=$(grep -c '^\[PASS\]' <<<"$out"); bad=$(grep -c '^\[FAIL\]' <<<"$out")
     echo "$n: $pass passed, $bad failed"; { [ "$pass" -gt 0 ] && [ "$bad" = 0 ]; } || ok=1
   done
+  # the page records a debug run when its address asks (docs/debug-runs.md#a-game-in-a-page): its server keeps it, the
+  # reader reads it, with what the app printed and how it ended
+  if [ -f out/regress-hello/app.wasm ]; then
+    local runs=out/regress-hello/debug-runs said; rm -rf "$runs"
+    out=$(SW_DEBUG_RUN=$runs SW_DEBUG_TAGS=test=chrome PAGE='mark=passed=^\[PASS\]' TIMEOUT=300 node tools/run-chrome.mjs out/regress-hello/app.wasm "fixtures/hello/$R/hello.exe" 2>&1)
+    said=$(node tools/debug-run.mjs "$runs" 2>&1)
+    if grep -q 'debug run .*: all of it is sent' <<<"$out" && grep -q 'test=chrome .*, in a page' <<<"$said" && grep -q 'ended with [0-9]* after .*marks: passed' <<<"$said" && ls "$runs"/*/files/log-000001.txt.gz > /dev/null 2>&1; then echo "hello, as a debug run: kept and read"
+    else echo "hello, as a debug run: not as it must be:"; grep 'debug run' <<<"$out" | head -3; head -4 <<<"$said"; ok=1; fi
+  fi
   # the 32-bit apps, when the win32 step has built them
   if [ -f out/hello32/app.wasm ]; then
     out=$(TIMEOUT=300 node tools/run-chrome.mjs out/hello32/app.wasm fixtures/hello/target/i686-pc-windows-msvc/release/hello.exe 2>&1); pass=$(grep -c '^\[PASS\]' <<<"$out")

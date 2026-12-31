@@ -73,7 +73,7 @@ const pooled = new Map(); let pooledCount = 0;   // the pool's and the guest thr
 let line = '';
 const POOL = 32; // guest threads come from workers the page starts ahead of time (see worker.js)
 // &SW_DEBUG_RUN=1: a debug run (web/debug/page.js), loaded only when asked for
-const debugPage = q.get('SW_DEBUG_RUN') ? await import('../debug/page.js').catch((e) => { console.log(`debug run: ${e.message}: nothing is recorded`); return null; }) : null; let debugRun = null;
+const debugPage = (q.get('SW_DEBUG_RUN') ?? '0') !== '0' && q.get('SW_DEBUG_RUN') !== '' ? await import('../debug/page.js').catch((e) => { console.log(`debug run: ${e.message}: nothing is recorded`); return null; }) : null; let debugRun = null;
 const hitches = Math.max(0, +(q.get('hitches') ?? debugPage?.LONG) || 0);   // (the log of long frames: from how many ms, 0: none; a debug run keeps them from 50 ms)
 let ctl, boot, memory, device, dir, drive = null, folder = null, wide = false;   // wide: a 64-bit memory (wasm64)
 // ---- the app's text: a terminal. Lines of cells, a cursor that moves (CR, LF as CR LF, BS, TAB, and the CSI
