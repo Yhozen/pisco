@@ -71,7 +71,7 @@ display = "1280x720"
 
 [files]
 # The game writes its log and its saves in UserData, stops when the folder is not there, and never makes it (it imports
-# no function that does). A copy of the game that was never run, or was zipped, has none: this file makes the folder
+# no function that does). Steam makes it when it installs the game; a copy that was zipped may have none: this file makes it
 'C:\Program Files\Steam\steamapps\common\Super Meat Boy\UserData\readme.txt' = "The game keeps its log and its saves in this folder."
 
 [registry]

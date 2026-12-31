@@ -43,7 +43,7 @@ These have run by scripts only, most of them without a graphics card, so their s
 
 | Game | Draws with | How far |
 |---|---|---|
-| [Strife](docs/strife.md) (2015) | Direct3D 11 | its practice match against bots starts; the hero walks and learns an ability |
+| [Strife](docs/strife.md) (2015) | Direct3D 11 | its practice match against bots starts; the hero walks and learns an ability; its memory is full after a minute or two |
 | [Crimsonland](docs/crimsonland.md) (2014) | Direct3D 11 | its first quest, to the end |
 | [Shadow Warrior Classic Redux](docs/shadow-warrior.md) (2013) | OpenGL | the first levels of both episodes, with its owner's Steam |
 | [Duke Nukem 3D: Megaton Edition](docs/duke-nukem-3d-megaton.md) (2013) | OpenGL | the first level, a game saved and loaded, with its owner's Steam |
