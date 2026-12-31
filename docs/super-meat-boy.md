@@ -106,4 +106,4 @@ looked at: 1-1 played to its goal, 1-2 begun and its walls climbed. After 1-1 th
 - **Steam's achievements, leaderboards and level portal's downloads.**
 - **What Windows does** with a depth buffer smaller than the target, and with an ADPCM block cut by the end of a buffer: both
   are read from what this game does, not measured there.
-- **The levels after 1-2**, its replays and its level editor were not tried.
+- **The levels after 1-2** and its level editor were not tried.
