@@ -25,6 +25,10 @@ is for games with a hundred of them a frame. On a Mac it cost a game with few a 
 <li><b>Windows and Linux are as they were.</b></li>
 </ul>
 
+<h3>pisco upgrade <span class="d">2026-12-31</span><span class="tag">PR #713</span></h3>
+<p>Run <code>pisco upgrade</code> to update a copy installed by <code>install.sh</code>. It checks the latest stable release against
+<code>SHA256SUMS</code> and switches to the new kit only after unpacking it. The old kit, installed apps and saves stay in place.</p>
+
 <h3>Older games' frames wait for the display's own refreshes <span class="d">2026-12-31</span><span class="tag">PR #708</span></h3>
 <p>In a page, Direct3D 9's <code>Present</code>, DirectDraw's <code>Flip</code> and <code>WaitForVerticalBlank</code>, DXGI's <code>WaitForVBlank</code> and a .NET game's
 swap interval waited by a 60 Hz clock. It drifts through the display's refreshes: some frames stayed for two, others were
