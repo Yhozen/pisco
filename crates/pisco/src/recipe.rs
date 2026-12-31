@@ -623,8 +623,8 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
 /// form: it would be shipped, and every pipeline still made at its draw, without a word.
 /// The page reads its own record at an app's first pipeline state (GPU_R_PSO; web/gpu/backend.js startWarm). Only
 /// Direct3D 11, Direct3D 12 and Vulkan send one: the runtimes of base/windows-x64 and base/xbox-series, and
-/// base/windows-x86's d3d11 library. Direct3D 9's record is read by base/windows-x86's d3d9 library. That base's
-/// OpenGL draws through the explicit records, as Direct3D 9 does, and reads no record. A recipe with d3d9 and d3d11
+/// base/windows-x86's d3d11 library. Direct3D 9's record is read by base/windows-x86's d3d9 library. The
+/// OpenGL of both bases draws through the explicit records, as Direct3D 9 does, and reads no record. A recipe with d3d9 and d3d11
 /// may draw with either (BioShock Remastered asks Direct3D 9 about the adapter and draws with Direct3D 11): both pass.
 /// The error goes after the file's name.
 fn pipelines_record(first: &str, platform: &str, libraries: &[String]) -> R<()> {

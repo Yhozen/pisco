@@ -143,9 +143,12 @@ source = '''
   b8<sz> ffd0 83f82b 0f85>fail b8<st> ffd0 3d90909068 0f85>fail c705<sh+1>07000000 31c9 b8<sx> ffd0 83f807 0f85>fail
   b8<sh+1> bb08000000 e8>patch 31c9 b8<sx> ffd0 83f808 0f85>fail e9>son align: sx: e8>sy c3 align:
   sy: 53 51 31c9 sh: b8e80f0000 00c9 bb909090b8 59 5b c3 align: st: b890909068 c3 sz: 909090 b82b000000 c3 align: son:
-  bd1f000000                          ; 31: loop, loope and jcxz with the prefix 67h count in CX, and leave the rest of ECX
+  bd1f000000                          ; 31: loop, loope, loopne and jcxz with the prefix 67h count in CX, and leave the rest of ECX
   b903000100 31c0 lx: 40 67e2fc 83f803 0f85>fail 81f900000100 0f85>fail 67e302 eb05 b801000000
   83f801 0f85>fail 6631c9 6649 41 66b90200 31c0 ly: 39c0 67e1fb 6685c9 0f85>fail
+  b902000100 31c0 lz: 40 67e0fc 83f802 0f85>fail 81f900000100 0f85>fail                    ; loopne, to the count's end
+  b902000100 31c0 67e002 eb05 e9>fail 81f901000100 0f85>fail                               ; loopne with ZF: no jump
+  b902000100 83c801 67e102 eb05 e9>fail 81f901000100 0f85>fail                             ; loope without ZF: no jump
 '''.replace("SELECTOR", selector) + end
 stops = {   # what each writes is no field and no instruction lifted beside the linked one
     "stop-jump": "bd01000000 66c705<L>0f85 31c0 L: 0f84>fail",                                    # je made jne
