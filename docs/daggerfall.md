@@ -99,9 +99,9 @@ Chrome, at 60 frames a second on the virtual clock (`SW_CLOCK=16667`).
   memory it allocated, and calls it. No lifted code matches it, and the log says "indirect call or jump to ..., which
   is no lifted function".
 - **Walking backwards and sideways, and blows with the mouse.** The keys for backwards and sideways move nothing, and
-  a slow stroke of the mouse does nothing, while one within a frame strikes. The likely cause, from the game's code: it
-  draws as many frames as it can and works out each step from the frame's time. A step of 1 unit backwards is
-  1 * 255 / 256, rounded down to 0; forward it stays 1. Nothing caps the frame rate yet, and a lower one was not tried.
+  a slow stroke of the mouse does nothing, while one within a frame strikes. In the game's code a step backwards is `step * 255 / 256`, rounded down, and one forwards
+  `step * 255 / 220`: a step of 1 unit becomes 0 backwards and stays 1 forwards. Why the step is so small here is not
+  known. The virtual clock (`SW_CLOCK=16667`) does not change it.
 
 ## Sound
 
