@@ -299,6 +299,15 @@ page that is not seen) is waited for once, 50 ms past the refresh; the runtime t
 A 64-bit Windows app's Vulkan buffer that copies only write, in memory the app maps, has \`GPU_RESOURCE_READ_LATE\` as
 Direct3D 12's read back heaps do (since 2026-12-29), by the same rule.
 
+When its device is lost, the host sets \`GPU_H_LOST\` to 1 and reads the ring on: what the records after that ask of guest
+memory is not written, the words, the presents and the fences move all the same, and the flag is set before they pass the first record of which that
+is so. The runtime then answers: Direct3D 11's Map to read a texture or a staging buffer, and \`GetDeviceRemovedReason\`,
+with \`DXGI_ERROR_DEVICE_REMOVED\` (its queries still get an answer, its Present still succeeds), and no new device is made;
+Direct3D 12's \`GetDeviceRemovedReason\` and \`D3D12CreateDevice\` the same (its Present still succeeds too, and its fences count on:
+Windows answers \`DXGI_ERROR_DEVICE_REMOVED\` in both APIs, and \`UINT64_MAX\` for a fence's value); Direct3D 9's \`GetRenderTargetData\`, \`Reset\` and \`CreateDevice\` with
+\`D3DERR_DEVICELOST\` and \`TestCooperativeLevel\` with \`D3DERR_DRIVERINTERNALERROR\`, as the device does not come back; OpenGL's \`glReadPixels\` and \`glGetTexImage\` write nothing, and
+\`glGetError\` says \`GL_CONTEXT_LOST\` once after each. A Vulkan program is not told yet, nor one of DirectDraw or Direct3D 6: a surface it locks or copies from then has old bytes. A host that does not know the word leaves it 0 (since 2026-12-25).
+
 The host also says in the header what its device can do: \`GPU_H_FEATURES\`, set before it reads the first record.
 \`GPU_FEATURE_BC\` says that textures of the block-compressed formats can be made; OpenGL's S3TC textures are sent as
 their blocks where it is set, and decoded by the runtime where it is not (as with a host that does not know the word).

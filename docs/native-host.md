@@ -90,6 +90,10 @@ Its parts are `rt/gdk/d3d12_rays.c` (the state object), `web/gpu/rays-pipeline.j
 name of the shader) and `rays-join.js` (the shader, made by `tools/shader-prep.mjs`). Our own program, `fixtures/d3d12/pipeline.c`,
 prints what NVIDIA's and Intel's drivers do.
 
+**A lost device is told** as in the page (`GPU_H_LOST`, [spec/host.md](spec/host.md)). wgpu does not answer a map it could not
+wait for, so `native.mjs` answers all that waits once the loss is said, and what is asked after it. `device.destroy()` loses the
+device on purpose: `tests/gfx/device-lost.sh` does so where the add-on and a GPU are. No driver was seen to lose one here.
+
 **A pipeline's values are written into the WGSL.** Where a pipeline sets overrides, the add-on makes them constants first. naga 31 puts
 them in itself otherwise, and four shaders of Metro Exodus came out broken ("Expression can't be introduced").
 

@@ -70,7 +70,7 @@ export async function startNative({ memory, ring, wide, read, log, capture = nul
   return {
     backend: s, device, features, get errors() { return s.errors.count; },
     // (what an app that ends has still to give: the frames read back, the GPU's last work)
-    settled: async () => { await s.settled(); await device.queue.onSubmittedWorkDone(); await run?.end(); },
+    settled: async () => { await s.settled(); await device.queue.onSubmittedWorkDone().catch(() => {}); await run?.end();   /* (a lost device: it never is) */ },
     summary: () => `gpu: ${s.presents} frames, ${s.draws} draws, ${s.pipelines} pipelines (${statsLine(s.pipes)}), ${s.errors.count} errors${Object.keys(s.skipped).length ? `; skipped ${JSON.stringify(s.skipped)}` : ''}${s.errors.count ? `; ${JSON.stringify(s.errors.kinds)}` : ''}`,
     sent: () => [s.sent?.frames ? s.sentLine() : '', window?.summary()].filter(Boolean).join('; '), queriesLine: () => s.queriesLine?.(), pipelinesLine: () => s.computeLine?.(), raysLine: () => s.raysLine?.(),
   };
