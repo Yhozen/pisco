@@ -29,10 +29,11 @@ const dev = Command.make(
       }
 
       yield* Console.log(`the site, as deployed, with a local bucket: ${url}/`);
-      yield* Effect.never;
+
+      return yield* Effect.never;
     });
 
-    yield* run.pipe(Effect.provide(Layer.provideMerge(localStore, LocalSite.on(port))));
+    return yield* run.pipe(Effect.provide(Layer.provideMerge(localStore, LocalSite.on(port))));
   }),
 ).pipe(Command.withDescription("Run the site's Worker locally (miniflare), with a tree put in its local bucket"));
 

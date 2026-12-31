@@ -16,7 +16,8 @@ use std::path::{Path, PathBuf};
 
 pub fn home() -> PathBuf {
     if let Some(h) = std::env::var_os("PISCO_HOME") { return h.into(); }
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| ".".into())).join(".pisco")
+    // (Windows names it USERPROFILE)
+    PathBuf::from(std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).unwrap_or_else(|| ".".into())).join(".pisco")
 }
 fn io<T>(r: std::io::Result<T>, what: &Path) -> R<T> { r.map_err(|e| format!("{}: {e}", what.display())) }
 

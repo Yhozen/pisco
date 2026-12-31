@@ -1,0 +1,6 @@
+patches: drawn
+patches: gpu at 8,8: 255 0 51 255
+patches: gpu at 40,40: 0 255 51 255
+patches: gpu at 60,8: 0 0 0 255
+patches: gpu at 8,60: 0 0 0 255
+patches: gpu 2304 pixels of 4096

@@ -6,6 +6,8 @@ GetSystemDirectoryW: "C:\WINDOWS\system32" (19); in 5 characters: 20
 RegCreateKeyExA: 0, disposition 1; again: 0, disposition 2
 ShowWindow(1, SW_SHOW): 1:ACTIVATEAPP(1) 1:NCACTIVATE(1) 1:ACTIVATE(1, window 0) 1:SETFOCUS(window 0); in front 1, active 1, focus 1
 the same again: nothing; in front 1, active 1, focus 1
+a thread in GetMessageW: waited, 0x8000(2) for its window, 0x8001(5) for the thread, 0x12(6) ends it; ended
+PeekMessageW on the first thread: 0x8000(1) 0x8000(3) 0x8000(4) of the thread; PostThreadMessageW to no thread: 0 (error 1444); after PostQuitMessage(7) GetMessageW: 0, 0x12(7)
 SetPriorityClass: 1; of a class there is not: 0 (error 87)
 WaitForMultipleObjectsEx of two events, the second set: any 1, all 258
 CoCreateInstance of a class there is not: REGDB_E_CLASSNOTREG, NULL; again: REGDB_E_CLASSNOTREG, NULL

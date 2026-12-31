@@ -46,7 +46,7 @@ export const storePage = async (request: Request, env: Env, pathname: string): P
     return page;
   }
 
-  // The Worker's own files (the logo, the Soon page).
+  // The Worker's own files (the logo).
   const own = await env.ASSETS.fetch(request);
 
   return own.status === 404 ? notFound(request, env.BUCKET) : withIsolation(own);

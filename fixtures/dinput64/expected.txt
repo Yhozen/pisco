@@ -1,0 +1,162 @@
+DirectInput8Create 0x00000000, made 1
+keyboard: CreateDevice 0x00000000, made 1
+keyboard: Acquire with no format 0x80070057
+keyboard: SetDataFormat of 24 bytes 0x80070057, of 32 0x00000000
+keyboard: SetCooperativeLevel of no window 0x80070006, of ours 0x00000000
+keyboard: GetDeviceState before Acquire 0x8007000c
+keyboard: SetProperty of the buffer 0x00000000, GetProperty 0x00000000, 16
+key 0x01: Esc
+key 0x02: 1
+key 0x03: 2
+key 0x04: 3
+key 0x05: 4
+key 0x06: 5
+key 0x07: 6
+key 0x08: 7
+key 0x09: 8
+key 0x0a: 9
+key 0x0b: 0
+key 0x0c: -
+key 0x0d: =
+key 0x0e: Backspace
+key 0x0f: Tab
+key 0x10: Q
+key 0x11: W
+key 0x12: E
+key 0x13: R
+key 0x14: T
+key 0x15: Y
+key 0x16: U
+key 0x17: I
+key 0x18: O
+key 0x19: P
+key 0x1a: [
+key 0x1b: ]
+key 0x1c: Enter
+key 0x1d: Ctrl
+key 0x1e: A
+key 0x1f: S
+key 0x20: D
+key 0x21: F
+key 0x22: G
+key 0x23: H
+key 0x24: J
+key 0x25: K
+key 0x26: L
+key 0x27: ;
+key 0x28: '
+key 0x29: `
+key 0x2a: Shift
+key 0x2b: \
+key 0x2c: Z
+key 0x2d: X
+key 0x2e: C
+key 0x2f: V
+key 0x30: B
+key 0x31: N
+key 0x32: M
+key 0x33: ,
+key 0x34: .
+key 0x35: /
+key 0x36: Right Shift
+key 0x37: *
+key 0x38: Alt
+key 0x39: Space
+key 0x3a: Caps Lock
+key 0x3b: F1
+key 0x3c: F2
+key 0x3d: F3
+key 0x3e: F4
+key 0x3f: F5
+key 0x40: F6
+key 0x41: F7
+key 0x42: F8
+key 0x43: F9
+key 0x44: F10
+key 0x45: Num Lock
+key 0x46: Scroll Lock
+key 0x47: Num 7
+key 0x48: Num 8
+key 0x49: Num 9
+key 0x4a: -
+key 0x4b: Num 4
+key 0x4c: Num 5
+key 0x4d: Num 6
+key 0x4e: +
+key 0x4f: Num 1
+key 0x50: Num 2
+key 0x51: Num 3
+key 0x52: Num 0
+key 0x53: Num Del
+key 0x56: \
+key 0x57: F11
+key 0x58: F12
+key 0x7e: F15
+key 0x90: Prev Track
+key 0x99: Next Track
+key 0x9c: Num Enter
+key 0x9d: Right Ctrl
+key 0xa0: Mute
+key 0xa1: Calculator
+key 0xa2: Play/Pause
+key 0xa4: Media Stop
+key 0xae: Volume -
+key 0xb0: Volume +
+key 0xb2: Web/Home
+key 0xb5: Num /
+key 0xb7: Prnt Scrn
+key 0xb8: Right Alt
+key 0xc5: Pause
+key 0xc7: Home
+key 0xc8: Up
+key 0xc9: Page Up
+key 0xcb: Left
+key 0xcd: Right
+key 0xcf: End
+key 0xd0: Down
+key 0xd1: Page Down
+key 0xd2: Insert
+key 0xd3: Delete
+key 0xdb: Left Windows
+key 0xdc: Right Windows
+key 0xdd: Application
+key 0xde: Power
+key 0xdf: Sleep
+key 0xe3: Wake
+key 0xe5: Search
+key 0xe6: Favorites
+key 0xe7: Refresh
+key 0xe8: Web Stop
+key 0xe9: Forward
+key 0xea: Back
+key 0xeb: My Computer
+key 0xec: Mail
+key 0xed: Media
+keyboard: Acquire 0x00000000, again 0x00000001
+keyboard: GetDeviceState 0x00000000, of a wrong size 0x80070057
+keyboard: GetDeviceData of items of 24: 0x00000000, of 20 0x80070057
+keyboard: QueryInterface 0x00000000, the same 1
+keyboard: Unacquire 0x00000000, again 0x00000001, Release 0
+mouse: CreateDevice 0x00000000, made 1
+mouse: Acquire with no format 0x80070057
+mouse: SetDataFormat of 24 bytes 0x80070057, of 32 0x00000000
+mouse: SetCooperativeLevel of no window 0x80070006, of ours 0x00000000
+mouse: GetDeviceState before Acquire 0x8007000c
+mouse: SetProperty of the buffer 0x00000000, GetProperty 0x00000000, 16
+mouse: Acquire 0x00000000, again 0x00000001
+mouse: GetDeviceState 0x00000000, of a wrong size 0x80070057
+mouse: GetDeviceData of items of 24: 0x00000000, of 20 0x80070057
+mouse: QueryInterface 0x00000000, the same 1
+mouse: Unacquire 0x00000000, again 0x00000001, Release 0
+mouse 2: CreateDevice 0x00000000, made 1
+mouse 2: Acquire with no format 0x80070057
+mouse 2: SetDataFormat of 24 bytes 0x80070057, of 32 0x00000000
+mouse 2: SetCooperativeLevel of no window 0x80070006, of ours 0x00000000
+mouse 2: GetDeviceState before Acquire 0x8007000c
+mouse 2: SetProperty of the buffer 0x00000000, GetProperty 0x00000000, 16
+mouse 2: Acquire 0x00000000, again 0x00000001
+mouse 2: GetDeviceState 0x00000000, of a wrong size 0x80070057
+mouse 2: GetDeviceData of items of 24: 0x00000000, of 20 0x80070057
+mouse 2: QueryInterface 0x00000000, the same 1
+mouse 2: Unacquire 0x00000000, again 0x00000001, Release 0
+Release 0

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The desktop around a 64-bit Windows app's window (first for ezEngine: docs/ezengine.md): one monitor of 1920x1080 at
-// 96 dpi and its one mode, the system's metrics and settings, the cursor (shown, free, moved by the mouse and the
+// 60 Hz, or as large and as fast as the host says the real one is (SW_DISPLAY), at 96 dpi and its one mode, the system's metrics and settings, the cursor (shown, free, moved by the mouse and the
 // app), the keyboard and the mouse as raw input and as the legacy messages, the machine's memory and times, the user's
 // name and folders, CLSIDs read from text, shlwapi's memory stream, and the event tracing (ETW) and job APIs,
 // which answer that they are not there.
@@ -13,7 +13,9 @@
 
 // HMONITOR1: the one screen's handle, the same that DXGI's output gives in its DXGI_OUTPUT_DESC
 // (rt/windows/dxgi_swapchain.c): a game matches its monitors to DXGI's outputs by it
-enum { SCREEN_W = 1920, SCREEN_H = 1080, HMONITOR1 = 0x00010001 };
+enum { HMONITOR1 = 0x00010001 };
+#include "screen.h"
+s32 SCREEN_W = 1920, SCREEN_H = 1080; u32 SCREEN_HZ = 60;
 static void put_wide(u64 to, const char *s, u32 max) { u32 i = 0; for (; s[i] && i + 1 < max; i++) M16(to + 2 * i) = (u8)s[i]; M16(to + 2 * i) = 0; }
 
 // ---- the monitor ----
@@ -21,6 +23,7 @@ IMP(user32, GetSystemMetrics) {
   switch ((s32)ARG(0)) {
   case 0: case 16: case 78: RET(SCREEN_W); return;   // SM_CXSCREEN, SM_CXFULLSCREEN, SM_CXVIRTUALSCREEN
   case 1: case 17: case 79: RET(SCREEN_H); return;   // SM_CYSCREEN, SM_CYFULLSCREEN, SM_CYVIRTUALSCREEN
+  case 13: case 14: RET(32); return;                  // SM_CXCURSOR, SM_CYCURSOR: what CreateCursor is to be given
   case 19: RET(1); return;                            // SM_MOUSEPRESENT
   case 43: RET(3); return;                            // SM_CMOUSEBUTTONS
   case 75: RET(1); return;                            // SM_MOUSEWHEELPRESENT
@@ -51,8 +54,8 @@ IMP(user32, GetWindowLongA) { imp_user32_GetWindowLongPtrW(c); R[RAX] = (u32)R[R
 // The screen, for rt/gdk/window.c: where a window is maximised, and the largest a framed window becomes
 void rt_window_screen(s32 *w, s32 *h) { *w = SCREEN_W; *h = SCREEN_H; }
 // and for DXGI (rt/windows/dxgi_swapchain.c): the screen user32 tells of is the adapter's one output, with its modes,
-// as on a PC with one monitor (a game that lists its monitors by DXGI's outputs finds the same one). Resizing a window
-// to a mode and full screen are not here, so ResizeTarget and SetFullscreenState still do what they did
+// as on a PC with one monitor (a game that lists its monitors by DXGI's outputs finds the same one). A window
+// takes the size of a mode (ResizeTarget: rt/gdk/window.c); full screen is not here, so SetFullscreenState still does what it did
 void rt_screen_size(u32 *w, u32 *h) { *w = SCREEN_W; *h = SCREEN_H; }
 // (hdc, clip rect, procedure, data): the procedure is called once, for the one monitor (its rectangle in guest memory)
 IMP(user32, EnumDisplayMonitors) {
@@ -104,7 +107,7 @@ IMP(user32, EnumDisplaySettingsW) {
   u32 i = (u32)ARG(1); u64 d = ARG(2);
   if (i != 0 && i < 0xFFFFFFFEu) { RET(0); return; }
   memset((void *)GP(d), 0, 220); put_wide(d, "PISCO WebGPU display", 32); M16(d + 68) = 220;
-  M32(d + 72) = 0x40000 | 0x80000 | 0x100000 | 0x400000; M32(d + 168) = 32; M32(d + 172) = SCREEN_W; M32(d + 176) = SCREEN_H; M32(d + 184) = 60;
+  M32(d + 72) = 0x40000 | 0x80000 | 0x100000 | 0x400000; M32(d + 168) = 32; M32(d + 172) = SCREEN_W; M32(d + 176) = SCREEN_H; M32(d + 184) = SCREEN_HZ;
   RET(1);
 }
 // The same with a DEVMODEA: size (+36), fields (+40), bits per pixel (+104), width (+108), height (+112), frequency (+120); 156 bytes
@@ -112,7 +115,7 @@ IMP(user32, EnumDisplaySettingsA) {
   u32 i = (u32)ARG(1); u64 d = ARG(2);
   if (i != 0 && i < 0xFFFFFFFEu) { RET(0); return; }
   memset((void *)GP(d), 0, 156); strcpy(GSTR(d), "PISCO WebGPU display"); M16(d + 36) = 156;
-  M32(d + 40) = 0x40000 | 0x80000 | 0x100000 | 0x400000; M32(d + 104) = 32; M32(d + 108) = SCREEN_W; M32(d + 112) = SCREEN_H; M32(d + 120) = 60;
+  M32(d + 40) = 0x40000 | 0x80000 | 0x100000 | 0x400000; M32(d + 104) = 32; M32(d + 108) = SCREEN_W; M32(d + 112) = SCREEN_H; M32(d + 120) = SCREEN_HZ;
   RET(1);
 }
 IMP(user32, EnumDisplaySettingsExW) { imp_user32_EnumDisplaySettingsW(c); }
@@ -134,31 +137,49 @@ IMP(user32, SystemParametersInfoW) {
   else if (p && (a == 0x10 || a == 0x2A || a == 0x3A || a == 0x34 || a == 0x32)) M32(p) = 0;
   RET(1);
 }
+IMP(user32, SystemParametersInfoA) { imp_user32_SystemParametersInfoW(c); }   // (none of the answers above is text)
 IMP(user32, GetDoubleClickTime) { RET(500); }
 IMP(user32, MessageBeep) { RET(1); }
 IMP(user32, SetProcessDPIAware) { RET(1); }
+// the common controls' window classes and GDI+ are asked for at a program's start: said to be there, and each function
+// that would then make or draw something is not answered (its name stops a strict run)
+IMP(comctl32, InitCommonControlsEx) { u64 p = ARG(0); RET(p && M32(p) == 8); }   // INITCOMMONCONTROLSEX
+IMP(gdiplus, GdiplusStartup) { // (&token, input, output or null); Ok 0, InvalidParameter 2, UnsupportedGdiplusVersion 17
+  if (!ARG(0) || !ARG(1)) { RET(2); return; }
+  u32 v = M32(ARG(1)); if (v < 1 || v > 3) { RET(17); return; }
+  M64(ARG(0)) = 0x6D100001; if (ARG(2)) { M64(ARG(2)) = 0; M64(ARG(2) + 8) = 0; } RET(0);
+}
+IMP(gdiplus, GdiplusShutdown) {}
 IMP(user32, SetProcessDpiAwarenessContext) { RET(1); }
 
 // ---- the cursor: shown, free to leave the window. The mouse's motion moves it (rt_window_input below), and so
 // does the app; it starts at the centre of the first window. GetCursorPos (rt/gdk/window.c) reads it. ----
 static s32 cursor_shown;
-static s32 cursor_x = SCREEN_W / 2, cursor_y = SCREEN_H / 2; static int cursor_placed;
+static s32 cursor_x, cursor_y; static int cursor_placed;
 static pthread_mutex_t input_lock = PTHREAD_MUTEX_INITIALIZER;   // the cursor, the raw input devices and records
-static s32 clip[4] = {0, 0, SCREEN_W, SCREEN_H};   // ClipCursor's rectangle: the cursor stays inside it
+static s32 clip[4];   // ClipCursor's rectangle: the cursor stays inside it
+static __attribute__((constructor)) void the_screen(void) {   // (before main, so before any thread but the first)
+  rt_host_display(&SCREEN_W, &SCREEN_H, &SCREEN_HZ);
+  cursor_x = SCREEN_W / 2; cursor_y = SCREEN_H / 2; clip[2] = SCREEN_W; clip[3] = SCREEN_H;
+}
 static void cursor_clamp(void) {
   if (cursor_x < clip[0]) cursor_x = clip[0]; if (cursor_x >= clip[2]) cursor_x = clip[2] - 1;
   if (cursor_y < clip[1]) cursor_y = clip[1]; if (cursor_y >= clip[3]) cursor_y = clip[3] - 1;
 }
 // The pointer the page draws (rt/input.c's input_pointer): the cursor of SetCursor, over the window in front, while
 // the display count is 0 or more and no DirectInput mouse is exclusive. None until the program has set one: no
-// WM_SETCURSOR is sent, and a class's cursor is not looked at. (input_lock held)
+// WM_SETCURSOR is sent, and a class's cursor is not looked at; and none for a cursor made blank. (input_lock held)
+int win32_cursor_shows(u32 cursor), win32_cursor_gone(u32 cursor);   // rt/windows/user32_more.c
 void rt_window_origin(u64 h, s32 *x, s32 *y);   // rt/gdk/window.c
 void rt_window_size(u64 h, u32 *w, u32 *ht);
 static u64 cursor_now, cursor_front;   // SetCursor's last; the window in front when the input was last delivered
+static int cursor_drawn;   // whether SetCursor's last shows anything: asked then, as the program may destroy it while it is set
 static void cursor_tell(void) {
   s32 ox = 0, oy = 0; u32 w = 0, h = 0;
   if (cursor_front) { rt_window_origin(cursor_front, &ox, &oy); rt_window_size(cursor_front, &w, &h); }
-  input_pointer(cursor_now && cursor_shown >= 0 && !input_mouse_exclusive, cursor_x - ox, cursor_y - oy, w, h);
+  int drawn = cursor_drawn && cursor_shown >= 0 && !input_mouse_exclusive;
+  static int said; if (rt_trace && drawn != said) rt_log("the pointer is %s", drawn ? "drawn" : "not drawn"); said = drawn;
+  input_pointer(drawn, cursor_x - ox, cursor_y - oy, w, h);
 }
 void rt_window_cursor(s32 *x, s32 *y) { pthread_mutex_lock(&input_lock); *x = cursor_x; *y = cursor_y; pthread_mutex_unlock(&input_lock); }
 IMP(user32, ShowCursor) { pthread_mutex_lock(&input_lock); s32 n = cursor_shown += ARG(0) ? 1 : -1; cursor_tell(); pthread_mutex_unlock(&input_lock); RET((u32)n); }   // the display count
@@ -187,8 +208,9 @@ IMP(user32, mouse_event) {
   if (flags & 1) { pthread_mutex_lock(&input_lock); cursor_x += (s32)ARG(1); cursor_y += (s32)ARG(2); cursor_clamp(); pthread_mutex_unlock(&input_lock); }
 }
 IMP(user32, SetCursor) { // (cursor, 0 for none): the one before. The page draws an arrow for any
+  if (win32_cursor_gone((u32)ARG(0))) { SET_LAST_ERROR(1402); RET(0); return; }   // one that was destroyed is refused, and the one that is set stays
   pthread_mutex_lock(&input_lock);
-  u64 was = cursor_now; cursor_now = ARG(0);
+  u64 was = cursor_now; cursor_now = ARG(0); cursor_drawn = win32_cursor_shows((u32)cursor_now);
   if (rt_trace && was != cursor_now) rt_log("SetCursor 0x%llx", (unsigned long long)cursor_now);
   cursor_tell();
   pthread_mutex_unlock(&input_lock);
@@ -294,6 +316,7 @@ static void deliver(u64 fg);
 // reads the queue, with the window in front.
 void rt_window_input(u64 fg) {
   input_poll();
+  if (fg && input_close_asked()) rt_window_post(fg, 0x10, 0, 0);   // WM_CLOSE
   pthread_mutex_lock(&input_lock);
   if (!reads_queue(&this_thread) && reader_count < 16) queue_readers[reader_count++] = &this_thread;
   deliver(fg);
@@ -391,7 +414,7 @@ static u32 queue_status(Cpu *c) {
     u64 sp = R[RSP]; R[RSP] -= 48; M64(R[RSP] + 40) = 0;   // PM_NOREMOVE (the fifth argument, on the stack)
     imp_user32_PeekMessageW(c);
     R[RSP] = sp;
-    if (R[RAX]) { u32 msg = M32(m + 8); st |= msg >= 0x100 && msg <= 0x109 ? 1 : msg == 0x200 ? 2 : msg > 0x200 && msg <= 0x20E ? 4 : msg == WM_INPUT ? 0x400 : 8; }
+    if (R[RAX]) { u32 msg = M32(m + 8); st |= msg >= 0x100 && msg <= 0x109 ? 1 : msg == 0x200 ? 2 : msg > 0x200 && msg <= 0x20E ? 4 : msg == WM_INPUT ? 0x400 : msg == 0xF ? 0x20 : 8; }
     R[RCX] = save[0]; R[RDX] = save[1]; R[8] = save[2]; R[9] = save[3]; R[RAX] = save[4];
     free((void *)GP(m));
   }
@@ -466,6 +489,7 @@ IMP(user32, GetKeyNameTextW) { RET(key_name_text(c, 1)); }
 IMP(user32, GetKeyNameTextA) { RET(key_name_text(c, 0)); }
 // The keyboard layout: one, US English (HKL 0x04090409), whose keys are rt/input.c's
 IMP(user32, GetKeyboardLayout) { RET(0x04090409); }
+IMP(user32, LoadKeyboardLayoutA) { RET(0x04090409); }   // the one layout there is, whatever was asked for
 // (BYTE[256]): each virtual key's state, 0x80 when it is down (the toggles' low bits are not kept)
 IMP(user32, GetKeyboardState) {
   input_poll(); const u8 *k = input_keys(); u8 *out = (u8 *)GP(ARG(0));
@@ -601,7 +625,6 @@ static u32 register_message(Cpu *c, char *name) {
 }
 IMP(user32, RegisterWindowMessageA) { RET(register_message(c, strdup(GSTR(ARG(0))))); }
 IMP(user32, RegisterWindowMessageW) { RET(register_message(c, rt_narrow(GWSTR(ARG(0))))); }
-IMP(user32, DestroyCursor) { RET(1); }   // cursors are handles nothing draws (LoadCursor's are shared and stay)
 // Clipboard formats registered by name: numbers from the same table as the messages' (Windows' atoms)
 IMP(user32, RegisterClipboardFormatW) { RET(register_message(c, rt_narrow(GWSTR(ARG(0))))); }
 IMP(user32, GetMenu) { RET(0); }   // (window): no window here has a menu
@@ -743,6 +766,14 @@ IMP(kernel32, FindResourceW) {
 }
 IMP(kernel32, LoadResource) { const ModuleDef *m = ARG(0) ? rt_module_of(ARG(0)) : &rt_modules[0]; if (!m || !ARG(1)) { SET_LAST_ERROR(1812); RET(0); return; } RET(m->base + M32(ARG(1))); }   // (module, entry): the bytes
 IMP(kernel32, LockResource) { RET(ARG(0)); }
+// (module, name): a bitmap of the program's resources (RT_BITMAP 2). The answer for one that is not there; one that is
+// there is not made here, which is said
+IMP(user32, LoadBitmapA) {
+  u64 name = ARG(1), wide = name; if (name >= 0x10000) { size_t n = strlen(GSTR(name)); wchar16 *w = calloc(n + 1, 2); for (size_t i = 0; i < n; i++) w[i] = (u8)GSTR(name)[i]; wide = (uptr)w; }
+  R[RDX] = wide; R[8] = 2; imp_kernel32_FindResourceW(c); if (wide != name) free((void *)GP(wide));
+  static int told; if (R[RAX] && !told++) rt_log("user32: LoadBitmapA: the program's bitmap is not made here");
+  RET(0);
+}
 IMP(kernel32, SizeofResource) { if (!ARG(1)) { SET_LAST_ERROR(1812); RET(0); return; } RET(M32(ARG(1) + 4)); }
 
 // ---- the version of Windows: 10.0, build 19045, a workstation. One version everywhere: GetVersion(Ex),
@@ -795,8 +826,10 @@ IMP(kernel32, VerifyVersionInfoW) { verify_version(c, 256); }
 static void version_ex(Cpu *c, u32 chars, int rtl) {
   u64 p = ARG(0); u32 size = M32(p), small = 20 + chars, big = small + 8;
   if (!rtl && size != small && size != big) { SET_LAST_ERROR(122); RET(0); return; }   // ERROR_INSUFFICIENT_BUFFER
-  if (rtl && size < small) { RET(0xC000000Du); return; }   // STATUS_INVALID_PARAMETER
-  memset((void *)GP(p + 4), 0, (size == big ? big : small) - 4);
+  // RtlGetVersion takes any size: it writes the version and an empty name, and the rest only for the EX form's own size
+  // (measured on Windows 11, build 26200, with sizes 0 to 284). Metro Exodus gives it the A form's 156
+  if (rtl) { memset((void *)GP(p + 4), 0, 18); if (size == big) memset((void *)GP(p + small), 0, 7); }
+  else memset((void *)GP(p + 4), 0, (size == big ? big : small) - 4);
   M32(p + 4) = WIN_MAJOR; M32(p + 8) = WIN_MINOR; M32(p + 12) = WIN_BUILD; M32(p + 16) = 2;   // VER_PLATFORM_WIN32_NT
   if (size == big) { M16(p + small + 4) = 0x100; M8(p + small + 6) = 1; }   // VER_SUITE_SINGLEUSERTS, VER_NT_WORKSTATION
   RET(rtl ? 0 : 1);
@@ -814,6 +847,23 @@ void rt_peb_version(u64 peb) { M32(peb + 0x118) = WIN_MAJOR; M32(peb + 0x11C) = 
 // HeapSetInformation(heap, class, info, bytes): TRUE. The classes (the low-fragmentation heap, ending the process
 // on a corrupted heap) change nothing here
 IMP(kernel32, HeapSetInformation) { RET(1); }
+// mscoree.dll's _CorDllMain(module, reason, reserved): the start of a DLL built with /clr, native and managed code in one.
+// It calls the native start that the DLL's CLR header names (COMIMAGE_FLAGS_NATIVE_ENTRYPOINT 0x10, its RVA at +20). There
+// is no .NET runtime here: a DLL with managed code to start with fails to load, and one whose native code calls a managed
+// function stops there
+IMP(mscoree, _CorDllMain) {
+  u64 m = ARG(0), pe = m + M32(m + 60); u32 clr = M32(pe + 24 + 112 + 14 * 8);
+  if (!clr || !(M32(m + clr + 16) & 0x10)) { rt_log("mscoree: a DLL of managed code: there is no .NET runtime here"); RET(0); return; }
+  u32 start = M32(m + clr + 20); RET(start ? rt_guest_call(c, m + start, m, ARG(1), ARG(2), 0) : 1);
+}
+IMP(kernel32, HeapCompact) { RET(16u << 20); }   // the largest free block: there is always room for one more
+IMP(kernel32, SetProcessWorkingSetSize) { RET(1); }
+IMP(kernel32, ProcessIdToSessionId) { M32(ARG(1)) = 1; RET(1); }   // the first person signed in; services are in session 0
+// MEMORYSTATUS (56 bytes), the older question: GlobalMemoryStatusEx's numbers without its last one
+IMP(kernel32, GlobalMemoryStatus) {
+  u64 p = ARG(0); M32(p) = 56; M32(p + 4) = 25; M64(p + 8) = 8ull << 30; M64(p + 16) = 6ull << 30; M64(p + 24) = 16ull << 30; M64(p + 32) = 14ull << 30;
+  M64(p + 40) = 0x7FFFFFFE0000ull; M64(p + 48) = 0x7FFF00000000ull;
+}
 // SetHandleCount(count): the count asked for, as Windows NT answers
 IMP(kernel32, SetHandleCount) { RET(ARG(0)); }
 
@@ -1049,6 +1099,30 @@ IMP(shlwapi, SHRegGetUSValueA) {
   }
   RET(err);
 }
+
+// ---- ole32's CoGetMalloc(1, &IMalloc): CoTaskMemAlloc's memory as an object, the same for every caller ----
+IMP(ole32, CoGetMalloc) {
+  static const char *const names[] = {"QueryInterface", "AddRef", "Release", "Alloc", "Realloc", "Free", "GetSize", "DidAlloc", "HeapMinimize"};
+  static u64 it[1]; if (!it[0]) it[0] = rt_com_vtable("ole32", "Malloc_", names, sizeof names / sizeof *names);
+  if (!ARG(1)) { RET(E_INVALIDARG); return; }
+  MP(ARG(1)) = (uptr)it; RET(0);
+}
+IMP(ole32, Malloc_QueryInterface) { // IUnknown, IMalloc (their GUIDs' bytes)
+  static const u8 com[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46}; u64 id = ARG(1), out = ARG(2);
+  int ok = (M8(id) == 0 || M8(id) == 2) && !memcmp((void *)GP(id + 1), com + 1, 15);
+  MP(out) = ok ? ARG(0) : 0; RET(ok ? 0 : 0x80004002u);
+}
+IMP(ole32, Malloc_AddRef) { RET(2); }
+IMP(ole32, Malloc_Release) { RET(1); }
+IMP(ole32, Malloc_Alloc) { RET((uptr)malloc(ARG(1) ? ARG(1) : 1)); }
+IMP(ole32, Malloc_Realloc) { // (block, size): size 0 frees it
+  if (ARG(1) && !ARG(2)) { free((void *)GP(ARG(1))); RET(0); return; }
+  RET((uptr)realloc((void *)GP(ARG(1)), ARG(2) ? ARG(2) : 1));
+}
+IMP(ole32, Malloc_Free) { free((void *)GP(ARG(1))); }
+IMP(ole32, Malloc_GetSize) { RET(ARG(1) ? malloc_usable_size((void *)GP(ARG(1))) : (u64)-1); }
+IMP(ole32, Malloc_DidAlloc) { RET((u32)-1); }   // (it cannot say)
+IMP(ole32, Malloc_HeapMinimize) {}
 
 // ---- shlwapi #12, SHCreateMemStream(bytes, size): an IStream on a copy of the bytes, growing as it is written ----
 typedef struct { u64 vtbl; u32 magic, refs; u8 *data; u64 size, cap, pos; } MemStream;

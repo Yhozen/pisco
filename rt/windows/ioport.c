@@ -81,19 +81,19 @@ IMP(kernel32, GetQueuedCompletionStatus) { // (port, &bytes, &key, &OVERLAPPED *
   free(p); RET(1);
 }
 // (port, OVERLAPPED_ENTRY array {key, OVERLAPPED *, internal: the status, bytes}, count, &taken, ms, alertable): waits for
-// one, and takes what else is there. Nothing here queues a call to a thread, so an alertable wait is the plain one
+// one, and takes what else is there. An alertable wait that made its thread's queued calls instead: FALSE, WAIT_IO_COMPLETION
 IMP(kernel32, GetQueuedCompletionStatusEx) {
   u64 h = ARG(0), at = ARG(1); u32 n = (u32)ARG(2), k = 0;
   if (!at || !n || !ARG(3)) { SET_LAST_ERROR(87); RET(0); return; }
   Object *o = enter(h); M32(ARG(3)) = 0;
   if (!o) { SET_LAST_ERROR(6); RET(0); return; }
-  u32 got = rt_wait(c, 1, &h, 0, (u32)ARG(4));
+  u32 got = ((u32)ARG(5) ? rt_wait_alertable : rt_wait)(c, 1, &h, 0, (u32)ARG(4));
   for (Packet *p = got ? 0 : next_packet(o, 0); p; p = k < n ? next_packet(o, 1) : 0) {
     MP(at) = p->key; MP(at + PTR_SIZE) = p->ov; MP(at + 2 * PTR_SIZE) = 0; M32(at + 3 * PTR_SIZE) = p->bytes;
     at += 4 * PTR_SIZE; k++; free(p);
   }
   leave(o); M32(ARG(3)) = k;
-  if (!k) SET_LAST_ERROR(got == 0x102 ? 258 : 735);
+  if (!k) SET_LAST_ERROR(got == 0x102 ? 258 : got == 0xC0 ? 192 : 735);
   RET(k != 0);
 }
 // (file, flags), kept for good once set: FILE_SKIP_COMPLETION_PORT_ON_SUCCESS (1), no packet for a call that has succeeded

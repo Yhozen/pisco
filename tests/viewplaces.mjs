@@ -22,6 +22,11 @@ is('how each is placed', places(`${t4}${u3}${t9}x = t4[0u];`), '1/4,length 3/3,e
 is('a joined geometry shader\'s', form(`${t4}${g4}x = t4[0u] + g_t4[1u];`), `${t4}${g4}x = t4[${at('t4')}(0u)] + g_t4[${at('g_t4')}(1u)];`);
 is('and its typed one at the register of another', form(`${t4}${g4}override g_t4_view: u32;\nx = t4[0u] + g_t4[1u];`), `${t4}${g4}override g_t4_view: u32;\nx = t4[${at('t4')}(0u)] + g_t4[1u];`);
 is('a typed buffer, and a longer name', form(`${t4}${t9}x = t9[1u] + at4[1u] + t44[1u];`), `${t4}${t9}x = t9[1u] + at4[1u] + t44[1u];`);
+// (elements of two or four words: their first number, and what is left of a view's words, are of elements)
+const v4 = declared(1, 4, 'read', 't4', 'vec4<u32>'), v2 = declared(3, 3, 'read_write', 'u3', 'vec2<u32>');
+for (const [what, code] of [['four', `${v4}x = t4[q].x;`], ['two', `${v2}u3[q] = vec2<u32>(1u, 2u);`]]) {
+  const r = viewsAnywhere(code); is(`elements of ${what} words: every access is moved`, r && !/[tu]\d\[q\]/.test(r.code), true); is(`elements of ${what} words: how it is placed`, r && [...r.places.values()].every((x) => x === 'exact' || x === 'length'), true);
+}
 is('no such buffer', viewsAnywhere(`${t9}x = t9[1u];`), null);
 const cbs = (n) => Array.from({ length: n }, (x, k) => `@group(0) @binding(${k}) var<uniform> cb${k}: array<vec4<u32>, 4>;\n`).join('');
 is('a stage with 11 constant buffers has room for one', places(`${cbs(11)}${u3}${declared(3, 5, 'read_write', 'u5')}u3[0u] = u5[0u];`), '3/3,exact 3/5,length');

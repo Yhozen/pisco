@@ -9,13 +9,15 @@
 //                         spirv-opt --fold-spec-const-op-composite then folds what reads the frozen ones.
 //   rewrite(bytes)        after spirv-opt --split-combined-image-sampler: the bindings (below), push constants as a
 //                         read-only storage buffer, what naga refuses that is cheap to change (OpIsNan, OpIsInf, a
+//                         logical and or or of vectors, a
 //                         write of gl_PointSize, a std140 array of scalars or 2-vectors in a uniform block, a struct
 //                         whose first member is past offset 0, an input attachment, a uniform texel buffer, an
 //                         array of images or samplers); and what the JSON says.
 //                         A variable that only ever holds one constant array is a table (constTables below).
 //   finish(wgsl, info)    naga's WGSL with the y of the vertex position times the override pisco_ysign, the derived
 //                         overrides, texel buffer reads by format, workgroupUniformLoad for a workgroup atomic
-//                         whose value decides whether a barrier runs, each table a constant of the module; and the JSON.
+//                         whose value decides whether a barrier runs, each table a constant of the module, the check of where a
+//                         derivative is taken off; and the JSON.
 // Bindings (the DXIL scheme, so a back end resolves them against a root signature as it does a DXIL shader's): a
 // descriptor (set s, binding b) is (space s, register b) of the class of its type, at @binding(b + 100 * s) of the
 // class's group: a uniform buffer cbv @group(0), a sampled image, uniform texel buffer or input attachment srv
@@ -28,14 +30,15 @@
 // N of them at registers b to b + N - 1: the first at the array's @binding, the others at 901 and up of the group. A
 // storage buffer the shader never writes says so ("readonly" in the JSON): the back end does not read it back.
 import { MODELS } from './spirv.js';
+import { bufferPointers, rayQueries, raysOut, RK_STRUCTURE } from './spirv-rays.js';
 
 export const SET_STRIDE = 100, PUSH_SPACE = 9, PUSH_BINDING = 900;
 const OP = { Name: 5, Extension: 10, Capability: 17, EntryPoint: 15, ExecutionMode: 16, TypeBool: 20, TypeInt: 21, TypeFloat: 22, TypeVector: 23, TypeImage: 25, TypeSampler: 26,
   TypeSampledImage: 27, TypeArray: 28, TypeRuntimeArray: 29, TypeStruct: 30, TypePointer: 32, ConstantTrue: 41, ConstantFalse: 42, Constant: 43,
   ConstantComposite: 44, SpecConstantTrue: 48, SpecConstantFalse: 49, SpecConstant: 50, SpecConstantComposite: 51, SpecConstantOp: 52,
   Function: 54, FunctionEnd: 56, FunctionCall: 57, Variable: 59, Load: 61, Store: 62, CopyMemory: 63, AccessChain: 65, InBoundsAccessChain: 66,
-  Decorate: 71, MemberDecorate: 72, IsNan: 156, IsInf: 157, FUnordNotEqual: 183, ExecutionModeId: 331 };
-const DEC = { SpecId: 1, Block: 2, BufferBlock: 3, ArrayStride: 6, BuiltIn: 11, NonWritable: 24, Location: 30, Binding: 33, DescriptorSet: 34 };
+  Decorate: 71, MemberDecorate: 72, IsNan: 156, IsInf: 157, LogicalOr: 166, LogicalAnd: 167, Select: 169, FUnordNotEqual: 183, ExecutionModeId: 331 };
+const DEC = { SpecId: 1, Block: 2, BufferBlock: 3, ArrayStride: 6, BuiltIn: 11, NonWritable: 24, NonReadable: 25, Location: 30, Binding: 33, DescriptorSet: 34 };
 const SC = { UniformConstant: 0, Input: 1, Uniform: 2, Output: 3, PushConstant: 9, StorageBuffer: 12 };
 const GROUP = { cbv: 0, srv: 1, sampler: 2, uav: 3 };
 // DXIL's resource kinds, which the DXIL translations' JSON says (dxil2spv): the same numbers here
@@ -134,6 +137,8 @@ const scalarBits = (x, d) => {
   if ((op === OP.Constant || op === OP.SpecConstant) && d.length === 4) return d[3] >>> 0;
   return undefined;
 };
+// GLSL.std.450's integer functions and the sign of what each takes: UMin, UMax, UClamp; SMin, SMax, SClamp
+const EXT_SIGN = new Map([[38, 0], [41, 0], [44, 0], [39, 1], [42, 1], [45, 1]]);
 export function freeze(bytes, all = false) {
   const m = parse(bytes), x = index(m), want = new Set();
   // (the spec constants and operations a value is made of)
@@ -209,13 +214,19 @@ function typeName(x, t) {
   }
 }
 
+// (a buffer that is only written: WebGPU binds one to be read and written. An image's NonReadable stays: it is its access)
+function onlyWritten(m) {
+  const buffers = new Set(m.insts.filter((i) => opOf(i) === OP.Variable && i[3] !== SC.UniformConstant).map((i) => i[2]));
+  m.insts = m.insts.filter((i) => !((opOf(i) === OP.MemberDecorate && i[3] === DEC.NonReadable) || (opOf(i) === OP.Decorate && i[2] === DEC.NonReadable && buffers.has(i[1]))));
+}
 // ---- step 2: bindings, push constants, and what naga refuses ----
 export function rewrite(bytes) {
   const m = parse(bytes); order(m);
   const fixes = [];
+  onlyWritten(m);
   // images naga has none of: input attachments, texel buffers, arrays of images (below)
-  const B = builder(m), split = new Map();
-  leadingOffsets(m, B, fixes);
+  const B = builder(m), split = new Map(), pointers = bufferPointers(m, B, fixes), rays = rayQueries(m, B, fixes);   // (spirv-rays.js)
+  structHoles(m, B, fixes);
   inputAttachments(m, B, fixes);
   const texels = texelBuffers(m, B, fixes);
   imageArrays(m, B, fixes, split);
@@ -256,6 +267,12 @@ export function rewrite(bytes) {
       resources.set(`0/${PUSH_BINDING}`, { kind: 'cbv', space: PUSH_SPACE, register: 0, count: 1, resourceKind: RK.cbuffer, group: GROUP.cbv, binding: PUSH_BINDING, push: true, id });
       continue;
     }
+    if (pointers.has(id)) {   // (a buffer by its address in the push constants)
+      const { pointer, binding, words } = pointers.get(id), mems = x.members.get(t) || [], readonly = mems.some((d) => d[3] === DEC.NonWritable);
+      decorate.push(ins(OP.Decorate, id, DEC.DescriptorSet, GROUP.uav), ins(OP.Decorate, id, DEC.Binding, binding), ...(readonly ? [ins(OP.Decorate, id, DEC.NonWritable)] : []));
+      resources.set(`${GROUP.uav}/${binding}`, { kind: 'uav', space: PUSH_SPACE, register: binding, count: 1, resourceKind: RK.structured, group: GROUP.uav, binding, id, pointer, ...(words ? { words } : {}), ...(readonly ? { readonly } : {}) });
+      continue;
+    }
     if (texels.has(id)) { kind = 'srv'; rk = RK.typed; }
     else if (sc === SC.Uniform) { kind = deco(x, t, DEC.BufferBlock) ? 'uav' : 'cbv'; rk = kind === 'cbv' ? RK.cbuffer : RK.structured; }
     else if (sc === SC.StorageBuffer) { kind = 'uav'; rk = RK.structured; }
@@ -278,13 +295,21 @@ export function rewrite(bytes) {
     const readonly = kind === 'uav' && rk === RK.structured && (!!deco(x, id, DEC.NonWritable) || (nmem > 0 && new Set(mems.filter((m) => m[3] === DEC.NonWritable).map((m) => m[2])).size === nmem));
     resources.set(`${group}/${binding}`, { kind, space: s, register: b + (el?.element ?? 0), count: el ? 1 : count, resourceKind: rk, group, binding, id, ...(readonly ? { readonly } : {}), ...(texels.has(id) ? { texel: texels.get(id) } : {}) });
   }
+  for (const s of rays?.structures ?? []) {
+    if (s.set >= PUSH_SPACE || s.register >= SET_STRIDE) throw new Error(`descriptor set ${s.set} binding ${s.register} of an acceleration structure: outside the scheme`);
+    s.group = GROUP.srv; s.binding = s.register + SET_STRIDE * s.set;
+    resources.set(`${s.group}/${s.binding}`, { kind: 'srv', space: s.set, register: s.register, count: 1, resourceKind: RK_STRUCTURE, group: s.group, binding: s.binding, always: true });
+  }
   // (StorageBuffer is SPIR-V 1.3's; before, an extension's)
-  if ((pushVars || texels.size) && m.header[1] < 0x10300 && !m.insts.some((i) => opOf(i) === OP.Extension && literal(i, 1)[0] === 'SPV_KHR_storage_buffer_storage_class')) {
+  if ((pushVars || texels.size || pointers.size) && m.header[1] < 0x10300 && !m.insts.some((i) => opOf(i) === OP.Extension && literal(i, 1)[0] === 'SPV_KHR_storage_buffer_storage_class')) {
     const k = m.insts.findIndex((i) => opOf(i) !== OP.Capability);
     m.insts.splice(k, 0, ins(OP.Extension, ...words('SPV_KHR_storage_buffer_storage_class')));
   }
   if (pushVars > 1) fixes.push(`${pushVars} push constant blocks, all at @binding(${PUSH_BINDING})`);
   // OpIsNan x  ->  OpFUnordNotEqual x x;  OpIsInf x  ->  x == x && x - x != x - x (infinity less itself is NaN)
+  // OpLogicalAnd a b of vectors  ->  OpSelect a b a;  OpLogicalOr  ->  OpSelect a a b (WGSL's && and || take scalars only,
+  // and naga refuses the module)
+  const isVector = (t) => { const d = x.defs.get(t); return !!d && opOf(d) === OP.TypeVector; };
   const typeOf = new Map();
   for (const f of x.functions.values()) for (const i of f.body) if (i.length > 2 && !typeOf.has(i[2])) typeOf.set(i[2], i[1]);   // (a definition comes before its uses but OpPhi's)
   for (const [, d] of x.defs) if (resultAt(opOf(d)) === 2) typeOf.set(d[2], d[1]);
@@ -294,8 +319,17 @@ export function rewrite(bytes) {
     else if (op === OP.IsInf) {
       const t = typeOf.get(i[3]); if (t === undefined) throw new Error('an OpIsInf of a value of no known type');
       const d = m.header[3]++, e = m.header[3]++, u = m.header[3]++;
-      m.insts.splice(k, 1, ins(131, t, d, i[3], i[3]), ins(180, i[1], e, i[3], i[3]), ins(OP.FUnordNotEqual, i[1], u, d, d), ins(167, i[1], i[2], e, u));
-      k += 3; if (!fixes.includes('isinf')) fixes.push('isinf');
+      m.insts.splice(k, 1, ins(131, t, d, i[3], i[3]), ins(180, i[1], e, i[3], i[3]), ins(OP.FUnordNotEqual, i[1], u, d, d), ins(OP.LogicalAnd, i[1], i[2], e, u));
+      k += 2; if (!fixes.includes('isinf')) fixes.push('isinf');
+    } else if ((op === OP.LogicalAnd || op === OP.LogicalOr) && isVector(i[1])) {
+      const [, t, id, a, b] = i; m.insts[k] = op === OP.LogicalAnd ? ins(OP.Select, t, id, a, b, a) : ins(OP.Select, t, id, a, a, b);
+      if (!fixes.includes('logical')) fixes.push('logical');
+    } else if (op === 12 && EXT_SIGN.has(i[4])) {   // OpExtInst UMin %int ...: SPIR-V takes either sign, naga the function's only
+      const want = EXT_SIGN.get(i[4]), signOf = (t) => { let d = x.defs.get(t); if (d && opOf(d) === 23) d = x.defs.get(d[2]); return d && opOf(d) === 21 ? d[3] : -1; };
+      if (signOf(i[1]) !== want) continue;   // (its type is the result's: a result of the other sign is left to naga's word)
+      const casts = [];
+      for (let a = 5; a < i.length; a++) { const t = typeOf.get(i[a]); if (t !== undefined && t !== i[1] && signOf(t) === 1 - want) { const c = m.header[3]++; casts.push(ins(124, i[1], c, i[a])); i[a] = c; } }
+      if (casts.length) { m.insts.splice(k, 0, ...casts); k += casts.length; if (!fixes.includes('extsign')) fixes.push('extsign'); }
     }
   }
   // a write of gl_PointSize (WebGPU has none: points are one pixel) goes
@@ -360,7 +394,27 @@ export function rewrite(bytes) {
     if (SPEC.has(op) && spec !== undefined) specs.push({ id: spec, type: typeName(x, d[1]), bits: op === OP.SpecConstant ? d[3] >>> 0 : op === OP.SpecConstantTrue ? 1 : 0 });
   }
   specs.sort((a, b) => a.id - b.id);
-  return { bytes: emit(m), info: { entries, inputs, resources, specs, fixes, tables } };
+  return { bytes: emit(m), info: { entries, inputs, resources, specs, fixes, tables, rays } };
+}
+// SPIR-V's integers have a sign in the operation, not in the type: OpConvertFToS to a uint is int(x)'s bits, and dxil-spirv
+// writes every integer as a uint. naga goes by the type, and int(-9.5) was 0, max(-1, 3) was -1. So what goes into such an
+// operation, and what comes out, is of the signed type, with a bit cast on each side. A shift to the right is one for each
+// sign: (x >> 31) & 16384 was 0 for every x. (Division and comparisons: naga casts those itself. Signed atomics on unsigned memory stay wrong: a cast cannot reach them.) How many
+const SIGNED = new Map([[110, []], [111, [3]], [114, [3]], [126, [3]], [194, [3]], [195, [3]], [202, [3]]]), SIGNED_EXT = new Set([5, 7, 39, 42, 45, 74]);   // opcode -> its integer operands; GLSL.std.450's SAbs, SSign, SMin, SMax, SClamp, FindSMsb
+function signs(m, B) {
+  // (typeOf: before any changes: an operation's result that is cast back keeps its id and its type)
+  const x = B.defs(), typeOf = new Map(Array.from(x, ([id, i]) => [id, i[1]])), std = new Set(m.insts.filter((i) => opOf(i) === 11).map((i) => i[1])), out = []; let n = 0;
+  let sign = 1;   // (0: OpShiftRightLogical, of unsigned numbers)
+  const signed = (t) => { const d = x.types.get(t); if (!d) return 0; if (opOf(d) === OP.TypeInt) return d[3] === sign ? 0 : B.type(OP.TypeInt, d[2], sign); const e = opOf(d) === OP.TypeVector ? signed(d[2]) : 0; return e ? B.type(OP.TypeVector, e, d[3]) : 0; };
+  for (const i of [...m.insts]) {
+    const op = opOf(i), ext = op === 12 && std.has(i[3]) && SIGNED_EXT.has(i[4]), args = ext ? i.slice(5).map((_, k) => k + 5) : SIGNED.get(op); if (!args) continue;
+    const before = [], after = []; sign = op === 194 ? 0 : 1;
+    for (const k of args) { const t = signed(typeOf.get(i[k])); if (t) { const c = B.id(); before.push(ins(OPI.Bitcast, t, c, i[k])); i[k] = c; } }
+    const t = op === 111 ? 0 : signed(i[1]); if (t) { const r = B.id(); after.push(ins(OPI.Bitcast, i[1], i[2], r)); i[1] = t; i[2] = r; }
+    if (before.length || after.length) { out.push([i, before, after]); n++; }
+  }
+  if (n) { const at = new Map(out.map((o) => [o[0], o])); m.insts = m.insts.flatMap((i) => { const o = at.get(i); return o ? [...o[1], i, ...o[2]] : [i]; }); }
+  return n;
 }
 // ---- images naga has none of ----
 // Ids, types and constants found or made: a new one goes before the first function, and order() then puts it after
@@ -396,42 +450,91 @@ const OPI = { FunctionParameter: 55, Label: 248, ReturnValue: 254, VectorShuffle
 // image operations whose image (or sampled image) is their operand 3 and that have a result
 const IMAGE_OPS = new Set([87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 100, 101, 102, 103, 104, 105, 106, 107]);
 
-// A struct whose first member is not at offset 0 (vkQuake's modules: the members no stage reads were taken out, so a
-// fragment shader's push constants are { vec3 fog_color @64; float fog_density @76 }): naga's WGSL starts it at 0
-// all the same, and the shader reads other bytes. It gets members before it that fill the gap (an array of uvec4,
-// then u32s), and each index into it moves by their number, at whatever level of an access chain (a constant made
-// for the new index) or of an OpCompositeExtract or OpCompositeInsert it is.
-function leadingOffsets(m, B, fixes) {
-  const offs = new Map();   // struct -> [member, offset] decorations
-  for (const i of m.insts) if (opOf(i) === OP.MemberDecorate && i[3] === 35) { const l = offs.get(i[1]) || []; l.push(i); offs.set(i[1], l); }
-  const gaps = new Map();
-  for (const [t, l] of offs) { const first = Math.min(...l.map((d) => d[4])); if (first > 0 && first % 4 === 0) gaps.set(t, first); }
-  if (!gaps.size) return;
-  const u32 = B.type(OP.TypeInt, 32, 0), shift = new Map();
-  for (const [t, gap] of gaps) {
-    const pads = [], decos = [];
-    if (gap >= 16) {
-      const arr = B.id(); B.global(ins(OP.TypeArray, arr, B.type(OP.TypeVector, u32, 4), B.constant(u32, gap >> 4)));
-      B.annotate(ins(OP.Decorate, arr, DEC.ArrayStride, 16)); pads.push(arr);
+// naga's WGSL says no offsets: each member is where WGSL's alignment has it, right after the one before, whatever byte
+// the SPIR-V gives. vkQuake's modules have holes (the members no stage reads were taken out): a fragment shader's push
+// constants are { vec3 fog_color @64; float fog_density @76 }, a vertex shader's { mat4 mvp @0; uint instance_base @84 }.
+// So a struct gets members that fill its holes: before the first member, between two, and at the end of one that is an
+// array's element when the array's stride is more than its size. Each index into the struct moves with them, at whatever
+// level of an access chain (a constant made for the new index) or of an OpCompositeExtract or OpCompositeInsert it is.
+function structHoles(m, B, fixes) {
+  const offs = new Map(), strides = new Map(), types = B.defs().types;   // struct -> its members' offsets; array -> its stride
+  for (const i of m.insts) {
+    if (opOf(i) === OP.MemberDecorate && i[3] === 35) { const l = offs.get(i[1]) || []; l[i[2]] = i[4]; offs.set(i[1], l); }
+    else if (opOf(i) === OP.Decorate && i[2] === DEC.ArrayStride) strides.set(i[1], i[3]);
+  }
+  if (!offs.size) return;
+  const isArray = (d) => opOf(d) === OP.TypeArray || opOf(d) === OP.TypeRuntimeArray;
+  const element = new Map();   // a struct that is an array's element -> the array's stride (the least, of several)
+  for (const [t, d] of types) if (isArray(d) && offs.has(d[2]) && strides.has(t)) element.set(d[2], Math.min(strides.get(t), element.get(d[2]) ?? Infinity));
+  const uniform = new Set();   // what a uniform block holds: no array of u32 there, and std140Arrays widens its small elements
+  const reach = (t) => { const d = types.get(t); if (!d || uniform.has(t)) return; uniform.add(t); if (opOf(d) === OP.TypeStruct) d.slice(2).forEach(reach); else if (isArray(d)) reach(d[2]); };
+  for (const i of m.insts) if (opOf(i) === OP.Variable && i[3] === SC.Uniform) reach(types.get(i[1])[3]);
+  const up = (n, a) => Math.ceil(n / a) * a, laid = new Map(), plans = new Map();
+  const lengthOf = (c) => m.insts.find((i) => opOf(i) === OP.Constant && i[2] === c)?.[3];
+  const layout = (t) => {   // WGSL's { size, align } of a type; null where it is not known
+    if (laid.has(t)) return laid.get(t);
+    const d = types.get(t), op = d && opOf(d); let l = null;
+    if (op === OP.TypeInt || op === OP.TypeFloat) l = { size: d[2] / 8, align: d[2] / 8 };
+    else if (op === OP.TypePointer) l = { size: 8, align: 8 };   // (a buffer's address)
+    else if (op === OP.TypeVector) { const e = layout(d[2]); l = e && { size: d[3] * e.size, align: (d[3] === 2 ? 2 : 4) * e.size }; }
+    else if (op === 24) { const c = layout(d[2]); l = c && { size: d[3] * up(c.size, c.align), align: c.align }; }   // (OpTypeMatrix)
+    else if (op && isArray(d)) {
+      const e = layout(d[2]), small = e && e.size <= 8 && opOf(types.get(d[2])) !== OP.TypeStruct;
+      const n = op === OP.TypeArray ? lengthOf(d[3]) : 0;
+      if (e && n !== undefined) l = small && uniform.has(t) && strides.get(t) === 16 ? { size: 16 * n, align: 16 } : { size: n * up(e.size, e.align), align: e.align };
+    } else if (op === OP.TypeStruct) l = plan(t, d);
+    laid.set(t, l); return l;
+  };
+  const plan = (t, d) => {
+    const members = d.slice(2).map(layout), off = offs.get(t), holes = []; let end = 0, align = 1;
+    if (members.some((l) => !l)) return null;
+    members.forEach((l) => { align = Math.max(align, l.align); });
+    members.forEach((l, k) => {
+      const at = up(end, l.align), want = off?.[k];
+      if (want > at && want % 4 === 0 && end % 4 === 0) { holes.push({ before: k, from: end, to: want }); end = want + l.size; } else end = at + l.size;
+    });
+    const stride = off && element.get(t);
+    if (stride > up(end, align) && stride % 4 === 0 && end % 4 === 0) { holes.push({ before: members.length, from: end, to: stride }); end = stride; }
+    if (holes.length) plans.set(t, { holes, wide: uniform.has(t) || align === 16 });
+    return { size: up(end, align), align };
+  };
+  for (const t of offs.keys()) layout(t);
+  if (!plans.size) return;
+  const u32 = B.type(OP.TypeInt, 32, 0), moved = new Map();   // struct -> the new number of each member
+  const words = (n, wide) => {
+    const arr = B.id(); B.global(ins(OP.TypeArray, arr, wide ? B.type(OP.TypeVector, u32, 4) : u32, B.constant(u32, n)));
+    B.annotate(ins(OP.Decorate, arr, DEC.ArrayStride, wide ? 16 : 4)); return arr;
+  };
+  let first = 0, inside = 0;
+  for (const [t, { holes, wide }] of plans) {
+    const st = m.insts.find((i) => opOf(i) === OP.TypeStruct && i[1] === t), old = st.slice(2), now = [], to = [], decos = [];
+    const pad = (type, at) => { decos.push(ins(OP.MemberDecorate, t, now.length, 35, at)); now.push(type); };
+    for (let k = 0; k <= old.length; k++) {
+      const h = holes.find((e) => e.before === k);
+      if (h) {
+        let at = h.from;
+        if (wide) { for (; at < h.to && at % 16; at += 4) pad(u32, at); const n = (h.to - at) >> 4; if (n > 0) { pad(words(n, true), at); at += 16 * n; } for (; at < h.to; at += 4) pad(u32, at); }
+        else if (h.to - at > 16) pad(words((h.to - at) >> 2, false), at);
+        else for (; at < h.to; at += 4) pad(u32, at);
+        if (k === 0) first++; else inside++;
+      }
+      if (k < old.length) { to[k] = now.length; now.push(old[k]); }
     }
-    for (let o = gap & ~15; o < gap; o += 4) pads.push(u32);
-    const k = pads.length; shift.set(t, k);
-    const st = m.insts.find((i) => opOf(i) === OP.TypeStruct && i[1] === t); st.splice(2, 0, ...pads);
-    for (const i of m.insts) if ((opOf(i) === OP.MemberDecorate || opOf(i) === OPI.MemberName) && i[1] === t) i[2] += k;
-    for (let j = 0, o = 0; j < k; j++) { decos.push(ins(OP.MemberDecorate, t, j, 35, o)); o += pads[j] === u32 ? 4 : gap & ~15; }
+    st.splice(2, old.length, ...now); st[0] = (st.length << 16) | OP.TypeStruct; moved.set(t, to);
+    for (const i of m.insts) if ((opOf(i) === OP.MemberDecorate || opOf(i) === OPI.MemberName) && i[1] === t) i[2] = to[i[2]];
     B.annotate(...decos);
   }
-  // the indices into them, at every level of an access chain or a composite's literal indices (a struct with a gap
+  // the indices into them, at every level of an access chain or a composite's literal indices (a struct with a hole
   // may be a member of another, or an array's element): each index steps into the type, and one into such a struct moves
   const def = B.defs(), pointee = (p) => def.types.get(def.get(p)?.[1])?.[3], typeOf = (v) => def.get(v)?.[1];
   const walk = (t, at, n, index) => {   // index(j) -> [the index's value (undefined: not a constant), set(v)]
     for (let j = at; j < at + n; j++) {
       const d = def.types.get(t); if (!d) return;
-      const [k, set] = index(j), s = shift.get(t);
+      const [k, set] = index(j), to = moved.get(t);
       if (opOf(d) !== OP.TypeStruct) { t = d[2]; continue; }   // (a vector, matrix, array or run-time array: its element)
-      if (k === undefined) { if (s) throw new Error(`an index into a struct that is no constant (%${t})`); return; }
-      if (s) set(k + s);
-      t = d[2 + k + (s || 0)];
+      if (k === undefined) { if (to) throw new Error(`an index into a struct that is no constant (%${t})`); return; }
+      if (to && to[k] !== k) set(to[k]);
+      t = d[2 + (to ? to[k] : k)];
     }
   };
   for (const i of [...m.insts]) {   // (a constant made goes before the functions: the list moves under a loop by index)
@@ -443,9 +546,11 @@ function leadingOffsets(m, B, fixes) {
       });
     } else if (op === 81) walk(typeOf(i[3]), 4, i.length - 4, (j) => [i[j], (v) => { i[j] = v; }]);   // OpCompositeExtract
     else if (op === 82) walk(typeOf(i[4]), 5, i.length - 5, (j) => [i[j], (v) => { i[j] = v; }]);   // OpCompositeInsert
-    else if (op === OPI.CompositeConstruct && shift.has(i[1])) throw new Error('a struct with a gap before its first member made whole');
+    else if (op === 68) { const to = moved.get(pointee(i[3])); if (to) i[4] = to[i[4]]; }   // OpArrayLength
+    else if ((op === OPI.CompositeConstruct || op === OP.ConstantComposite) && moved.has(i[1])) throw new Error('a struct with a hole made whole');
   }
-  fixes.push(`structs that start past 0 (${gaps.size})`);
+  if (first) fixes.push(`structs that start past 0 (${first})`);
+  if (inside) fixes.push(`holes in structs (${inside})`);
 }
 
 // An input attachment (Dim SubpassData, read by OpImageRead at an offset from the fragment) becomes a 2D sampled image
@@ -815,7 +920,11 @@ function holds(x, t, arrays, seen = new Set()) {
   if (opOf(d) === OP.TypeArray || opOf(d) === OP.TypeRuntimeArray) return holds(x, d[2], arrays, seen);
   return false;
 }
-export const needsSplit = (bytes) => { const m = parse(bytes); return m.insts.some((i) => opOf(i) === OP.TypeSampledImage); };
+// (pointers to buffers kept in local variables, as glslang writes them when it does not optimize: the values themselves)
+export const passesFor = (bytes, fold = false) => {
+  const m = parse(bytes), has = (op, v) => m.insts.some((i) => opOf(i) === op && (v === undefined || i[1] === v));
+  return [...(has(OP.TypeSampledImage) ? ['--split-combined-image-sampler'] : []), ...(fold ? ['--fold-spec-const-op-composite'] : []), ...(has(OP.Capability, 5347) ? ['--eliminate-local-single-block', '--eliminate-local-single-store', '--ssa-rewrite', '--eliminate-dead-code-aggressive'] : [])];
+};
 
 // ---- step 3: the WGSL naga wrote, and the JSON ----
 // naga makes y up (it negates the position's y, as Vulkan's clip space has y down): that negation becomes a product
@@ -930,6 +1039,7 @@ function uniformLoads(wgsl) {
 }
 
 export function finish(wgsl, info, frozen = [], derived = []) {
+  wgsl = raysOut(wgsl, info.rays);
   const fns = [...wgsl.matchAll(/@(vertex|fragment|compute)\b[^\n]*\s*fn\s+(\w+)\s*\(/g)].map((m) => ({ stage: m[1] === 'fragment' ? 'pixel' : m[1], wgsl: m[2] }));
   const entries = [];
   for (const e of info.entries) {
@@ -952,6 +1062,12 @@ export function finish(wgsl, info, frozen = [], derived = []) {
     const at = wgsl.match(/^(?:(?:enable|requires|diagnostic)[^\n]*\n|\s*\n)*/)[0].length;
     wgsl = `${wgsl.slice(0, at)}override ${YSIGN}: f32 = -1f;\n\n${wgsl.slice(at)}`;
   }
+  // Vulkan lets a pixel shader take a derivative where the pixels of a quad may part (undefined there, no error); WGSL
+  // refuses the module unless it says so, as dxbc2wgsl.js does. A directive may follow `enable`, and comes before all else.
+  if (entries.some((e) => e.stage === 'pixel') && /\b(?:textureSample(?:Bias|Compare)?|dpd[xy]\w*|fwidth\w*)\(/.test(wgsl)) {
+    const at = wgsl.match(/^(?:(?:enable|requires|diagnostic)[^\n]*\n|\s*\n)*/)[0].length;
+    wgsl = `${wgsl.slice(0, at)}diagnostic(off, derivative_uniformity);\n${wgsl.slice(at)}`;
+  }
   // the resources each entry point uses (WebGPU's 'auto' layout has only those): declared in the WGSL, named again
   // past their declaration, and used by an entry point in the module
   const decl = new Map();
@@ -959,9 +1075,9 @@ export function finish(wgsl, info, frozen = [], derived = []) {
   const used = new Set(entries.flatMap((e) => [...e.uses]));
   const resources = [];
   for (const [key, r] of [...info.resources].sort(([, a], [, b]) => a.group - b.group || a.binding - b.binding)) {
-    const name = decl.get(key); if (!name || !used.has(r.id)) continue;
+    const name = decl.get(key); if (!name || !(used.has(r.id) || r.always)) continue;
     if ((wgsl.match(new RegExp(`\\b${name}\\b`, 'g')) || []).length < 2) continue;
-    const { id, ...rest } = r; resources.push(rest);
+    const { id, always, ...rest } = r; resources.push(rest);
   }
   const json = { spirv: 1, stage: entries[0].stage, entry: entries[0].wgsl, entries: entries.map(({ uses, ...e }) => e), inputs: info.inputs, resources };
   const wg = /@compute @workgroup_size\((\d+)(?:, (\d+))?(?:, (\d+))?\)/.exec(wgsl);
@@ -1003,3 +1119,6 @@ export function finish(wgsl, info, frozen = [], derived = []) {
   if (info.fixes.length) json.notes = info.fixes;
   return { wgsl, json };
 }
+
+// (what dxil-prep.js makes a DXIL shader's module with)
+export { parse, emit, builder, order, signs, onlyWritten, opOf, ins, words as literalWords };

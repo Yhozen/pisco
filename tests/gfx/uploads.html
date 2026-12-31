@@ -1,0 +1,48 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- tests/gfx/uploads.html: web/gpu/uploads.js on the browser's own WebGPU, against queue.writeBuffer (tests/gfx/uploads.sh) -->
+<meta charset="utf-8"><title>uploads</title>
+<script type="module">
+import { uploads } from '../../web/gpu/uploads.js';
+let seed = 5; const rnd = (n) => ((seed = (Math.imul(seed, 1103515245) + 12345) & 0x7FFFFFFF) >>> 12) % n;
+try {
+  const adapter = await navigator.gpu.requestAdapter(), device = await adapter.requestDevice(); let errors = 0;
+  device.addEventListener('uncapturederror', (e) => { if (++errors < 6) console.log(`gpu: WebGPU error: ${e.error.message}`); });
+  const memory = new WebAssembly.Memory({ initial: 32, maximum: 32, shared: true }), src = memory.buffer, bytes = new Uint8Array(src);   // (as an app's: shared)
+  for (let i = 0; i < bytes.length; i++) bytes[i] = rnd(256);
+  const S = 128 << 10, usage = GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST, fresh = () => [0, 1].map(() => device.createBuffer({ size: S, usage }));
+  // Each write goes to a pair of buffers: the first through uploads.js, the second by writeBuffer. A segment's own work reads
+  // them twice: all pairs are copied out after each segment and compared
+  const run = async (name, options, segments, most, wait) => {
+    const up = uploads({ device, ...options }), pairs = Array.from({ length: 4 }, fresh), later = []; let differ = 0, compared = 0, large = 0;
+    for (let seg = 0; seg < segments; seg++) {
+      for (let k = rnd(most); k > 0; k--) {
+        const i = rnd(pairs.length), n = 4 * (1 + rnd(rnd(8) ? 1500 : 16000)), off = 4 * rnd((S - n) / 4 + 1), from = rnd(src.byteLength - n); large += n > (options.part ?? 2 << 20);
+        if (!up.write(pairs[i][0], off, src, from, n)) device.queue.writeBuffer(pairs[i][0], off, src, from, n);
+        device.queue.writeBuffer(pairs[i][1], off, src, from, n);
+        bytes[from + rnd(n)] ^= 0x5A;
+        if (rnd(50) === 0) { const j = rnd(pairs.length); up.settle(); for (const b of pairs[j]) b.destroy(); pairs[j] = fresh(); }
+      }
+      const enc = device.createCommandEncoder(), out = device.createBuffer({ size: 2 * S * pairs.length, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+      pairs.forEach((p, i) => p.forEach((b, k) => enc.copyBufferToBuffer(b, 0, out, (2 * i + k) * S, S)));
+      up.submit([enc.finish()]);
+      const done = out.mapAsync(GPUMapMode.READ).then(() => {
+        const v = new Uint32Array(out.getMappedRange());
+        for (let i = 0; i < pairs.length; i++) { compared++; for (let w = 0, a = 2 * i * S / 4, b = a + S / 4; w < S / 4; w++) if (v[a + w] !== v[b + w]) { differ++; break; } }
+        out.destroy();
+      });
+      later.push(done); if (later.length > wait) await later.shift();
+    }
+    await Promise.all(later); const u = up.stats;
+    console.log(`uploads ${name}: ${segments} segments, ${compared} buffers compared, ${differ} differ`);
+    const ways = { mapped: u.writes, settled: u.settled, 'no part free': u.full, 'larger than a part': large };
+    console.log(`uploads ${name}: ways taken: ${Object.keys(ways).filter((k) => ways[k]).join(', ')}; ${u.parts <= (options.most ?? 16) ? 'no more parts than allowed' : `${u.parts} parts`}`);
+    for (const p of pairs) for (const b of p) b.destroy();
+  };
+  await run('as the page has it', {}, 150, 60, 3);
+  await run('small parts, few', { after: 0, part: 32 << 10, most: 3 }, 150, 40, 3);
+  await device.queue.onSubmittedWorkDone();
+  console.log(`uploads: ${errors} WebGPU errors`);
+  console.log('pisco exit 0');
+} catch (e) { console.log(`page exception: ${e.stack}`); console.log('pisco exit 1'); }
+</script>

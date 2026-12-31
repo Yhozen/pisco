@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "Super Hexagon"
+year = 2012
+maker = "Terry Cavanagh; music by Chipzel"
+publisher = "Terry Cavanagh"
+blurb = "A 2012 game of reflexes: turn, and get out of the way. From your own Steam copy; not tried past its start yet."
+about = """
+A small, fast game of 2012: a triangle turns around a hexagon, and walls close in. This is the 32-bit Windows version
+that Steam installs.
+
+PISCO builds it from your own copy, on your computer. The game asks Steam at its start whether it may run: keep Steam
+running and signed in to the account that has it. Leaderboards, achievements and Steam's cloud stay off. How it plays past
+that question is not known yet.
+
+We may not give it to you. Your files never leave your computer.
+"""
+devices = ["keyboard"]
+
+[get.game]
+how = "Your own copy, Steam's Windows version: the folder steamapps/common/Super Hexagon."
+page = "https://store.steampowered.com/app/221640/"
+
+[get.vc2015]
+how = "Microsoft's Visual C++ 2015 to 2022 runtime: PISCO fetches it from Microsoft"
+
+[get.hlsl]
+how = "One DLL of a Windows PC, in a folder: the 32-bit d3dcompiler_47.dll, from C:\\Windows\\SysWOW64."
+
+# How the launcher draws its title card (docs/spec/catalogue.md#card): a gradient, the title's ink and type, a motif.
+[card]
+colours = ["#7a1f1f", "#1c0606"]
+ink = "#ffd9c2"
+motif = "stripes"
+face = "wide"

@@ -8,10 +8,11 @@
 #define E_NOTIMPL 0x80004001u
 #define E_INVALIDARG 0x80070057u
 #define E_HANDLE 0x80070006u
-enum { SCREEN_W = 1920, SCREEN_H = 1080 };   // desktop.c's
+#include "screen.h"
 
 void rt_window_origin(u64 h, s32 *x, s32 *y);   // rt/gdk/window.c
 void rt_window_size(u64 h, u32 *w, u32 *ht);
+void rt_window_paint(u64 h, int on);
 void rt_window_post(u64 hwnd, u32 msg, u64 wp, u64 lp);
 void imp_user32_IsWindow(Cpu *c); void imp_user32_GetForegroundWindow(Cpu *c); void imp_kernel32_GlobalFree(Cpu *c); void imp_kernel32_QueryPerformanceCounter(Cpu *c);
 // another function's answer, with the caller's first argument and result put back
@@ -21,8 +22,8 @@ static u64 front(Cpu *c) { return ask(c, imp_user32_GetForegroundWindow, 0); }
 static int no_window(Cpu *c, u64 h) { if (is_window(c, h)) return 0; SET_LAST_ERROR(1400); return 1; }   // ERROR_INVALID_WINDOW_HANDLE
 static u64 fail(Cpu *c, u32 e) { SET_LAST_ERROR(e); return 0; }
 
-// ---- painting: the window shows Direct3D's and Vulkan's frames, so nothing here is ever to be painted again: no WM_PAINT is sent, and
-// a program that paints all the same is given the whole client area ----
+// ---- painting: the window shows Direct3D's and Vulkan's frames, so nothing here is ever to be painted again: a WM_PAINT comes
+// only when the program asks for one with RDW_INTERNALPAINT, and one that paints is given the whole client area ----
 IMP(user32, BeginPaint) { // (window, PAINTSTRUCT *, 72 bytes: the dc, erase (+8), the rectangle (+12))
   u64 p = ARG(1); u32 w, h; if (no_window(c, ARG(0))) { RET(0); return; }
   if (!p) { RET(fail(c, 87)); return; }
@@ -31,7 +32,12 @@ IMP(user32, BeginPaint) { // (window, PAINTSTRUCT *, 72 bytes: the dc, erase (+8
 IMP(user32, EndPaint) { RET(1); }
 IMP(user32, InvalidateRect) { RET(!ARG(0) || !no_window(c, ARG(0))); }   // (window or 0 for all, RECT *, erase)
 IMP(user32, ValidateRect) { RET(!ARG(0) || !no_window(c, ARG(0))); }   // (window or 0 for all, RECT *)
-IMP(user32, RedrawWindow) { RET(!ARG(0) || !no_window(c, ARG(0))); }
+IMP(user32, RedrawWindow) { // (window or 0 for the desktop, RECT *, region, RDW_*: INTERNALPAINT 2, NOINTERNALPAINT 0x10)
+  u32 f = (u32)ARG(3); if (!ARG(0)) { RET(1); return; }
+  if (no_window(c, ARG(0))) { RET(0); return; }
+  if (f & 0x12) rt_window_paint(ARG(0), (f & 2) != 0);
+  RET(1);
+}
 
 // ---- the clipboard: the program's own, which no other program reads or fills. What is put on it is the clipboard's from then on ----
 enum { CLIPS = 32, LISTENERS = 16, WM_CLIPBOARDUPDATE = 0x31D };
@@ -103,16 +109,7 @@ IMP(user32, SetLayeredWindowAttributes) { if (no_window(c, ARG(0))) { RET(0); re
 // Whether screenshots may show the window: always (WDA_NONE 0). Nothing here can keep it from them: ERROR_NOT_SUPPORTED
 IMP(user32, GetWindowDisplayAffinity) { if (no_window(c, ARG(0))) { RET(0); return; } if (!ARG(1)) { RET(fail(c, 87)); return; } M32(ARG(1)) = 0; RET(1); }
 IMP(user32, SetWindowDisplayAffinity) { if (no_window(c, ARG(0))) { RET(0); return; } RET((u32)ARG(1) ? fail(c, 50) : 1); }
-// The session's window station: a user's, visible (UOI_FLAGS 1: 12 bytes), by the name Windows has for it (UOI_NAME 2, UOI_TYPE 3)
-IMP(user32, GetProcessWindowStation) { RET(0x10020); }
-IMP(user32, GetUserObjectInformationW) { // (object, what, buffer, bytes, &bytes needed)
-  u32 what = (u32)ARG(1), n; const char *t = what == 2 ? "WinSta0" : "WindowStation"; if (ARG(0) != 0x10020) { RET(fail(c, 6)); return; }
-  if (what < 1 || what > 3) { RET(fail(c, 87)); return; }
-  n = what == 1 ? 12 : 2 * ((u32)strlen(t) + 1); if (ARG(4)) M32(ARG(4)) = n;
-  if (!ARG(2) || (u32)ARG(3) < n) { RET(fail(c, 122)); return; }
-  if (what == 1) { M32(ARG(2)) = 0; M32(ARG(2) + 4) = 0; M32(ARG(2) + 8) = 1; } else for (u32 i = 0; i < n / 2; i++) M16(ARG(2) + 2 * i) = (u8)t[i];
-  RET(1);
-}
+// The session's window station (GetProcessWindowStation, GetUserObjectInformationW) is the shared file's (rt/windows/station.c)
 
 // ---- input: one keyboard layout, US English (desktop.c's GetKeyboardLayout); no touch screen; hooks are kept and never called, since no
 // other program's input passes through this one ----
@@ -124,9 +121,9 @@ IMP(user32, SetWindowsHookExW) { // (kind, procedure, module, thread)
   if (!ARG(1)) { RET(fail(c, 1427)); return; }   // ERROR_INVALID_FILTER_PROC
   rt_log("user32: SetWindowsHookEx: the hook of kind %d is kept and never called", k); RET(__atomic_add_fetch(&next, 4, __ATOMIC_RELAXED));
 }
+IMP(user32, SetWindowsHookExA) { imp_user32_SetWindowsHookExW(c); }
 IMP(user32, UnhookWindowsHookEx) { RET((ARG(0) & 0xFFFF0003u) == 0x00050000 && (u32)ARG(0) != 0x00050000 ? 1 : fail(c, 1404)); }   // ERROR_INVALID_HOOK_HANDLE
 IMP(user32, CallNextHookEx) { RET(0); }
-IMP(user32, SendInput) { static int told; if (!told++) rt_log("user32: SendInput: input is not made by the program here"); RET(fail(c, 5)); }   // (count, INPUTs, size): none was inserted
 IMP(user32, TrackMouseEvent) { // (TRACKMOUSEEVENT *, 24 bytes: size, TME_* flags, window, time): the cursor never leaves the page's canvas for the program
   u64 t = ARG(0); if (!t || M32(t) != 24) { RET(fail(c, 87)); return; }
   if (M32(t + 4) & 0x40000000u) { M32(t + 4) = 0; M64(t + 8) = 0; M32(t + 16) = 0; RET(1); return; }   // TME_QUERY: nothing is tracked
@@ -149,6 +146,7 @@ IMP(user32, DeleteMenu) { RET(fail(c, 1401)); }
 IMP(user32, EnableMenuItem) { SET_LAST_ERROR(1401); RET(0xFFFFFFFFu); }   // (-1: there is no such item)
 IMP(user32, TrackPopupMenu) { RET(fail(c, 1401)); }
 IMP(user32, CreateDialogParamW) { static int told; if (!told++) rt_log("user32: CreateDialogParam: dialogs are not made here"); RET(fail(c, 120)); }
+IMP(user32, CreateDialogParamA) { imp_user32_CreateDialogParamW(c); }
 IMP(user32, GetDlgItem) { RET(no_window(c, ARG(0)) ? 0 : fail(c, 1421)); }   // ERROR_CONTROL_ID_NOT_FOUND
 IMP(user32, GetDlgItemTextW) { if (ARG(2) && (s32)ARG(3) > 0) M16(ARG(2)) = 0; RET(no_window(c, ARG(0)) ? 0 : fail(c, 1421)); }
 IMP(user32, SetDlgItemTextW) { RET(no_window(c, ARG(0)) ? 0 : fail(c, 1421)); }

@@ -54,6 +54,17 @@ exe = 'C:\vkQuake\vkQuake.exe'
 # a 1280x720 window; -condebug writes the console to qconsole.log in the user's folder (docs/vkquake.md#the-oracle)
 args = ["-window", "-width", "1280", "-height", "720", "-condebug"]
 display = "1280x720"
+# on the native host (docs/native-host.md) it has the whole screen, and its shadows are traced in hardware
+native = ["-fullscreen", "+vid_desktopfullscreen", "1", "+r_rtshadows", "3"]
+
+[shaders]
+# its SPIR-V is inside the exe (SDL3's DXIL shaders are its Direct3D 12 renderer's, never used here)
+translate = ['C:\vkQuake\vkQuake.exe']
+# five of ambient occlusion's, which vkQuake uses only on a device with subgroups (docs/vkquake.md#the-shaders)
+without = [
+  "5b7c8f37eae2d352717467552fd4c435", "c1c934cc6d316486a7f906d160e5f2af", "8de6a17c201a1760fb91e799f215ed03",
+  "91642b414f50b43a0e18e13b6f655e9c", "ad93aa21d47200085e916224fd967933",
+]
 
 [hints.pisco]
 # a million instructions lifted (ten images): the C in 16 files

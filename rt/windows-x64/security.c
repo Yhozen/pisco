@@ -101,3 +101,19 @@ IMP(crypt32, CertGetCertificateContextProperty) { SET_LAST_ERROR(CRYPT_E_NOT_FOU
 IMP(crypt32, CertGetEnhancedKeyUsage) { SET_LAST_ERROR(CRYPT_E_NOT_FOUND); RET(0); }
 IMP(crypt32, CertGetIntendedKeyUsage) { SET_LAST_ERROR(0); RET(0); }   // (0 with no error: the certificate does not say)
 IMP(crypt32, CertGetNameStringW) { if (ARG(4) && (u32)ARG(5)) M16(ARG(4)) = 0; RET(1); }   // (.., name, characters): an empty name, its zero counted
+
+// ---- signing in to a server with Windows' own names (secur32.dll, SSPI): libcurl takes the table at its start and fails
+// without it. The table is there, version 1, with the places Windows 11 leaves empty empty (measured); no server is ever
+// reached to sign in to, so each of its functions stops by its name ----
+IMP(secur32, InitSecurityInterfaceA) {
+  static const char *const names[27] = {[1] = "EnumerateSecurityPackagesA", "QueryCredentialsAttributesA", "AcquireCredentialsHandleA", "FreeCredentialsHandle",
+    [6] = "InitializeSecurityContextA", "AcceptSecurityContext", "CompleteAuthToken", "DeleteSecurityContext", "ApplyControlToken", "QueryContextAttributesA",
+    "ImpersonateSecurityContext", "RevertSecurityContext", "MakeSignature", "VerifySignature", "FreeContextBuffer", "QuerySecurityPackageInfoA", "EncryptMessage",
+    "DecryptMessage", "ExportSecurityContext", "ImportSecurityContextA", "AddCredentialsA", [24] = "QuerySecurityContextToken", "EncryptMessage", "DecryptMessage"};
+  static u64 table; static pthread_mutex_t once = PTHREAD_MUTEX_INITIALIZER; pthread_mutex_lock(&once);
+  if (!table) {   // {version, functions[29]}
+    u64 made = rt_com_vtable("secur32", "", names, 27), t = (uptr)calloc(30, 8); memcpy((void *)t, (void *)made, 27 * 8);
+    M64(t) = 1; M64(t + 5 * 8) = M64(t + 23 * 8) = 0; table = t;
+  }
+  pthread_mutex_unlock(&once); RET(table);
+}
