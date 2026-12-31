@@ -55,15 +55,29 @@ static void time_of(const char *name, UINT interval, int frames) {
   sprintf(line, "d3d9interval: paced: %s %d frames %d ms\n", name, frames, (int)((now_us() - t0) / 1000)); out(line);
 }
 static void paced(void) { time_of("one", D3DPRESENT_INTERVAL_ONE, 240); time_of("four", D3DPRESENT_INTERVAL_FOUR, 30); time_of("again", D3DPRESENT_INTERVAL_ONE, 60); }
+// `two` as an argument: two threads, each with a window and a device of its own, and what 240 frames at ONE take each
+static IDirect3D9 *d3d;
+static DWORD WINAPI alone(LPVOID name) {
+  HWND w = CreateWindowExA(0, "d3d9fixture", name, WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, W, H, 0, 0, GetModuleHandleA(0), 0); IDirect3DDevice9 *mine = 0; LONGLONG t0 = 0; char said[80];
+  D3DPRESENT_PARAMETERS p = pp; p.hDeviceWindow = w; p.Windowed = TRUE; p.BackBufferFormat = D3DFMT_UNKNOWN; p.FullScreen_RefreshRateInHz = 0; p.PresentationInterval = D3DPRESENT_INTERVAL_ONE;
+  check(IDirect3D9_CreateDevice(d3d, D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, w, D3DCREATE_SOFTWARE_VERTEXPROCESSING | D3DCREATE_MULTITHREADED, &p, &mine), "CreateDevice");
+  for (int f = 0; f <= 240; f++) { check(IDirect3DDevice9_Present(mine, 0, 0, 0, 0), "Present"); if (!f) t0 = now_us(); }
+  sprintf(said, "d3d9interval: paced: %s 240 frames %d ms\n", (const char *)name, (int)((now_us() - t0) / 1000)); out(said); return 0;
+}
+static void two(void) {
+  HANDLE t[2]; for (int i = 0; i < 2; i++) t[i] = CreateThread(0, 0, alone, i ? "second" : "first", 0, 0);
+  WaitForMultipleObjects(2, t, TRUE, INFINITE);
+}
 
 void start(void) {   // (the entry point: build.sh)
   WNDCLASSA wc = {0}; wc.lpfnWndProc = window_proc; wc.hInstance = GetModuleHandleA(0); wc.lpszClassName = "d3d9fixture";
   RegisterClassA(&wc);
   HWND hwnd = CreateWindowExA(0, "d3d9fixture", "d3d9interval", WS_POPUP | WS_VISIBLE, 0, 0, W, H, 0, 0, wc.hInstance, 0);
-  IDirect3D9 *d3d = Direct3DCreate9(D3D_SDK_VERSION);
+  d3d = Direct3DCreate9(D3D_SDK_VERSION);
   if (!hwnd || !d3d) { out("d3d9interval: no window or no Direct3D 9\n"); ExitProcess(1); }
   pp.BackBufferWidth = W; pp.BackBufferHeight = H; pp.BackBufferFormat = D3DFMT_X8R8G8B8; pp.BackBufferCount = 1; pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
   pp.hDeviceWindow = hwnd; pp.Windowed = FALSE; pp.FullScreen_RefreshRateInHz = 60; pp.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
+  if (has(GetCommandLineA(), " two")) { two(); ExitProcess(0); }
   check(IDirect3D9_CreateDevice(d3d, D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, hwnd, D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &dev), "CreateDevice");
   // (the display's mode is the one the full-screen device set: the back buffer's size)
   D3DDISPLAYMODE mode = {0}, adapter = {0}; check(IDirect3DDevice9_GetDisplayMode(dev, 0, &mode), "GetDisplayMode"); check(IDirect3D9_GetAdapterDisplayMode(d3d, D3DADAPTER_DEFAULT, &adapter), "GetAdapterDisplayMode");

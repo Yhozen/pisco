@@ -137,8 +137,9 @@ __attribute__((weak)) int rt_gpu_refresh_paced(u32 *seen, u32 n);   // (not in a
 void rt_clock_vblank_wait(VBlank *v, u32 hz, u32 blanks) {
   static int off = -1; if (off < 0) { const char *e = getenv("SW_PACE"); off = e && !strcmp(e, "off"); }
   if (rt_clock_virtual() || off || !hz || !blanks) return;
-  if (hz == 60 && rt_gpu_refresh_paced && rt_gpu_refresh_paced(&v->seen, blanks)) return;
-  u64 now = (u64)host_now_us(), period = 1000000ull * blanks / hz;
+  // (the one not gone by starts again from here: a change between them lets no frame through without a wait)
+  if (hz == 60 && rt_gpu_refresh_paced && rt_gpu_refresh_paced(&v->seen, blanks)) { v->next = (u64)host_now_us(); return; }
+  v->seen = 0; u64 now = (u64)host_now_us(), period = 1000000ull * blanks / hz;
   if (!v->next) v->next = now;
   v->next += period;
   if (v->next > now) { struct timespec ts = {(time_t)((v->next - now) / 1000000), (long)((v->next - now) % 1000000) * 1000}; nanosleep(&ts, 0); }

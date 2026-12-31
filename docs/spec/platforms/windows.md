@@ -526,9 +526,10 @@ refreshes where it counts them (`GPU_H_REFRESHES`, [host.md](../host.md)), and e
 
 Direct3D 9, DirectDraw and `WaitForVBlank` do so on two more conditions, as a game that moves a step a frame must keep
 its speed: `run.display`'s refresh is 60 Hz, and the count grows by 57 to 61 a second, measured over 2 s or more (the first 2 s
-are taken to be right). So on a display of 60 or 120 Hz a frame stays for one or two refreshes, and the game runs at 60
+are taken to be right, and a rate that changes later is noticed when the measurement ends, up to 2 s after). So on a display of 60 or 120 Hz a frame stays for one or two refreshes, and the game runs at 60
 frames a second on both. At 50, 75, 144 or 240 Hz, and where the browser gives a page 30 frames a second, it is the
 clock's 60 a second: some frames there stay a refresh longer than others.
+Where the count is 57 to 59 (a display of 65 Hz, a page that misses some refreshes) such a game runs up to 5 % slower than by the clock.
 
 A frame that comes later than its blank is shown at once, and the blanks are counted again from it: an app slower than the display does not wait a period more
 after every frame, as it would on a display, and one that holds itself to fewer frames a second than the display
