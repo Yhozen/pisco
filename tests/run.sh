@@ -963,6 +963,7 @@
 #            frames) in Node, strict, on the virtual clock: the times it prints are the frames times 16.667 ms plus
 #            what the main thread waited and slept (fixtures/clockthreads/expected.txt), twice; also beside a thread that
 #            waits 24 days, to which the clock must not jump while another computes, reads the clock or sleeps 0
+#            Then the page's clock on the host's time, read by four threads: never a time before one another has read
 #   threadsend  tests/threads-end.sh: what a guest thread held goes with it and what it did last is kept, on
 #            fixtures/threads-end (320 threads started and ended, up to eight at once, then 64 at once, then 40, none of them refused): in Node its numbers, lines and
 #            files, and on Linux how many threads the process had at once (an ended thread's worker goes); in headless Chrome (skipped without) the same, the files stored by the page, and Chrome's count

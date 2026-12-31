@@ -754,7 +754,7 @@ async function run(image) {
   const here = ['127.0.0.1', 'localhost'].includes(location.hostname) && q.get('app') && !q.get('image');
   const steam = here && image?.settings.steamApp ? { app: image.settings.steamApp, name: q.get('app') } : null;
   boot = { module, memory, dir: typeof dir === 'function' ? null : dir, drive, driveIndex: image?.driveIndex || null, files: image?.files || null, folder, rooted, steam, tids, args, env, store,
-    t0: performance.timeOrigin, kernel, programs, hitches, wide: !!memInfo?.memory64 };
+    t0: performance.timeOrigin, clockLast: new BigInt64Array(new SharedArrayBuffer(8)), kernel, programs, hitches, wide: !!memInfo?.memory64 };
   for (let i = 0; i < (image?.settings.pool ?? POOL); i++) startPooled(i);
   const compiled = new Map();
   const moduleOf = (digest) => { if (!compiled.has(digest)) compiled.set(digest, image.blob(digest).then((b) => WebAssembly.compile(b))); return compiled.get(digest); };

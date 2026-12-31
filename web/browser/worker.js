@@ -8,6 +8,7 @@ import { driveName, rootedName, Drive, fileUrl } from '../image.mjs';
 import { sha256 } from '../sha256.mjs';
 import { processImports } from '../kernel.mjs';
 import { aheadOfReads } from './ahead.js';
+import { appClock } from '../clock.mjs';
 // to the page, on this worker's own port; `app`: main.js's heard(), not the messages of a process or a machine below
 const bus = { postMessage: (m, transfer) => postMessage({ app: m }, transfer) };
 const gone = new Error('the process has ended');   // (thrown out of the app's code: kernel.mjs's end and exec, below)
@@ -28,8 +29,7 @@ onmessage = (e) => {
 };
 function run(d) {
   const { module, memory, dir, drive = null, driveIndex = null, files: filesAt = null, folder = null, rooted = null, steam = null, tids, tid, args, env, start, pool, store = [], t0 = 0, kernel = null, programs = null, pid = 1, mode = 'start', wide = false } = d;
-  // one monotonic clock for every thread: each worker's performance.now() counts from its own start
-  const clock = () => performance.timeOrigin + performance.now() - t0;
+  const nowUs = appClock(t0, d.clockLast), clock = () => nowUs() / 1000;   // one monotonic clock for every thread
   const u8 = () => new Uint8Array(memory.buffer), dv = () => new DataView(memory.buffer);
   // a wasm64 build (docs/memory.md): its pointers and sizes are 64 bits, in WASI's structures too
   const W = wide ? 8 : 4;
@@ -169,7 +169,7 @@ function run(d) {
   };
   const host = {
     fault: (kind, a) => { const why = `${kinds[kind]}${kind === 5 ? '' : ` at 0x${BigInt.asUintN(64, a).toString(16)}`}`; bus.postMessage({ out: `pisco: ${why}\n` }); exit(120, why); },
-    now_us: () => clock() * 1000,
+    now_us: nowUs,
     read_file: (name, nlen, off, len, dst) => {
       const n = text(name, nlen), o = Number(off), l = Number(len), to = Number(dst);
       if (!files.has(n)) {

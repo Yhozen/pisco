@@ -5,10 +5,12 @@
 # What it prints must be fixtures/clockthreads/expected.txt, twice: each time it prints is the frames presented times
 # 16.667 ms plus what the main thread waited and slept (docs/spec/sessions.md, Time), also beside a wait of 24 days. expected.txt was worked out
 # from that rule, not made by Wine: Wine runs on the host's clock.
+# Then tests/clock-threads.mjs: the page's clock on the host's time (web/clock.mjs), read by four threads, never goes back.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 d=out/clockthreads; mkdir -p $d
 fail() { echo "$*"; exit 1; }
+page=$(node tests/clock-threads.mjs) || fail "tests/clock-threads.mjs: $page"
 fixtures/clockthreads/build.sh $d > $d/build.log 2>&1 || fail "fixtures/clockthreads did not compile ($d/build.log)"
 BASE=windows-x64 tools/build-app.sh $d/clockthreads.exe $d/wasm > $d/lift.log 2>&1 || fail "fixtures/clockthreads did not build ($d/lift.log)"
 run() {
@@ -18,4 +20,4 @@ run() {
   cmp -s $d/$1.txt fixtures/clockthreads/expected.txt || { echo "$1: differs from expected.txt (< ours, > expected):"; diff $d/$1.txt fixtures/clockthreads/expected.txt | head -12; exit 1; }
 }
 run got; run got2
-echo "$(grep -c ' ms$' fixtures/clockthreads/expected.txt) times as expected, twice: $(grep '^frame 120' fixtures/clockthreads/expected.txt); none moved to a wait 24 days away"
+echo "$(grep -c ' ms$' fixtures/clockthreads/expected.txt) times as expected, twice: $(grep '^frame 120' fixtures/clockthreads/expected.txt); none moved to a wait 24 days away; $page"
