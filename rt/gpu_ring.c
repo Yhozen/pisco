@@ -67,8 +67,9 @@ static int refresh_wait(u32 *seen, u32 n) {
   static u32 stopped; if (!ring) return 0;
   u32 now = __atomic_load_n(&ring[GPU_H_REFRESHES], __ATOMIC_ACQUIRE);
   if (!now || now == stopped) return 0;
-  stopped = 0; if (!*seen) *seen = now;
-  u32 goal = *seen + n;
+  stopped = 0; u32 last = __atomic_load_n(seen, __ATOMIC_RELAXED);   // (once: a present on the clock may set it to 0 meanwhile)
+  if (!last) *seen = last = now;
+  u32 goal = last + n;
   double until = host_now_us() + 16667.0 * n + 50000;
   while ((s32)(now - goal) < 0) {
     double left = until - host_now_us();
