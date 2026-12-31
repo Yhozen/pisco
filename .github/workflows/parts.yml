@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The full gate: tests/run.sh's default steps in four parts side by side, each on a runner of its own, one step after another
+# (tests/run.sh says where they are cut, and its step `steps` that the parts here are all of them), and `reuse lint`. Called by
+# tests.yml, for a pull request whose gate is full (docs/merging.md), and by main.yml, for main after a merge.
+# Each part leaves what it said as the artifact said-<part>: its result in one line, and the line of each step.
+name: parts
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  part:
+    name: part ${{ matrix.part }}
+    strategy:
+      fail-fast: false   # (a part that fails does not end the others: all that is wrong is said in one run)
+      matrix:
+        part: [1, 2, 3, 4]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60   # (about three times a part)
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }   # the pull request's commits, for tests/run.sh guard
+      - uses: ./.github/actions/tests-setup
+      - name: licences
+        if: matrix.part == 1
+        run: ~/tools/reuse-venv/bin/reuse lint
+      - name: caches saved on main only
+        if: matrix.part == 1
+        # actions/cache saves from any ref; a pull request's or a tag's cache is read by nothing else (caches.yml)
+        run: |
+          if grep -nE '^ *(- )?uses: actions/cache@' .github/workflows/*.yml .github/actions/*/action.yml; then
+            echo "use actions/cache/restore, and actions/cache/save only on main (see caches.yml)"; exit 1
+          fi
+      - name: tests/run.sh part
+        shell: bash   # (-o pipefail)
+        env:
+          # guard's base: the merge's first parent, main as the pull request found it (else: where the commit left origin/main)
+          GUARD_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+        run: |
+          mkdir -p out
+          tests/run.sh part ${{ matrix.part }} | tee out/steps.txt
+      - name: what it said
+        if: always()
+        env: { PART: "part ${{ matrix.part }}", RESULT: "${{ job.status }}" }
+        run: |
+          mkdir -p out; { echo "$PART: $RESULT"; cat out/steps.txt 2> /dev/null || true; } > "out/$PART.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "said-${{ matrix.part }}", path: "out/part ${{ matrix.part }}.txt", overwrite: true, retention-days: 7 }
+      - name: logs
+        if: failure() || cancelled()   # (a part that reached its time limit is cancelled)
+        uses: actions/upload-artifact@v4
+        with: { name: "test-logs-${{ matrix.part }}", path: "out/*.log", if-no-files-found: ignore, overwrite: true }

@@ -31,6 +31,7 @@ export class Ring {
     this.g = new Guest(memory, wide); this.addr = addr; this.h = addr / 4;
     this.data = addr + 4 * GPU.H_WORDS; this.size = GPU.RING_BYTES;
     this.at = this.word(GPU.H_TAIL); this.looked = this.at; this.owed = [];   // at: where the record being run begins; owed: [a place, a promise] for what is still to be written
+    this.around = null;   // (around(kind, promise): told each time the reader waits, stops.js; the promise to wait for)
     this.sent = this.at;   // the place up to which the record being run is sent (mark): its beginning, in a record that is not sent in parts
     this.set(GPU.H_SETTLED, this.at); this.set(GPU.H_SETTLES, 1); this.set(GPU.H_FEATURES, features);
   }
@@ -83,11 +84,11 @@ export class Ring {
     for (;;) {
       this.g.refresh();
       const i32 = this.g.i32, head = Atomics.load(i32, headAt) >>> 0; let tail = Atomics.load(i32, tailAt) >>> 0;
-      if (head === tail) { const r = Atomics.waitAsync(i32, headAt, head | 0, 1000); if (r.async) await r.value; continue; }
+      if (head === tail) { const r = Atomics.waitAsync(i32, headAt, head | 0, 1000); if (r.async) await (this.around ? this.around('app', r.value) : r.value); continue; }
       const pos = tail % this.size, at = this.data + pos;
       const op = this.g.u32[at / 4], bytes = this.g.u32[at / 4 + 1];
       this.here(tail);
-      while (this.behind(tail, bytes)) await this.paid();
+      while (this.behind(tail, bytes)) await (this.around ? this.around('answers', this.paid()) : this.paid());
       if (op !== GPU.R_WRAP) {
         const r = handle(op, at + 8, bytes - 8);
         if (r) { if (quiet) { Atomics.notify(i32, tailAt); Atomics.notify(i32, settledAt); quiet = 0; } await r; }
@@ -102,12 +103,12 @@ export class Ring {
   async runBefore(handle) {
     for (;;) {
       const head = this.word(GPU.H_HEAD); let tail = this.word(GPU.H_TAIL);
-      if (head === tail) { const r = Atomics.waitAsync(this.g.i32, this.h + GPU.H_HEAD, head | 0, 1000); if (r.async) await r.value; continue; }
+      if (head === tail) { const r = Atomics.waitAsync(this.g.i32, this.h + GPU.H_HEAD, head | 0, 1000); if (r.async) await (this.around ? this.around('app', r.value) : r.value); continue; }
       const pos = tail % this.size, at = this.data + pos;
       this.g.refresh();
       const op = this.g.u32[at / 4], bytes = this.g.u32[at / 4 + 1];
       this.here(tail);
-      if (op !== GPU.R_WRAP) { await handle(op, at + 8, bytes - 8); while (this.owed.length) await this.paid(); }
+      if (op !== GPU.R_WRAP) { await handle(op, at + 8, bytes - 8); while (this.owed.length) await (this.around ? this.around('answers', this.paid()) : this.paid()); }
       tail = (tail + bytes) >>> 0;
       this.set(GPU.H_TAIL, tail); this.settle();
     }

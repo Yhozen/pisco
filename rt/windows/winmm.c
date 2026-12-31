@@ -92,7 +92,8 @@ enum { TIME_MS = 1, TIME_SAMPLES = 2, TIME_BYTES = 4 };
 #define WAVEHDR_SIZE (4 * PTR_SIZE + 16)
 #define QUEUE_MAX 256
 #define WMAGIC 0x574F5554u
-void rt_window_post(u64 hwnd, u32 msg, u64 wp, u64 lp);   // user32: a message to a window's queue (0: the thread's)
+void rt_window_post(u64 hwnd, u32 msg, u64 wp, u64 lp);   // user32: a message to a window, and one to a thread
+void rt_thread_post(u32 thread, u32 msg, u64 wp, u64 lp);
 u64 rt_spawn_native(void (*fn)(Cpu *, void *), void *arg);   // process.c
 
 typedef struct Wave {
@@ -127,7 +128,7 @@ static void notify(Cpu *c, Wave *w, u32 msg, u64 header) {
   switch (w->kind) {
     case CALLBACK_EVENT: set_event(rt_handle_get(w->callback)); break;
     case CALLBACK_WINDOW: rt_window_post(w->callback, msg, (uptr)w, header); break;
-    case CALLBACK_THREAD: rt_window_post(0, msg, (uptr)w, header); break;
+    case CALLBACK_THREAD: rt_thread_post((u32)w->callback, msg, (uptr)w, header); break;
     case CALLBACK_FUNCTION:
       if (msg != WOM_DONE) { call5(c, w->callback, (uptr)w, msg, w->instance, header, 0); break; }
       if (w->done_count < QUEUE_MAX) w->done[w->done_count++] = header;

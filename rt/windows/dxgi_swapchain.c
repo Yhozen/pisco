@@ -10,8 +10,7 @@
 //   full screen (rt_window_fullscreen) defines those: rt/windows-x86/user32.c does. Then the adapter has one output
 //   with display modes, ResizeTarget and SetFullscreenState act, and a swap chain made with Windowed FALSE starts
 //   full screen. The 64-bit runtime, whose window is the page's canvas, has the display and its modes
-//   (rt/windows-x64/desktop.c) but not the other two: one output, ResizeTarget is not implemented and
-//   SetFullscreenState only answers S_OK.
+//   (rt/windows-x64/desktop.c) and the resizing (rt/gdk/window.c), not full screen: SetFullscreenState only answers S_OK.
 #include "input.h"
 #include "../gpu_ring.h"
 #include "../dxgi.h"
@@ -138,8 +137,12 @@ static void make_buffers(SwapChain *s) {
 // full screen and back, where the window layer has it: the display's mode becomes the back buffer's size (the page's
 // canvas is the display, as for Direct3D 9's full screen on the 32-bit runtime) and the window covers it; its
 // procedure gets the messages (WM_SIZE), from which an app calls ResizeBuffers
+// Where the window layer has no full screen (the 64-bit runtime: a window is the whole display already), a Direct3D 11
+// swap chain still says what it was asked for: Metro Exodus compares GetFullscreenState with its setting at every
+// frame, and makes its swap chain and all its targets again while they differ.
 static void set_fullscreen(Cpu *c, SwapChain *s, int on) {
-  if (!rt_window_fullscreen || !s->hwnd || s->fullscreen == (u32)on) return;
+  if (!s->hwnd || s->fullscreen == (u32)on) return;
+  if (!rt_window_fullscreen) { if (s->d3d11) s->fullscreen = (u32)on; return; }
   s->fullscreen = (u32)on;
   rt_window_fullscreen(c, s->hwnd, on, s->w, s->h);
 }
@@ -201,7 +204,7 @@ IMP(dxgi, SwapChain_GetBuffer) {
   (void)i; RET(E_INVALIDARG);
 #endif
 }
-// (sync interval, flags): with an interval, the present waits for the next 60 Hz vertical blank (SW_PACE=off: none).
+// (sync interval, flags): with an interval, the present waits for the next vertical blank, 60 a second or the host's display's (SW_PACE=off: none).
 // SW_EXIT_FRAMES=N ends the process after N presents (pisco build's shader step: the run only lists the shaders)
 void rt_exit_process(u32 code);
 void rt_call_stats_print(const char *title, const char *dlls); // process.c (SW_CALL_STATS)
@@ -231,8 +234,9 @@ void rt_desktop_present(u32 resource, u64 frame, u32 interval) {
   input_poll();
   session_frame((u32)frame);
   if (rt_clock_virtual()) { rt_clock_advance_frame(); return; }
-  if (interval && !pace_off()) {
-    static u64 next; u64 now = (u64)host_now_us(), period = 16667ull * (interval > 4 ? 4 : interval);
+  if (interval && !pace_off() && !rt_gpu_refresh(interval > 4 ? 4 : interval)) {
+    static u32 hz; if (!hz) { s32 w, h; hz = 60; rt_host_display(&w, &h, &hz); }
+    static u64 next; u64 now = (u64)host_now_us(), period = (1000000ull + hz / 2) / hz * (interval > 4 ? 4 : interval);
     // (a frame that comes later than its time is shown at once: the wait is only what is left of the period. An app
     // slower than the display, Testing Chambers at 58 ms a frame, used to wait a whole period more after every frame)
     if (!next) next = now;
@@ -284,18 +288,19 @@ IMP(dxgi, SwapChain_GetHwnd) { SC; if (!ARG(1)) { RET(E_INVALIDARG); return; } M
 // window layer is in. The list is what a display of 2016 offers; the page's canvas shows any of them. A recipe that
 // names its display (run.display) has that display's modes: the listed ones that fit it, and its own size last when
 // that is none of them. An app that takes the largest mode it is offered (BioShock Remastered at its first start)
-// then draws at the size the recipe chose, not at 1920x1200.
+// then draws at the size the recipe chose, not at 1920x1200. A host that says which display it is on (rt_host_display:
+// the native host's window) has that one's modes, whatever the recipe says: the desktop is that display.
 static const u16 modes[][2] = {{640, 480}, {800, 600}, {1024, 768}, {1152, 864}, {1280, 720}, {1280, 800}, {1280, 960}, {1280, 1024}, {1360, 768}, {1366, 768}, {1440, 900},
                                {1600, 900}, {1600, 1200}, {1680, 1050}, {1920, 1080}, {1920, 1200}};
 #define ALL_MODES (sizeof modes / sizeof modes[0])
 static u16 offered[ALL_MODES + 1][2]; static u32 MODES;
 static void list_modes(void) {
   if (MODES) return;
-  u32 has = 0;
-  for (u32 i = 0; i < ALL_MODES; i++) if (!rt_display_w || (modes[i][0] <= rt_display_w && modes[i][1] <= rt_display_h)) {
-    offered[MODES][0] = modes[i][0]; offered[MODES][1] = modes[i][1]; MODES++; has |= modes[i][0] == rt_display_w && modes[i][1] == rt_display_h;
+  s32 w = rt_display_w, h = rt_display_h; u32 hz = 0, has = 0; rt_host_display(&w, &h, &hz);
+  for (u32 i = 0; i < ALL_MODES; i++) if (!w || (modes[i][0] <= w && modes[i][1] <= h)) {
+    offered[MODES][0] = modes[i][0]; offered[MODES][1] = modes[i][1]; MODES++; has |= modes[i][0] == w && modes[i][1] == h;
   }
-  if (rt_display_w && !has) { offered[MODES][0] = (u16)rt_display_w; offered[MODES][1] = (u16)rt_display_h; MODES++; }
+  if (w && !has) { offered[MODES][0] = (u16)w; offered[MODES][1] = (u16)h; MODES++; }
 }
 static int scanout_format(u32 f) { return f == 28 || f == 29 || f == 87 || f == 91 || f == 24 || f == 10; }   // R8G8B8A8, B8G8R8A8 (and sRGB), R10G10B10A2, R16G16B16A16_FLOAT
 static void put_mode(u64 d, u32 i, u32 format) { M32(d) = offered[i][0]; M32(d + 4) = offered[i][1]; M32(d + 8) = 60; M32(d + 12) = 1; M32(d + 16) = format; M32(d + 20) = 1; M32(d + 24) = 0; }   // DXGI_MODE_DESC, 28 bytes
@@ -308,7 +313,7 @@ u64 rt_dxgi_output(u32 i) {   // IDXGIAdapter::EnumOutputs (rt/dxgi.c), with a r
 }
 IMP(dxgi, Output_QueryInterface) {
   u64 riid = ARG(1), ppv = ARG(2); if (!ppv) { RET(E_POINTER); return; }
-  if (rt_com_layout_has_iid(&rt_dxgi_layouts[DXGI_OUTPUT], riid)) { output_obj->refs++; MP(ppv) = ARG(0); RET(S_OK); return; }   // IDXGIOutput, IDXGIObject, IUnknown
+  if (rt_com_layout_has_iid(&rt_dxgi_layouts[DXGI_OUTPUT], riid)) { output_obj->refs++; MP(ppv) = ARG(0); RET(S_OK); return; }   // IDXGIOutput1, IDXGIOutput, IDXGIObject, IUnknown
   MP(ppv) = 0; RET(E_NOINTERFACE);
 }
 IMP(dxgi, Output_AddRef) { RET(++output_obj->refs); }
@@ -347,6 +352,17 @@ IMP(dxgi, Output_FindClosestMatchingMode) {
   for (u32 i = 0; i < MODES; i++) if (offered[i][0] == w && offered[i][1] == h) best = i;
   put_mode(out, best, format); RET(S_OK);
 }
+// IDXGIOutput1's: the same with DXGI_MODE_DESC1 (32 bytes: as DXGI_MODE_DESC, then stereo, which no mode here is)
+IMP(dxgi, Output_GetDisplayModeList1) {
+  u32 format = (u32)ARG(1); u64 pn = ARG(3), out = ARG(4); if (!pn) { RET(E_INVALIDARG); return; }
+  list_modes();
+  u32 n = scanout_format(format) ? MODES : 0;
+  if (!out) { M32(pn) = n; RET(S_OK); return; }
+  if (M32(pn) < n) { RET(0x887A0003u); return; }
+  for (u32 i = 0; i < n; i++) { put_mode(out + 32 * i, i, format); M32(out + 32 * i + 28) = 0; }
+  M32(pn) = n; RET(S_OK);
+}
+IMP(dxgi, Output_FindClosestMatchingMode1) { imp_dxgi_Output_FindClosestMatchingMode(c); if ((u32)R[RAX] == S_OK) M32(ARG(2) + 28) = 0; }
 IMP(dxgi, Output_WaitForVBlank) { rt_clock_vblank_wait((u32)rt_display_hz, 1); RET(S_OK); }
 IMP(dxgi, Output_TakeOwnership) { RET(S_OK); }
 IMP(dxgi, Output_ReleaseOwnership) {}
@@ -384,10 +400,10 @@ IMP(dxgi, SwapChain_GetFullscreenState) { // (&full screen, &output)
 // The window's procedure gets WM_SIZE either way
 IMP(dxgi, SwapChain_ResizeTarget) {
   SC; u64 m = ARG(1); static int told;
-  if (!rt_window_resize || !rt_window_fullscreen) { RET(not_here(c, "IDXGISwapChain4::ResizeTarget", &told)); return; }
+  if (!rt_window_resize) { RET(not_here(c, "IDXGISwapChain4::ResizeTarget", &told)); return; }
   if (!m || !self->hwnd) { RET(DXGI_ERROR_INVALID_CALL); return; }
   u32 w = M32(m), h = M32(m + 4); if (!w || !h) { RET(DXGI_ERROR_INVALID_CALL); return; }
-  if (self->fullscreen) rt_window_fullscreen(c, self->hwnd, 1, w, h); else rt_window_resize(c, self->hwnd, w, h);
+  if (self->fullscreen && rt_window_fullscreen) rt_window_fullscreen(c, self->hwnd, 1, w, h); else rt_window_resize(c, self->hwnd, w, h);
   RET(S_OK);
 }
 // (&output): the display, where it is one; else DXGI_ERROR_NOT_FOUND, the canvas is no output

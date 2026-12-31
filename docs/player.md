@@ -26,7 +26,7 @@ event on its own window (for a page that opens it in a window of its own); it ta
 | `poster=<url>` | a picture shown until the app's first frame |
 | `autostart=1` | start at once. Without it the player waits for a click on its start button or a `start` message, and fetches nothing of the image before. `?image=` and `?wasm=` (the developer's page, as in 0.2.0) start at once unless `autostart=0` |
 | `needs=webgpu` | the app draws (the catalogue knows it): if the browser has no WebGPU, the player says `unsupported` at once, before a click and before it fetches anything |
-| `args=<words>` | the app's arguments, replacing the image's |
+| `args=<words>` | the app's arguments, replacing the image's: words between spaces. `"two words"` are one, and `\"` is a quote itself |
 | `mute=1`, `volume=<0..1>` | the sound at the start |
 | `state=<name>` | keep the app's state in a file in this browser ([below](#the-apps-state-version-2)); the player then speaks version 2 |
 | `touch=<controls>` | experimental ([below](#touch)): the gamepad's controls to draw over the picture on a touchscreen, as the catalogue's `play` link gives them from the app's listing |
@@ -37,6 +37,7 @@ event on its own window (for a page that opens it in a window of its own); it ta
 | `pipelines=wait`, `skip` or `<ms>` | experimental ([rendering.md](rendering.md#pipelines)): what a Direct3D 11 or 12 draw whose pipeline is not made yet does. `wait` (the default): the frame waits for it, the rest of the frame's pipelines asked for with it; `skip`: it is not drawn until its pipeline is there (the picture misses it meanwhile); `<ms>`: a frame waits only until that many milliseconds after the last frame, then skips. Without it, the image's recipe may set one (`[shaders] pipeline_wait`) |
 | `foresight=0` | experimental ([rendering.md](rendering.md#pipelines)): no pipeline is guessed for a Direct3D 11 pixel shader when the app makes it (by default one is, in the background, so that the shader is compiled before its first draw) |
 | `warmup=0` | a run as the first ([rendering.md](rendering.md#pipelines)): the pipelines of earlier runs (kept in this origin's OPFS) are not made at the start, the shaders translated in earlier runs (its Cache API) not read, and neither is kept |
+| `hitches=<ms>` | a line in the browser's console for each frame that took at least so long, with what it waited for ([rendering.md](rendering.md#a-long-frame-named)). For a report of an app that stops now and then: play with `hitches=100`, then copy the lines. They name the app's own files. Without it nothing is timed |
 
 The developer's options (`pace`, `hash`, `probe`, `capture`, `stats`, `without`, `SW_*`) are in the header of `web/browser/main.js`.
 

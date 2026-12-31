@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// tests/debug-run.mjs: a debug run's files (web/gpu/debug-run.mjs, docs/debug-runs.md) and what tools/debug-run.mjs reads of them,
+// with a clock, a back end and a window made up here. No GPU, no app.
+import assert from 'node:assert/strict'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+import { masked, openRun, tagsOf } from '../web/gpu/debug-run.mjs';
+import { figures, framesOf, readRun, within } from '../tools/debug-run.mjs';
+
+const top = fs.mkdtempSync(path.join(os.tmpdir(), 'pisco-debug-run-')); let made = 0;
+const memory = { buffer: { byteLength: 65536 } }, gpu = { name: 'A GPU', driver: '1', backend: 'metal', rays: true };
+const back = () => ({ presents: 0, draws: 0, compute: { dispatches: 2 }, skipped: {}, errors: { count: 0, kinds: {} }, pipes: { made: 3, waits: 1, waited: 12.34, longest: 12.34 }, rays: { built: 4, updated: 1, triangles: 10, tops: 2, instances: 7, live: new Map([[1, {}]]) }, stops: () => [] });
+const make = (o = {}) => {
+  const folder = path.join(top, String(made++)), clock = { t: 1000 }, said = [], backend = back();
+  const run = openRun({ folder, about: { app: { name: 'an app' }, args: ['/Users/somebody/a game', '--x'] }, say: (s) => said.push(s), now: () => clock.t, every: 3_600_000, ...o });
+  return { folder, clock, said, backend, run, at: (t) => { clock.t = 1000 + t; run.frame(); } };
+};
+try {
+  // the tags
+  assert.deepEqual(tagsOf('benchmark=forest, rays=1'), { benchmark: 'forest', rays: '1' }); assert.deepEqual(tagsOf(''), {}); assert.deepEqual(tagsOf(undefined), {});
+  assert.deepEqual(tagsOf('note=a b=c'), { note: 'a b=c' });
+  for (const bad of ['forest', '=1', 'Rays=1', 'rays=', 'rays=1,', 'a=\n', `a=${'x'.repeat(65)}`]) assert.throws(() => tagsOf(bad), /SW_DEBUG_TAGS/, bad);
+  // who the person is
+  for (const [was, is] of [['/Users/somebody/a/b', '/Users/~/a/b'], ['C:\\Users\\somebody\\x', 'C:\\Users\\~\\x'], ['at /home/somebody: no', 'at /home/~: no'], ['A=/home/a\x1eB=/home/b/c', 'A=/home/~\x1eB=/home/~/c'], ['C:\\Game\\data', 'C:\\Game\\data']]) assert.equal(masked(was), is);
+
+  { // a run: what was started, then what draws it, then its samples, the last at its end
+    const m = make({ env: { SW_DEBUG_TAGS: 'rays=1', SW_GPU_RAYS: '0', SW_ENVIRON: 'HOME=/home/somebody', SW_SAVES: '/Users/somebody/saves' } }), times = [[], [5, 15.004, 25.008]], window = { times: () => times.shift() ?? [], shown: 3, sound: () => ({ given: 100, silent: 1 }) };
+    m.clock.t = 1100; m.run.drawn({ backend: m.backend, memory, window, gpu });
+    m.at(200); m.at(203.333); m.at(206.666); m.at(209.999); m.backend.presents = 4; m.backend.stops = () => [{ n: 1, from: 1200, to: 1260, ms: 60, waits: { app: 59.96, page: 0.04 }, own: {}, counts: {}, meanwhile: {}, files: [] }];
+    await m.run.end();
+    const text = fs.readFileSync(path.join(m.folder, 'files/start.json'), 'utf8'), r = readRun(m.folder), [s] = r.samples;
+    assert(!text.includes('somebody')); assert(!text.includes('SW_SAVES')); assert.deepEqual(r.start.settings, { SW_GPU_RAYS: '0', SW_ENVIRON: 'HOME=/home/~' }); assert.deepEqual(r.start.tags, { rays: '1' }); assert.deepEqual(r.start.args, ['/Users/~/a game', '--x']);
+    assert.deepEqual(r.gpu, { at: 100, ...gpu }); assert.equal(r.samples.length, 1); assert.equal(s.last, true); assert.equal(s.to, 210);
+    assert.deepEqual(s.frames, { from: 200, each: [333, 334, 333] });   // (their sum is right to a hundredth: 9.999 ms is 10.00)
+    assert.deepEqual(s.shown, { from: 105, each: [1000, 1001] });       // (from the window's own clock to the run's)
+    assert.deepEqual(s.long, [{ frame: 1, at: 260, ms: 60, waits: { app: 60 }, own: {}, counts: {}, meanwhile: {} }]);
+    assert.deepEqual(s.total, { presents: 4, draws: 0, dispatches: 2, skipped: {}, errors: { count: 0, kinds: {} }, pipelines: { made: 3, waits: 1, waited: 12.3, longest: 12.3 }, rays: { built: 4, updated: 1, triangles: 10, tops: 2, instances: 7 }, shown: 3, sound: { given: 100, silent: 1 } });
+    assert.deepEqual(fs.readdirSync(m.folder, { recursive: true }).sort(), ['files', path.join('files', 'gpu.json'), path.join('files', 'start.json'), 'samples', path.join('samples', '000001.json.gz')]); assert.deepEqual(m.said, []);
+    assert.throws(() => openRun({ folder: m.folder, about: {}, say() {} }), /has a run in it/);
+  }
+  { // more frames than a sample holds: it ends early, and no frame is lost or counted twice between two
+    const m = make({ most: 4 }); m.run.drawn({ backend: m.backend, memory, gpu }); let t = 0; const want = [];
+    for (let i = 0; i < 10; i++) { const d = 1.111 + i; t += d; m.at(t); if (i) want.push(d); }
+    m.backend.stops = () => [0, 1].map((n) => ({ n, to: 1500, ms: 50, waits: {}, own: {}, counts: {}, meanwhile: {} })); await m.run.end();
+    const r = readRun(m.folder), f = framesOf(r); assert.deepEqual(r.samples.map((s) => [s.n, s.frames.each.length]), [[1, 3], [2, 4], [3, 2]]);
+    assert.equal(f.length, 9); f.forEach((x, i) => assert(Math.abs(x.ms - want[i]) <= 0.011)); assert(Math.abs(f.at(-1).at - t) < 0.011); assert.equal(r.samples[0].shown, undefined);
+    assert.deepEqual(r.samples.map((s) => s.long.length), [0, 0, 2]);
+  }
+  { // a long frame is in one sample only, though the back end keeps it; the timer's samples
+    const m = make({ every: 5 }); m.run.drawn({ backend: m.backend, memory, gpu }); m.at(1); m.backend.stops = () => [{ n: 7, to: 1100, ms: 70, waits: {}, own: {}, counts: {}, meanwhile: {} }];
+    const until = Date.now() + 5000; while (Date.now() < until && !fs.existsSync(path.join(m.folder, 'samples/000003.json.gz'))) await new Promise((go) => setTimeout(go, 5));
+    const cut = readRun(m.folder); assert(cut.samples.length >= 3); assert(!cut.samples.at(-1).last); await m.run.end();   // (a run cut short has no last sample)
+    const r = readRun(m.folder); assert.equal(r.samples.at(-1).last, true); assert.deepEqual(r.samples.flatMap((s) => s.long.map((l) => l.frame)), [7]); assert.equal(framesOf(r).length, 0);
+  }
+  { // a disk that takes no more: said once, and the app goes on
+    const m = make({ most: 2 }); await new Promise((go) => setTimeout(go, 20));   // (several samples are on their way to it)
+    m.run.drawn({ backend: m.backend, memory, gpu }); fs.rmSync(path.join(m.folder, 'samples'), { recursive: true }); fs.writeFileSync(path.join(m.folder, 'samples'), '');
+    for (let i = 0; i < 9; i++) m.at(i); await m.run.end(); m.at(5); await m.run.end(); assert.equal(m.said.length, 1); assert.match(m.said[0], /^debug run: .*nothing more is recorded$/);
+  }
+  { // an app that never opened its GPU
+    const m = make(); await m.run.end(); const r = readRun(m.folder); assert.equal(r.gpu, null); assert.deepEqual(r.samples, []);
+  }
+  // the figures: 99 frames of 10 ms and one of 110
+  const f = Array.from({ length: 100 }, (_, i) => ({ ms: i === 50 ? 110 : 10, at: 0 })); let at = 0; for (const x of f) x.at = at += x.ms;
+  const g = figures(f); assert.deepEqual([g.frames, g.seconds, g.p50, g.p99, g.longest], [100, 1.1, 10, 110, 110]); assert(Math.abs(g.fps - 90.909) < 0.001); assert(Math.abs(g.low - 9.0909) < 0.001);
+  assert.equal(within(f, { last: 0.1 }).length, 10); assert.equal(within(f, { from: 0.1, to: 0.2 }).length, 10); assert.equal(figures([]), null);
+} finally { fs.rmSync(top, { recursive: true, force: true }); }
+console.log('a debug run: its tags, nobody\'s name in it, each frame once and its time right, a sample that ends early, a run cut short, a full disk, and what is read of it');

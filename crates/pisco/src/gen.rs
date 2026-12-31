@@ -299,7 +299,8 @@ fn py_list(v: &[&str]) -> String { format!("[{}]", v.iter().map(|s| format!("'{s
 /// The lifter's options the recipe implies: `--builtin name.dll` for each `[dll] "name.dll" = "builtin"` (a shipped
 /// DLL the runtime answers for)
 pub fn lifter_options(recipe: &Value) -> String {
-    recipe["dll"].as_object().into_iter().flatten().filter(|(_, how)| *how == "builtin").map(|(n, _)| format!("--builtin {n}")).collect::<Vec<_>>().join(" ")
+    let dlls = recipe["dll"].as_object().into_iter().flatten().filter(|(_, how)| *how == "builtin").map(|(n, _)| format!("--builtin {n}"));
+    dlls.chain((recipe["cpu"]["ordered"] == true).then(|| "--ordered".to_string())).collect::<Vec<_>>().join(" ")
 }
 
 /// `pisco gen imports|recipe|lifter-options ...` (above). `table`: how a DLL's table is found (native.rs's)
@@ -356,6 +357,13 @@ mod tests {
         let c = recipe_c(None, None).unwrap();
         assert!(c.contains("rt_cpu_features = 0x7fff;") && c.contains("rt_registry[] = {\n\n  {0, 0, 0, 0}};") && c.contains("rt_display_hz = 60;"), "{c}");
         assert!(c.contains("rt_display_w = 0, rt_display_h = 0;") && c.contains("rt_processors = 1;"), "{c}");
+    }
+    #[test]
+    fn recipe_ordered_is_a_lifter_option() {
+        let j = |s: &str| lifter_options(&serde_json::from_str(s).unwrap());
+        assert_eq!(j(r#"{"cpu":{"processors":4}}"#), "");
+        assert_eq!(j(r#"{"cpu":{"ordered":true}}"#), "--ordered");
+        assert_eq!(j(r#"{"cpu":{"ordered":true},"dll":{"a.dll":"builtin","b.dll":"native"}}"#), "--builtin a.dll --ordered");
     }
     #[test]
     fn recipe_processors() {

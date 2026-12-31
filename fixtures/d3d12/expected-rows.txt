@@ -1,0 +1,51 @@
+rows: drawn
+rows: gpu view, vertex shader, row 0: 0 7 255
+rows: gpu view, vertex shader, row 12: 12 7 255
+rows: gpu view, vertex shader, row 13: 13 7 255
+rows: gpu view, vertex shader, row 20: 20 7 255
+rows: gpu view, vertex shader, row 40: 40 7 255
+rows: gpu view, vertex shader, row 63: 63 7 255
+rows: gpu view, vertex shader, row 64: 64 7 255
+rows: gpu view, vertex shader, row 100: 100 7 255
+rows: gpu view, vertex shader, row 255: 255 7 255
+rows: gpu view, vertex shader, row 256: 0 0 0
+rows: gpu view, vertex shader, row 300: 0 0 0
+rows: gpu view, vertex shader, row 4095: 0 0 0
+rows: gpu view, vertex shader, row 4096: 0 0 0
+rows: gpu view, vertex shader, row 4109: 0 0 0
+rows: gpu view, vertex shader, row 65536: 0 0 0
+rows: gpu view, vertex shader, row 4294967295: 0 0 0
+rows: gpu view, pixel shader, row 0: 0 7 255
+rows: gpu view, pixel shader, row 12: 12 7 255
+rows: gpu view, pixel shader, row 13: 13 7 255
+rows: gpu view, pixel shader, row 20: 20 7 255
+rows: gpu view, pixel shader, row 40: 40 7 255
+rows: gpu view, pixel shader, row 63: 63 7 255
+rows: gpu view, pixel shader, row 64: 64 7 255
+rows: gpu view, pixel shader, row 100: 100 7 255
+rows: gpu view, pixel shader, row 255: 255 7 255
+rows: gpu view, pixel shader, row 256: 0 0 0
+rows: gpu view, pixel shader, row 300: 0 0 0
+rows: gpu view, pixel shader, row 4095: 0 0 0
+rows: gpu view, pixel shader, row 4096: 0 0 0
+rows: gpu view, pixel shader, row 4109: 0 0 0
+rows: gpu view, pixel shader, row 65536: 0 0 0
+rows: gpu view, pixel shader, row 4294967295: 0 0 0
+rows: gpu root view, vertex shader, row 0: 0 7 255
+rows: gpu root view, vertex shader, row 12: 12 7 255
+rows: gpu root view, vertex shader, row 13: 13 7 255
+rows: gpu root view, vertex shader, row 20: 20 7 255
+rows: gpu root view, vertex shader, row 40: 40 7 255
+rows: gpu root view, vertex shader, row 63: 63 7 255
+rows: gpu root view, vertex shader, row 64: 64 7 255
+rows: gpu root view, vertex shader, row 100: 100 7 255
+rows: gpu root view, vertex shader, row 255: 255 7 255
+rows: gpu root view, pixel shader, row 0: 0 7 255
+rows: gpu root view, pixel shader, row 12: 12 7 255
+rows: gpu root view, pixel shader, row 13: 13 7 255
+rows: gpu root view, pixel shader, row 20: 20 7 255
+rows: gpu root view, pixel shader, row 40: 40 7 255
+rows: gpu root view, pixel shader, row 63: 63 7 255
+rows: gpu root view, pixel shader, row 64: 64 7 255
+rows: gpu root view, pixel shader, row 100: 100 7 255
+rows: gpu root view, pixel shader, row 255: 255 7 255

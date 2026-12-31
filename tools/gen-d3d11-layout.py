@@ -26,7 +26,7 @@ SETS = {
         ('CommandList', 'ID3D11CommandList'), ('Annotation', 'ID3DUserDefinedAnnotation')]),
     'dxgi': (['dxgi.h', 'dxgi1_2.h', 'dxgi1_3.h', 'dxgi1_4.h', 'dxgi1_5.h', 'dxgi1_6.h'], 'dxgi.h ... dxgi1_6.h', 'dxgi_layouts', [
         # the order is rt/dxgi.h's enum
-        ('Device', 'IDXGIDevice4'), ('Adapter', 'IDXGIAdapter4'), ('Factory', 'IDXGIFactory7'), ('SwapChain', 'IDXGISwapChain4'), ('Output', 'IDXGIOutput')]),
+        ('Device', 'IDXGIDevice4'), ('Adapter', 'IDXGIAdapter4'), ('Factory', 'IDXGIFactory7'), ('SwapChain', 'IDXGISwapChain4'), ('Output', 'IDXGIOutput1')]),
 }
 headers, said, table_name, classes = SETS[which]
 src = ''

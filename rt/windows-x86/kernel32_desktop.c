@@ -356,4 +356,24 @@ IMP(kernel32, GetSystemPowerStatus) {
   M8(p) = 1; M8(p + 1) = 128; M8(p + 2) = 255; M8(p + 3) = 0; M32(p + 4) = M32(p + 8) = 0xFFFFFFFFu; RET(1);
 }
 IMP(shell32, ShellExecuteA) { rt_log("shell32: ShellExecute %s \"%s\": other programs are not started", ARG(1) ? GSTR(ARG(1)) : "open", ARG(2) ? GSTR(ARG(2)) : ""); RET(2); }
+// (process, PROCESS_MEMORY_COUNTERS (40 bytes) or its _EX form (44), size): what the heap, the committed pages, the file
+// mappings and the images hold now, and the most of that a caller was ever told. No page faults counted, no quotas kept
+IMP(kernel32, K32GetProcessMemoryInfo) {
+  u64 p = ARG(1); u32 size = (u32)ARG(2);
+  Object *o = ARG(0) == PSEUDO_PROCESS ? 0 : rt_handle_get(ARG(0)); if (ARG(0) != PSEUDO_PROCESS && (!o || o->type != OBJ_PROCESS)) { SET_LAST_ERROR(6); RET(0); return; }   // ERROR_INVALID_HANDLE
+  if (!p || size < 40) { SET_LAST_ERROR(p ? 122 : 87); RET(0); return; }
+  static u32 most; RtMemCensus m; rt_memory_census(&m); u64 sum = m.heap + m.committed + m.mapped; for (unsigned i = 0; i < rt_module_count; i++) sum += rt_modules[i].size;
+  u32 now = sum > 0xFFFFFFFFull ? 0xFFFFFFFFu : (u32)sum, top = __atomic_load_n(&most, __ATOMIC_RELAXED);
+  while (now > top && !__atomic_compare_exchange_n(&most, &top, now, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+  if (now > top) top = now;
+  memset((void *)GP(p), 0, size >= 44 ? 44 : 40); M32(p) = size >= 44 ? 44 : 40;
+  M32(p + 8) = top; M32(p + 12) = now;     // PeakWorkingSetSize, WorkingSetSize
+  M32(p + 32) = now; M32(p + 36) = top;    // PagefileUsage, PeakPagefileUsage
+  if (size >= 44) M32(p + 40) = now;       // PrivateUsage
+  RET(1);
+}
+IMP(kernel32, K32EnumProcesses) {   // (process ids, bytes, &bytes used): this one, which is all there is to see (GetCurrentProcessId's)
+  if (!ARG(0) || !ARG(2)) { SET_LAST_ERROR(87); RET(0); return; }
+  u32 n = (u32)ARG(1) >= 4 ? 4 : 0; if (n) M32(ARG(0)) = 4; M32(ARG(2)) = n; RET(1);
+}
 IMP(kernel32, FatalAppExitA) { rt_fatal("FatalAppExit: %s", ARG(1) ? GSTR(ARG(1)) : ""); }

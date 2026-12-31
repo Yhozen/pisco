@@ -29,8 +29,7 @@ read the plan for what the cloud will do. Typechecking cannot prove that a bindi
 
 Read `apps/infra/alchemy.run.ts` from top to bottom.
 
-1. The state layer: the `alchemy-state-store-pisco` Worker, bootstrapped by the owner's side and Pisco's alone. The
-   placeholder stack `PiscoPlaceholder` (the Worker `pisco-soon`) keeps its state there too; it is not this Stack's.
+1. The state layer: the `alchemy-state-store-pisco` Worker, bootstrapped by the owner's side and Pisco's alone.
 2. `yield* Alchemy.Stack` gives the stage. `prod` names resources `pisco-…`; another stage `pisco-<stage>-…`.
 3. `Cloudflare.R2.Bucket("Files", { name })`: the apps' files. Its objects are put by `apps/site/scripts/put.ts`,
    never by the Stack.
@@ -50,7 +49,8 @@ CI=true pnpm infra:plan --stage prod
 ```
 
 `CI=true` matters: without it, Alchemy deploys a missing state store, or upgrades an outdated one, as part of a plan
-(`deployMissing` and `upgradeOutdated` in `alchemy/src/State/Provisioning.ts`). With it, both stop with an error.
+(`deployMissing` and `upgradeOutdated` in `apps/infra/node_modules/alchemy/src/State/Provisioning.ts`). With it,
+both stop with an error.
 
 Read every line of a plan. Stop and report if it shows a resource that is not `pisco-…`, a `delete` or a `replace`
 nobody asked for, or a stage other than the one named.
@@ -66,8 +66,9 @@ nobody asked for, or a stage other than the one named.
   Worker: `2026-08-01` with miniflare 4.20260730.0.
 - A Worker always sees `Accept-Encoding: br, gzip`: Cloudflare's edge rewrites it. The client's own header is
   `request.cf.clientAcceptEncoding` (miniflare imitates both).
-- Alchemy is a beta pinned exactly (`pnpm-workspace.yaml`'s catalog). Read its source in `node_modules/alchemy/src`
-  and `node_modules/@alchemy.run/cloudflare/src` before copying an example from elsewhere.
+- Alchemy is a beta pinned exactly (`pnpm-workspace.yaml`'s catalog). Read its source in
+  `apps/infra/node_modules/alchemy/src` and `apps/infra/node_modules/@alchemy.run/cloudflare/src` before
+  copying an example from elsewhere.
 
 ## Read before changing
 

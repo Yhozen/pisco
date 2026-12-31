@@ -4,11 +4,14 @@
 # fixtures/d3d11-typed: a program of our own whose compute shaders it writes itself (no game file, no shader compiler).
 # 35 formats are read through a view whose first element is the 3rd, 32 written so, the integer ones also by a shader of the other integers, one added to, and a draw reads two, one in each stage; the buffers are read
 # back and compared with what the program works out. A view of twelve-byte elements is read after each of three writes of its
-# buffer. fixtures/d3d11-typed/build.sh builds it, tools/build-app.sh lifts
-# it on base/windows-x64.
-# node    strict, in Node (the null back end, which runs no shader): the lines without " gpu ", its 12 shaders translated
+# buffer. 24 small buffers read side by side, typed, raw and structured ones, are parts of one of the back end's. 480 draws of one pipeline state read each a buffer made before it, in four formats. 16 draws have 12 constant
+# buffers, so where a view's elements are is part of the pipeline. fixtures/d3d11-typed/build.sh builds it,
+# tools/build-app.sh lifts it on base/windows-x64.
+# node    strict, in Node (the null back end, which runs no shader): the lines without " gpu ", its 16 shaders translated
 #         at run time, exit 0 (119 where a record is inconsistent).
-# chrome  in headless Chrome (WebGPU): all the lines of fixtures/d3d11-typed/expected.txt, no WebGPU error.
+# chrome  in headless Chrome (WebGPU): all the lines of fixtures/d3d11-typed/expected.txt, no WebGPU error, and
+#         of the views asked for their formats before draws (a part of a pipeline's key) at most a quarter worked out: those
+#         that are not the draw before's (web/gpu/view-formats.js).
 # D3D11TYPED_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL.
 # Environment: MINGW (see build.sh), JOBS (compiles, default 2), CHROME, GPU.
 set -uo pipefail
@@ -31,7 +34,7 @@ if has node; then
   t=$(grep -c 'translated at run time' $o)
   if [ $rc != 0 ]; then result node typed FAIL "exit $rc: $o"
   elif ! cmp -s <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want); then result node typed FAIL "prints otherwise than $want: $o"; diff <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want) | head -4
-  elif [ "$t" != 12 ] || grep -q 'no translation' $o; then result node typed FAIL "$t of its 12 shaders translated at run time: $o"
+  elif [ "$t" != 16 ] || grep -q 'no translation' $o; then result node typed FAIL "$t of its 16 shaders translated at run time: $o"
   else result node typed PASS "$t shaders translated, all records consistent"; fi
   ran=1
 fi
@@ -42,9 +45,11 @@ if has chrome; then
     o=$d/chrome.txt; CHROME="$chrome" SW_STRICT=1 SW_CLOCK=16667 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $app $d/typed.exe > $o 2>&1; rc=$?
     if [ $rc != 0 ]; then result chrome typed FAIL "exit $rc: $o"
     elif grep -q -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu: compute pipeline ' -e '^page exception' $o; then result chrome typed FAIL "$(grep -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu: compute pipeline ' -e '^page exception' $o | head -1 | cut -c1-200)"
-    # (its 17 draws have three pixel shaders, and views that begin at 17 places: three pipelines, and 98 of its dispatches;
-    # the six that read a buffer written again take the pipeline R32G32B32_UINT has)
-    elif ! grep -q '^gpu pipelines: 101 made (.* 98 compute)' $o; then result chrome typed FAIL "not the 101 pipelines it needs: $(grep -o '^gpu pipelines: [^)]*)' $o)"
+    # (the first 17 draws have three pixel shaders, and views that begin at 17 places: three pipelines, and 100 of its dispatches;
+    # the six that read a buffer written again take the pipeline R32G32B32_UINT has. Then 480 draws in four formats: four;
+    # and 16 views whose places are in the key: 16)
+    elif ! grep -q '^gpu pipelines: 123 made (.* 100 compute)' $o; then result chrome typed FAIL "not the 123 pipelines it needs: $(grep -o '^gpu pipelines: [^)]*)' $o)"
+    elif ! formats=$(sed -n 's/^gpu view formats: \([0-9]*\) views asked .*, \([0-9]*\) worked out$/\1 \2/p' $o) || ! [ "${formats% *}" -ge 960 ] || ! [ $((4 * ${formats#* })) -le "${formats% *}" ]; then result chrome typed FAIL "not a quarter or less of the views worked out again: $(grep '^gpu view formats' $o)"
     elif ! cmp -s <(lines $o) $want; then result chrome typed FAIL "prints otherwise than $want: $o"; diff <(lines $o) $want | head -6
     else result chrome typed PASS "$(lines $o | grep -c ' read: 16 of 16') formats read and $(lines $o | grep -c ' written: 10 of 10') written by their views, $(lines $o | grep -c -E ' as u?int: (16 of 16|10 of 10)') times by a shader of the other integers"; fi
     ran=1
