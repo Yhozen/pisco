@@ -509,6 +509,9 @@ pub fn pop_scope(id: u32) -> Result<()> {
         h.ahead.then(move |l| { l.send(None); let e = e.or(l.scopes.pop().and_then(|s| pollster::block_on(s.pop())).map(|e| text(&e))); if let Some(ev) = EVENTS.get() { ev.say(json!({ "what": "scope", "id": id, "message": e })); } Ok(()) })
     })
 }
+/// WebGPU's destroy() of the device: `{ what: "lost" }` follows once the work it has is done
+#[napi]
+pub fn lose() -> Result<()> { now(move |h| h.ahead.then(move |l| { l.send(None); l.device.destroy(); l.look(); Ok(()) })) }
 /// How busy this thread and the GPU were so far (load.rs), as JSON
 #[napi]
 pub fn load() -> String { load::told().to_string() }
