@@ -9,8 +9,9 @@ import { GetPage, systemOfPlatform } from "../src/pages/Get.ts";
 import type { Release } from "../src/release/release.ts";
 import { CatalogueFixture } from "./fixture.ts";
 
-const old: Release = { version: "0.2.0", bytes: { mac: 3_715_752, linux: 3_960_775 } };
+const old: Release = { version: "0.2.0", bytes: { mac: 3_715_752, linux: 3_960_775, windows: null } };
 const next: Release = { ...old, version: "0.3.0" };
+const both: Release = { version: "0.6.0", bytes: { ...old.bytes, windows: 12_007_540 } };
 
 const lines = (release: Release | null, app?: string) =>
   HtmlServer.renderToHtml(GetPage, { app, release }, { static: true }).pipe(
@@ -71,6 +72,46 @@ describe("the page that installs PISCO", () => {
       assert.notInclude(page.html, "curl -fsSL");
       assert.include(page.html, "docs/images.md#installing-pisco");
     }),
+  );
+
+  // The page as a person on Windows sees it, for the app they came for.
+  const onWindows = Effect.fnUntraced(function* (app?: string) {
+    const play = yield* HtmlPlay.make(GetPage, { app, release: both });
+    yield* play.click(HtmlLocator.role("tab", { name: "Windows" }));
+
+    return { play, panel: play.expect(HtmlLocator.role("tabpanel")) };
+  });
+
+  it.effect("on Windows, has the line for PowerShell and the size of that kit", () =>
+    Effect.gen(function* () {
+      const { panel, play } = yield* onWindows();
+      yield* panel.toHaveText(/releases\/latest\/download\/install\.ps1 \| iex/);
+      yield* panel.toHaveText(/PISCO 0\.6\.0 for x86-64 \(12 MB\)/);
+      yield* panel.toHaveText(/\$env:PATH = "\$HOME\\\.pisco\\bin;\$env:PATH"/);
+      yield* play.expect(HtmlLocator.role("heading", { name: "Open PISCO Play" })).toExist();
+      yield* play.expect(HtmlLocator.role("heading", { name: "Not yet" })).toBeAbsent();
+      yield* play.expect(Locator.text("install.sh", { exact: false })).toBeAbsent();
+    }).pipe(Effect.provide(Layer.mergeAll(TestHost.layer(), CatalogueFixture))),
+  );
+
+  it.effect("on Windows, an app of ours is fetched there", () =>
+    Effect.gen(function* () {
+      const { panel, play } = yield* onWindows("cow");
+      yield* panel.toHaveText(/pisco install cow.*pisco open cow/s);
+      yield* play.expect(Locator.text("WSL", { exact: false })).toBeAbsent();
+    }).pipe(Effect.provide(Layer.mergeAll(TestHost.layer(), CatalogueFixture))),
+  );
+
+  it.effect("on Windows, an app that is built is built in WSL and brought over", () =>
+    Effect.gen(function* () {
+      const { panel, play } = yield* onWindows("paint");
+      yield* play.expect(HtmlLocator.role("heading", { name: "Build Paint in WSL" })).toExist();
+      yield* play.expect(Locator.text("Then Paint is built in WSL and brought to Windows.")).toExist();
+      yield* play.expect(Locator.text("built here", { exact: false })).toBeAbsent();
+      yield* panel.toHaveText(
+        /pisco install paint.*\\\\wsl\.localhost\\<distribution>\\home\\<you>\\\.pisco\\apps\\paint.*pisco open paint/s,
+      );
+    }).pipe(Effect.provide(Layer.mergeAll(TestHost.layer(), CatalogueFixture))),
   );
 
   it("knows the computer by its platform", () => {

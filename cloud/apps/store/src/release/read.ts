@@ -38,15 +38,20 @@ export const readRelease = async (ask: Ask = fetch): Promise<Release> => {
       return sizes.includes(null) ? null : Math.max(...sizes.map(Number));
     };
 
-    const [installer, mac, linux] = await Promise.all([
+    const [installer, mac, linux, installerWindows, archiveWindows] = await Promise.all([
       sizeOf(ask, `${files}/install.sh`),
       larger("macos"),
       larger("linux"),
+      sizeOf(ask, `${files}/install.ps1`),
+      sizeOf(ask, `${files}/pisco-windows-x86_64.tar.gz`),
     ]);
 
     // A tag whose release is still a draft has no files anyone can fetch: the one before it is the newest.
     if (installer !== null && mac !== null && linux !== null) {
-      return { version, bytes: { mac, linux } };
+      // Both or neither: the line for Windows needs its installer and its archive.
+      const windows = installerWindows === null ? null : archiveWindows;
+
+      return { version, bytes: { mac, linux, windows } };
     }
   }
 
