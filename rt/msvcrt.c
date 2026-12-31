@@ -340,7 +340,9 @@ static void run_atexit(Cpu *c) {
   while (atexit_n > 0) rt_guest_call(c, atexit_fns[--atexit_n], 0, 0, 0, 0);
 }
 
-static u64 data_initenv, data_commode, data_mb_cur_max, lconv_g, locale_c;
+static u64 data_initenv, data_commode, lconv_g, locale_c;
+// (the runtime's own data and no block: one more block here moves every block of a 32-bit app after it, and Tag's trace with them: docs/speed.md)
+static u32 data_mb_cur_max = 1;
 // the 32-bit C runtime's tables (rt/windows-x86/msvcrt32.c: _iob, __pioinfo); other bases have none
 __attribute__((weak)) u64 rt_msvcrt32_data(const char *name) { (void)name; return 0; }
 u64 rt_data_import(const char *name) {
@@ -348,12 +350,12 @@ u64 rt_data_import(const char *name) {
   if (!strcmp(name, "msvcrt.dll!__initenv")) return data_initenv;
   if (!strcmp(name, "msvcrt.dll!_commode")) return data_commode;
   if (!strcmp(name, "msvcrt.dll!_fmode")) return data_fmode;
-  if (!strcmp(name, "msvcrt.dll!__mb_cur_max")) return data_mb_cur_max;
+  if (!strcmp(name, "msvcrt.dll!__mb_cur_max")) return (uptr)&data_mb_cur_max;
   return 0;
 }
 void rt_crt_init(void) {
   data_initenv = (uptr)calloc(1, 16); MP(data_initenv) = (uptr)calloc(1, 16);
-  data_commode = (uptr)calloc(1, 8); data_fmode = (uptr)calloc(1, 8); data_mb_cur_max = (uptr)calloc(1, 8); M32(data_mb_cur_max) = 1;
+  data_commode = (uptr)calloc(1, 8); data_fmode = (uptr)calloc(1, 8);
   iob = (uptr)calloc(3, FILE_BYTES);
   for (int i = 0; i < 3; i++) streams[i] = (Stream){iob + FILE_BYTES * (u64)i, i, 0, 0, -1};
   locale_c = (uptr)strdup("C");
