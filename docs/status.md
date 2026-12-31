@@ -39,7 +39,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | volgarr-the-viking | windows-x86 | builds (it asks the person's Steam client at its start and exits without its yes; with it, by keys on a graphics card, the menu and into the first world, 60 frames a second, [volgarr-the-viking.md](volgarr-the-viking.md#seen)) | none yet | none yet |
 | postal | windows-x86 | starts (its menus, its first level and a saved game, each checkpoint at its frame; the pictures beside Wine's by eye) | Wine | `postal` |
 | bioshock-remastered | windows-x86 | builds (its code, from an installed folder; its image not yet made by `pisco build`; played in Chrome on a real GPU from a new game into its second level, its beginning by hand; nothing compared with Windows) | none yet | `bioshock` |
-| strife | windows-x86 | starts (its practice match against bots; the first view beside Wine's, the hero walked by scripted mouse, by eye only; 39 frames a second on an RTX 5080 Laptop, until its memory is full a minute or two into the match) | Wine | `strife` |
+| strife | windows-x86 | starts (its practice match against bots; the first view beside Wine's, the hero walked by scripted mouse, by eye only; 50 to 59 frames a second as the match starts on an RTX 5080 Laptop, 33 to 37 after some minutes) | Wine | `strife` |
 | shadow-warrior-classic-redux | windows-x86 | builds (its image; its menu and the first levels of both episodes run in headless Chrome on its owner's computer, past its question to Steam; its first level played by scripted keys in Chrome on an RTX 5080 Laptop; not played by hand, nothing compared with Windows) | none yet | `win32sdl`, `steam` (programs of our own) |
 | luftrausers | windows-x86 | starts (the tutorial, fights, missions, the hangar and flights with new parts, by scripted keys in Node and headless Chrome; its first flight on a graphics card, 30 frames a second, the game's own rate; its pictures and sound beside Wine's) | Wine | `luftrausers` |
 | duke-nukem-3d-megaton | windows-x86 | plays, by script, in Chrome on a graphics card: its first level, a game saved and loaded (locked; from the owner's Steam copy, after their Steam's yes) | none yet | none yet |
@@ -337,8 +337,9 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
 - **Strife** ([strife.md](strife.md)), Steam's version 1.1.3.0: its 31 images build (9.0 million instructions) into a module of
   168 MB, and `pisco build` makes its image from an installed copy. Its practice match against bots starts in Node and in
   headless Chrome with no graphics card, where the first view is Wine's to the eye, the hero walks and learns an ability.
-  `tests/run.sh strife` builds it and starts the match in Node. On an RTX 5080 Laptop it draws 39 frames
-  a second, and stops a minute or two into the match, its 4 GiB of memory full. Nobody has played it by hand; no fight was seen.
+  `tests/run.sh strife` builds it and starts the match in Node. On an RTX 5080 Laptop it draws 50 to 59
+  frames a second as the match starts and 33 to 37 after some minutes. It no longer fills its 4 GiB of memory
+  ([why it did](strife.md#its-memory)). Nobody has played it by hand; no fight was seen.
 - **World of Goo** ([world-of-goo.md](world-of-goo.md)), Steam's build: SDL2 and OpenGL 2.1. Its six images build (1.02 million
   instructions, none left out). It asks the Steam client on the computer at its start (ST2), and
   without a yes it ends before its window. With one (2026-12-31, an RTX 5080 Laptop, Chrome) its first level was built and finished by a script at 60 frames
