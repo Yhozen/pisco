@@ -102,8 +102,8 @@ larger one counts. What each of them counts is not known. Seen: the first (`Volg
 and it was there after a restart. That start shows the title, as the first did. **Not seen:** that the game goes on from a
 later world, since no run reached one. Other places in its code that write files were not followed.
 
-A gamepad was not tried. In the loop over its buttons (0x4c8cb0) the lifter's older rules know one of a switch's 25 cases,
-the first; the next one goes on in a function of its own (0x4c8db0), where all 25 are known. The table of controls names one's buttons, and `xinput1_3.dll` answers for the first gamepad.
+A gamepad was not tried; the loop over its buttons (0x4c8cb0) goes on through a function of its own (0x4c8db0) from its second
+button on. The table of controls names one's buttons, and `xinput1_3.dll` answers for the first gamepad.
 
 ## The plan
 
