@@ -7,6 +7,8 @@
 #   d3d9, opengl       Direct3D 9 in GetRenderTargetData, OpenGL in glReadPixels and glGetTexImage
 # then, for a Map, Direct3D 9 and OpenGL, with Chrome's GPU process ended while they read again and again (crash: what
 # the page waits for then fails, where a device ended by its page has it done).
+# The five of the first kind again on the native host (SW_GPU=native, docs/native-host.md), with the device ended by
+# tests/gfx/device-lost-native.mjs, where the add-on (tools/build-native-gpu.sh) and a Vulkan driver are; said when not. never: the map is not answered.
 # Each prints its lines of fixtures/device-lost/expected.txt, ends with exit 0, and the page has no exception.
 # Environment: MINGW (see build.sh), JOBS (compiles, default 2), CHROME, GPU.
 set -uo pipefail
@@ -37,4 +39,16 @@ for w in map:d3d11:--map query:d3d11:--query drain:d3d11:--drain d3d9:d3d9: open
   elif ! cmp -s <(grep '^lost: ' $o | tr -d '\r') <(sed -n "s/^$name //p" fixtures/device-lost/expected.txt); then why="prints otherwise than fixtures/device-lost/expected.txt"; fi
   if [ -n "$why" ]; then fail=1; printf 'chrome %-13s FAIL (%s: %s)\n' "$name${crash:+ $crash}" "$why" $o; else printf 'chrome %-13s PASS (told that the device is lost, and it ends)\n' "$name${crash:+ $crash}"; fi
 done
+addon=${PISCO_NATIVE_GPU:-target/native-gpu/pisco-native-gpu-$(node -p 'process.platform + "-" + process.arch').node}
+if [ ! -f "$addon" ]; then echo "native: skipped (no $addon: tools/build-native-gpu.sh)"
+else for w in map:d3d11:--map map:d3d11:--map:never query:d3d11:--query drain:d3d11:--drain d3d9:d3d9: opengl:opengl:; do
+  IFS=: read -r name p how maps <<< "$w"; o=$d/native-$name${maps:+-$maps}.txt
+  env LOST_MAPS=$maps SW_GPU=native SW_CLOCK=16667 timeout 60 node --import ./tests/gfx/device-lost-native.mjs web/run-node.mjs $d/$p/app.wasm $d/$p.exe $how > $o 2>&1; rc=$?
+  if grep -q 'no GPU found' $o; then echo "native: skipped (no GPU found)"; break; fi
+  why=""
+  if [ $rc != 0 ]; then why="exit $rc"
+  elif ! grep -q '^test: the device is ended' $o; then why="the device was not ended"
+  elif ! cmp -s <(grep '^lost: ' $o | tr -d '\r') <(sed -n "s/^$name //p" fixtures/device-lost/expected.txt); then why="prints otherwise than fixtures/device-lost/expected.txt"; fi
+  if [ -n "$why" ]; then fail=1; printf 'native %-13s FAIL (%s: %s)\n' "$name${maps:+ $maps}" "$why" $o; else printf 'native %-13s PASS (told that the device is lost, and it ends)\n' "$name${maps:+ $maps}"; fi
+done; fi
 [ $fail = 0 ] && echo PASS || { echo FAIL; exit 1; }

@@ -211,17 +211,25 @@ class GPUDevice {
   }
   newId(o) { const id = this.free.pop() ?? this.top++; this.registry.register(o, id); return id; }
   letGo() { if (this.gone.length) { const ids = this.gone; this.gone = []; this.native.forget(Uint32Array.from(ids)); for (const id of ids) this.free.push(id); } }
-  // what the other side says later, by what it is and its number
-  answer(what, id, ask) { const p = new Promise((resolve, reject) => { this.waiting.set(`${what} ${id}`, { resolve, reject }); }); this.stay(1); try { ask(); } catch (e) { this.waiting.delete(`${what} ${id}`); this.stay(-1); throw e; } return p; }
+  // what the other side says later, by what it is and its number. A device that is lost says no more: wgpu keeps to itself the
+  // maps it could not wait for. So what waits is answered here, once the loss is said, and what is asked after it at once, as
+  // WebGPU has it: bytes and work do not come, a pipeline is there and of no use, an error scope took nothing
+  static ends(what, w) { if (what === 'mapped' || what === 'done') w.reject(new Error('the device is lost')); else w.resolve(null); }
+  answer(what, id, ask) { if (this.over) return new Promise((resolve, reject) => GPUDevice.ends(what, { resolve, reject })); const p = new Promise((resolve, reject) => { this.waiting.set(`${what} ${id}`, { resolve, reject }); }); this.stay(1); try { ask(); } catch (e) { this.waiting.delete(`${what} ${id}`); this.stay(-1); throw e; } return p; }
   // (Node ends when nothing is left to do: while an answer is due, there is)
   stay(n) { this.due = (this.due ?? 0) + n; if (this.due && !this.timer) this.timer = setInterval(() => {}, 1 << 30); else if (!this.due && this.timer) { clearInterval(this.timer); this.timer = null; } }
   heard(events) {
     for (const e of events) {
       if (e.what === 'error') { if (this.onuncapturederror) this.onuncapturederror({ error: { message: e.message } }); else console.error(`gpu: ${e.message}`); continue; }
-      if (e.what === 'lost') { this.sayLost({ reason: e.why, message: e.message }); continue; }
+      if (e.what === 'lost') {
+        this.over = true; this.sayLost({ reason: e.why, message: e.message });
+        for (const [k, w] of this.waiting) { this.stay(-1); GPUDevice.ends(k.split(' ')[0], w); }
+        this.waiting.clear(); continue;
+      }
       if (e.what === 'made') this.native.place();
-      const k = `${e.what} ${e.id}`, w = this.waiting.get(k); this.waiting.delete(k); this.stay(-1);
-      if (e.error) w?.reject(new Error(e.error)); else w?.resolve(e.message);
+      const k = `${e.what} ${e.id}`, w = this.waiting.get(k); if (!w) continue;   // (answered when the device was lost)
+      this.waiting.delete(k); this.stay(-1);
+      if (e.error) w.reject(new Error(e.error)); else w.resolve(e.message);
     }
   }
   createBuffer(d) { return new GPUBuffer(this, d); }
@@ -256,7 +264,7 @@ class GPUDevice {
   createBlas(d) { return new Made(this, 'blas', d); }
   // { maxInstances, flags, update }
   createTlas(d) { const t = new Made(this, 'tlas', d); t.top = true; t.maxInstances = d.maxInstances; return t; }
-  destroy() {}
+  destroy() { this.native.lose?.(); }   // (an add-on built before it had this does nothing)
 }
 const infoOf = (a) => ({ vendor: a.driver, architecture: '', device: a.name, description: `${a.name} (${a.backend}, ${a.driverInfo || a.driver})`, driver: a.driverInfo || a.driver, backend: a.backend });
 

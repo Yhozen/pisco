@@ -232,8 +232,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // The device is lost (GPU_H_LOST): the app is told before anything it waits for moves on. gone(): something failed, is
   // that why? A promise that fails may do so a little before the device says that it is lost: 1 s is given it, once
   let patience = 1000;
-  const lost = () => { ring.set(GPU.H_LOST, 1); return true; }, isLost = device.lost.then(lost);
-  const gone = async () => { const is = await Promise.race([isLost, new Promise((r) => setTimeout(r, patience, false))]); if (!is) patience = 50; return is; };
+  let over = false; const lost = () => { over = true; ring.set(GPU.H_LOST, 1); return true; }, isLost = device.lost.then(lost);
+  const gone = async () => { if (over) return true; const is = await Promise.race([isLost, new Promise((r) => setTimeout(r, patience, false))]); if (!is) patience = 50; return is; };
   // A buffer of the GPU's mapped to be read: true, or false when its bytes do not come. And the work sent so far done, or
   // never to be (a GPU process that ended). Neither is ever rejected: the app would wait for ever for what comes after
   const mapped = (b) => b.mapAsync(GPUMapMode.READ).then(() => true, async (e) => { if (!await gone()) log(`gpu: bytes that were to be read back did not come: ${e.message}`); return false; });
@@ -2553,7 +2553,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       if (f.r.backing) { if (written.has(f.r)) await flushHome(); if (holding.has(f.r) || f.r.held?.length) await home(f.r, f.offset, n, true); return guest(f.r.backing + f.offset); }
       if (f.offset % 4 || f.offset + n > f.r.gpu.size) return null;
       const b = device.createBuffer({ size: n, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }); useBuffer(f.r, f.offset, n); outside().copyBufferToBuffer(f.r.gpu, f.offset, b, 0, n);
-      await flush(); await b.mapAsync(GPUMapMode.READ); const l = new Uint32Array(b.getMappedRange().slice(0)); b.destroy(); return l;
+      await flush(); if (!await answered(mapped(b))) return null; const l = new Uint32Array(b.getMappedRange().slice(0)); b.destroy(); return l;
     };
     const raysBy = { encoder: outside, temps: () => temps, place: bufferAt, words: wordsAt };
     const bindOnce = (pl, bp) => {
