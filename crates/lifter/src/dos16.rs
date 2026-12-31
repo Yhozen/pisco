@@ -714,7 +714,7 @@ pub fn lift(exe: &std::path::Path, out: &str, args: &[String]) -> Result<(), Str
     for k in &mut known { let code = &k.code; k.entries.retain(|e| code.contains_key(e)); }
     for (cs, ip) in hints.iter().filter(|h| !known[0].code.contains_key(h)) { eprintln!("dos16: [code] entries 0x{:04x}{ip:04x}: no instruction there", cs - LOAD); }
     let img = Image { bits: 32, base: 0, entry: 0, sections: Vec::new(), raw: Vec::new(), dirs: Vec::new(), stack_reserve: 0, fixed: true, orig_base: 0, text: Vec::new(), pdata: BTreeMap::new(), unwind: BTreeMap::new(),
-        imports: Vec::new(), relocs: Vec::new(), size: 0, is_dll: false, exports: Vec::new(), ranges: Vec::new(), elf: false, seeds: Vec::new(), patched: BTreeSet::new(), jumps: BTreeMap::new(), ordered: BTreeSet::new(),
+        imports: Vec::new(), relocs: Vec::new(), size: 0, is_dll: false, exports: Vec::new(), ranges: Vec::new(), elf: false, seeds: Vec::new(), moved: Vec::new(), patched: BTreeSet::new(), jumps: BTreeMap::new(), ordered: BTreeSet::new(),
         ps5: false, reloc_values: Vec::new(), dos: true, dos_fixups: Vec::new(), dos_stack: 0 };
     let (none, bound) = (BTreeSet::new(), BTreeMap::new());
     let mut em = Emit { bound: &bound, trace_pc: args.iter().any(|a| a == "--trace-pc"), img: &img, unimpl: BTreeMap::new(), avx: 0, unresolved: 0, cut: &none, flags_in: &none, counted: BTreeSet::new(), unresolved_at: BTreeSet::new(),
