@@ -151,8 +151,8 @@ window and OpenGL context, went to full screen at 640x480 and back, and read key
 
 - Played by hand.
 - In the game: another video mode kept over a start.
-- Imports without an answer: none of the game's exe's own from Windows. Of SDL's, two are left, for shaped
-  windows: `CreateRectRgn` and `CombineRgn`.
+- Imports without an answer: none of the game's exe's own from Windows, and none of SDL's since
+  [SteamWorld Dig](steamworld-dig.md) brought `CreateRectRgn` and `CombineRgn`, for shaped windows.
 - Game controllers: not tried. The base now has what SDL needs for one ([vvvvvv.md](vvvvvv.md#what-it-asked-for)): XInput
   1.3 with the host's gamepad, and notices when it comes or goes. DirectInput 8 through COM needs the library `dinput8`,
   which this recipe does not name; SDL goes on without it.

@@ -119,6 +119,7 @@ s/^\[registry\]/[quirks]\npool_work_first = 1001\n[registry]/|quirks.pool_work_f
 s/^\[registry\]/[quirks]\npool_work_first = 100\n[registry]/; s#"base/windows-x86:1"#"base/linux-x64:1"#; /^display = /d|pool_work_first: for the Windows bases
 s/^\[registry\]/[quirks]\none_processor = 1\n[registry]/|quirks.one_processor: true
 s/^\[registry\]/[quirks]\none_processor = true\n[registry]/; s#"base/windows-x86:1"#"base/linux-x64:1"#; /^display = /d|one_processor: for base/windows-x86
+s/^\[registry\]/[quirks]\nticks_at_once = 5\n[registry]/|ticks_at_once: for base/dos
 s/^\[registry\]/[quirks]\nlongest_frame = 100\n[registry]/; s#"base/windows-x86:1"#"base/linux-x64:1"#; /^display = /d|longest_frame: for the Windows bases
 s/^display = "1024x768"/display = "1024x768@0"/|a refresh of 1 to 1000 Hz
 s/^display = "1024x768"/display = "1024x768 60Hz"/|<width>x<height>@<hz>
@@ -187,6 +188,21 @@ doom|pisco pipelines 1|ok
 doom|pisco d3d9 pipelines 1 37 49 36 172|only base/windows-x86's d3d9 library reads
 daggerfall|pisco pipelines 1|base/dos sends none
 daggerfall|pisco d3d9 pipelines 1 37 49 36 172|only base/windows-x86's d3d9 library reads
+EOF
+# a DOS app's sound card (run.blaster): the settings of a Sound Blaster 16, or refused; on another base, no key
+while IFS='|' read -r app value want; do
+  sed "s/^exe = .*/&\nblaster = \"$value\"/" recipes/$app/recipe.toml > $T/recipe.toml
+  out=$($P recipe $T --json 2>&1); ok=$?
+  if [ "$want" = ok ]; then [ $ok = 0 ] || { echo "$app: blaster = \"$value\" refused: $out"; fail=1; }
+  elif [ $ok = 0 ]; then echo "$app: accepted, and must not be: blaster = \"$value\""; fail=1
+  elif ! echo "$out" | grep -q -- "$want"; then echo "$app: blaster = \"$value\": refused, but the message does not say $want: $out"; fail=1; fi
+done <<'EOF'
+daggerfall|A220 I7 D1 H5 T6|ok
+daggerfall|A240 I10 D3 H7 T6|ok
+daggerfall|A220 I5 D1 T4|a Sound Blaster 16
+daggerfall|A220 I9 D1 H5 T6|a Sound Blaster 16
+daggerfall|a220 i7 d1 h5 t6|a Sound Blaster 16
+tag|A220 I7 D1 H5 T6|blaster: not a key of windows
 EOF
 [ $fail = 0 ] && echo "the spec's lists are pisco's ($(echo "$keys" | wc -l) names); $n recipes read; $bad wrong recipes refused, each saying why; $records records of pipelines taken or refused by the recipe's base and libraries; $sessions sessions read"
 exit $fail

@@ -147,11 +147,19 @@ CreateInstanceEnum(Win32_VideoController): 0x00000000, Next 0x00000000, 1
 AdapterRAM: 0x00000000, VT_I4 1, over 64 MB 1
 a property it has not: 0x80041002; the next adapter: 0x00000001, 0; a class there is not: 0x80041010
 references left: 0
+EnumDisplaySettingsA: the widest mode 1600x1200, of other than 32 bits 0; the one after the last 0
+CreateWindowStationA: two, not the same 1; CloseWindowStation 1 1, again 0 error 6
 XInputGetState: pad 0 1167, pad 3 1167, pad 4 160; XInputSetState pad 0 1167
 DirectInput8Create (IDirectInput8W): 0x00000000, an object 1
 its QueryInterface for IDirectInput8W: 0x00000000, itself 1
 CreateDevice (the mouse): 0x00000000, an object 1
 its QueryInterface for IDirectInputDevice8W: 0x00000000, itself 1; Release 0
+EnumDevices, all of them: 0x00000000, Mouse 12, Keyboard 13, 2 in all
+EnumDevices, the pointers: 0x00000000, Mouse 12, 1 in all
+EnumDevices, the game controllers: 0x00000000, 0 in all
+EnumDevices, all, stopped at the first: 0x00000000, Mouse 12, 1 in all
+EnumDevices, those with force feedback: 0x00000000, 0 in all
+EnumDevices, type 5, which there is not: 0x80070057, 0 in all
 Release 0
 LoadLibraryA dinput.dll, as an engine finds it: its DirectInputCreateA 1
 DirectInputCreateA (version 7): 0x00000000, an object 1
@@ -159,6 +167,9 @@ its QueryInterface for IDirectInput7A: 0x00000000, itself 1
 CreateDevice (the keyboard): 0x00000000, an object 1
 its GetCapabilities: 0x00000000, type 0x403, attached 1, axes 0
 its QueryInterface for IDirectInputDevice7A: 0x00000000, itself 1; Release 0
+EnumDevices, all of them, DirectInput 7: 0x00000000, Mouse 2, Keyboard 3, 2 in all
+EnumDevices, the keyboards: 0x00000000, Keyboard 3, 1 in all
+EnumDevices, the joysticks: 0x00000000, 0 in all
 Release 0
 LocalReAlloc 16 -> 4096 bytes: a block 1, its bytes kept 1, the new ones zero 1, LocalSize at least 4096 1
 GlobalReAlloc 8 -> 100000 bytes, moveable: a block 1, its byte kept 1
@@ -181,6 +192,24 @@ VirtualAlloc, 512 MiB reserved at a time: four or more 0, one of them above 2 Gi
 OpenThread (this thread): a handle 1, its thread this one 1, closed 1
 OpenThread (no such thread): 0 error 87
 70 threads: made 70, ended 70; OpenThread finds the first 1 and the last 1
+RegisterWaitForSingleObject: 1, before the event 258, after it 0, again 0: 2 calls, 0 for a time-out, on another thread 1
+UnregisterWaitEx, waiting for a call under way: 1; the event is then nobody's: 258, 2 calls
+once, after 20 ms: 0, 1 for a time-out; not again: 258, 1 calls
+a thread's end: 0, 1 calls
+a wait for no object: 0 error 6
+a timer each 10 ms: 1, three calls or more 1, each for a time 1
+changed 1, deleted 1; then no call: 258, 1
+UnregisterWaitEx from its own function: 0, 0 error 997, its event in the call 258, after it 0
+DeleteTimerQueueTimer from its own function: 0, 0 error 997, its event in the call 258, after it 0
+DeleteTimerQueueEx with two timers: a call before it 0, 1; then none: 258, 1; no queue: 0 error 6; an empty one: 1
+20 waits registered and unregistered: their handles are given back 1
+SignalObjectAndWait: an event 0, a semaphore 0, a mutex and an event nobody set 258; a mutex that is not held -1 error 288
+GetNumaHighestNodeNumber: 1, 0
+RegisterTraceGuidsW: 0, a handle 1; with no callback 87; UnregisterTraceGuids 0
+InitSecurityInterfaceA: a table of version 1 or later 1, the same one again 1; a package there is not: 80090305
+psapi.dll: the program's own path 2 of 2, EnumProcesses 1 with some 1, GetProcessMemoryInfo 1 with some 1
+CreateWindowStationA: 1, closed 1; a handle that is none: 0 error 6
+msvcrt's _vsnwprintf: 5 "42-ab", too long for 4: -1, starts '123', into just 5: 5, '4b', no zero 1; _mbstrlen 4
 _initterm_e: 0, called "ac"
 _initterm_e with a failure: 7, called "ab"
 _initterm: called "xy"

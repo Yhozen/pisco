@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "SteamWorld Dig"
+year = 2013
+maker = "Image & Form"
+blurb = "A steam robot digs for ore under an old mining town. The Windows version from Steam."
+about = """
+A platform game about mining: you dig your own way down, carry ore back to the town above, and buy better tools
+with it. This recipe takes your own installed copy.
+
+It runs as on a PC without Steam: nobody is signed in, and there are no achievements or leaderboards.
+"""
+devices = ["keyboard"]
+controls = [
+  ["Left, Right", "move"],
+  ["Shift", "run"],
+  ["Space", "jump, and jump off a wall"],
+  ["A, with a direction", "dig, and hit"],
+  ["Up", "talk, and go through a door"],
+  ["S", "use a tool"],
+  ["Q and W", "the next weapon, the next tool"],
+  ["Tab", "what you carry"],
+  ["Esc", "the menu"],
+]
+saves = "Your settings and saves are kept in this browser, or on your computer with pisco."
+
+[get.game]
+how = "Your own copy from Steam, installed: the folder steamapps/common/SteamWorld Dig (Windows, version 1.10b)."
+
+[get.vc2010]
+how = "Microsoft's Visual C++ 2010 runtime: PISCO fetches it from Microsoft"
+
+[card]
+colours = ["#7a3b17", "#1d0f0a"]
+ink = "#ffe2b0"
+motif = "rocks"
+face = "wide"

@@ -568,9 +568,9 @@ static u32 create_shader(Cpu *c, u32 kind) {
   if (!ARG(1) || !out) return D3DERR_INVALIDCALL;
   M32(out) = 0;
   u32 v = t[0], major = (v >> 8) & 0xFF;
-  if ((v >> 16) != (kind == K_VERTEXSHADER ? 0xFFFEu : 0xFFFFu) || major < 1 || major > 2) {
+  if ((v >> 16) != (kind == K_VERTEXSHADER ? 0xFFFEu : 0xFFFFu) || major < 1 || major > 3) {
     char name[16]; sm_version_name(v, name, sizeof name);
-    com_unsure("Direct3D 9: Create%sShader of %s: shader model 3 and others are not translated", kind == K_VERTEXSHADER ? "Vertex" : "Pixel", name);
+    com_unsure("Direct3D 9: Create%sShader of %s: no shader model of Direct3D 9", kind == K_VERTEXSHADER ? "Vertex" : "Pixel", name);
     return D3DERR_INVALIDCALL;
   }
   size_t n = sm_length(t, 1u << 16);

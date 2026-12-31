@@ -53,7 +53,7 @@ check(/pisco: gpu: .* 0 errors$/m.test(p.err) && /window: \d+ frames shown/.test
 { const q = start({ SW_WINDOW: 'large' }), c = await q.ended; check(c !== 0 && /SW_WINDOW=large: full, or <width>x<height>/.test(q.err), 'SW_WINDOW=large: refused, with what it can be', q.err); }
 
 // PISCO Play's way: pisco serve starts the installed app, with the arguments its recipe has for this host
-{ const port = 20000 + Math.floor(Math.random() * 20000), O = `http://127.0.0.1:${port}`, none = path.join(home, 'catalogue.json'); fs.writeFileSync(none, '{"apps":[]}');
+{ const port = 20000 + Math.floor(Math.random() * 12000), O = `http://127.0.0.1:${port}`, none = path.join(home, 'catalogue.json'); fs.writeFileSync(none, '{"apps":[]}');
   const s = spawn(pisco, ['serve'], { cwd: root, stdio: 'ignore', env: { ...process.env, DISPLAY: `:${display}`, PISCO_HOME: path.resolve(home), PISCO_PORT: `${port}`, PISCO_CATALOGUE: path.resolve(none), SW_WINDOW: '320x240' } });
   const get = async (p) => (await fetch(`${O}${p}`)).json(); await soon(async () => get('/v1/version').catch(() => null));
   const token = (await get('/v1/token')).token, ask = (method, p, more = {}) => fetch(`${O}${p}`, { method, headers: { Authorization: `Bearer ${token}` }, ...more }), run = '/v1/apps/vkwindow/run';

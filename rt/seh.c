@@ -76,45 +76,43 @@ IMP(kernel32, RtlLookupFunctionEntry) {
 static u64 *gpr(u64 ctx, int n) { return (u64 *)GP(ctx + CX_GPR(n)); }
 // Returns the language handler (0 for none) for `type` (EHANDLER / UHANDLER), as RtlVirtualUnwind does.
 static u64 virtual_unwind(u32 type, u64 pc, u64 fe, u64 ctx, u64 *handler_data, u64 *establisher) {
-  u64 ib = base_of(fe);
-  u64 info = ib + M32(fe + 8);
-  u32 offset = (u32)(pc - ib - M32(fe));
-  u8 flags = M8(info) >> 3, prolog = M8(info + 1), count = M8(info + 2), frame = M8(info + 3);
-  u8 frame_reg = frame & 15; u32 frame_off = (frame >> 4) * 16;
-  // the establisher frame: RSP after the prolog, or the frame register less its offset
-  if (frame_reg && offset >= prolog) *establisher = *gpr(ctx, frame_reg) - frame_off;
-  else *establisher = *gpr(ctx, 4);
-  int machframe = 0;
-  for (u32 i = 0; i < count;) {
-    u64 code = info + 4 + 2ull * i;
-    u8 at = M8(code), op = M8(code + 1) & 15, oi = M8(code + 1) >> 4;
-    u32 slots;
-    switch (op) { case 1: slots = oi ? 3 : 2; break; case 4: case 8: slots = 2; break; case 5: case 9: slots = 3; break; default: slots = 1; }
-    if (offset < prolog && at > offset) { i += slots; continue; } // not executed yet inside the prolog
-    u64 *rsp = gpr(ctx, 4);
-    switch (op) {
-    case 0: *gpr(ctx, oi) = M64(*rsp); *rsp += 8; break;                       // UWOP_PUSH_NONVOL
-    case 1: *rsp += oi ? M32(code + 2) : 8u * M16(code + 2); break;            // UWOP_ALLOC_LARGE
-    case 2: *rsp += 8u * oi + 8; break;                                         // UWOP_ALLOC_SMALL
-    case 3: *rsp = *gpr(ctx, frame_reg) - frame_off; break;                     // UWOP_SET_FPREG
-    case 4: *gpr(ctx, oi) = M64(*establisher + 8u * M16(code + 2)); break;      // UWOP_SAVE_NONVOL (from the frame base)
-    case 5: *gpr(ctx, oi) = M64(*establisher + M32(code + 2)); break;           // UWOP_SAVE_NONVOL_FAR
-    case 8: memcpy((void *)GP(ctx + CX_XMM0 + 16 * oi), (void *)GP(*establisher + 16u * M16(code + 2)), 16); break;
-    case 9: memcpy((void *)GP(ctx + CX_XMM0 + 16 * oi), (void *)GP(*establisher + M32(code + 2)), 16); break;
-    case 10: // UWOP_PUSH_MACHFRAME
-      if (oi) *rsp += 8;
-      M64(ctx + CX_RIP) = M64(*rsp); *rsp = M64(*rsp + 24); machframe = 1; break;
-    default: break; // 6 (epilog, version 2) carries no state
+  u64 ib = base_of(fe), info; u8 flags, count; int machframe = 0;
+  for (int first = 1;; first = 0) {   // a chained record: the function's own goes on where this part's ends
+    info = ib + M32(fe + 8);
+    u32 offset = (u32)(pc - ib - M32(fe));
+    u8 prolog = M8(info + 1), frame = M8(info + 3); flags = M8(info) >> 3; count = M8(info + 2);
+    u8 frame_reg = frame & 15; u32 frame_off = (frame >> 4) * 16;
+    // the establisher frame, one for the whole chain: the first record's frame register less its offset, once the prolog has set
+    // it (it has in a part, whose prolog comes after the function's), else RSP
+    if (first) *establisher = frame_reg && (offset >= prolog || flags & UNW_FLAG_CHAININFO) ? *gpr(ctx, frame_reg) - frame_off : *gpr(ctx, 4);
+    for (u32 i = 0; i < count;) {
+      u64 code = info + 4 + 2ull * i;
+      u8 at = M8(code), op = M8(code + 1) & 15, oi = M8(code + 1) >> 4;
+      u32 slots;
+      switch (op) { case 1: slots = oi ? 3 : 2; break; case 4: case 8: slots = 2; break; case 5: case 9: slots = 3; break; default: slots = 1; }
+      if (offset < prolog && at > offset) { i += slots; continue; } // not executed yet inside the prolog
+      u64 *rsp = gpr(ctx, 4);
+      switch (op) {
+      case 0: *gpr(ctx, oi) = M64(*rsp); *rsp += 8; break;                       // UWOP_PUSH_NONVOL
+      case 1: *rsp += oi ? M32(code + 2) : 8u * M16(code + 2); break;            // UWOP_ALLOC_LARGE
+      case 2: *rsp += 8u * oi + 8; break;                                         // UWOP_ALLOC_SMALL
+      case 3: *rsp = *gpr(ctx, frame_reg) - frame_off; break;                     // UWOP_SET_FPREG
+      case 4: *gpr(ctx, oi) = M64(*establisher + 8u * M16(code + 2)); break;      // UWOP_SAVE_NONVOL (from the frame base)
+      case 5: *gpr(ctx, oi) = M64(*establisher + M32(code + 2)); break;           // UWOP_SAVE_NONVOL_FAR
+      case 8: memcpy((void *)GP(ctx + CX_XMM0 + 16 * oi), (void *)GP(*establisher + 16u * M16(code + 2)), 16); break;
+      case 9: memcpy((void *)GP(ctx + CX_XMM0 + 16 * oi), (void *)GP(*establisher + M32(code + 2)), 16); break;
+      case 10: // UWOP_PUSH_MACHFRAME
+        if (oi) *rsp += 8;
+        M64(ctx + CX_RIP) = M64(*rsp); *rsp = M64(*rsp + 24); machframe = 1; break;
+      default: break; // 6 (epilog, version 2) carries no state
+      }
+      i += slots;
     }
-    i += slots;
-  }
-  if (flags & UNW_FLAG_CHAININFO) {
-    u64 chained = info + 4 + 2ull * ((count + 1) & ~1u);
-    u64 dummy;
-    return virtual_unwind(type, ib + M32(chained), chained, ctx, handler_data, &dummy) , 0;
+    if (!(flags & UNW_FLAG_CHAININFO)) break;
+    fe = info + 4 + 2ull * ((count + 1) & ~1u);   // (the address is past that record's prologue, so all of its codes are undone; its handler is this part's too)
   }
   if (!machframe) { u64 *rsp = gpr(ctx, 4); M64(ctx + CX_RIP) = M64(*rsp); *rsp += 8; }
-  if ((flags & type) && !(flags & UNW_FLAG_CHAININFO)) {
+  if (flags & type) {
     u64 h = info + 4 + 2ull * ((count + 1) & ~1u);
     if (handler_data) *handler_data = h + 4;
     return ib + M32(h);
@@ -297,6 +295,13 @@ static void unwind_to(Cpu *c, u64 target, u64 target_ip, u64 rec, u64 retval, u6
     if (est == target) {
       // stop at the target frame: its own context, as it was before unwinding it
       M64(frame + CX_RAX) = retval; M64(frame + CX_RIP) = target_ip;
+      // STATUS_LONGJUMP (the longjmp of a C runtime inside the exe): the registers are those setjmp saved, in the _JUMP_BUFFER
+      // that ExceptionInformation[0] points to (rt/msvcrt.c rt_save_jmp has its places)
+      if (M32(rec + ER_CODE) == 0x80000026u && M32(rec + ER_NPARAMS) >= 1) {
+        static const u8 kept[] = {3, 4, 5, 6, 7, 12, 13, 14, 15};   // rbx, rsp, rbp, rsi, rdi, r12 to r15: in the buffer from +8 in this order
+        u64 b = M64(rec + ER_INFO); for (int i = 0; i < 9; i++) *gpr(frame, kept[i]) = M64(b + 8 + 8 * (u64)i);
+        memcpy((void *)GP(frame + CX_XMM0 + 96), (void *)GP(b + 96), 160); M32(frame + CX_MXCSR) = M32(b + 88); c->fcw = M16(b + 92);
+      }
       M32(rec + ER_FLAGS) &= ~(EH_UNWINDING | EH_TARGET_UNWIND);
       // STATUS_UNWIND_CONSOLIDATE (MSVC's C++ catch: vcruntime's __CxxCallCatchBlock): once the frames are
       // unwound, the callback in ExceptionInformation[0] runs the catch block and returns where to resume
