@@ -53,6 +53,7 @@ ahead and one 2 s behind.</p>
 picture stands still. What fills the memory is not known yet, and Strife's page says so.</p>
 
 <h3>Daggerfall's inventory opens, and its player walks backwards and sideways <span class="d">2026-12-31</span><span class="tag">PR #700</span></h3>
+<video src="https://github.com/Yhozen/pisco/releases/download/daggerfall-video-2026-12-31/daggerfall.mp4" poster="https://github.com/Yhozen/pisco/releases/download/daggerfall-video-2026-12-31/poster.png" controls playsinline preload="metadata"></video>
 <p>Two things that stopped a player of <a href="docs/daggerfall.md">Daggerfall</a> work now.</p>
 <ul>
 <li><b>The inventory.</b> F6 stopped the app. The game draws an item's picture with a routine it writes itself, one for each picture's width. The runtime now carries out such a routine, instruction by instruction (<code>rt/dos/blob.c</code>, <code>dos_call_made</code>). It knows only the forms the game writes. Any other stops the app, and the log says where.</li>
@@ -62,6 +63,7 @@ picture stands still. What fills the memory is not known yet, and Strife's page 
 the corridor he had come, and sideways (Ctrl with Left or Right).</p>
 
 <h3>Hammerwatch is taken from Steam's own folder <span class="d">2026-12-31</span><span class="tag">PR #697</span></h3>
+<video src="https://github.com/Yhozen/pisco/releases/download/hammerwatch-video-2026-12-31/hammerwatch.mp4" poster="https://github.com/Yhozen/pisco/releases/download/hammerwatch-video-2026-12-31/poster.png" controls playsinline preload="metadata"></video>
 <p>Hammerwatch's recipe asked for a zip that only one person had. It now takes the game where Steam installed it, like the
 other Steam games here, and leaves the level editor out.</p>
 <p>It also ran on a graphics card for the first time, as did VVVVVV, POSTAL and Crimsonland, played by scripted keys in
@@ -798,10 +800,12 @@ go on from. No person has played it yet, and no gamepad was tried.</p>
 did not follow. What was measured is in
 <a href="https://github.com/Yhozen/pisco/blob/main/docs/volgarr-the-viking.md">docs/volgarr-the-viking.md</a>.</p>
 
-<h3>Super Hexagon builds, as far as Steam's question <span class="d">2026-12-25</span><span class="tag">PR #615</span></h3>
+<h3>Super Hexagon, which asks your Steam <span class="d">2026-12-25</span><span class="tag">PR #615</span></h3>
+<video src="https://github.com/Yhozen/pisco/releases/download/super-hexagon-video-2026-12-31/super-hexagon.mp4" poster="https://github.com/Yhozen/pisco/releases/download/super-hexagon-video-2026-12-31/poster.png" controls playsinline preload="metadata"></video>
 <p>Super Hexagon has a recipe: <code>pisco build</code> makes its image from the folder Steam installed. The game asks Steam at its
 start whether it may run, and the runtime passes the question to the Steam client on the same computer. Without a yes it
-ends. Past that question it has not run yet.</p>
+ends. With it the game plays: rounds of Hexagon by scripted
+keys, on a PC whose signed-in Steam has the game (2026-12-31, the video).</p>
 <p>What the game stands on works. A program of our own on the game's own SDL 2.0.22 and on FNA3D 22.06, 32-bit, opens its window
 and its sound device, compiles its shaders with Microsoft's HLSL compiler, lifted with it, and draws through Direct3D 11
 in Chrome what it draws under Wine. So do both shaders of the game.</p>
@@ -1065,11 +1069,12 @@ measured and what is not known is in
 <li><b>Direct3D 11:</b> a state made again in every frame no longer brings a new pipeline with it.</li>
 </ul>
 
-<h3>Shadow Warrior Classic Redux builds, and starts as far as Steam's question <span class="d">2026-12-25</span><span class="tag">PR #584</span></h3>
+<h3>Shadow Warrior Classic Redux, which asks your Steam <span class="d">2026-12-25</span><span class="tag">PR #584</span></h3>
+<video src="https://github.com/Yhozen/pisco/releases/download/shadow-warrior-video-2026-12-31/shadow-warrior.mp4" poster="https://github.com/Yhozen/pisco/releases/download/shadow-warrior-video-2026-12-31/poster.png" controls playsinline preload="metadata"></video>
 <p><code>pisco install shadow-warrior-classic-redux</code> builds the 2013 edition of Shadow Warrior from the folder your Steam
 installs, with Microsoft's C++ runtimes fetched from Microsoft. The game then starts, and asks Steam whether it may run.</p>
 <ul>
-<li><b>Not played yet.</b> The game was run here only as far as that question, on a computer without Steam, where it says so and ends. What comes after was tried with programs of our own that call what the game calls.</li>
+<li><b>With Steam's yes it plays</b>, so far by scripted keys (2026-12-31, the video). On a computer without Steam it says so and ends.</li>
 <li><b>Windows x86</b> gained what SDL 2 asks for: raw input, cursors and icons made from bits, the display's modes and monitors in their wide forms, files dropped on a window.</li>
 <li><b>OpenGL</b> gained <code>glPushAttrib</code>, <code>glPopAttrib</code> and <code>glGetTexImage</code>, and its buffers follow a window that changes its size. Every value the test reads back in Chrome is the one worked out by hand from OpenGL's rules.</li>
 <li><b>Recipes</b>: a cabinet step reads any of the recipe's inputs, <code>run.cwd</code> says the folder a program starts in, and a folder input may name whole folders.</li>
