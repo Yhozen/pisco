@@ -36,6 +36,15 @@ with a Core Ultra 9 290HX (24 cores), all threads reading in a loop, the median 
 <p><code>tests/run.sh clockthreads</code> reads the page's clock from four threads whose clocks are 5 us apart, also beside one 2 s
 ahead and one 2 s behind.</p>
 
+<h3>Daggerfall's inventory opens, and its player walks backwards and sideways <span class="d">2026-12-31</span><span class="tag">PR #700</span></h3>
+<p>Two things that stopped a player of <a href="docs/daggerfall.md">Daggerfall</a> work now.</p>
+<ul>
+<li><b>The inventory.</b> F6 stopped the app. The game draws an item's picture with a routine it writes itself, one for each picture's width. The runtime now carries out such a routine, instruction by instruction (<code>rt/dos/blob.c</code>, <code>dos_call_made</code>). It knows only the forms the game writes. Any other stops the app, and the log says where.</li>
+<li><b>The speed.</b> The game moves by whole units for the time between two pictures, and here it drew 140 pictures a second. A step was 0 or 1 unit, and a step backwards always 0. The recipe has a new quirk, <code>ticks_at_once = 3</code>: the timer's interrupts come three together, so the game draws 47 pictures a second, and its player walks every way. <code>ticks_at_once</code> is for any DOS game with this fault (<a href="docs/spec/recipe.md#quirks">recipe.md</a>).</li>
+</ul>
+<p>In headless Chrome a saved game was loaded, an axe taken from the inventory and swung, and the player walked back down
+the corridor he had come, and sideways (Ctrl with Left or Right).</p>
+
 <h3>Hammerwatch is taken from Steam's own folder <span class="d">2026-12-31</span><span class="tag">PR #697</span></h3>
 <p>Hammerwatch's recipe asked for a zip that only one person had. It now takes the game where Steam installed it, like the
 other Steam games here, and leaves the level editor out.</p>
