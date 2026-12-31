@@ -1551,7 +1551,15 @@ impl Values<'_> {
                 }
             }
         };
-        let pend: Pending = pend.iter().filter_map(|(l, s)| carry(*l).map(|l| (l, s.clone()))).collect();
+        let mut kept: Pending = pend.iter().filter_map(|(l, s)| carry(*l).map(|l| (l, s.clone()))).collect();
+        // a compare of what this instruction made from a register says as much of that register: `lea edx,[edi-4];
+        // cmp edx,7; ja default; movzx ecx,byte [edi+(X-4)]`, where the index table is read by the other one
+        if let Some((from, d)) = plus(i) {
+            if let Some((_, s)) = pend.iter().find(|(l, _)| Some(*l) == dst) {
+                kept.push((Loc::Reg(from), s.iter().map(|v| v - d).collect()));
+            }
+        }
+        let pend = kept;
         if let Some(l) = carry(loc) {
             return self.before(ip, l, &pend, depth);
         }
@@ -1639,6 +1647,35 @@ impl Values<'_> {
     }
 }
 
+/// `lea R,[S+n]`, `add R,n`, `sub R,n`, `inc R`, `dec R` on 32 bits: the register R was made from, and n.
+fn plus(i: &Instruction) -> Option<(Register, i64)> {
+    use Mnemonic as M;
+    if i.op_count() == 0 || i.op_kind(0) != OpKind::Register || i.op0_register().size() != 4 { return None; }
+    let own = i.op0_register().full_register();
+    let imm = || is_imm(i.op_kind(1)).then(|| i64::from(i.immediate(1) as u32 as i32));
+    match i.mnemonic() {
+        M::Lea if i.memory_index() == Register::None && i.memory_base().size() == 4 => Some((i.memory_base().full_register(), i64::from(i.memory_displacement64() as u32 as i32))),
+        M::Add => Some((own, imm()?)),
+        M::Sub => Some((own, -imm()?)),
+        M::Inc => Some((own, 1)),
+        M::Dec => Some((own, -1)),
+        _ => None,
+    }
+}
+
+/// A `switch` whose default never comes (`__assume(0)`): no compare, only `movzx I,byte [J+index_table]; jmp [I*4+table]`.
+/// Visual C++ puts the index table right behind the table: the table's entries are those up to it, when each is an address
+/// in code behind the jump and before the table, as a case's is.
+fn up_to_its_index_table(img: &Image, f: &Func, jmp: &Instruction) -> Option<i64> {
+    let (_, m) = f.insns.range(..jmp.ip()).next_back()?;
+    if m.next_ip() != jmp.ip() || m.mnemonic() != Mnemonic::Movzx || m.op_kind(1) != OpKind::Memory || m.memory_size().size() != 1
+        || m.op0_register() != jmp.memory_index() || m.segment_prefix() != Register::None { return None; }
+    let (table, index) = (jmp.memory_displacement64(), m.memory_displacement64());
+    if index <= table || !(index - table).is_multiple_of(4) || index - table > 4 * 256 { return None; }
+    let cases = (table..index).step_by(4).all(|at| img.u32(at).map(u64::from).is_some_and(|t| t >= jmp.next_ip() && t < table && img.is_code(t)));
+    cases.then_some(((index - table) / 4) as i64)
+}
+
 /// 32-bit code: the targets of the indirect jumps `pending` of `f`, each with the table bytes read for it.
 /// - `jmp dword ptr [I*4+table]`: a table of code addresses (Visual C++ puts it after the function), read for
 ///   the values the index can take; an entry that is no code address is left out (memcpy's LeadVec-4). Where a
@@ -1686,6 +1723,10 @@ fn jump_tables32(img: &Image, f: &Func, pending: &[u64]) -> Vec<(u64, Vec<u64>, 
                 let n = table_bound(&prev, ip, index)?;
                 if debug { eprintln!("table at 0x{ip:x}: bound {n} by address order"); }
                 Some((0..n.min(MAX_VALUES as u64) as i64).collect())
+            }).or_else(|| {
+                let n = up_to_its_index_table(img, f, jmp)?;
+                if debug { eprintln!("table at 0x{ip:x}: {n} entries up to its index table"); }
+                Some((0..n).collect())
             });
             // The index counts the rounds of a loop (libunwind's stepWithDwarf: `xor edi,edi`, then each round
             // `cmp edi,8; je`, the jump, `inc edi; cmp edi,9; je`): the way round the loop was left out, and what is
@@ -5482,6 +5523,36 @@ mod tests {
         let got = decode_func(&image32(text, vec![f + 0x13, f + 0x1a, f + 0x38, f + 0x3c]), f, &BTreeSet::from([f])).0;
         assert!([0x10, 0x17, 0x1e, 0x20, 0x21, 0x2b].iter().all(|o| got.insns.contains_key(&(f + o))));
         assert!(got.tables[&(f + 0x17)].contains(&(f + 0x1e)) && !got.bad);
+    }
+    /// A `switch` over 4 to 11 in a loop (Volgarr the Viking): what is compared is the value less 4, in another register, and
+    /// the index table is read by the value itself. Every case is found, and the index table's bytes are its eight
+    #[test]
+    fn an_index_table_read_by_the_register_before_the_compare() {
+        let f = 0x40_1000u64;
+        // xor edi,edi; L: lea edx,[edi-4]; cmp edx,7; ja D; movzx ecx,byte [edi+(X-4)]; jmp [ecx*4+T];
+        // mov ecx,1; jmp N; mov ecx,2; jmp N; D: xor ecx,ecx; N: add edi,1; cmp edi,12; jl L; ret; T; X
+        let mut text = hex("33ff8d57fc83fa07771c0fb68f48104000ff248d40104000b901000000eb09b902000000eb0233c983c70183ff0c7cd2c3");
+        text.resize(0x40, 0xcc);
+        for a in [0x40_1018u32, 0x40_101f, 0x40_1026] { text.extend(a.to_le_bytes()); }
+        text.extend([0, 2, 1, 0, 2, 2, 1, 0]); text.resize(0x80, 0xcc);
+        let got = decode_func(&image32(text, vec![f + 0xd, f + 0x14, f + 0x40, f + 0x44, f + 0x48]), f, &BTreeSet::from([f])).0;
+        assert_eq!(got.tables[&(f + 0x11)], vec![f + 0x18, f + 0x1f, f + 0x26]);
+        assert!(got.data.contains(&(f + 0x4c, f + 0x54)) && got.insns.contains_key(&(f + 0x1f)));
+    }
+    /// A `switch` whose default never comes, by an index table right behind its table (Volgarr the Viking): nothing is compared.
+    /// The table goes up to the index table; where an entry of it is no case, nothing is read
+    #[test]
+    fn a_table_that_goes_up_to_its_index_table() {
+        let f = 0x40_1000u64;
+        // movzx edx,byte [ecx+X]; jmp [edx*4+T]; xor eax,eax; ret; mov eax,1; ret; T; X
+        let mut text = hex("0fb69128104000ff24952010400033c0c3b801000000c3");
+        text.resize(0x20, 0xcc);
+        text.extend(0x40_100eu32.to_le_bytes()); text.extend(0x40_1011u32.to_le_bytes());
+        text.extend([0, 1, 1, 0, 1]); text.resize(0x40, 0xcc);
+        let got = decode_func(&image32(text.clone(), Vec::new()), f, &BTreeSet::from([f])).0;
+        assert_eq!(got.tables[&(f + 7)], vec![f + 0xe, f + 0x11]);
+        text[0x24..0x28].copy_from_slice(&0x40_1000u32.to_le_bytes());
+        assert!(decode_func(&image32(text, Vec::new()), f, &BTreeSet::from([f])).0.tables.is_empty());
     }
     /// Rust's `match` on an enum: a table of offsets from itself that no compare bounds, with a zero where the type has no
     /// such value. The zero is a hole and the first entry that leads out of the function ends the table: in a function
