@@ -192,7 +192,26 @@ IMP(uxtheme, SetWindowTheme) { RET(is_window(c, ARG(0)) ? 0 : E_HANDLE); }   // 
 // No WM_TIMER is sent: SetTimer says it failed, once in the log (SDL2 asks for one only while the user drags the window's frame)
 IMP(user32, SetTimer) { static int told; if (!told++) rt_log("user32: SetTimer: no timer is set for a window here"); RET(fail(c, 8)); }
 IMP(user32, KillTimer) { RET(fail(c, 1400)); }
-IMP(user32, DialogBoxIndirectParamW) { rt_log("user32: DialogBoxIndirectParam: a dialog of the program's own is not shown"); RET(fail(c, 50) - 1); }   // -1: it was not made
+// The texts of a dialog's template (DLGTEMPLATE, or DLGTEMPLATEEX, whose first words are 1 and 0xFFFF): a message box of SDL2 is one,
+// and what it says is why the program ends. Read as Windows reads it: strings of UTF-16, an ordinal after 0xFFFF, items at 4 bytes
+static u64 dialog_text(u64 p, char *to, size_t room) {
+  if (M16(p) == 0xFFFF) return p + 4;
+  if (to && M16(p)) { char *t = rt_narrow(GWSTR(p)); size_t n = strlen(to); snprintf(to + n, room - n, "%s%s", n ? " | " : "", t); free(t); }
+  while (M16(p)) p += 2;
+  return p + 2;
+}
+IMP(user32, DialogBoxIndirectParamW) { // (instance, the template, owner, procedure, its value): it is not shown, and the log has its texts. -1: it was not made
+  char said[1024] = ""; u64 p = ARG(1);
+  if (p) {
+    int ex = M16(p) == 1 && M16(p + 2) == 0xFFFF; u32 style = M32(p + (ex ? 12 : 0)), items = M16(p + (ex ? 16 : 8)); p += ex ? 26 : 18;
+    p = dialog_text(p, 0, 0); p = dialog_text(p, 0, 0); p = dialog_text(p, said, sizeof said);   // the menu, the class, the title
+    if (style & 0x40) p = dialog_text(p + (ex ? 6 : 2), 0, 0);                                  // DS_SETFONT: its size, then its name
+    for (u32 i = 0; i < items && i < 32; i++) {
+      p = ((p + 3) & ~3ull) + (ex ? 24 : 18); p = dialog_text(p, 0, 0); p = dialog_text(p, said, sizeof said); p += 2 + M16(p);   // the class, the text, what its procedure is given
+    }
+  }
+  rt_log("user32: DialogBoxIndirectParam: a dialog of the program's own is not shown: \"%s\"", said); RET(fail(c, 50) - 1);
+}
 // (window, what to be told of, flags): accepted, and nothing comes: no device is added or taken away here (setupapi.c)
 IMP(user32, RegisterDeviceNotificationW) { RET(ARG(0) && ARG(1) ? 0x5E710000 : fail(c, 87)); }
 IMP(user32, UnregisterDeviceNotification) { RET(ARG(0) == 0x5E710000 ? 1 : fail(c, 6)); }
