@@ -51,8 +51,10 @@ These have run by scripts only, most of them without a graphics card, so their s
 | [VVVVVV](docs/vvvvvv.md) (2010) | SDL 2, Direct3D 9 | the intro and its first rooms, a save and a load |
 | [Medal of Honor: Allied Assault's demo](docs/mohaa.md) (2001) | OpenGL | its menus and its level |
 | [Thief Gold](docs/thief-gold.md) (1999) | Direct3D 6 | into its first mission |
+| [NAM](docs/nam.md) (1998) | DOS, VESA | its first level, a save and a load |
 | [POSTAL](docs/postal.md) (1997) | SDL 2, Direct3D 9 | its menus and first level, a save and a load |
 | [Daggerfall](docs/daggerfall.md) (1996) | DOS, VGA | a new character, into the first dungeon |
+| [The Elder Scrolls: Arena](docs/arena.md) (1994) | DOS in real mode, VGA | a new character, into the first dungeon; a save and a load |
 
 **What this does not say.** None of these games was played to its end but Desire. The pictures of Gothic on Direct3D 11, both Tomb
 Raiders and BioShock were not compared with those of a Windows PC.

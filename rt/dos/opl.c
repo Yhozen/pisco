@@ -15,9 +15,10 @@ static u64 t1_start, t2_start; static unsigned reads_since, notes;
 
 static void mix(Cpu *c, float *out, u32 frames, void *ctx) {
   (void)c; (void)ctx;
+  float l = dos_sb16_fm_gain(0) / 32768.0f, r = dos_sb16_fm_gain(1) / 32768.0f;
   for (u32 i = 0; i < frames; i++) {
     int16_t s[2]; OPL3_GenerateResampled(&chip, s);
-    out[2 * i] += s[0] / 32768.0f; out[2 * i + 1] += s[1] / 32768.0f;
+    out[2 * i] += s[0] * l; out[2 * i + 1] += s[1] * r;
   }
 }
 static void start(void) {

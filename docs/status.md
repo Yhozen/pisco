@@ -10,7 +10,7 @@ apps, its own next steps and its own goal:
 | [Windows x86](#windows-x86) | Narbacular Drop, playable; Tag: The Power of Paint, played through level 3; Prey (2006), played by hand from its first level into the Sphere; Grand Theft Auto: San Andreas, played by hand in its first streets; [VVVVVV](vvvvvv.md), its first rooms, a save and a load as under Wine; Thief Gold (1999), into its first mission by scripted keys; POSTAL, into its first level ([postal.md](postal.md)); [SteamWorld Dig](steamworld-dig.md) (2013), its first mine by a session of keys; [LUFTRAUSERS](luftrausers.md), its fights, missions and hangar by scripted keys | Tag's later levels; MOHAA played by hand on a real GPU; Prey's later levels against Wine's; Thief Gold played by hand | 32-bit Direct3D 9 games of the 2000s |
 | [Linux x64](#linux-x64) | fastfetch 2.71.0; neofetch 7.1.0 (bash, busybox); cowsay 3.8.4 (perl) | threads, signals, writes | statically linked command-line programs |
 | [PS5](ps5.md) | the raymarching tech demo (CPU-drawn, AVX2): its three scenes, pad and music in the browser | more system functions, a GPU (AGC) app | PS5 homebrew |
-| [DOS](daggerfall.md) | Daggerfall through character creation and into Privateer's Hold in Node and headless Chrome, with digital effects and FM music | saving and loading in the page | 32-bit DOS extender apps |
+| [DOS](daggerfall.md) | Daggerfall through character creation and into Privateer's Hold in Node and headless Chrome, saved and loaded in Chrome, with digital effects and FM music; [NAM](nam.md), its intro, menus and levels, saving and loading, in both; [Arena](arena.md), in real mode, from its intro into its first dungeon, saved and loaded again in the page | NAM played by hand; Arena against DOSBox, and past its first dungeon; Daggerfall's inventory, and its steps backwards and sideways | DOS games, with a 32-bit extender or in real mode |
 | [Atari 2600](montezumas-revenge.md) (experimental) | Montezuma's Revenge, playable in the page: its RAM and picture Stella's at every frame through two games to their end | its sound against Stella's | 2600 cartridges of the bank-switching schemes |
 | [Atari 800XL](montezumas-revenge.md) (experimental) | Montezuma's Revenge's cartridge starts, draws and plays in the page, with no OS ROM; its recipe's session against atari800: 19 of 595 pictures equal | ANTIC's DMA, then pictures equal to atari800's | 8-bit cartridges |
 | [React Native](react-native.md) (experimental) | the Expo counter, in Node and headless Chrome: its frames recorded, a touch to a frame in about 9 ms | images, `ScrollView`, `TextInput` | React Native apps without native code of their own |
@@ -63,16 +63,18 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | cowsay | linux-x64 | starts | this Linux | `cowsay` |
 | ps5-raymarch | ps5 (experimental) | starts (its smoke test: 180 frames, 3 scenes) | the project's screenshots | `ps5raymarch` |
 | daggerfall | dos (experimental) | builds | DOSBox | `daggerfall` |
+| nam | dos (experimental) | starts (locked; its session through the first level, a save and its own end, at recorded frames; the first view's pixels DOSBox's, compared by hand) | DOSBox | `nam` |
+| arena | dos (experimental) | builds (its session runs to its end in Node and Chrome, through a new game to the first dungeon's rat; nothing is compared with DOSBox's yet) | none yet | `arena` |
 | montezumas-revenge-2600 | atari-2600 (experimental) | plays (its session and two games, RAM and picture at every frame) | Stella (ale-py) | `montezuma2600` |
 | montezumas-revenge-800xl | atari-800xl (experimental) | starts (its session to its end; 19 of its 595 pictures atari800's) | atari800 (libatari800, AltirraOS) | `montezuma800xl` |
 | expo-counter | react-native (experimental) | plays (0, then 1 and 2 after two taps; the same frames in Node and Chrome) | none yet (its frames as first recorded, not against Android's) | `expocounter` |
 | hammerwatch | dotnet (experimental) | builds (locked; a session through its menus and the first floor, the draws at its checkpoints as first recorded; the first floor in Chrome on an RTX 5080 Laptop, by scripted keys) | none yet | `hammerwatch`; the runtime alone, `dotnet` |
 
-duke-nukem-3d-megaton, hammerwatch, montezumas-revenge-2600, montezumas-revenge-800xl, narbacular-drop, prey, prey-demo,
+duke-nukem-3d-megaton, hammerwatch, montezumas-revenge-2600, montezumas-revenge-800xl, nam, narbacular-drop, prey, prey-demo,
 ps5-raymarch, stockfish, tag, vkquake and vvvvvv are locked (narbacular-drop and tag from DigiPen's own download, ps5-raymarch
 and stockfish from their projects' GitHub releases, which their recipes name as `url`; vkquake from its GitHub release and
 LibreQuake's data; duke-nukem-3d-megaton,
-hammerwatch, prey, prey-demo and vvvvvv from a user's own copies). daggerfall's and postal's inputs, Steam's folders, are
+hammerwatch, nam, prey, prey-demo and vvvvvv from a user's own copies). daggerfall's, arena's and postal's inputs, Steam's folders, are
 not pinned: the player's saves are written into them. The two others whose inputs are pinned (mohaa, desire's download)
 are locked with `pisco build --lock` from the user's own copies; desire's C++ runtime input is not pinned.
 
@@ -665,6 +667,9 @@ What it brought to the runtime so far:
 - AVX, AVX2, FMA and BMI are lifted (`avx.rs`, `rt/avx.h`; `tests/avx.sh` checks 162 results against the CPU),
   masked moves, non-temporal moves, gathers and `vfmaddsub` / `vfmsubadd` among them. A VEX instruction `avx.rs` does
   not handle still traps, and so do FMA4 and XOP (AMD's), AVX-512 (EVEX) and AES-NI. CPUID still does not report AVX, so apps that check it take their SSE paths; a PS5 app does not ask.
+- A 32-bit Windows app that writes over a byte the lifted code does not read (a jump's target, an instruction's first
+  byte) runs the old instruction; the lifter says so when it lifts, where it sees the store. A DOS app is stopped there
+  ([Daggerfall](daggerfall.md)). The same stop for Windows apps would change the C of Thief Gold, so it needs its session run.
 - A 64-bit `jmp reg` the lifter finds no table for is a call through the runtime: right for a tail call through a
   pointer, a stop (`no lifted function`) for a switch it did not recognise. `LIFTER_LIST_JMP=1` lists them; in
   MeshRenderSample's 18 modules none of the 64 left is a switch, nor of the 5 left in `d3dcompiler_47.dll`
