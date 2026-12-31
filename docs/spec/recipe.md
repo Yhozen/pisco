@@ -224,7 +224,7 @@ person's Steam login.
 Where a builder looks, as Steam lays its files out:
 
 - **The libraries.** Steam's folder (on Linux `~/.local/share/Steam`, or Flatpak's and Snap's; on a Mac
-  `~/Library/Application Support/Steam`) is a library, and its `steamapps/libraryfolders.vdf` names the others.
+  `~/Library/Application Support/Steam`; on Windows the `SteamPath` of `HKCU\Software\Valve\Steam`) is a library, and its `steamapps/libraryfolders.vdf` names the others.
   Each library's `steamapps/appmanifest_<app>.acf` says the app's folder (`installdir`, below `steamapps/common/`),
   its build (`buildid`), whether Steam has all of it (`StateFlags` has 4) and each installed depot's manifest.
 - **A downloaded depot.** Steam does not install a Windows game on a Mac, nor on Linux without Steam Play. A person

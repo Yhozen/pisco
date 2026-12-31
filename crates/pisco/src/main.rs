@@ -44,6 +44,7 @@ mod runner;
 mod serve;
 mod sources;
 mod steam;
+#[cfg(windows)] mod winreg;
 mod store;
 mod toolchain;
 mod web;
