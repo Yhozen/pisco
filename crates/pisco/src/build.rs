@@ -1019,7 +1019,11 @@ fn compile_cached(t: &Tools, cache: &Path, kind: &str, items: Vec<(String, PathB
 }
 
 // ---- the build ----
-pub fn build(root: &Path, o: &Opts) -> R<()> { build_with(root, o, &crate::native::Native, None, Phase::Pack).map(|_| ()) }
+pub fn build(root: &Path, o: &Opts) -> R<()> {
+    // (said before an input is fetched or a file read; a recipe's files alone need no lifter)
+    if !o.files_only && !crate::kit::builds(root) { return Err(crate::kit::no_build(&o.recipe.file_name().unwrap_or_default().to_string_lossy())); }
+    build_with(root, o, &crate::native::Native, None, Phase::Pack).map(|_| ())
+}
 /// The end of a phase: with jobs of it or of an earlier one written down and not run (a page's runner), the build
 /// stops: here, when the page asked for this phase; else they should have been run before it asked
 fn end_of(run: &dyn Runner, p: Phase, stop: Phase) -> R<bool> {

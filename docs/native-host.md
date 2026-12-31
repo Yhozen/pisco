@@ -26,7 +26,8 @@ tests/gfx/window.sh
 - **From PISCO Play** a game whose recipe has `[run] native` opens in this window with a click, where the add-on is there
   ([spec/local.md](spec/local.md#a-window-of-its-own)); its page waits until the window is closed. `pisco run <app>
   --window` gives it the same arguments. An image's translated shaders are read from its drive. A kit has the add-on when
-  made with `pisco kit <folder> --native target/native-gpu`.
+  made with `pisco kit <folder> --native target/native-gpu`, and a release's kit for Windows has it. The licences of what is linked into it
+  are in a file beside it (`tools/native-licenses.mjs`).
 - Direct3D 12 needs Microsoft's `dxcompiler.dll` and `dxil.dll` beside the add-on (`tools/setup-toolchain.sh dxc`; the
   build copies them). Without them its device has no ray queries.
 - `SW_GPU_PIPELINES=<file>` keeps the pipelines a run drew with, and the next run makes them while the app starts.

@@ -14,6 +14,8 @@ export const Game = Schema.Struct({
   installed: Schema.NullOr(Schema.Struct({ play: Schema.NullOr(Schema.String), window: Schema.Boolean })),
   // Its inputs that Steam ships, and whether Steam has each here. Steam can ship a game in parts, each an input.
   steam: Schema.Array(SteamApp),
+  // It has to be built, and the PISCO here builds nothing (it is for Windows): another computer's PISCO builds it.
+  elsewhere: Schema.optionalKey(Schema.Boolean),
 });
 
 export type Game = typeof Game.Type;
@@ -37,6 +39,7 @@ export const shelve = (
   catalogue: ReadonlyArray<CatalogueApp>,
   installed: ReadonlyArray<InstalledApp>,
   steam: Steam,
+  builds = true,
 ): Shelf =>
   catalogue.flatMap((app) => {
     if (app.type !== "game") {
@@ -50,12 +53,15 @@ export const shelve = (
         app,
         installed: here === undefined ? null : { play: here.play ?? null, window: here.window === true },
         steam: steam.apps.filter((s) => s.app === app.name),
+        ...(!builds && here === undefined && (app.needs === "publisher" || app.needs === "yours")
+          ? { elsewhere: true }
+          : null),
       },
     ];
   });
 
 // The groups of the library, in the order a person reads them. A game is in one.
-export type GroupId = "installed" | "ready" | "free" | "steam" | "yours";
+export type GroupId = "installed" | "ready" | "free" | "steam" | "yours" | "elsewhere";
 
 export const GROUPS: ReadonlyArray<{ readonly id: GroupId; readonly title: string; readonly what: string }> = [
   { id: "installed", title: "Installed", what: "On this computer. They start at once." },
@@ -63,12 +69,21 @@ export const GROUPS: ReadonlyArray<{ readonly id: GroupId; readonly title: strin
   { id: "free", title: "Free from its maker", what: "Downloaded from its maker’s site and built here, once." },
   { id: "steam", title: "In your Steam library", what: "PISCO finds its files where Steam put them." },
   { id: "yours", title: "Needs your file", what: "Built here from a copy you have." },
+  {
+    id: "elsewhere",
+    title: "Built on another computer",
+    what: "This PISCO plays them once Linux, WSL or a Mac built them.",
+  },
 ];
 
 // A game's group; null for one no click can get (built only from PISCO's source).
 export const groupOf = (game: Game): GroupId | null => {
   if (game.installed !== null) {
     return "installed";
+  }
+
+  if (game.elsewhere === true) {
+    return "elsewhere";
   }
 
   const needs: Record<CatalogueApp["needs"], GroupId | null> = {

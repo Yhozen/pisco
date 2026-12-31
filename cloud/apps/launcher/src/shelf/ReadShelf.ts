@@ -25,10 +25,11 @@ export class ReadShelf extends Query.Service<ReadShelf>()("launcher/ReadShelf", 
             local.apps,
             // Steam is a help, not a need: a PISCO that cannot read it still has the rest.
             local.steam.pipe(Effect.orElseSucceed(() => ({ libraries: [], apps: [] }))),
+            local.version,
           ],
           { concurrency: "unbounded" },
         ).pipe(
-          Effect.map(([catalogue, apps, steam]) => shelve(catalogue, apps, steam)),
+          Effect.map(([catalogue, apps, steam, { builds }]) => shelve(catalogue, apps, steam, builds)),
           Effect.mapError((error) => new ShelfUnreadable({ message: error.message })),
         ),
     ),

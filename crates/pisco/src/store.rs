@@ -93,7 +93,7 @@ pub fn installed() -> R<Vec<Installed>> {
     Ok(out)
 }
 /// The blobs an image names: its manifest, config and layers
-fn blobs_of(img: &oci::Image) -> Vec<String> {
+pub fn blobs_of(img: &oci::Image) -> Vec<String> {
     let mut v = vec![img.manifest_digest.clone()];
     if let Some(d) = img.manifest["config"]["digest"].as_str() { v.push(d.to_string()); }
     for l in img.manifest["layers"].as_array().into_iter().flatten() { if let Some(d) = l["digest"].as_str() { v.push(d.to_string()); } }

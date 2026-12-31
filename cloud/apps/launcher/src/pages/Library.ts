@@ -86,7 +86,10 @@ const Card = (h: H, game: Game) => {
   return h.a
     .key(app.name)
     .class("group w-44 shrink-0 snap-start text-left text-ink no-underline outline-none")
-    .attrs({ href: page(game), "aria-label": group === "installed" ? app.title : `Get ${app.title}` })
+    .attrs({
+      href: page(game),
+      "aria-label": group === "installed" || group === "elsewhere" ? app.title : `Get ${app.title}`,
+    })
     .children(
       h.div
         .class(
@@ -149,6 +152,7 @@ export const LibraryNoDeps = Html.component({
           ),
       onSuccess: ({ value }) => {
         const installed = value.filter((game) => game.installed !== null);
+        const more = value.filter((game) => game.installed === null && game.elsewhere !== true);
         const hero = installed[0] ?? null;
 
         return h.div.class("pb-16").children(
@@ -159,7 +163,7 @@ export const LibraryNoDeps = Html.component({
               h.p
                 .class("m-0 text-sm text-muted")
                 .children(
-                  `${installed.length} installed, ${value.length - installed.length} more to get. They run here, from this computer.`,
+                  `${installed.length} installed, ${more.length} more to get. They run here, from this computer.`,
                 ),
             ),
           value.length === 0 && h.p.class("text-ink-2").children("The catalogue has no games yet."),

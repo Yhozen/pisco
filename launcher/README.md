@@ -31,7 +31,7 @@ It is a client of `pisco`, as the store is, and changes none of the three contra
 | the pages (Effect UI) | [cloud/apps/launcher](../cloud/apps/launcher), served by `pisco serve` at `/launcher/`: the same origin as the player and the API |
 | what it shares with the store's library (S5) | [cloud/packages/local](../cloud/packages/local): the local API's client, a build's steps, its progress view |
 | the window | [launcher/shell](shell): Electron, which starts or finds `pisco serve` and owns the keys and `pisco://` |
-| without the window | `pisco launcher`: the same pages in Chrome's app mode |
+| without the window | `pisco launcher`: the same pages in Chrome's app mode. On Windows `pisco-play.exe` starts it from the Start menu ([docs/images.md](../docs/images.md#installing-pisco)) |
 | for a controller | `/launcher/tv` (the window's `--tv`): one row, the buttons named on screen ([docs/design/launcher/](../docs/design/launcher/README.md)) |
 
 ## One click
