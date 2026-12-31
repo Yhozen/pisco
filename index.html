@@ -16,6 +16,25 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Older games' frames wait for the display's own refreshes <span class="d">2026-12-31</span><span class="tag">PR #708</span></h3>
+<p>In a page, Direct3D 9's <code>Present</code>, DirectDraw's <code>Flip</code> and <code>WaitForVerticalBlank</code>, DXGI's <code>WaitForVBlank</code> and a .NET game's
+swap interval waited by a 60 Hz clock. It drifts through the display's refreshes: some frames stayed for two, others were
+never seen. They now wait for the refreshes the page counts, as DXGI's <code>Present</code> did already.</p>
+<p>An empty Direct3D 9 program in headless Chrome on an RTX card, a minute at 60 refreshes a second, 3,600 of them:</p>
+<p>| | before | now |
+|---|---|---|
+| Refreshes with one new frame | 2,111 | 3,600 |
+| with none | 745 | 0 |
+| with two, the first never seen | 744 | 0 |</p>
+<p>With 2 to 12 ms of work in each frame it was 2,267, 737 and 596, and is 3,600, 0 and 0.</p>
+<p>Many of these games move a step a frame, so they go by the refreshes only while those are about 60 a second (at 120 Hz every
+second one counts). On another display they keep the clock: at 173 Hz the same program's frames came as before.</p>
+<p>The cost: where the page counts 57 to 59 a second (a display of 65 Hz, or one of 60 that misses some), such a game runs 1 to
+5 % slower than by the clock. The rate is measured over 2 s, so at the start, and after a change, it can run at the wrong
+speed for about that long.</p>
+<p>A game that waits for the vertical blank and then flips had a frame every second blank. It has one every blank now.
+A .NET game's frame is sent before the wait, not after it.</p>
+
 <h3>Thief Gold on a graphics card, in its first mission <span class="d">2026-12-31</span><span class="tag">PR #707</span></h3>
 <video src="https://github.com/Yhozen/pisco/releases/download/thief-gold-video-2026-12-31/thief-gold.mp4" poster="https://github.com/Yhozen/pisco/releases/download/thief-gold-video-2026-12-31/poster.png" controls playsinline preload="metadata"></video>
 <p>Thief Gold ran on a real graphics card for the first time, in Chrome on an RTX 5080 Laptop. A script went past the
