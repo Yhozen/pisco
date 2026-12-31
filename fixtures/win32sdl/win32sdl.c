@@ -8,7 +8,7 @@
 // command line's words, which SDL's WinMain gives the program as its arguments.
 // It prints one line per check. expected.txt is what each function is documented to answer, for the machine the
 // runtime describes (a screen of 1024 x 768 at 60 Hz with 32 bits a pixel, one mouse, no IME, no MIDI device).
-// Wine 11.22 answers one line otherwise: it empties the path of CSIDL 0x7F, a number no folder has, which Windows leaves as
+// Wine 11.22 may answer other lines otherwise too; one is known: it empties the path of CSIDL 0x7F, a number no folder has, which Windows leaves as
 // it was (.github/workflows/answers-windows.yml). Of a real folder that is missing Windows was not asked.
 #define WIN32_LEAN_AND_MEAN
 #define _WIN32_WINNT 0x0600
