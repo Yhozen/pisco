@@ -8,7 +8,7 @@ Where it stands: **it plays, beside its owner's Steam.** At its start the game a
 passes that question to the Steam client the person is signed in to. With that client's yes (2026-12-31) it went, in Windows'
 Chrome on a graphics card, through its title and menu, its first steps, which teach the keys, and into the first world, by
 keys sent step by step. Where there is no Steam the answer is no, and the game exits with status 1 before it makes a window.
-No person has played it yet, and its saved game was not reached.
+No person has played it yet.
 
 ## The files
 
@@ -95,9 +95,11 @@ the runs were not strict.
 By keys: the menu, its options and the table of controls; a chest opened, a lizard killed, two ledges climbed on spears thrown
 into the wall, the roll into the first world, coins, a death, and the start again at the crystal.
 
-**What is kept.** The game writes its settings into the registry, and they are there at the next start. It has a saved game
-too (`vhw.dat`, by its texts), which none of these runs saw written: a start after the first world's crystal is at the
-title. When it saves is not known here.
+**What is kept.** The game keeps its settings and its progress in the registry; no file was saved in these runs. By its code
+(0x482560, 0x482de0) the progress is seven numbers, each written only once it is set, and read back at the start, where the
+larger one counts. What each of them counts is not known. Seen: the first (`Volgarr`, 0) was written as the first world began,
+and it was there after a restart. That start shows the title, as the first did. **Not seen:** that the game goes on from a
+later world, since no run reached one. Other places in its code that write files were not followed.
 
 A gamepad was not tried. The table of controls names one's buttons, and `xinput1_3.dll` answers for the first gamepad.
 
