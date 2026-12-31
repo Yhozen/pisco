@@ -10,7 +10,7 @@ MINGW=${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}; CC=$MI
 [ -x "$CC" ] || { echo "fixtures/fna3d: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)" >&2; exit 3; }
 D=${DEPS:-$HOME/scratch/deps}; mkdir -p "$D"; SDL=$D/SDL2-2.0.22/i686-w64-mingw32; F=$D/FNA3D-22.06
 sum() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
-fetch() { curl -fsSL -o "$3.part" "$1"; [ "$(sum "$3.part")" = "$2" ] || { echo "fixtures/fna3d: $1 is another file" >&2; exit 1; }; mv "$3.part" "$3"; }
+fetch() { curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o "$3.part" "$1"; [ "$(sum "$3.part")" = "$2" ] || { echo "fixtures/fna3d: $1 is another file" >&2; exit 1; }; mv "$3.part" "$3"; }
 if [ ! -f "$SDL/bin/SDL2.dll" ]; then
   fetch https://github.com/libsdl-org/SDL/releases/download/release-2.0.22/SDL2-devel-2.0.22-mingw.tar.gz \
     0e91e35973366aa1e6f81ee368924d9b4f93f9da4d2f2a89ec80b06eadcf23d1 "$D/SDL2-devel-2.0.22-mingw.tar.gz"

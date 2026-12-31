@@ -62,5 +62,10 @@ opengl: once 333333, begun 336699, compiled ff0000, errors 0000
 opengl: values 336699, named 336699, errors 0000
 opengl: left by discard 336699, beside 00ff00, errors 0000
 opengl: kept with levels 336699 00ff00, errors 0000
+opengl: mirrored ff0000 00ff00, errors 0000
+opengl: pixel buffers 336699 66cc33, a part 336699 336699, bound 1, wrong ones 0502 0502, read back 336699ff, errors 0000
+opengl: one of two 336699, 8cd5 00ff00 00ff00, errors 0000
+opengl: reference ffffff ffffff, equal 256 of 256, errors 0000
+opengl: counts below 0, refused 17 of 17, 77
 opengl: deleted 8cd9 8cd5 8cd7, errors 0000
 opengl: done
