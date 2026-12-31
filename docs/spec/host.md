@@ -365,7 +365,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_FDS` | process | the open descriptors an execve passes on |
 | `SW_FILES` | debug | every file the app opens |
 | `SW_FMOD_TRACE` | debug | every FMOD call, to set against Wine's +snoop |
-| `SW_GL_STATS` | debug | OpenGL's calls between checkpoints, and each frame that took longer than 100 ms with what it did |
+| `SW_GL_STATS` | debug | OpenGL's calls between checkpoints, and each frame that took longer than 100 ms with what it did (a 64-bit app: its draws, vertices and pipelines every 100 frames, and the functions it looked up that are not there) |
 | `SW_GPU` | run | Node: `native` draws on this machine's GPU ([native-host.md](../native-host.md)); without it nothing is drawn |
 | `SW_GPU_APART` | debug | with `SW_GPU=native`: `<folder>[,<shot>[,<width>[,<targets>[,<shader>]]]]`, the frame after that shot of the session taken apart: a picture of what each pass wrote, and all that the first dispatch of the shader (the start of its digest) is bound to |
 | `SW_GPU_BACKEND` | run | with `SW_GPU=native`: `vulkan`, `dx12` or `metal` |

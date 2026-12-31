@@ -142,6 +142,7 @@ What tests/gates.json says (`node tools/gate.mjs --table`; `tests/run.sh gates` 
 | `tests/rawinput.sh` | fast | `rawinput` |
 | `fixtures/rawinput/**` | fast | `rawinput`, `steer` |
 | `fixtures/smallcalls/**`, `tests/smallcalls.sh` | fast | `smallcalls` |
+| `fixtures/codepages/**`, `tests/codepages.sh` | fast | `codepages` |
 | `tests/steer.sh` | fast | `steer` |
 | `tests/chrome-ends.sh` | fast | `chromeends` |
 | `fixtures/clockthreads/**`, `tests/clockthreads.sh` | fast | `clockthreads` |
@@ -165,6 +166,9 @@ What tests/gates.json says (`node tools/gate.mjs --table`; `tests/run.sh gates` 
 | `tests/gfx/gl-ffp.sh`, `tests/gfx/gl-ffp.c` | fast | `glffp` |
 | `tests/gfx/gl-arb.sh`, `tests/gfx/gl-arb.c` | fast | `glarb` |
 | `fixtures/opengl/**`, `tests/gfx/opengl.sh` | fast | `opengl` |
+| `fixtures/opengl64/**`, `tests/gfx/opengl64.sh` | fast | `opengl64` |
+| `tests/gfx/gl-glsl64.sh`, `tests/gfx/gl-glsl64.c` | fast | `glglsl64` |
+| `fixtures/sdl64/**`, `tests/sdl64.sh` | fast | `sdl64` |
 | `fixtures/dxbc/**`, `tests/dxbcdiff.sh`, `tests/dxbccompare.mjs` | fast | `dxbcdiff` |
 | `tests/gdi/**` | fast | `gdi` |
 | `tests/d3dreflect.c` | fast | `d3dreflect` |

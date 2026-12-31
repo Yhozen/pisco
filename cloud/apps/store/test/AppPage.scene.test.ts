@@ -11,6 +11,10 @@ import { cow, kernel, maze, paint, pyramid } from "./fixture.ts";
 const open = (app: CatalogueApp) =>
   Effect.map(HtmlScene.make(AppPageNoDeps, { name: app.name }), (s) => s.loaded("app", app));
 
+// A part of a copy that Steam ships: a folder of its app 7.
+const part = (id: string, file: string) =>
+  pyramid.inputs.map((input) => ({ ...input, id, file, kind: "folder" as const, steam: { app: 7, path: file } }));
+
 const heading = (name: string) => HtmlLocator.role("heading", { name });
 const link = (name: string) => HtmlLocator.role("link", { name });
 
@@ -87,6 +91,32 @@ describe("AppPage", () => {
         .toExist()
         .expect(link("Install it in Steam"))
         .toHaveAttribute("href", "steam://install/1812390");
+    }),
+  );
+
+  it.effect("your copy from Steam in two parts: one copy, said once, with what each part is", () =>
+    Effect.gen(function* () {
+      const page = "https://shop.example/temple";
+
+      const s = yield* open({
+        ...pyramid,
+        inputs: [...part("data", "Temple"), ...part("engine", "windows-program")],
+        get: { data: { how: "your own copy, installed by Steam", page }, engine: { how: "its Windows program", page } },
+      });
+
+      s.expect(Locator.text("Temple"))
+        .toExist()
+        // In the facts, which name every input, and not as a second thing to have.
+        .expect(Locator.text("windows-program", { exact: false }))
+        .toHaveCount(1)
+        .expect(Locator.text("Its Windows program."))
+        .toExist()
+        .expect(link("See shop.example"))
+        .toHaveCount(1)
+        .expect(link("Install it in Steam"))
+        .toHaveCount(1)
+        .expect(link("Install it in Steam"))
+        .toHaveAttribute("href", "steam://install/7");
     }),
   );
 
