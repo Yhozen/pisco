@@ -70,7 +70,7 @@ async function find(out) {
     const t0 = Date.now();
     git('clean', '-xdfq', '-e', 'target', '-e', 'node_modules');
     mkdirSync('out', { recursive: true });
-    const setup = tried('tools/setup-toolchain.sh', 'wasi mingw rust naga reuse musl spirv'.split(' '));
+    const setup = tried('tools/setup-toolchain.sh', 'wasi mingw rust naga reuse musl spirv dotnet'.split(' '));
     if (!setup.ok) throw new Error(`the toolchains of ${what} could not be made: ${setup.text.slice(-500)}`);
     const r = step === 'build' ? tried('tests/run.sh', ['build']) : tried('tests/run.sh', ['build', step], { BUILD_ONLY: '1' });   // (without its unit tests)
     // (a step the commit does not have yet cannot fail there: the merge that brought it did)
