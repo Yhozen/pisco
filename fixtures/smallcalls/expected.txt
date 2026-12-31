@@ -41,6 +41,13 @@ wsprintfW %z|%d: 3 "z|5"
 wsprintfW [%08.0d] [%08.d] [%#8.0x] [%5%]: 38 "[     -42] [     -42] [    0xbeef] [%]"
 wsprintfW [%+d] [% d]: 9 "[+d] [ d]"
 wsprintfW [%*d]: 4 "[*d]"
+wsprintfW [%05s] [%02s:%02s] [%-05s] [%05.1s] [%05S] [%03s]: 45 "[000ab] [07:05] [ab000] [0000a] [000ab] [000]"
+wsprintfW [%03c] [%-03c] [%03C]: 17 "[00x] [x00] [00x]"
+wsprintfW [%#-8x] [%-#8x] [%--8d] [%##x] [%#-#08x] [%##08x]: 69 "[0xbeef    ] [0xbeef    ] [42      ] [0x2a] [0xbeef    ] [0x0000beef]"
+wsprintfW [%0-8d]: 5 "[-8d]"
+wsprintfW [%0#8x]: 5 "[#8x]"
+wsprintfW [%.0c] [%.c] [%3.0c] [%03.c] [%8.2c]: 28 "[] [] [   ] [000] [       x]"
+wsprintfW [%.4p] [%8.p] [%#.4p] [%-#8.2p]: 39 "[0012] [      12] [0X0012] [0X12      ]"
 wsprintfW of 1200 characters: 1024, 1024 written, a zero after them 1
 wsprintfW of 1200 bytes between others: 1, x
 wsprintfW of 1024 bytes: 0
@@ -65,6 +72,14 @@ wsprintfA [%s] [%S] [%5s] [%.3s]: 16 "[] [] [     ] []"
 wsprintfA %f %e %g|%d: 7 "f e g|5"
 wsprintfA [%+d] [% d] [%*d]: 14 "[+d] [ d] [*d]"
 wsprintfA %k %z %hhd %d%: 8 "k z hd 5"
+wsprintfA [%05s] [%02s:%02s] [%-05s] [%05.1s] [%05S] [%03s]: 45 "[000ab] [07:05] [ab000] [0000a] [000ab] [000]"
+wsprintfA [%03c] [%-03c] [%03C]: 17 "[00x] [x00] [00x]"
+wsprintfA [%#-8x] [%-#8x] [%--8d] [%##x] [%#-#08x] [%##08x]: 69 "[0xbeef    ] [0xbeef    ] [42      ] [0x2a] [0xbeef    ] [0x0000beef]"
+wsprintfA [%0-8d]: 5 "[-8d]"
+wsprintfA [%0#8x]: 5 "[#8x]"
+wsprintfA [%.0c] [%.c] [%3.0c] [%03.c] [%8.2c]: 28 "[] [] [   ] [000] [       x]"
+wsprintfA [%.4p] [%8.p] [%#.4p] [%-#8.2p]: 39 "[0012] [      12] [0X0012] [0X12      ]"
+wsprintfA [%C%lc] [%3C] [%-4lc] [%C] [%lc]: 25 "[\x80\x8c] [  \x99] [\x93   ] [?] [?]"
 wsprintfA %S and %ls of other letters: as WideCharToMultiByte 1
 wsprintfA [%C] [%3lc]: 9 "[\xe9] [  \xe9]"
 wsprintfA %.7S of letters with an accent: at most 7 1, nothing after the zero 1
@@ -78,6 +93,17 @@ wsprintfA of 100 after 1000: 1000, ends   5
 wsprintfA of 1024 wide characters: 0
 wsprintfA of 1023: 1023
 wsprintfA %p: 16 "000000001234ABCD"
+a width at the end, %8S|: 1011, 1012, 1013, 1014, 1015, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1023, 1024, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1023, 1024
+a width at the end, %-8S|: 1011, 1012, 1013, 1014, 1015, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1023, 1024, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1023, 1024
+a width at the end, %08S|: 1011, 1012, 1013, 1014, 1015, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1023, 1024, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1023, 1024
+a width at the end, %8.3S|: 1011, 1012, 1013, 1014, 1015, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1023, 1024, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1023, 1024
+a width at the end, %20.0S|: 1023, 1024, 1004, 1005, 1006, 1007, 1008, 1009, 1010, 1011, 1012, 1013, 1014, 1015, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1023, 1024
+a width at the end, %S|: 1008, 1009, 1010, 1011, 1012, 1013, 1014, 1015, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1023, 1024, 1019, 1020, 1021, 1022, 1023, 1024
+a width at the end, %8s|: 1011, 1012, 1013, 1014, 1015, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1023, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024
+a width at the end, %C|: 1004, 1005, 1006, 1007, 1008, 1009, 1010, 1011, 1012, 1013, 1014, 1015, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1023, 1024, 1023, 1024
+a width at the end, %8C|: 1011, 1012, 1013, 1014, 1015, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1023, 1024, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1023, 1024
+a width at the end, %-8c|: 1011, 1012, 1013, 1014, 1015, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1023, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024
+a width of 1100: 1 1, of 1022: 1024 1024
 CreateCursor: 1 1, one with nothing drawn 1; each its own 1
 CreateCursor 10 wide: 1, with its last pixel drawn 1
 SetCursor: the first after none 1, the second after the first 1, the blank one 1, none 1

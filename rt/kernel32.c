@@ -1249,13 +1249,14 @@ IMP(kernel32, WideCharToMultiByte) {
     if (cap && n > cap) { SET_LAST_ERROR(122); RET(0); return; }
     RET(n); return;
   }
-  s32 o = 0;
+  s32 o = 0; u32 lost = 0; int utf8 = (u32)ARG(0) == 65001;   // (lost: a letter was replaced. A buffer that is too short: UTF-8 does not say, any other page says no)
+  if (ARG(7) && !utf8) M32(ARG(7)) = 0;
   for (s32 i = 0; i < n; i++) {
     u32 cp = s[i];
     if (cp >= 0xD800 && cp < 0xDC00 && i + 1 < n && (s[i + 1] & 0xFC00) == 0xDC00) cp = 0x10000 + ((cp - 0xD800) << 10) + (s[++i] - 0xDC00);
-    else if (cp >= 0xD800 && cp < 0xE000 && (u32)ARG(0) == 65001) { // half of a pair alone (in the A functions' text, any other page, it stays what it is)
+    else if (cp >= 0xD800 && cp < 0xE000 && utf8) { // half of a pair alone (in the A functions' text, any other page, it stays what it is)
       if (ARG(1) & 0x80) { SET_LAST_ERROR(1113); RET(0); return; }   // WC_ERR_INVALID_CHARS
-      cp = 0xFFFD;
+      cp = 0xFFFD; lost = 1;
     }
     u8 b[4]; int k = 0;
     if (cp < 0x80) b[k++] = cp;
@@ -1265,6 +1266,7 @@ IMP(kernel32, WideCharToMultiByte) {
     if (cap) { if (o + k > cap) { SET_LAST_ERROR(122); RET(0); return; } memcpy(out + o, b, k); }
     o += k;
   }
+  if (ARG(7) && utf8) M32(ARG(7)) = lost;
   RET(o);
 }
 

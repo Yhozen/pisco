@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// wsprintfW and wsprintfA: user32's own formatter, not the C runtime's. %d %i %u %x %X %p %c %C %s %S, the flags - 0 #, a
+// wsprintfW and wsprintfA: user32's own formatter, not the C runtime's. %d %i %u %x %X %p %c %C %s %S, the flags - and # in any order and number, then 0, a
 // width, a precision, and h l w I I32 I64. No floating point, no '+', ' ', '*' or ll: what it does not know is written as its
 // letters. At most 1024 characters (bytes, from wsprintfA), and a zero after them
 #include <string.h>
@@ -39,6 +39,16 @@ static s64 narrow(u8 *to, u64 s, s64 n, s64 most) {
   }
   return len;
 }
+// One wide letter as a byte (%C of wsprintfA): Windows writes one byte whatever the letter, and a program's buffer is sized for that.
+// 1252's own 27 letters above Latin-1 have theirs, one it lacks is '?' (Windows puts a similar letter where there is one). U+0080
+// to U+009F stay their byte: MultiByteToWideChar (rt/kernel32.c) reads the bytes so
+static u8 one_byte(u16 ch) {
+  static const u16 page[32] = {0x20AC, 0, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0, 0x017D, 0,
+    0, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0, 0x017E, 0x0178};
+  if (ch < 0x100) return (u8)ch;
+  for (int i = 0; i < 32; i++) if (page[i] == ch) return (u8)(0x80 + i);
+  return '?';
+}
 static void format(Cpu *c, int wide) { // (buffer, format, ...): the characters written, without the zero
   Out o = {ARG(0), 0, wide}; u64 f = ARG(1); int next = 2, step = wide ? 2 : 1;
 #define CH(at) (wide ? M16(at) : M8(at))
@@ -46,8 +56,7 @@ static void format(Cpu *c, int wide) { // (buffer, format, ...): the characters 
     f += step; if (ch != '%') { put(&o, ch); continue; }
     if (CH(f) == '%') { put(&o, '%'); f += step; continue; }
     int left = 0, zero = 0, prefix = 0, bits = 32, size = 0; s64 width = 0, precision = -1;
-    if (CH(f) == '-') { left = 1; f += step; }
-    if (CH(f) == '#') { prefix = 1; f += step; }
+    for (; CH(f) == '-' || CH(f) == '#'; f += step) if (CH(f) == '-') left = 1; else prefix = 1;
     if (CH(f) == '0') { zero = 1; f += step; }
     for (; CH(f) >= '0' && CH(f) <= '9'; f += step) if (width < 4096) width = width * 10 + CH(f) - '0';
     if (CH(f) == '.') { precision = 0; for (f += step; CH(f) >= '0' && CH(f) <= '9'; f += step) if (precision < 4096) precision = precision * 10 + CH(f) - '0'; }
@@ -56,24 +65,25 @@ static void format(Cpu *c, int wide) { // (buffer, format, ...): the characters 
     else if (CH(f) == 'I') {
       f += step; if (CH(f) == '6' && CH(f + step) == '4') { bits = 64; f += 2 * step; } else if (CH(f) == '3' && CH(f + step) == '2') f += 2 * step; else bits = GUEST_BITS;
     }
-    u32 k = CH(f); if (!k) break; f += step;
+    u32 k = CH(f), fill = zero ? '0' : ' '; if (!k) break; f += step;   // (fill: of letters and text, on either side; of a number see below)
     int other = k == 'C' || k == 'S', units = size == 'h' ? 0 : size == 'l' ? 1 : wide != other;   // %c and %s: of the function's kind, %C and %S: of the other; h and l say which
     if (k == 'c' || k == 'C') {
-      u16 one = units ? (u16)arg_at(c, &next, 32) : (u8)arg_at(c, &next, 32); u8 b[4] = {(u8)one}; s64 n = !wide && one > 0xFF ? narrow(b, (uptr)&one, 1, 4) : 1;   // (one below U+0100 is a byte)
-      if (!left) pad(&o, width - n, ' ');
-      for (s64 i = 0; i < n; i++) put(&o, wide ? one : b[i]);
-      if (left) pad(&o, width - n, ' ');
+      u16 one = units ? (u16)arg_at(c, &next, 32) : (u8)arg_at(c, &next, 32); s64 n = precision != 0;   // (a precision of 0: no letter, only the width)
+      if (wide != units && (width > n ? width : n) > 1023 - (s64)o.len) break;   // (as text that does not fit, below)
+      if (!left) pad(&o, width - n, fill);
+      if (n) put(&o, wide ? one : one_byte(one));
+      if (left) pad(&o, width - n, fill);
     } else if (k == 's' || k == 'S') {
       u64 s = arg_at(c, &next, GUEST_BITS); s64 n = 0;   // (a null one is empty)
       union { u16 w[1025]; u8 b[1024]; } text; s64 most = !s ? 0 : precision < 0 || precision > 1025 ? 1025 : precision, room = 1023 - (s64)o.len;
       if (wide && !units) n = s ? widen(text.w, (const u8 *)GP(s), most) : 0; else while (n < most && (units ? M16(s + 2 * n) : M8(s + n))) n++;
-      if (wide != units && n > room) break;   // (converted text that does not fit, with a zero, is left out, and ends all of it: Windows counts a letter as one)
+      if (wide != units && (width > n ? width : n) > room) break;   // (converted text that does not fit in its width, with a zero, is left out, and ends all of it: Windows counts a letter as one)
       if (!wide && units) n = narrow(text.b, s, n, precision >= 0 && precision < room ? precision : room);   // (a precision guards the program's buffer: it counts bytes too)
-      if (!left) pad(&o, width - n, ' ');
+      if (!left) pad(&o, width - n, fill);
       for (s64 i = 0; i < n; i++) put(&o, wide == units ? CH(s + step * i) : wide ? text.w[i] : text.b[i]);
-      if (left) pad(&o, width - n, ' ');
+      if (left) pad(&o, width - n, fill);
     } else if (k == 'd' || k == 'i' || k == 'u' || k == 'x' || k == 'X' || k == 'p') {
-      if (k == 'p') { bits = GUEST_BITS; precision = GUEST_BITS / 4; prefix = zero = 0; }
+      if (k == 'p') { bits = GUEST_BITS; if (precision < 0) precision = GUEST_BITS / 4; }
       u64 v = arg_at(c, &next, bits); if (size == 'h' && (k == 'd' || k == 'i')) v = (u32)(s32)(s16)v;   // (h cuts only these)
       int minus = 0, hex = k != 'd' && k != 'i' && k != 'u'; prefix = prefix && hex;
       if ((k == 'd' || k == 'i') && (bits == 64 ? (s64)v < 0 : (s32)v < 0)) { minus = 1; v = bits == 64 ? 0 - v : (u32)(0 - (u32)v); }
@@ -81,7 +91,7 @@ static void format(Cpu *c, int wide) { // (buffer, format, ...): the characters 
       if (zero && !left && precision < 0) precision = width - minus;   // (the width counts the sign, the precision does not, and neither "0x")
       if (precision < n) precision = n;
       if (!left) pad(&o, width - minus - precision, ' ');
-      if (minus) put(&o, '-'); if (prefix) { put(&o, '0'); put(&o, k); }
+      if (minus) put(&o, '-'); if (prefix) { put(&o, '0'); put(&o, k == 'p' ? 'X' : k); }
       pad(&o, precision - n, '0'); while (n) put(&o, (u8)d[--n]);
       if (left) pad(&o, width - minus - precision, ' ');
     } else put(&o, k);

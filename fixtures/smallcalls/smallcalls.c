@@ -175,6 +175,11 @@ static void prints(void) {
   W("[%08.0d] [%08.d] [%#8.0x] [%5%]", -42, -42, 0xBEEF);
   W("[%+d] [% d]", 5, 5);
   W("[%*d]", 5, 42);
+  W("[%05s] [%02s:%02s] [%-05s] [%05.1s] [%05S] [%03s]", L"ab", L"7", L"5", L"ab", L"ab", "ab", (WCHAR *)NULL);
+  W("[%03c] [%-03c] [%03C]", L'x', L'x', 'x');
+  W("[%#-8x] [%-#8x] [%--8d] [%##x] [%#-#08x] [%##08x]", 0xBEEF, 0xBEEF, 42, 42, 0xBEEF, 0xBEEF); W("[%0-8d]", 42); W("[%0#8x]", 42);
+  W("[%.0c] [%.c] [%3.0c] [%03.c] [%8.2c]", L'x', L'x', L'x', L'x', L'x');
+  W("[%.4p] [%8.p] [%#.4p] [%-#8.2p]", (void *)0x12, (void *)0x12, (void *)0x12, (void *)0x12);
   { WCHAR b[1100], big[1201]; for (int i = 0; i < 1200; i++) big[i] = L'a' + i % 26; big[1200] = 0;
     for (int i = 0; i < 1100; i++) b[i] = 0x7777;
     int n = wsprintfW(b, L"%s", big), k = 0; while (k < 1100 && b[k] && b[k] != 0x7777) k++;
@@ -188,6 +193,21 @@ static void prints(void) {
 #else
   W("%p", (void *)0x1234ABCD);
 #endif
+}
+
+// Converted text and letters that do not fit in their width, after `at` others, for both functions: what each gives back
+static void fits(void) {
+  static const char *const f[] = {"%8S|", "%-8S|", "%08S|", "%8.3S|", "%20.0S|", "%S|", "%8s|", "%C|", "%8C|", "%-8c|"};
+  for (int i = 0; i < 10; i++) {
+    printf("a width at the end, %s", f[i]);
+    for (int at = 1002; at < 1025; at++) {
+      char fa[1100], a[1100]; WCHAR fw[1100], w[1100]; memset(fa, '.', at); strcpy(fa + at, f[i]); int k = 0; do fw[k] = fa[k]; while (fa[k++]);
+      int t = f[i][strlen(f[i]) - 2], n = t == 'S' ? wsprintfA(a, fa, L"abcde") : t == 's' ? wsprintfA(a, fa, "abcde") : wsprintfA(a, fa, 'x'), m = t == 'S' ? wsprintfW(w, fw, "abcde") : t == 's' ? wsprintfW(w, fw, L"abcde") : wsprintfW(w, fw, 'x');
+      printf(at > 1002 ? ", %d%s" : ": %d%s", n, n == m && !a[n] && !w[m] ? "" : " (not both)");
+    }
+    printf("\n");
+  }
+  char a[1100]; WCHAR w[1100]; int n = wsprintfA(a, "[%1100S]", L"abc"), m = wsprintfW(w, L"[%1100S]", "abc"); printf("a width of 1100: %d %d", n, m); n = wsprintfA(a, "[%1022S]", L"abc"); m = wsprintfW(w, L"[%1022S]", "abc"); printf(", of 1022: %d %d\n", n, m);
 }
 
 // ---- wsprintfA: the same formatter, writing bytes ----
@@ -216,6 +236,12 @@ static void prints_a(void) {
   A("%f %e %g|%d", 5, 6);
   A("[%+d] [% d] [%*d]", 5, 5, 5, 42);
   A("%k %z %hhd %d%", 5);
+  A("[%05s] [%02s:%02s] [%-05s] [%05.1s] [%05S] [%03s]", "ab", "7", "5", "ab", "ab", L"ab", (char *)NULL);
+  A("[%03c] [%-03c] [%03C]", 'x', 'x', L'x');
+  A("[%#-8x] [%-#8x] [%--8d] [%##x] [%#-#08x] [%##08x]", 0xBEEF, 0xBEEF, 42, 42, 0xBEEF, 0xBEEF); A("[%0-8d]", 42); A("[%0#8x]", 42);
+  A("[%.0c] [%.c] [%3.0c] [%03.c] [%8.2c]", 'x', 'x', 'x', 'x', 'x');
+  A("[%.4p] [%8.p] [%#.4p] [%-#8.2p]", (void *)0x12, (void *)0x12, (void *)0x12, (void *)0x12);
+  A("[%C%lc] [%3C] [%-4lc] [%C] [%lc]", 0x20AC, 0x152, 0x2122, 0x201C, 0x65E5, 0xD83D);
 #ifdef _WIN64
   { char b[1100], m[32]; int n = wsprintfA(b, "%S|%ls", L"caf\xe9 \x20ac", L"\xe9t\xe9"), k = WideCharToMultiByte(CP_ACP, 0, L"caf\xe9 \x20ac|\xe9t\xe9", -1, m, 32, 0, 0);
     printf("wsprintfA %%S and %%ls of other letters: as WideCharToMultiByte %d\n", n == k - 1 && !memcmp(b, m, k)); }
@@ -263,7 +289,7 @@ static void dinput(void) {
 
 int main(int argc, char **argv) {
   setvbuf(stdout, 0, _IONBF, 0);
-  copies(); rects(); prints(); prints_a(); cursors(); windows_(); inputs();
+  copies(); rects(); prints(); prints_a(); fits(); cursors(); windows_(); inputs();
 #ifndef _WIN64
   dinput();
 #endif
