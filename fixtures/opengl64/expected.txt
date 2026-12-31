@@ -1,0 +1,25 @@
+opengl64: a pixel format: 1; before 0, set 1, kept 1, the other window's 0; 32 bits, depth 24, two buffers 1; DCs apart 1
+opengl64: at least 2.1 1, framebuffer objects 1, swap control 1 1; current 1
+opengl64: places: 0 1 2, no such -1 -1
+opengl64: flat: 00ff00 00ff00 00ff00 00ff00 0000ff 0000ff 0000ff 0000ff 0000ff
+opengl64: scissor: ffff00 ffff00 ff0000 ff0000 000000 000000 000000
+opengl64: texture: ff0000 00ff00 0000ff ffffff 000000
+opengl64: part: ff0000 ffffff 0000ff 00ff00
+opengl64: tint: 800000 80ffff 0000ff 00ff00
+opengl64: formats: 010203 040506 070809 0a0b0c 404040 333333
+opengl64: blend: 3300cc 0000ff
+opengl64: added: ff00cc 0000ff
+opengl64: apart: 010203
+opengl64: depth: 00ff00 ff0000 000000
+opengl64: depth kept: ffff00 0000ff ff0000
+opengl64: cull: ff0000 000000 ff0000 000000
+opengl64: viewport: ff0000 ff0000 000000 00ff00 000000 00ff00 0000ff 0000ff 000000
+opengl64: lists: ff0000 ff0000 00ff00 00ff00 000000 0000ff 000000 ffffff 000000
+opengl64: buffers: ff8000 ff8000 ff8000 ff8000 000000
+opengl64: framebuffer: complete 1, before 0
+opengl64: into a texture: ff0000 ff0000 0000ff 000000 00ff00 00ff00 000000 ffffff ffffff 000000
+opengl64: the texture: ff0000 ff0000 0000ff 000000 00ff00 00ff00 000000 ffffff 333333
+opengl64: error 0000
+opengl64: shown 1, the other window's 0
+opengl64: deleted 1, current 0
+opengl64: done

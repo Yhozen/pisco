@@ -14,7 +14,7 @@ apps, its own next steps and its own goal:
 | [Atari 2600](montezumas-revenge.md) (experimental) | Montezuma's Revenge, playable in the page: its RAM and picture Stella's at every frame through two games to their end | its sound against Stella's | 2600 cartridges of the bank-switching schemes |
 | [Atari 800XL](montezumas-revenge.md) (experimental) | Montezuma's Revenge's cartridge starts, draws and plays in the page, with no OS ROM; its recipe's session against atari800: 19 of 595 pictures equal | ANTIC's DMA, then pictures equal to atari800's | 8-bit cartridges |
 | [React Native](react-native.md) (experimental) | the Expo counter, in Node and headless Chrome: its frames recorded, a touch to a frame in about 9 ms | images, `ScrollView`, `TextInput` | React Native apps without native code of their own |
-| [.NET Framework](dotnet.md) (experimental) | Hammerwatch: its menus and first floor, in Node and headless Chrome, on Mono's interpreter | Mono's ahead-of-time compiler; Hammerwatch on a real GPU | .NET Framework games of the early 2010s |
+| [.NET Framework](dotnet.md) (experimental) | Hammerwatch: its menus and first floor, in Node and headless Chrome, on Mono's interpreter | Mono's ahead-of-time compiler | .NET Framework games of the early 2010s |
 
 ## Levels
 
@@ -65,7 +65,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | montezumas-revenge-2600 | atari-2600 (experimental) | plays (its session and two games, RAM and picture at every frame) | Stella (ale-py) | `montezuma2600` |
 | montezumas-revenge-800xl | atari-800xl (experimental) | starts (its session to its end; 19 of its 595 pictures atari800's) | atari800 (libatari800, AltirraOS) | `montezuma800xl` |
 | expo-counter | react-native (experimental) | plays (0, then 1 and 2 after two taps; the same frames in Node and Chrome) | none yet (its frames as first recorded, not against Android's) | `expocounter` |
-| hammerwatch | dotnet (experimental) | builds (locked; a session through its menus and the first floor, the draws at its checkpoints as first recorded; seen in Chrome by eye) | none yet | `hammerwatch`; the runtime alone, `dotnet` |
+| hammerwatch | dotnet (experimental) | builds (locked; a session through its menus and the first floor, the draws at its checkpoints as first recorded; the first floor in Chrome on an RTX 5080 Laptop, by scripted keys) | none yet | `hammerwatch`; the runtime alone, `dotnet` |
 
 duke-nukem-3d-megaton, hammerwatch, montezumas-revenge-2600, montezumas-revenge-800xl, narbacular-drop, prey, prey-demo,
 ps5-raymarch, stockfish, tag, vkquake and vvvvvv are locked (narbacular-drop and tag from DigiPen's own download, ps5-raymarch
@@ -351,6 +351,10 @@ Wine at run time). Wine is the oracle it is compared with. What the game needs, 
   installer by sha256, CPU features, registry values, DLL choices) built into an OCI image layout: ordered
   file layers that map onto `rt/vfs.c`'s overlay, the module, content-addressed so lifting and compiling are
   cached. An app's own layers are built locally and never published.
+- **OpenGL 2.1 for 64-bit programs** (the library `opengl32`, `rt/windows-x64/opengl32.c`): GLSL 1.10 and 1.20 become WGSL when a
+  program is linked (`gl_glsl.c`, validated by naga), textures with mipmaps, framebuffer objects, buffer objects, several contexts.
+  `tests/run.sh opengl64` reads its pixels back in Chrome, at `scale=2` too, and checks what 33 groups of GLSL expressions give. Not done:
+  the fixed-function pipeline, the stencil test, GLSL functions and arrays ([the list](spec/platforms/windows.md)). No game has run on it yet.
 - **A game that asks Steam** (the library `steam`, `rt/windows-x86/steam.c`, `rt/windows-x64/steam.c`): the Steam client on the player's computer is
   asked and its answer passed on, in Node and in `pisco open`'s page ([research/steam.md](research/steam.md#a-game-that-asks-steam);
   `tests/run.sh steam steam64`). It answers a recent SDK (1.62), and for 32 bits the DLLs of 2013 to 2015, whose functions

@@ -43,10 +43,15 @@ static HRESULT map(ID3D11Buffer *b, D3D11_MAP type, UINT flags, unsigned **p) {
 }
 static void unmap(ID3D11Buffer *b) { ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)b, 0); }
 static int is(const unsigned *p, unsigned v, unsigned first, unsigned end) { int r = 1; for (unsigned i = first; i < end; i++) r &= p[i] == v * 1000 + i; return r; }
-static int holds(ID3D11Buffer *b, unsigned v) { unsigned *p; check(map(b, D3D11_MAP_READ, 0, &p), "Map"); int r = is(p, v, 0, N); unmap(b); return r; }
+static int gone;   // (Maps that said the device is lost: --frames in tests/gfx/d3d11-queries.sh)
+static int holds(ID3D11Buffer *b, unsigned v) {
+  unsigned *p; HRESULT hr = map(b, D3D11_MAP_READ, 0, &p); if (hr == (HRESULT)0x887A0005) { gone++; return 0; }
+  check(hr, "Map"); int r = is(p, v, 0, N); unmap(b); return r;
+}
 // asked without waiting until it is there: its bytes are right then
 static int polled(ID3D11Buffer *b, unsigned v) {
   unsigned *p; HRESULT hr; while ((hr = map(b, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &p)) == STILL) Sleep(0);
+  if (hr == (HRESULT)0x887A0005) { gone++; return 0; }
   check(hr, "Map (DO_NOT_WAIT)"); int r = is(p, v, 0, N); unmap(b); return r;
 }
 static int there(ID3D11Buffer *b) { unsigned *p; HRESULT hr = map(b, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &p); if (hr == STILL) return 0; check(hr, "Map (DO_NOT_WAIT)"); unmap(b); return 1; }
@@ -99,10 +104,10 @@ int main(int argc, char **argv) {
   // the CPU's writes after a copy, before the copy's bytes are there: they are newer
   set(src, 1); copy(to, src); flush(); check(map(to, D3D11_MAP_WRITE, 0, &p), "Map (write)"); for (int i = 0; i < N / 2; i++) p[i] = 3000 + i; unmap(to);
   check(map(to, D3D11_MAP_READ, 0, &p), "Map"); a = is(p, 3, 0, N / 2) && is(p, 1, N / 2, N); unmap(to);
-  copy(to, src); flush(); set(to, 4); b = holds(to, 4); Sleep(60); b &= holds(to, 4);
+  copy(to, src); flush(); set(to, 4); b = holds(to, 4); int own = holds(to, 1); Sleep(60); b |= holds(to, 4); own &= holds(to, 1);   // (which writes nothing to a staging buffer: Windows does so)
   copy(to, src); flush(); check(map(to, D3D11_MAP_READ_WRITE, 0, &p), "Map (read and write)"); c = is(p, 1, 0, N); p[0] = 3000; unmap(to); copy_part(to, other, N / 2, N);
   check(map(to, D3D11_MAP_READ, 0, &p), "Map"); c = c && is(p, 3, 0, 1) && is(p, 1, 1, N / 2) && is(p, 2, N / 2, N); unmap(to);
-  printf("reads: written by the CPU after a copy: by Map: %d, by UpdateSubresource: %d, by Map and then another copy: %d\n", a, b, c);
+  printf("reads: written by the CPU after a copy: by Map: %d, by UpdateSubresource: %d (the copy's bytes stay: %d), by Map and then another copy: %d\n", a, b, own, c);
 
   // a buffer whose bytes are still due is what the next copy reads
   copy(to, src); flush(); copy(to2, to); a = holds(to2, 1);
@@ -150,6 +155,7 @@ frames:
   printf("reads: 60 frames, each copy mapped two frames later: %d of 58 right\n", right);
   right = 0; for (unsigned f = 0; f < 60; f++) { if (f > 1) right += polled(ring[f % 3], 700 + f - 2); set(src, 700 + f); copy(ring[(f + 2) % 3], src); present(); }
   printf("reads: 60 frames, without waiting: %d of 58 right\n", right);
+  if (gone) printf("reads: the device is lost, said %d Maps\n", gone);
   if (leave) for (int i = 0; i < 6; i++) { copy(i & 1 ? to : to2, src); flush(); }
   printf("reads: done%s\n", leave ? ", 6 copies due" : "");
   fflush(stdout);

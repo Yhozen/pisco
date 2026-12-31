@@ -512,7 +512,7 @@ form ([shaders.md](shaders.md#direct3d-9s-record)), and `node tools/d3d9-record.
 
 Each form has one reader. The page reads its own when the app sends its first pipeline state, and only Direct3D 11,
 Direct3D 12 and Vulkan send one: the runtimes of `base/windows-x64` and `base/xbox-series`, and the `d3d11` library
-of `base/windows-x86`. The `d3d9` library of `base/windows-x86` reads Direct3D 9's. That base's `opengl32` draws
+of `base/windows-x86`. The `d3d9` library of `base/windows-x86` reads Direct3D 9's. Either Windows base's `opengl32` draws
 through the same records as Direct3D 9, sends no pipeline state and reads no record. A record that nothing reads is
 shipped for nothing, and every pipeline is still made at its draw. So a builder must refuse a recipe whose file is:
 
