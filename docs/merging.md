@@ -119,7 +119,7 @@ What tests/gates.json says (`node tools/gate.mjs --table`; `tests/run.sh gates` 
 | `fixtures/order/**` | fast | `order` |
 | `fixtures/calls/**` | fast | `calls` |
 | `fixtures/memgrow/**` | fast | `memgrow` |
-| `fixtures/x87/**`, `fixtures/mmx/**`, `fixtures/crt32/**` | fast | `win32` |
+| `fixtures/x87/**`, `fixtures/mmx/**`, `fixtures/crt32/**`, `fixtures/switch32/**` | fast | `win32` |
 | `fixtures/crt64/**` | fast | `win64` |
 | `fixtures/win32api/**` | fast | `win32api` |
 | `fixtures/win32sdl/**` | fast | `win32sdl` |

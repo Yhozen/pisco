@@ -33,3 +33,5 @@
 7.05 7.20 s: 3200 Hz, left -15.1 dB, right -15.1 dB, worst step -79 dB
 7.30 7.45 s: 8000 Hz, left -15.1 dB, right -180.0 dB, worst step -180 dB
 7.50 7.65 s: 3300 Hz, left -21.1 dB, right -21.1 dB, worst step -72 dB
+7.70 7.85 s: 3400 Hz, left -15.1 dB, right -15.1 dB, worst step -72 dB
+7.90 8.05 s: 3400 Hz, left -21.1 dB, right -21.1 dB, worst step -72 dB

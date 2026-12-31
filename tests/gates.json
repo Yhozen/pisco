@@ -52,7 +52,7 @@
     { "gate": "fast", "paths": ["fixtures/order/**"], "steps": "order" },
     { "gate": "fast", "paths": ["fixtures/calls/**"], "steps": "calls" },
     { "gate": "fast", "paths": ["fixtures/memgrow/**"], "steps": "memgrow" },
-    { "gate": "fast", "paths": ["fixtures/x87/**", "fixtures/mmx/**", "fixtures/crt32/**"], "steps": "win32" },
+    { "gate": "fast", "paths": ["fixtures/x87/**", "fixtures/mmx/**", "fixtures/crt32/**", "fixtures/switch32/**"], "steps": "win32" },
     { "gate": "fast", "paths": ["fixtures/crt64/**"], "steps": "win64" },
     { "gate": "fast", "paths": ["fixtures/win32api/**"], "steps": "win32api" },
     { "gate": "fast", "paths": ["fixtures/win32sdl/**"], "steps": "win32sdl" },

@@ -110,3 +110,9 @@ its IDirectSound3DListener: 0x0
 the new device's listener: 0x0, at (0, 0, 0), velocity (0, 0, 0), front (0, 0, 1), top (0, 1, 0), distance factor 1, rolloff 1, Doppler 1
 3300 Hz: a new buffer 2 ahead of it: half
 Release of the listener: 0, of the primary buffer: 0, of the device: 0
+DuplicateSoundBuffer of the primary buffer: 0x88780032, of none: 0x80070057
+DuplicateSoundBuffer of a buffer with effects: 0x88780032, none
+DuplicateSoundBuffer: 0x0, its volume -600, its status 0, its play position 0
+3400 Hz: the duplicate at full volume, written through the first buffer, whose volume is -600 and status 0
+3400 Hz: the duplicate again, half as loud, the first buffer released: 0
+Release of the duplicate: 0, of the device: 0

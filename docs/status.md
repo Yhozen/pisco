@@ -36,6 +36,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | super-meat-boy | windows-x86 | builds (locked; a session of scripted keys plays its first level to the end and saves, `recipes/super-meat-boy/sessions/level1.json`, run by hand in Node; the same level by keys on a graphics card, 60 frames a second: no step runs it, and nothing is compared with Wine's yet) | none yet | none yet |
 | thief-gold | windows-x86 | builds (its menus and first mission run in Node and Chrome by a session of scripted keys, `recipes/thief-gold/sessions/start.json`, run by hand: no step runs it; its pictures beside Wine's in [thief-gold.md](thief-gold.md#against-wine)) | Wine | none yet |
 | super-hexagon | windows-x86 | plays, by script, in Chrome on a graphics card (from the owner's Steam copy, after their Steam's yes: [super-hexagon.md](super-hexagon.md)) | Wine | `fna3d` (its libraries, in a program of our own) |
+| volgarr-the-viking | windows-x86 | builds (it asks the person's Steam client at its start and exits without its yes; with it, by keys on a graphics card, the menu and into the first world, 60 frames a second, [volgarr-the-viking.md](volgarr-the-viking.md#seen)) | none yet | none yet |
 | postal | windows-x86 | starts (its menus, its first level and a saved game, each checkpoint at its frame; the pictures beside Wine's by eye) | Wine | `postal` |
 | bioshock-remastered | windows-x86 | builds (its code, from an installed folder; its image not yet made by `pisco build`; played in Chrome on a real GPU from a new game into its second level, its beginning by hand; nothing compared with Windows) | none yet | `bioshock` |
 | strife | windows-x86 | starts (its practice match against bots; the first view beside Wine's, the hero walked by scripted mouse, by eye only; 39 frames a second on an RTX 5080 Laptop, until its memory is full a minute or two into the match) | Wine | `strife` |
@@ -441,7 +442,7 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
 - **DirectSound** (`[libraries.dsound]`): software buffers on the runtime's mixer (no hardware buffers). For a 32-bit
   program its 3D sound is mixed too (`DSBCAPS_CTRL3D`, `IDirectSound3DBuffer`, the primary buffer's
   `IDirectSound3DListener`): distance, the cone, the side as stereo panning, the Doppler shift, deferred settings.
-  `fixtures/dsound3d` prints 112 lines and its recording holds 35 tones, a scene each, at the levels Microsoft's
+  `fixtures/dsound3d` prints 118 lines and its recording holds 37 tones, a scene each, at the levels Microsoft's
   documentation gives where it gives one (`tests/run.sh dsound3d`; not compared with Wine yet). A 64-bit program is
   refused `DSBCAPS_CTRL3D`. Not measured on Windows, and said so in the source and the fixture: how far to the side
   a source above or below the listener is; what `SetAllParameters` says of a distance of 0 or less; whether a buffer

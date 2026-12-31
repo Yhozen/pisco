@@ -347,7 +347,27 @@ IMP(dsound, IDirectSound_CreateSoundBuffer) {
   pthread_mutex_lock(&mixer_lock); b->next = buffers; buffers = b; pthread_mutex_unlock(&mixer_lock);
   MP(out) = (gptr)(uptr)b; RET(DS_OK);
 }
-IMP(dsound, IDirectSound_DuplicateSoundBuffer) { com_unsure("DirectSound: DuplicateSoundBuffer is not implemented"); if (ARG(2)) MP(ARG(2)) = 0; RET(DSERR_UNSUPPORTED); }
+// (the buffer, IDirectSoundBuffer ** for one more on the same bytes). Microsoft's page: "Initially, the duplicate buffer will
+// have the same parameters as the original buffer", each is then set, played and stopped by itself, and what is written
+// through one is heard in the other. "This method is not valid for buffers created with the DSBCAPS_CTRLFX flag" (which of
+// its errors it is then the page does not say: DSERR_INVALIDCALL here). It starts stopped, at its front, with no
+// notification; the primary buffer has no duplicate (both as Wine does it). The page also names a known fault of Windows': a
+// duplicate plays at full volume until its volume is set to another value than the first buffer's. That is not imitated:
+// here it plays at the volume it says it has
+IMP(dsound, IDirectSound_DuplicateSoundBuffer) {
+  Buffer *o = ARG(1) ? (Buffer *)GP(ARG(1)) : 0; u64 out = ARG(2);
+  if (!o || !out) { RET(DSERR_INVALIDPARAM); return; }
+  MP(out) = 0;
+  if (o->primary || (o->flags & DSBCAPS_CTRLFX)) { RET(DSERR_INVALIDCALL); return; }
+  Buffer *b = new_buffer();
+  pthread_mutex_lock(&mixer_lock);
+  b->flags = o->flags; b->bytes = o->bytes; b->data = o->data;
+  b->channels = o->channels; b->bits = o->bits; b->rate = o->rate; b->block = o->block; b->is_float = o->is_float;
+  b->volume = o->volume; b->pan = o->pan; b->freq = o->freq; b->space = o->space; b->space_set = o->space_set;
+  b->next = buffers; buffers = b;
+  pthread_mutex_unlock(&mixer_lock);
+  MP(out) = (gptr)(uptr)b; RET(DS_OK);
+}
 
 // ---- IDirectSoundBuffer8 ----
 #define BUF ((Buffer *)GP(ARG(0)))
@@ -387,11 +407,14 @@ static u32 release(Buffer *b, s32 *refs) {
   if (--b->held == 0) {
     pthread_mutex_lock(&mixer_lock);
     for (Buffer **p = &buffers; *p; p = &(*p)->next) if (*p == b) { *p = b->next; break; }
+    int last = 1;   // (a duplicate has the same bytes: they go with the last. No count beside them: a block more, or a longer one, moves an app's own)
+    for (Buffer *o = buffers; o; o = o->next) if (o->data == b->data) last = 0;
     pthread_mutex_unlock(&mixer_lock);
     notify_free(b);
     if (b->space_obj) { NotifyObj *o = (NotifyObj *)GP(b->space_obj); o->vtable = 0; free(o); }
     if (b->notify_obj) { NotifyObj *o = (NotifyObj *)GP(b->notify_obj); o->vtable = 0; free(o); }
-    free(b->data); b->vtable = 0; free(b);
+    if (last) free(b->data);   // (the primary buffer has none)
+    b->vtable = 0; free(b);
   }
   return n;
 }

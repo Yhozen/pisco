@@ -100,7 +100,7 @@ static void sdk2015(void) {
   void *u = SteamUser(), *f = SteamFriends(), *s = SteamUserStats(), *p = SteamScreenshots();
   P("the four interfaces: %d\n", !!u + !!f + !!s + !!p);
   if (!r) ExitProcess(1);
-  unsigned long long id = 5, call[5]; char got = 7; int entry[8] = {0};
+  unsigned long long id = 5, call[6]; char got = 7; int entry[8] = {0};
   void *to = M(u, 2, void *, void *)(u, &id);
   P("the user's id: %llu, returned in place: %d; the name: \"%s\"\n", id, to == &id, M(f, 7, const char *, unsigned long long)(f, id));
   int read = M(s, 6, char, const char *, char *)(s, "A", &got) & 1, set = M(s, 7, char, const char *)(s, "A") & 1;
@@ -110,8 +110,10 @@ static void sdk2015(void) {
   call[2] = M64(s, 28, unsigned long long, int, int, int)(s, 1, 0, 1, 10);
   call[3] = M64(s, 29, unsigned long long, void *, int)(s, 1, &id, 1);
   call[4] = M64(s, 31, unsigned long long, int, int, const int *, int)(s, 1, 1, 100, 0, 0);
+  call[5] = M64(s, 16, unsigned long long)(s, 1);
   P("leaderboards: calls %llu %llu %llu %llu %llu; entries: %d, one read: %d\n", call[0], call[1], call[2], call[3], call[4],
     M(s, 25, int, unsigned long long)(s, 1), M(s, 30, char, unsigned long long, int, void *, int *, int)(s, 1, 0, entry, 0, 0) & 1);
+  P("a player's statistics asked for: call %llu\n", call[5]);
   P("a screenshot written: %d\n", M(p, 0, int, void *, unsigned, int, int)(p, b2, 3, 1, 1));
   M(p, 3, void, int)(p, 1); M(f, 29, void, const char *, unsigned long long)(f, "steamid", 1);
   SteamAPI_SetMiniDumpComment("text"); SteamAPI_WriteMiniDump(0, 0, 1);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // fixtures/dsound3d: DirectSound's 3D sound as a 32-bit Windows program drives it (tests/run.sh dsound3d): a primary
 // buffer made with DSBCAPS_CTRL3D and its listener, mono 3D buffers, their settings at once and deferred, vectors
-// that are no numbers, what is refused, the references of each interface. Each line it prints is a fact that does
+// that are no numbers, what is refused, the references of each interface, a duplicate of a buffer. Each line it prints is a fact that does
 // not depend on the machine's speed. What is heard is in the recording (SW_AUDIO_WAV): a scene plays 150 ms of a tone
 // of a frequency of its own (a quarter of full scale, -15.1 dB), then 50 ms of silence, and prints "<Hz> Hz: <the
 // scene>". tests/audio/tones.py then lists a scene as one line with the levels of the two speakers, and a silent
@@ -444,6 +444,29 @@ static void again(void) {
   printf("Release of the listener: %lu, of the primary buffer: %lu, of the device: %lu\n", n, m, IDirectSound8_Release(ds));
 }
 
+// ---- DuplicateSoundBuffer: one more buffer on the same bytes, with settings and a play position of its own (Microsoft's
+// page of the method; the primary buffer's refusal is Wine's). The bytes stay while one of the two is held ----
+static void twice(void) {
+  DirectSoundCreate8(NULL, &ds, NULL); IDirectSound8_SetCooperativeLevel(ds, GetDesktopWindow(), DSSCL_PRIORITY);
+  DSBUFFERDESC d = {sizeof d, DSBCAPS_PRIMARYBUFFER, 0, 0, NULL, {0}}; IDirectSoundBuffer *first, *b, *copy = NULL; LONG volume = 1; DWORD status = 9, play = 9;
+  IDirectSound8_CreateSoundBuffer(ds, &d, &first, NULL); make(ds, DSBCAPS_CTRLVOLUME | DSBCAPS_GETCURRENTPOSITION2, FRAMES * 2, 1, 16, &b);
+  HRESULT r = IDirectSound8_DuplicateSoundBuffer(ds, first, &copy); IDirectSoundBuffer_Release(first);
+  printf("DuplicateSoundBuffer of the primary buffer: 0x%lx, of none: 0x%lx\n", r, IDirectSound8_DuplicateSoundBuffer(ds, NULL, &copy));
+  IDirectSoundBuffer *fx = NULL; make(ds, DSBCAPS_CTRLFX, FRAMES * 2, 1, 16, &fx); copy = NULL;
+  if (fx) { r = IDirectSound8_DuplicateSoundBuffer(ds, fx, &copy); printf("DuplicateSoundBuffer of a buffer with effects: 0x%lx, %s\n", r, copy ? "a buffer" : "none"); IDirectSoundBuffer_Release(fx); }
+  IDirectSoundBuffer_SetVolume(b, -600); IDirectSoundBuffer_SetCurrentPosition(b, 100);
+  r = IDirectSound8_DuplicateSoundBuffer(ds, b, &copy); if (r || !copy) { printf("DuplicateSoundBuffer: 0x%lx\n", r); return; }
+  IDirectSoundBuffer_GetVolume(copy, &volume); IDirectSoundBuffer_GetStatus(copy, &status); IDirectSoundBuffer_GetCurrentPosition(copy, &play, NULL);
+  printf("DuplicateSoundBuffer: 0x%lx, its volume %ld, its status %lu, its play position %lu\n", r, volume, status, play);
+  IDirectSoundBuffer_SetVolume(copy, 0); IDirectSoundBuffer_GetVolume(b, &volume); tone(b, 3400);
+  IDirectSoundBuffer_Play(copy, 0, 0, DSBPLAY_LOOPING); IDirectSoundBuffer_GetStatus(b, &status); Sleep(150); IDirectSoundBuffer_Stop(copy); Sleep(50);
+  printf("3400 Hz: the duplicate at full volume, written through the first buffer, whose volume is %ld and status %lu\n", volume, status);
+  ULONG n = IDirectSoundBuffer_Release(b); IDirectSoundBuffer_SetVolume(copy, -600); IDirectSoundBuffer_SetCurrentPosition(copy, 0);
+  IDirectSoundBuffer_Play(copy, 0, 0, DSBPLAY_LOOPING); Sleep(150); IDirectSoundBuffer_Stop(copy); Sleep(50);
+  printf("3400 Hz: the duplicate again, half as loud, the first buffer released: %lu\n", n);
+  n = IDirectSoundBuffer_Release(copy); printf("Release of the duplicate: %lu, of the device: %lu\n", n, IDirectSound8_Release(ds));
+}
+
 int main(void) {
   setvbuf(stdout, NULL, _IONBF, 0);
   open_device();
@@ -463,5 +486,6 @@ int main(void) {
   part_frames(b);
   IDirectSound3DBuffer_Release(b3); IDirectSoundBuffer_Release(b);
   again();
+  twice();
   return 0;
 }

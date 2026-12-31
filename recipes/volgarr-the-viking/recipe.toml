@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The recipe for Volgarr the Viking (2013, Crazy Viking Studios; the PC version as Steam ships it, 32-bit), from the
+# person's own installed copy. What is known of the game on PISCO: docs/volgarr-the-viking.md.
+schema = 1
+name = "volgarr-the-viking"
+from = "base/windows-x86:1"
+libraries = ["d3d9", "dinput8", "dsound", "opengl32", "steam"]
+
+[about]
+display_name = "Volgarr the Viking"
+version = "Steam, the exe of 2022-09-21"
+revision = 1
+
+[[input]]
+# the person's own installed game: never stored in the repository, nor in any image that leaves the machine
+id = "game"
+kind = "folder"
+file = "Volgarr"
+files = ["Volgarr.exe", "SDL2.dll", "steam_api.dll", "main.pak"]
+# the tree digest of these 4 files, measured on one copy
+sha256 = "sha256:3d3af4abe738ed214b4c18860d50cc5f5f61d6c8368ca638ae9898754afce663"
+where = "Steam: the installed game's folder on Windows, steamapps/common/Volgarr. On Linux and a Mac Steam installs builds of their own: there, the Windows depot"
+# the Windows depot and its manifest (api.steamcmd.net, 2026-12-27): its size is the sum of the 4 files', 176,689,582 bytes. No
+# download with it was tried
+steam = { app = 247240, depot = 247241, manifest = "1449819860270498707" }
+
+[[extract]]
+kind = "folder"
+input = "game"
+app = 'C:\Program Files\Volgarr the Viking'
+
+[run]
+exe = 'C:\Program Files\Volgarr the Viking\Volgarr.exe'
+display = "1280x720"
+
+[dll]
+# Valve's DLL is not run: the game's question goes to the person's own Steam client, and only its yes is one
+# (docs/research/steam.md). It stays beside the exe: the library reads in it which version of each interface it gives
+"steam_api.dll" = "builtin"
+
+[code]
+load = ["SDL2.dll"]
+
+[hints.pisco]
+split = 16
