@@ -329,8 +329,8 @@
 #            fixtures/dotnet-hello, compiled for .NET Framework 4, built by `pisco build` and run in Node and headless
 #            Chrome: its checks (files, XML, hashes, numbers, delegates, SDL2, OpenGL) are ok, what it wrote is
 #            what is kept, and its 30 frames in Chrome are the picture first recorded
-#   hammerwatch  tests/dotnet.sh game: Hammerwatch from its recipe (docs/hammerwatch.md), when the user's zip is there
-#            (HAMMERWATCH_ZIP, default ~/games/hammerwatch.zip): its session in Node, from the first start through the
+#   hammerwatch  tests/dotnet.sh game: Hammerwatch from its recipe (docs/hammerwatch.md), when the user's copy is there
+#            (HAMMERWATCH_DIR, default the one Steam installed): its session in Node, from the first start through the
 #            menus and the first floor of the castle to the pause menu, on the virtual clock: 1,046 frames, the draws
 #            at its 8 checkpoints those of recipes/hammerwatch/traces/first-floor.txt (HAMMERWATCH_RECORD=1 records
 #            them again). About a minute
@@ -1797,7 +1797,7 @@ for s in ${*:-$default}; do case $s in
           elif [ ! -f "${PISCO_HERMES:-${TOOLS:-$HOME/tools}/hermes-$(awk '$0 == "[hermes]" {on = 1} on && $1 == "version" {gsub(/"/, "", $3); print $3; exit}' packaging/toolchain.lock)}/lib/libhermesvmlean_a.a" ]; then echo "skip  expocounter: Hermes is not built (tools/setup-toolchain.sh hermes)"
           else LINES_SHOWN=4 step expocounter expocounter; fi ;;
   dotnet) if can dotnet tests/dotnet.sh; then step dotnet tests/dotnet.sh fixture; fi ;;
-  hammerwatch) if [ -f "${HAMMERWATCH_ZIP:=$HOME/games/hammerwatch.zip}" ]; then export HAMMERWATCH_ZIP; step hammerwatch tests/dotnet.sh game; else echo "skip  hammerwatch: no zip of the game at HAMMERWATCH_ZIP=$HAMMERWATCH_ZIP"; fi ;;
+  hammerwatch) if [ -f "${HAMMERWATCH_DIR:=${PISCO_STEAM:-$HOME/.steam/steam}/steamapps/common/Hammerwatch}/Hammerwatch.exe" ]; then export HAMMERWATCH_DIR; step hammerwatch tests/dotnet.sh game; else echo "skip  hammerwatch: the game is not at HAMMERWATCH_DIR=$HAMMERWATCH_DIR"; fi ;;
   fastfetch) if [ -x out/fastfetch/fastfetch ]; then step fastfetch fastfetch; else echo "skip  fastfetch: out/fastfetch/fastfetch is not built (tools/build-fastfetch.sh)"; fi ;;
   saves)  if [ ! -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ]; then echo "skip  saves: no AgentFS SDK in out/npm (tools/setup-agentfs.sh)"
           elif [ -d "${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}" ]; then LINES_SHOWN=2 step saves tests/saves.sh; else echo "skip  saves: no llvm-mingw for fixtures/saves (tools/setup-toolchain.sh mingw)"; fi ;;
