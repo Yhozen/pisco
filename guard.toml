@@ -91,6 +91,16 @@ rule = "home"
 name = "linuxbrew"
 reason = "Homebrew's own user on Linux, in its prefix, not a person"
 
+[[allow]]
+rule = "home"
+name = "somebody"
+reason = "the person of the debug run's test (tests/debug-run.mjs), whose name must not be in what is written"
+
+[[allow]]
+rule = "home"
+name = "b"
+reason = "a second home folder in one text of the same test, after a's"
+
 # ---- addresses
 
 [[allow]]

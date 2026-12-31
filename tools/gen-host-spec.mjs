@@ -43,6 +43,8 @@ const SW = {
   SW_DISPLAY: ['run', 'the screen a 64-bit Windows app is told of, `<w>x<h>@<Hz>` (1920x1080@60 when it is not there); `SW_WINDOW` sets it to the real one'],
   SW_GPU_PIPELINES: ['run', 'with `SW_GPU=native`: a file that keeps the pipelines drawn with, for the next run to make while the app starts'],
   SW_GPU_HITCHES: ['debug', 'with `SW_GPU=native`: say what each frame longer than this many milliseconds waited for'],
+  SW_DEBUG_RUN: ['debug', 'with `SW_GPU=native`: a new folder that how the run went is written to, each frame\'s time and the host\'s counters ([debug-runs.md](../debug-runs.md))'],
+  SW_DEBUG_TAGS: ['debug', 'with `SW_DEBUG_RUN`: `<name>=<value>` separated by commas, kept with the run to tell it from another'],
   SW_GPU_APART: ['debug', 'with `SW_GPU=native`: `<folder>[,<shot>[,<width>[,<targets>[,<shader>]]]]`, the frame after that shot of the session taken apart: a picture of what each pass wrote, and all that the first dispatch of the shader (the start of its digest) is bound to'],
   SW_SHADER_DUMP: ['debug', 'with `SW_GPU=native`: the folder the shaders without a translation are written to as the app makes them, for tools/shader-prep.mjs (a raytracing pipeline as `<digest>.rays`)'],
   SW_GPU_RAYS: ['debug', 'with `SW_GPU=native`: `0`, as on a GPU without ray queries'],

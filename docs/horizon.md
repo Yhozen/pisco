@@ -145,6 +145,14 @@ judgement.
 Most repairs were still in the runtime, and a closed app that uses the same calls would have needed them too. The source
 made them quicker to find.
 
+## On the native host
+
+(2026-12-30.) The same image runs on the [native host](native-host.md) without a change, on an M1 over Metal: no error of wgpu's, and its benchmark
+ends with its report. It is given `--in-frame`: without it the flight begins before the land is there. `SW_DEBUG_RUN` records such a run ([debug-runs.md](debug-runs.md)).
+
+Its report's `gpu_ms` is not the GPU's time here: a timestamp of Vulkan's is answered with the processor's. Horizon's
+ray traced shadows were not tried: they ask for structures to be compacted, which Vulkan's side has not.
+
 ## What is not done
 
 - It was not played by hand: a new world was opened and looked at, and the benchmark's scenes.

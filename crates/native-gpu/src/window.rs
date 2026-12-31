@@ -7,7 +7,7 @@
 //! like the GPU's (lib.rs, `take`): `{ what: "window", kind, ... }`, and web/gpu/window.mjs writes it into the app's
 //! rings as the page does. The frame is a texture of the size it is shown at (the page's back end made it so): it is
 //! drawn here in the middle of the window, black around it, the system's pointer over it when the app shows one.
-use crate::{bad, now, Events, Host, EVENTS, OPENED};
+use crate::{bad, now, Events, Host, Wait, EVENTS, OPENED};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 use serde_json::{json, Value};
@@ -198,6 +198,8 @@ pub fn window_open(options: String) -> Result<String> {
 }
 static SCREEN: Mutex<Option<Screen>> = Mutex::new(None);
 static SHOWN: AtomicU32 = AtomicU32::new(0);
+/// When frames were shown, in ms from the first call of `window_times`, for a debug run (web/gpu/debug-run.mjs). None: nobody asked
+static TIMES: Mutex<Option<(std::time::Instant, Vec<f64>)>> = Mutex::new(None);
 
 /// `full`: full screen or not (null: the other one); `take`: the mouse is the app's or free; `title`
 #[napi]
@@ -280,7 +282,9 @@ impl Screen {
                 ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })], ..Default::default() });
             p.set_pipeline(&d.pipeline); p.set_bind_group(0, &d.group.as_ref().unwrap().1, &[]); p.draw(0..3, 0..1);
         }
-        h.queue.submit([e.finish()]); h.queue.present(t);
+        // (waited for as every other submission is: an answer asked for after it, `done`, comes with it. After the last frame of a
+        // run nothing else is sent that would bring it, and the process stayed for ever)
+        let sent = h.queue.submit([e.finish()]); h.queue.present(t); let _ = h.waits.send(sent.map_or(Wait::Look, Wait::For));
         Ok(true)
     }
 }
@@ -302,8 +306,13 @@ impl Draw {
 pub fn window_show(texture: u32, x: f64, y: f64, scale: f64) -> Result<()> {
     now(move |h| {
         let mut s = SCREEN.lock().unwrap(); let Some(s) = s.as_mut() else { return bad("no window") };
-        if s.show(h, h.texture(texture)?, (scale > 0.0).then_some((x as f32, y as f32, scale as f32)))? { SHOWN.fetch_add(1, Ordering::Relaxed); } Ok(())
+        if s.show(h, h.texture(texture)?, (scale > 0.0).then_some((x as f32, y as f32, scale as f32)))? { SHOWN.fetch_add(1, Ordering::Relaxed); if let Some((from, l)) = TIMES.lock().unwrap().as_mut() { l.push(from.elapsed().as_secs_f64() * 1e3); } } Ok(())
     })
+}
+/// When each frame since the last call was shown, in ms from the first call, which begins it
+#[napi]
+pub fn window_times() -> Float64Array {
+    let mut t = TIMES.lock().unwrap(); let l = match t.as_mut() { Some((_, l)) => std::mem::take(l), None => { *t = Some((std::time::Instant::now(), vec![])); vec![] } }; l.into()
 }
 /// The frames shown so far
 #[napi]
