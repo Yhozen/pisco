@@ -77,7 +77,7 @@ Four runs beside Steam, each past what stopped the one before:
    index table by `edi`: what the compare says was lost on the way back. And where the source says a default never comes there
    is no compare; the table then goes up to its index table, which lies right behind it. The first stopped the game before
    its window (0x4cc636). Four of the exe's jumps are found so. The lifter asks for these forms only where its older rules
-   have no answer, so no other program's code changes by them but Strife's, by one jump.
+   have no answer. Of eleven other programs compared only Strife's code changes by them, by one jump.
 2. **`RequestUserStats`** of Steam's SDK of 2015: a call that failed, as the 64-bit library answers it.
 3. **DirectSound's `DuplicateSoundBuffer`**: one more buffer on the same bytes, for an effect that sounds twice at once
    (`tests/run.sh dsound3d` hears it).
