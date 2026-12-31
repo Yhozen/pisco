@@ -448,6 +448,18 @@ message. Hammerwatch's shaders use none of them.</p>
 </ul>
 <p>A test program's lines are checked on Windows itself, as a 32-bit and as a 64-bit program.</p>
 
+<h3>wsprintfA writes what Windows writes <span class="d">2026-12-27</span><span class="tag">PR #693</span></h3>
+<p><code>wsprintfA</code>, which many older Windows programs make their short texts with, went through the C runtime's formatter. It is
+now Windows' own, the one <code>wsprintfW</code> has:</p>
+<ul>
+<li>A null string is empty, and <code>%f</code> is no number there: it writes the letter, and takes nothing from what follows</li>
+<li>Wide text (<code>%S</code>, <code>%ls</code>) stays UTF-8, as before, also in a 32-bit program, where Windows writes the PC's old code page</li>
+<li>In both functions, converted text that does not fit in the 1,024 characters is left out, and the text ends there</li>
+<li><code>%05s</code> pads text with zeros too, <code>-</code> and <code>#</code> may come in any order, and <code>%C</code> writes one byte whatever the letter</li>
+<li>A negative number's zeros, <code>%hd</code> and <code>0x</code> are as Windows writes them</li>
+</ul>
+<p>A test program's lines are compared on Windows itself, as a 32-bit and as a 64-bit program.</p>
+
 <h3>The mouse pointer of a 32-bit Windows game is drawn <span class="d">2026-12-27</span><span class="tag">PR #611</span></h3>
 <p>A browser hides its own pointer while a page has the mouse. For 64-bit Windows games the page draws one in its place.
 A 32-bit game that shows Windows' pointer had none, and you could not see where you point. The page now draws an arrow
@@ -530,6 +542,19 @@ all, and the texels of the copy could land on what the program had just written:
 <p><code>tests/run.sh d3d11queries</code> failed now and then because of the first fault. With 12 runs at once on four cores, 39 of 200
 failed before and none of 200 after. The test has two new lines that do not need a busy machine. In Node the runtime
 before finds 0 of 8 and 0 of 4 answers, now 8 of 8 and 4 of 4.</p>
+
+<h3>OpenGL 2.1, with GLSL, on 32-bit Windows <span class="d">2026-12-25</span><span class="tag">PR #623</span></h3>
+<p>The 32-bit Windows runtime draws OpenGL 2.1 now, for a recipe that asks (<code>[quirks] opengl = "2.1"</code>):</p>
+<ul>
+<li><b>GLSL</b> 1.10 and 1.20, translated to WGSL as the app compiles its shaders</li>
+<li><b>framebuffer objects</b>, with a renderbuffer or a depth texture as the depth buffer</li>
+<li>blend equations, generated texture levels, the greatest level a texture is read at, texels packed in 16 and 32 bits, and pixel buffers</li>
+</ul>
+<p>The earlier OpenGL games are told version 1.1 as before. For them too: <code>glDepthFunc</code> refuses
+a function there is none of, a count below 0 is refused, and <code>GL_MIRRORED_REPEAT</code> mirrors.</p>
+<p>A test program of our own reads the pixels back, in Chrome in software and on an RTX 5080 Laptop. Not there: the fixed
+function's matrices in a shader, a shader that reads a depth texture, 3D and sRGB textures, and drawing into more than
+one colour buffer.</p>
 
 <h3>A recipe can take the C++ runtime of 2010 from Microsoft's own setup program <span class="d">2026-12-25</span><span class="tag">PR #590</span></h3>
 <p>A game built with Visual C++ 2010 needs <code>msvcr100.dll</code> and <code>msvcp100.dll</code>, which Steam installs apart from the game. A
