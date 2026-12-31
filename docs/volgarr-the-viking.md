@@ -73,10 +73,11 @@ After a yes the game is as offline: no achievements and no leaderboards. GOG als
 
 Four runs beside Steam, each past what stopped the one before:
 
-1. **Two forms of a `switch`** that the lifter did not follow. Visual C++ compares `edi - 4` in another register and reads its
+1. **Two forms of a `switch`** that the lifter left open. Visual C++ compares `edi - 4` in another register and reads its
    index table by `edi`: what the compare says was lost on the way back. And where the source says a default never comes there
    is no compare; the table then goes up to its index table, which lies right behind it. The first stopped the game before
-   its window (0x4cc636). Two of the second form are in the exe and one is in [LUFTRAUSERS](luftrausers.md)'.
+   its window (0x4cc636). Four of the exe's jumps are found so. The lifter asks for these forms only where its older rules
+   have no answer, so no other program's code changes by them but Strife's, by one jump.
 2. **`RequestUserStats`** of Steam's SDK of 2015: a call that failed, as the 64-bit library answers it.
 3. **DirectSound's `DuplicateSoundBuffer`**: one more buffer on the same bytes, for an effect that sounds twice at once
    (`tests/run.sh dsound3d` hears it).
@@ -101,7 +102,8 @@ larger one counts. What each of them counts is not known. Seen: the first (`Volg
 and it was there after a restart. That start shows the title, as the first did. **Not seen:** that the game goes on from a
 later world, since no run reached one. Other places in its code that write files were not followed.
 
-A gamepad was not tried. The table of controls names one's buttons, and `xinput1_3.dll` answers for the first gamepad.
+A gamepad was not tried. In the loop over its buttons (0x4c8cb0) the lifter's older rules know one of a switch's 25 cases,
+the first; the next one goes on in a function of its own (0x4c8db0), where all 25 are known. The table of controls names one's buttons, and `xinput1_3.dll` answers for the first gamepad.
 
 ## The plan
 

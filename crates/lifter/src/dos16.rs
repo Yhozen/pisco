@@ -565,7 +565,7 @@ impl Unit16<'_> {
             format!("c->jf=f;d16_ip=0x{t:x};{}return;", if known { format!("D16_TAIL(f_{k:x});") } else { String::new() })
         };
         let back = |next: u32| format!("if(__builtin_expect(d16_ip!=0x{next:x}||c->sel[1]!={csb},0))return;f=c->jf;");
-        let empty = Func { insns: BTreeMap::new(), leaders: BTreeSet::new(), tables: BTreeMap::new(), pads: BTreeSet::new(), data: Vec::new(), bad: false, alts: BTreeSet::new(), rets: BTreeSet::new() };
+        let empty = Func { insns: BTreeMap::new(), leaders: BTreeSet::new(), tables: BTreeMap::new(), opened: BTreeSet::new(), pads: BTreeSet::new(), data: Vec::new(), bad: false, alts: BTreeSet::new(), rets: BTreeSet::new() };
         let none = BTreeSet::new();
         em.lazy = None;
         let mut prev: Option<u32> = None;   // where the instruction before goes on

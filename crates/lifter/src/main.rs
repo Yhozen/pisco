@@ -357,6 +357,7 @@ struct Func {
     insns: BTreeMap<u64, Instruction>,
     leaders: BTreeSet<u64>,
     tables: BTreeMap<u64, Vec<u64>>, // indirect jmp address -> targets
+    opened: BTreeSet<u64>, // those of the tables that open_tables32 found
     pads: BTreeSet<u64>,             // landing pads: where an exception resumes in this function
     /// 32-bit code: the bytes of the jump tables read (address and index tables), as (start, end)
     data: Vec<(u64, u64)>,
@@ -1362,7 +1363,8 @@ struct Values<'a> {
     budget: u32,
     seen: BTreeSet<(u64, Loc)>,
     data: Vec<(u64, u64)>, // index tables read on the way
-    cut: bool,             // a way in was left out: seen already (a loop), too deep, out of budget, or silent beside one that says something
+    cut: bool,             // a way in was left out: seen already (a loop), too deep, or out of budget
+    open: Option<BTreeSet<u64>>, // the strict walk, for a jump the other leaves open (open_tables32): where control comes from outside
 }
 
 impl Values<'_> {
@@ -1378,6 +1380,7 @@ impl Values<'_> {
             self.cut = true;
             return None;
         }
+        if self.open.as_ref().is_some_and(|o| o.contains(&ip)) { return None; }
         let f = self.f;
         let mut edges: Vec<(u64, bool)> = Vec::new();
         if let Some((&p, i)) = f.insns.range(..ip).next_back() {
@@ -1390,17 +1393,15 @@ impl Values<'_> {
         }
         let fork = u32::from(edges.len() > 1);
         let mut out = BTreeSet::new();
-        let (mut any, mut silent) = (false, false);
+        let mut any = false;
         for (p, taken) in edges {
             if let Some(v) = self.after(p, taken, loc, pend, depth + fork) {
                 out.extend(v);
                 any = true;
-            } else {
-                silent = true;
+            } else if self.open.is_some() {
+                return None; // (strict: a way in that says nothing may bring any value)
             }
         }
-        // (a value that a call made, on one way in: what the other ways say is not all it can be)
-        self.cut |= any && silent;
         (any && out.len() <= MAX_VALUES).then_some(out)
     }
     /// The values of `loc` once the instruction at `p` ran and control went on (`taken`: along its branch).
@@ -1557,9 +1558,9 @@ impl Values<'_> {
             }
         };
         let mut kept: Pending = pend.iter().filter_map(|(l, s)| carry(*l).map(|l| (l, s.clone()))).collect();
-        // a compare of what this instruction made from a register says as much of that register: `lea edx,[edi-4];
+        // (strict) a compare of what this instruction made from a register says as much of that register: `lea edx,[edi-4];
         // cmp edx,7; ja default; movzx ecx,byte [edi+(X-4)]`, where the index table is read by the other one
-        if let Some((from, d)) = plus(i) {
+        if let Some((from, d)) = self.open.as_ref().and_then(|_| plus(i)) {
             if let Some((_, s)) = pend.iter().find(|(l, _)| Some(*l) == dst) {
                 kept.push((Loc::Reg(from), s.iter().map(|v| v - d).collect()));
             }
@@ -1667,20 +1668,80 @@ fn plus(i: &Instruction) -> Option<(Register, i64)> {
         _ => None,
     }
 }
-
+/// The ways to an address of `f` by a branch or a table jump: where it goes -> the instructions that go there.
+fn ways_in(f: &Func) -> BTreeMap<u64, Vec<u64>> {
+    let mut sources: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
+    for (&ip, i) in &f.insns {
+        if matches!(i.flow_control(), FlowControl::ConditionalBranch | FlowControl::UnconditionalBranch) && is_near(i) {
+            sources.entry(i.near_branch_target()).or_default().push(ip);
+        }
+    }
+    for (&ip, ts) in &f.tables {
+        for t in ts.iter().collect::<BTreeSet<_>>() {
+            sources.entry(*t).or_default().push(ip);
+        }
+    }
+    sources
+}
+/// 32-bit code: the tables of jumps that jump_tables32 leaves open once it finds nothing more in the function `entry`.
+/// It is asked first and what it said stays as it is (decode_until), so a form added here takes nothing from a program.
+/// - the index's values are known on every way in, a compare counting for the register its operand was made from as well
+///   (plus). A way in that says nothing, or the function's own start, and the jump stays open;
+/// - `movzx I,byte [J+index_table]; jmp [I*4+table]` with no compare: up_to_its_index_table.
+/// Every value must lead to an entry that is code (and that the linker names, where it names the table).
+fn open_tables32(img: &Image, f: &Func, entry: u64, entries: &BTreeSet<u64>, pending: &[u64]) -> Vec<(u64, Vec<u64>, Vec<(u64, u64)>)> {
+    let debug = std::env::var_os("LIFTER_DEBUG").is_some();
+    let sources = ways_in(f);
+    let mut outside = f.pads.clone();
+    outside.insert(entry);
+    let mut out = Vec::new();
+    for &ip in pending {
+        let jmp = &f.insns[&ip];
+        if !is_table_jump(jmp) { continue; }
+        let named = img.relocated(jmp.next_ip() - 4);   // (the displacement is the jump's last field)
+        let table = jmp.memory_displacement64();
+        let case = |k: i64| {
+            let at = table.checked_add(4 * u64::try_from(k).ok()?)?;
+            img.u32(at).map(u64::from).filter(|&t| img.is_code(t) && (!named || img.relocated(at)))
+        };
+        let mut v = Values { img, f, sources: &sources, info: InstructionInfoFactory::new(), budget: 3000, seen: BTreeSet::new(), data: Vec::new(), cut: false, open: Some(outside.clone()) };
+        let known = v.before(ip, Loc::Reg(jmp.memory_index().full_register()), &Vec::new(), 0);
+        let whole = known.filter(|s| !s.is_empty()).and_then(|s| Some((s.iter().map(|&k| case(k)).collect::<Option<Vec<u64>>>()?, *s.first()?, *s.last()?)));
+        let (mut targets, from, to) = match whole {
+            Some(w) => w,
+            None => {
+                v.data.clear();
+                if sources.contains_key(&ip) || outside.contains(&ip) { continue; }
+                let Some(n) = up_to_its_index_table(img, f, jmp, &case) else { continue };
+                // the index table's bytes are no code either: each names an entry, and they end at the first that does not
+                let index = table + 4 * n as u64;
+                let len = img.bytes(index).map_or(0, |b| b.iter().zip(index..).take(256).take_while(|(b, at)| i64::from(**b) < n && !entries.contains(at)).count());
+                v.data.push((index, index + len as u64));
+                ((0..n).filter_map(&case).collect(), 0, n - 1)
+            }
+        };
+        if debug { eprintln!("open table at 0x{ip:x}: entries {from} to {to}"); }
+        v.data.push((table + 4 * from as u64, table + 4 * to as u64 + 4));
+        targets.sort();
+        targets.dedup();
+        out.push((ip, targets, v.data));
+    }
+    out
+}
 /// A `switch` whose default never comes (`__assume(0)`): no compare, only `movzx I,byte [J+index_table]; jmp [I*4+table]`.
-/// Visual C++ puts the index table right behind the table: the table's entries are the words from its start on that are an
-/// address in code behind the jump and before the table, as a case's is, and they must reach the index table. Where the
-/// lowest case is not 0 the instruction names a place before the index table (`[J+index_table-4]` for cases from 4 on),
-/// so the entries may go on past the place it names.
-fn up_to_its_index_table(img: &Image, f: &Func, jmp: &Instruction) -> Option<i64> {
+/// Visual C++ puts the index table right behind the table: the table's entries are the words from its start on that are a
+/// `case`'s address, in code behind the jump and before the table. They must reach the index table, whose first byte is
+/// then one of them. Where the lowest case is not 0 the instruction names a place before the index table (`[J+index_table-4]`
+/// for cases from 4 on), so the entries may go on past the place it names.
+fn up_to_its_index_table(img: &Image, f: &Func, jmp: &Instruction, case: &dyn Fn(i64) -> Option<u64>) -> Option<i64> {
     let (_, m) = f.insns.range(..jmp.ip()).next_back()?;
     if m.next_ip() != jmp.ip() || m.mnemonic() != Mnemonic::Movzx || m.op_kind(1) != OpKind::Memory || m.memory_size().size() != 1
         || m.op0_register() != jmp.memory_index() || m.segment_prefix() != Register::None { return None; }
     let (table, index) = (jmp.memory_displacement64(), m.memory_displacement64());
     if index <= table || index - table > 4 * 256 { return None; }
-    let n = (0..256).take_while(|k| img.u32(table + 4 * k).map(u64::from).is_some_and(|t| t >= jmp.next_ip() && t < table && img.is_code(t))).count() as u64;
-    (table + 4 * n >= index).then_some(n as i64)
+    let n = (0..256).take_while(|&k| case(k).is_some_and(|t| t >= jmp.next_ip() && t < table)).count() as i64;
+    let end = table + 4 * n as u64;
+    (end >= index && i64::from(*img.bytes(end)?.first()?) < n).then_some(n)
 }
 
 /// 32-bit code: the targets of the indirect jumps `pending` of `f`, each with the table bytes read for it.
@@ -1699,21 +1760,11 @@ fn up_to_its_index_table(img: &Image, f: &Func, jmp: &Instruction) -> Option<i64
 /// A table whose index has no bound is not trusted and stays an indirect jump.
 fn jump_tables32(img: &Image, f: &Func, pending: &[u64]) -> Vec<(u64, Vec<u64>, Vec<(u64, u64)>)> {
     let debug = std::env::var_os("LIFTER_DEBUG").is_some();
-    let mut sources: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
-    for (&ip, i) in &f.insns {
-        if matches!(i.flow_control(), FlowControl::ConditionalBranch | FlowControl::UnconditionalBranch) && is_near(i) {
-            sources.entry(i.near_branch_target()).or_default().push(ip);
-        }
-    }
-    for (&ip, ts) in &f.tables {
-        for t in ts.iter().collect::<BTreeSet<_>>() {
-            sources.entry(*t).or_default().push(ip);
-        }
-    }
+    let sources = ways_in(f);
     let mut out = Vec::new();
     for &ip in pending {
         let jmp = &f.insns[&ip];
-        let mut v = Values { img, f, sources: &sources, info: InstructionInfoFactory::new(), budget: 3000, seen: BTreeSet::new(), data: Vec::new(), cut: false };
+        let mut v = Values { img, f, sources: &sources, info: InstructionInfoFactory::new(), budget: 3000, seen: BTreeSet::new(), data: Vec::new(), cut: false, open: None };
         let mut targets: Vec<u64> = Vec::new();
         if jmp.op0_kind() == OpKind::Register {
             let s = v.before(ip, Loc::Reg(jmp.op0_register().full_register()), &Vec::new(), 0);
@@ -1731,10 +1782,6 @@ fn jump_tables32(img: &Image, f: &Func, pending: &[u64]) -> Vec<(u64, Vec<u64>, 
                 let n = table_bound(&prev, ip, index)?;
                 if debug { eprintln!("table at 0x{ip:x}: bound {n} by address order"); }
                 Some((0..n.min(MAX_VALUES as u64) as i64).collect())
-            }).or_else(|| {
-                let n = up_to_its_index_table(img, f, jmp)?;
-                if debug { eprintln!("table at 0x{ip:x}: {n} entries up to its index table"); }
-                Some((0..n).collect())
             });
             // The index counts the rounds of a loop (libunwind's stepWithDwarf: `xor edi,edi`, then each round
             // `cmp edi,8; je`, the jump, `inc edi; cmp edi,9; je`): the way round the loop was left out, and what is
@@ -1843,7 +1890,7 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
     if img.bits != 32 || img.dos { return found; }
     let f = &found.0;
     let mut ends = BTreeSet::new();
-    for (ip, ts) in &f.tables {
+    for (ip, ts) in f.tables.iter().filter(|(ip, _)| !f.opened.contains(ip)) {   // (one of open_tables32's changes nothing else)
         let Some(jmp) = f.insns.get(ip).filter(|i| is_table_jump(i)) else { continue };
         let first = |a: u64| a >= jmp.next_ip() && a.wrapping_sub(jmp.memory_displacement64()) % 4 == 0 && img.u32(a).is_some_and(|t| ts.contains(&u64::from(t)));
         ends.extend(f.data.iter().map(|d| d.0).filter(|&a| (f.bad || f.insns.contains_key(&a)) && first(a)));
@@ -1868,11 +1915,14 @@ fn decode_until(img: &Image, entry: u64, entries: &BTreeSet<u64>, ends: &BTreeSe
         }
     }
     let own_piece = |ip: u64| if merged { piece(ip) } else { None };
-    let mut f = Func { insns: BTreeMap::new(), leaders: BTreeSet::new(), tables: BTreeMap::new(), pads: BTreeSet::new(), data: Vec::new(), bad: false, alts: BTreeSet::new(), rets: BTreeSet::new() };
+    let mut f = Func { insns: BTreeMap::new(), leaders: BTreeSet::new(), tables: BTreeMap::new(), opened: BTreeSet::new(), pads: BTreeSet::new(), data: Vec::new(), bad: false, alts: BTreeSet::new(), rets: BTreeSet::new() };
     let mut calls = BTreeSet::new();
     let mut taken = BTreeSet::new();
     let mut refs = BTreeSet::new();
     let mut pending: Vec<u64> = Vec::new(); // 32-bit code: indirect jumps, resolved once what leads to them is decoded
+    // 32-bit code: what jump_tables32 had said when it had nothing more to say, before open_tables32 was asked for the
+    // rest: those jumps are not looked at again, whatever the code found since then would say of them
+    let (mut settled, mut settled_data): (BTreeSet<u64>, Vec<(u64, u64)>) = (BTreeSet::new(), Vec::new());
     let mut shared: BTreeMap<u64, Vec<u64>> = BTreeMap::new(); // a table's address -> the jumps through it
     let mut work = vec![entry];
     f.leaders.insert(entry);
@@ -1927,7 +1977,7 @@ fn decode_until(img: &Image, entry: u64, entries: &BTreeSet<u64>, ends: &BTreeSe
         }
         f.pads.insert(pad);
     }
-    for _round in 0..16 {
+    for round in 0..16 {
         while let Some(start) = work.pop() {
             let mut ip = start;
             loop {
@@ -2128,7 +2178,7 @@ fn decode_until(img: &Image, entry: u64, entries: &BTreeSet<u64>, ends: &BTreeSe
         }
         // 32-bit code: the jump tables, now that the code leading to each indirect jump is decoded; their targets
         // are decoded in turn, which may show more ways into a jump
-        let mut data = Vec::new();
+        let mut data = settled_data.clone();
         for (ip, ts, d) in jump_tables32(img, &f, &pending) {
             data.extend(d);
             if f.tables.get(&ip) == Some(&ts) {
@@ -2146,7 +2196,20 @@ fn decode_until(img: &Image, entry: u64, entries: &BTreeSet<u64>, ends: &BTreeSe
         }
         f.data = data;
         if work.is_empty() {
-            break;
+            // (a few rounds are kept for the code found so)
+            if img.dos || round >= 12 { break; }
+            settled.extend(f.tables.keys().copied());
+            pending.retain(|ip| !settled.contains(ip));
+            for (ip, ts, d) in open_tables32(img, &f, entry, entries, &pending) {
+                f.data.extend(d);
+                for &t in &ts { if outside(t) { calls.insert(t); } else { f.leaders.insert(t); work.push(t); } }
+                f.tables.insert(ip, ts);
+                f.opened.insert(ip);
+                settled.insert(ip);
+            }
+            pending.retain(|ip| !settled.contains(ip));
+            settled_data = f.data.clone();
+            if work.is_empty() { break; }
         }
     }
     // an address taken is a function's start even when this function's code runs into it: after a call that does
@@ -5680,21 +5743,38 @@ mod tests {
         text[0x24..0x28].copy_from_slice(&0x40_1000u32.to_le_bytes());
         assert!(decode_func(&image32(text, Vec::new()), f, &BTreeSet::from([f])).0.tables.is_empty());
     }
-    /// A `switch` over 0 to 9 whose value comes two ways: on one a compare says 1 to 4 (of the value less 1, in another
-    /// register) or 0 to 3 (of the value itself), on the other a call made it. What the one says is not all it can be:
-    /// the compare before the jump tells how long the table is
+    /// A `switch` over 0 to 9 whose value comes two ways: on one a compare says something of the value less 1, in another
+    /// register, on the other a call made it. The compare before the jump tells how long the table is, whatever the first
+    /// compare says: values inside the table, some past its end, some below 0
     #[test]
-    fn a_way_in_that_says_nothing_beside_one_that_does() {
+    fn a_compare_on_one_way_in_takes_nothing_from_the_table() {
         let f = 0x40_1000u64;
-        // lea edx,[ecx-1]; cmp edx,3 (or cmp ecx,3); jbe L; call G; mov ecx,eax; L: mov edx,ecx; cmp ecx,9;
-        // mov ecx,[esp+8]; ja D; jmp [edx*4+T]; ten cases of one byte; D: ret; T; G: ret
-        for first in ["8d51ff83fa03", "83f903909090"] {
+        // lea edx,[ecx-1]; cmp edx,3 (cmp edx,11; lea edx,[ecx+1], cmp edx,3); jbe L; call G; mov ecx,eax; L: mov edx,ecx;
+        // cmp ecx,9; mov ecx,[esp+8]; ja D; jmp [edx*4+T]; ten cases of one byte; D: ret; T; G: ret
+        for first in ["8d51ff83fa03", "8d51ff83fa0b", "8d510183fa03"] {
             let mut text = hex(&format!("{first}7607e85300000089c189ca83f9098b4c24087711ff249530104000"));
             text.resize(0x2c, 0xc3); text.resize(0x30, 0xcc);
             for k in 0..10u32 { text.extend((0x40_1021 + k).to_le_bytes()); }
             text.resize(0x60, 0xcc); text.push(0xc3); text.resize(0x80, 0xcc);
             let got = decode_func(&image32(text, Vec::new()), f, &BTreeSet::from([f])).0;
             assert_eq!(got.tables[&(f + 0x1a)], (0..10).map(|k| f + 0x21 + k).collect::<Vec<_>>());
+            assert!(got.opened.is_empty());
+        }
+    }
+    /// The same with no compare before the jump: nothing says what the call made, and the jump stays open. With the call's
+    /// way gone the compare holds on every way, and the four values it leaves are the table
+    #[test]
+    fn a_way_in_that_says_nothing_leaves_the_jump_open() {
+        let f = 0x40_1000u64;
+        // lea edx,[ecx-1]; cmp edx,3; jbe L; call G; mov ecx,eax (or: ret); L: jmp [ecx*4+T]; four cases; T-4: G: ret
+        for (way, known) in [("e85300000089c1", false), ("c3cccccccccccc", true)] {
+            let mut text = hex(&format!("8d51ff83fa037607{way}ff248d2c104000c3c3c3c3"));
+            text.resize(0x30, 0xcc);
+            for k in 0..4u32 { text.extend((0x40_1016 + k).to_le_bytes()); }
+            text.resize(0x60, 0xcc); text.push(0xc3); text.resize(0x80, 0xcc);
+            let got = decode_func(&image32(text, Vec::new()), f, &BTreeSet::from([f])).0;
+            let want = if known { Some((0x16..0x1a).map(|k| f + k).collect::<Vec<_>>()) } else { None };
+            assert_eq!((got.tables.get(&(f + 0xf)).cloned(), got.opened.len()), (want, usize::from(known)));
         }
     }
     /// A `switch` whose default never comes and whose lowest case is 4 (or 2): the instruction names the index table by a
@@ -5711,6 +5791,7 @@ mod tests {
             text[3..7].copy_from_slice(&(0x40_102cu32 - n).to_le_bytes());
             let got = decode_func(&image32(text.clone(), Vec::new()), f, &BTreeSet::from([f])).0;
             assert_eq!(got.tables[&(f + 7)], vec![f + 0xe, f + 0x11, f + 0x17], "less {n}");
+            assert!(got.data.contains(&(f + 0x20, f + 0x2c)) && got.data.contains(&(f + 0x2c, f + 0x31)), "less {n}: {:x?}", got.data);
         }
     }
     /// Rust's `match` on an enum: a table of offsets from itself that no compare bounds, with a zero where the type has no

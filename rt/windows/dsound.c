@@ -351,7 +351,9 @@ IMP(dsound, IDirectSound_CreateSoundBuffer) {
 // have the same parameters as the original buffer", each is then set, played and stopped by itself, and what is written
 // through one is heard in the other. "This method is not valid for buffers created with the DSBCAPS_CTRLFX flag" (which of
 // its errors it is then the page does not say: DSERR_INVALIDCALL here). It starts stopped, at its front, with no
-// notification; the primary buffer has no duplicate (both as Wine does it)
+// notification; the primary buffer has no duplicate (both as Wine does it). The page also names a known fault of Windows': a
+// duplicate plays at full volume until its volume is set to another value than the first buffer's. That is not imitated:
+// here it plays at the volume it says it has
 IMP(dsound, IDirectSound_DuplicateSoundBuffer) {
   Buffer *o = ARG(1) ? (Buffer *)GP(ARG(1)) : 0; u64 out = ARG(2);
   if (!o || !out) { RET(DSERR_INVALIDPARAM); return; }
