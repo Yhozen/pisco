@@ -115,6 +115,7 @@ static int stdcall_bytes(const char *full) {
   const AliasDef *al = alias_of(full);
   if (al) { if (al->bytes >= 0) return al->bytes; full = al->target; }
   for (unsigned k = 0; k < rt_stdcall_table_count; k++) if (!strcmp(rt_stdcall_table[k].name, full)) return rt_stdcall_table[k].bytes;
+  if (!strncmp(full, "psapi.dll!", 10)) { char k[200]; snprintf(k, sizeof k, "kernel32.dll!K32%s", full + 10); return stdcall_bytes(k); }   // (find_import)
   const char *at = strrchr(full, '@');
   if (at && at[1] >= '0' && at[1] <= '9') return atoi(at + 1);
   return -1;
