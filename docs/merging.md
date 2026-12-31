@@ -145,7 +145,7 @@ What tests/gates.json says (`node tools/gate.mjs --table`; `tests/run.sh gates` 
 | `fixtures/codepages/**`, `tests/codepages.sh` | fast | `codepages` |
 | `tests/steer.sh` | fast | `steer` |
 | `tests/chrome-ends.sh` | fast | `chromeends` |
-| `fixtures/clockthreads/**`, `tests/clockthreads.sh` | fast | `clockthreads` |
+| `fixtures/clockthreads/**`, `tests/clockthreads.sh`, `tests/clock-threads.mjs` | fast | `clockthreads` |
 | `fixtures/threads-end/**`, `tests/threads-end.sh` | fast | `threadsend` |
 | `fixtures/waits/**`, `tests/waits.sh` | fast | `waits` |
 | `tests/widths.sh` | fast | `apcs`, `slots`, `loopback`, `streams`, `regions` |
