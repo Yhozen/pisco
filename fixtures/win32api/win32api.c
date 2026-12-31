@@ -79,7 +79,7 @@ W32(u32) GetMessagePos(void); W32(int) GetCursorPos(s32 *); W32(u32) GetDoubleCl
 W32(void *) CreateBitmap(int, int, u32, u32, const void *); W32(void *) CreateIconIndirect(void *); W32(int) K32GetProcessMemoryInfo(void *, void *, u32);
 // whole path names, a version resource, modules by name
 W32(u32) GetFullPathNameA(const char *, u32, char *, char **); W32(u32) GetFullPathNameW(const u16 *, u32, u16 *, u16 **);
-W32(void *) CreateFileMappingA(void *, void *, u32, u32, u32, const char *); W32(void *) MapViewOfFile(void *, u32, u32, u32, u32); W32(int) MoveFileA(const char *, const char *); W32(int) UnmapViewOfFile(const void *); W32(int) GetExitCodeThread(void *, u32 *);
+W32(void *) CreateFileMappingA(void *, void *, u32, u32, u32, const char *); W32(void *) MapViewOfFile(void *, u32, u32, u32, u32); W32(int) SetEndOfFile(void *); W32(int) MoveFileA(const char *, const char *); W32(int) UnmapViewOfFile(const void *); W32(int) GetExitCodeThread(void *, u32 *);
 W32(void *) CreateFileA(const char *, u32, u32, void *, u32, u32, void *); W32(int) DeleteFileA(const char *);
 W32(u32) GetFileVersionInfoSizeA(const char *, u32 *); W32(int) GetFileVersionInfoA(const char *, u32, u32, void *); W32(int) VerQueryValueA(const void *, const char *, void **, u32 *);
 W32(u32) GetModuleFileNameA(void *, char *, u32); W32(void *) LoadLibraryA(const char *); W32(void *) GetProcAddress(void *, const char *);
@@ -678,6 +678,11 @@ static void ended_threads(void) {
 
 // ---- a large file mapped to be read, and looked at a part at a time: only the parts take memory (Strife's archive is 1.8 GB) ----
 static u32 memory_now(void) { u32 m[11]; zero(m, sizeof m); K32GetProcessMemoryInfo(GetCurrentProcess(), m, 44); return m[8]; }   // PagefileUsage
+static void *large_map; static volatile long maps_wrong;
+static unsigned __stdcall maps_alike(void *arg) {
+  (void)arg; for (int i = 0; i < 5000; i++) { char *v = MapViewOfFile(large_map, 4, 0, (5u << 20) + (i & 3) * 65536, 65536); if (!v || v[0] || !UnmapViewOfFile(v)) __sync_fetch_and_add(&maps_wrong, 1); }
+  return 0;
+}
 static void large_mapping(void) {
   enum { MB = 1 << 20 }; static const u32 marks[4] = {0, 5 * MB + 100, 64 * MB, 80 * MB + 10}; u32 n; char t[4][9];
   void *f = CreateFileA("large.bin", 0xC0000000, 0, 0, 2, 0, 0);
@@ -698,6 +703,12 @@ static void large_mapping(void) {
   P("a mapped file deleted by its name: %d error %u; made empty: %d error %u\n", removed, e, empty != (void *)-1, GetLastError());
   int moved = MoveFileA("large.bin", "moved.bin"); c = MapViewOfFile(m, 4, 0, 64 * MB, 0); P("renamed: %d; a view made after it is right %d\n", moved, c && c[0] == 'm' && c[5] == '2'); UnmapViewOfFile(c); CloseHandle(m);
   P("with no view and no handle left it is deleted: %d\n", DeleteFileA("moved.bin"));
+  f = CreateFileA("large.bin", 0xC0000000, 7, 0, 2, 0, 0); SetFilePointerEx(f, 80 * MB, 0, 0); SetEndOfFile(f); m = CreateFileMappingA(f, 0, 2, 0, 0, "a large file"); a = MapViewOfFile(m, 4, 0, 5 * MB, 65536);
+  UnmapViewOfFile(a); CloseHandle(m); CloseHandle(f); P("mapped by a name, and closed: deleted %d\n", DeleteFileA("large.bin"));
+  f = CreateFileA("large.bin", 0xC0000000, 7, 0, 2, 0x04000000, 0); SetFilePointerEx(f, 80 * MB, 0, 0); SetEndOfFile(f); void *g = CreateFileA("large.bin", 0x80000000, 7, 0, 3, 0, 0); large_map = CreateFileMappingA(g, 0, 2, 0, 0, 0);
+  CloseHandle(f); CloseHandle(g); a = MapViewOfFile(large_map, 1, 0, 5 * MB, 65536); b = MapViewOfFile(large_map, 4, 0, 5 * MB, 65536); *(char *)a = 'x'; P("a view with writes of its own beside one that is read: %d\n", a != b && b[0] == 0); UnmapViewOfFile(a); UnmapViewOfFile(b);
+  void *four[4]; for (int i = 0; i < 4; i++) four[i] = CreateThread(0, 0, maps_alike, 0, 0, 0); for (int i = 0; i < 4; i++) { WaitForSingleObject(four[i], 0xFFFFFFFF); CloseHandle(four[i]); }
+  CloseHandle(large_map); P("four threads map and unmap the same views: %ld wrong; a file that goes with its handle went with its mapping: %d\n", maps_wrong, DeleteFileA("large.bin") == 0);
 }
 
 // Code that writes over its own instructions: a displacement, an immediate and a shift's count are placeholders until

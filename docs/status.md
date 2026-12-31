@@ -339,7 +339,7 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   headless Chrome with no graphics card, where the first view is Wine's to the eye, the hero walks and learns an ability.
   `tests/run.sh strife` builds it and starts the match in Node. On an RTX 5080 Laptop it draws 50 to 59
   frames a second as the match starts and 33 to 37 after some minutes. It no longer fills its 4 GiB of memory
-  ([why it did](strife.md#its-memory)). Nobody has played it by hand; no fight was seen.
+  ([why it did](strife.md#its-memory)). Nobody has played it by hand; by script the hero has fought and died.
 - **World of Goo** ([world-of-goo.md](world-of-goo.md)), Steam's build: SDL2 and OpenGL 2.1. Its six images build (1.02 million
   instructions, none left out). It asks the Steam client on the computer at its start (ST2), and
   without a yes it ends before its window. With one (2026-12-31, an RTX 5080 Laptop, Chrome) its first level was built and finished by a script at 60 frames

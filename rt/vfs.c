@@ -291,7 +291,7 @@ static pthread_cond_t read_over = PTHREAD_COND_INITIALIZER;
 // whether one of `r` and those before it reads f; of those that move its position alone, when asked
 static int being_read(Reading *r, VFile *f, int placed_only) { for (; r; r = r->next) if (r->f == f && (r->placed || !placed_only)) return 1; return 0; }
 // the files a mapping reads by its views (vfs_map; under vfs_lock)
-static struct Mapped { VFile *f; struct Mapped *next; } *mapped;
+static struct Mapped { VFile *f; struct Mapped *next; int doomed; } *mapped;   // doomed: deleted when it is mapped no more (vfs_close_delete)
 static int path_mapped(const char *p) { for (struct Mapped *m = mapped; m; m = m->next) if (!strcmp(m->f->path, p)) return 1; return 0; }
 VFile *vfs_open(const char *guest, u32 access, u32 disposition, u32 *err) {
   char p[1024]; if (!vfs_path(guest, p, sizeof p)) { *err = 3; return 0; }
@@ -340,17 +340,19 @@ void vfs_close(VFile *f) {
 VFile *vfs_map(VFile *f) {
   VFile *v = calloc(1, sizeof *v); struct Mapped *m = malloc(sizeof *m);
   pthread_mutex_lock(&vfs_lock);
-  strcpy(v->path, f->path); m->f = v; m->next = mapped; mapped = m;
+  strcpy(v->path, f->path); m->f = v; m->doomed = 0; m->next = mapped; mapped = m;
   v->next_open = open_files; if (open_files) open_files->prev_open = v; open_files = v;
   pthread_mutex_unlock(&vfs_lock);
   return v;
 }
+static u32 remove_at(const char *p, int dir);
 void vfs_unmap(VFile *v) {
   pthread_mutex_lock(&vfs_lock);
   struct Mapped **p = &mapped; while ((*p)->f != v) p = &(*p)->next;
   struct Mapped *m = *p; *p = m->next;
+  char path[1024]; strcpy(path, v->path); int remove = m->doomed && !path_mapped(path);   // (of two mappings each is doomed: the last one's)
   pthread_mutex_unlock(&vfs_lock);
-  free(m); vfs_close(v);
+  free(m); vfs_close(v); if (remove) remove_at(path, 0);
 }
 int vfs_mapped(VFile *f) { pthread_mutex_lock(&vfs_lock); int is = path_mapped(f->path); pthread_mutex_unlock(&vfs_lock); return is; }
 // A file the runtime itself keeps with the app's, by the same calls (the registry: rt/windows/registry.c). Its name's
@@ -648,8 +650,12 @@ u32 vfs_rename_open(VFile *f, const char *to_g, int replace) {
   return e;
 }
 // A file closed that is deleted with its handle (FILE_FLAG_DELETE_ON_CLOSE, FileDispositionInfo): closed as any
-// (a kept file is saved), then removed (and forgotten), a file or an empty folder, whatever drive it is on
-void vfs_close_delete(VFile *f) { char p[1024]; snprintf(p, sizeof p, "%s", f->path); int dir = vfs_is_dir(f); vfs_close(f); remove_at(p, dir); }
+// (a kept file is saved), then removed (and forgotten), a file or an empty folder, whatever drive it is on. A file that is mapped goes with
+// its last mapping (vfs_unmap)
+void vfs_close_delete(VFile *f) { char p[1024]; snprintf(p, sizeof p, "%s", f->path); int dir = vfs_is_dir(f), later = 0; vfs_close(f);
+  pthread_mutex_lock(&vfs_lock); for (struct Mapped *m = mapped; m; m = m->next) if (!strcmp(m->f->path, p)) m->doomed = later = 1; pthread_mutex_unlock(&vfs_lock);
+  if (!later) remove_at(p, dir);
+}
 // CopyFile: 0, or the error (ERROR_DISK_FULL: no room for the copy). A file is not copied onto itself, by whatever
 // spelling of its name: the copy would empty it before it is read. Windows refuses with a sharing violation (not on
 // Microsoft's page: the source is open while the destination is made)

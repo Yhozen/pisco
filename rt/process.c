@@ -837,7 +837,8 @@ static void thread_free(Thread *t) {   // out of the list, and all that is its o
 #define ENDED_KEPT 32
 static Thread *ended_first, **ended_link = &ended_first; static u32 ended_count;   // (rt_wait_lock)
 static void thread_ended(Thread *t) { t->exit_jmp = 0; *ended_link = t; ended_link = (Thread **)&t->exit_jmp; ended_count++; }
-static int owns_mutex(Thread *t) { for (unsigned i = 1; i < HANDLE_PLACES; i++) if (handles[i] && handles[i]->type == OBJ_MUTEX && handles[i]->owner == t) return 1; return 0; }
+int rt_named_owned(const Thread *t);   // kernel32.c
+static int owns_mutex(Thread *t) { if (rt_named_owned(t)) return 1; for (unsigned i = 1; i < HANDLE_PLACES; i++) if (handles[i] && handles[i]->type == OBJ_MUTEX && handles[i]->owner == t) return 1; return 0; }
 static u64 stack_again(u64 size) {   // an ended thread's stack of that size, zeroed, or 0
   pthread_mutex_lock(&rt_wait_lock);
   Thread *t = ended_count > ENDED_KEPT ? ended_first : 0; u64 at = 0;

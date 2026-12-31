@@ -133,6 +133,6 @@ end: the picture stood still, 348 s after the page was opened, and so in Node wi
 - How much memory a Windows PC gives the same match, and whether the game's own blocks grow there as they do here.
 - Why its frames get slower in the match's first minutes, and whether they do on Windows.
 - Its sound in a page: nobody listened to it, and no sound of a fight was heard or compared.
-- A match played: the bots played theirs for ten minutes and more, the player stood in the base. A tower, an end.
+- A match played by a person. By script the hero was sent to the middle of the map, fought there and died five times in six minutes; a tower, an end were not seen.
 - The shop: whether another way in opens it.
 - The editor, the replays, Direct3D 9 and OpenGL, and the main menu, which ends at the exception above.

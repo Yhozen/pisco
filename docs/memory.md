@@ -154,7 +154,7 @@ heap starts](#32-bit-apps-an-image-that-must-load-low)), and when a thread ends 
 therefore left as they are, and an app that never has more keeps its layout. Past them (2026-12-31) a new thread takes the stack of
 the one that ended first, zeroed, and once no handle of that one is left its object, its TEB and its blocks of thread-local data are
 freed (not while it owns a mutex). Until then all of it was kept: [Strife](strife.md#its-memory) starts a thread for each name it looks
-up, and filled its 4 GiB with a thousand of them. `fixtures/win32api` starts 240.
+up, and a thousand of them were a quarter of its 4 GiB. `fixtures/win32api` starts 240.
 
 Until 2026-12-21 `span_take` read the memory's size and took the pages after it, and `malloc` had the C library's `sbrk`.
 `fixtures/memgrow` (`tests/run.sh memgrow`): threads that take blocks and regions at once. With the old code its first
@@ -516,9 +516,9 @@ to it.
 `CreateFileMapping` of a file copies the file, at both widths: a view is a place in the copy. A file of **64 MiB or more** that is
 mapped to be read, or to be written in copies of a view's own (`PAGE_READONLY`, `PAGE_WRITECOPY`), is not copied. The mapping holds
 the file, and each `MapViewOfFile` reads its own part into memory of its own, which `UnmapViewOfFile` gives back; two views alike
-that nobody writes in are one. So a program that looks at a large archive a part at a time, as a 32-bit one must, has only those parts
+that are only read are one. So a program that looks at a large archive a part at a time, as a 32-bit one must, has only those parts
 in memory. While it is mapped the file is not deleted, emptied or cut by its name (as Windows refuses it), and a rename takes the
-mapping along. A smaller file is copied as before: the copy is a block of a 32-bit app's heap, whose place the later ones depend on.
+mapping along. A mapping with a name is copied, as it is kept for good, and so is a smaller file: the copy is a block of a 32-bit app's heap, whose place the later ones depend on.
 
 What it costs: an app that maps and unmaps the whole of a large file again and again reads it each time (80 MiB in Node: 13 ms).
 No app here is known to do that.
