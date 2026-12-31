@@ -1620,6 +1620,7 @@ IMP(opengl32, glReadPixels) { // (x, y, width, height, format, type, pixels)
   u8 *all = calloc((size_t)gl.width * gl.height, 4);
   u32 wds[8] = {gl.color_tex, gl.level, 0, gl.width, gl.height, 4 * gl.width, (u32)(uptr)all, 0};
   rec(GPU_R_READ_TEXTURE, wds, 8); rt_gpu_drain();
+  if (rt_gpu_lost()) { free(all); gl.error = 0x507; return; }   // GL_CONTEXT_LOST: once for each read, so that a loop on glGetError ends
   for (u32 j = 0; j < h; j++) for (u32 i = 0; i < w; i++) {
     s32 sx = x + (s32)i, sy = gl.fbo ? y + (s32)j : (s32)gl.height - 1 - (y + (s32)j);
     u8 px[4] = {0, 0, 0, 255};
@@ -1650,6 +1651,7 @@ IMP(opengl32, glGetTexImage) {
   u32 wds[8] = {from, t->blocks ? 0 : level, t->blocks ? 0 : face, w, h, 4 * w, (u32)(uptr)all, 0};
   rec(GPU_R_READ_TEXTURE, wds, 8); rt_gpu_drain();
   if (t->blocks) destroy(from);
+  if (rt_gpu_lost()) { free(all); gl.error = 0x507; return; }
   for (u32 j = 0; j < h; j++) for (u32 i = 0; i < w; i++) {
     const u8 *q = all + 4 * ((size_t)j * w + i); u8 *d = (u8 *)GP(out + (u64)j * row + (u64)i * n);
     // (OpenGL 1.1, table 6.1: a luminance or an intensity is the red, its green and blue are 0; what has no alpha has 1)
