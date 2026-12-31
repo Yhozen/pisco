@@ -64,6 +64,7 @@ import { createKernel } from '../kernel.mjs';
 import { memoryImport, appMemory, checkMemory } from '../memory64.mjs';
 import { fetchAhead } from './ahead.js';
 import { zoneRule } from '../zone.mjs';
+import { clockWords } from '../clock.mjs';
 import { keeper, noticeLine } from './kept.js';
 import { DIK, eventRing } from './input.js';
 const q = new URLSearchParams(location.search);
@@ -770,7 +771,7 @@ async function run(image) {
   const here = ['127.0.0.1', 'localhost'].includes(location.hostname) && q.get('app') && !q.get('image');
   const steam = here && image?.settings.steamApp ? { app: image.settings.steamApp, name: q.get('app') } : null;
   boot = { module, memory, dir: typeof dir === 'function' ? null : dir, drive, driveIndex: image?.driveIndex || null, files: image?.files || null, folder, rooted, steam, tids, args, env, store,
-    t0: performance.timeOrigin, kernel, programs, hitches, wide: !!memInfo?.memory64 };
+    t0: performance.timeOrigin, clockWords: clockWords(), kernel, programs, hitches, wide: !!memInfo?.memory64 };
   for (let i = 0; i < (image?.settings.pool ?? POOL); i++) startPooled(i);
   const compiled = new Map();
   const moduleOf = (digest) => { if (!compiled.has(digest)) compiled.set(digest, image.blob(digest).then((b) => WebAssembly.compile(b))); return compiled.get(digest); };

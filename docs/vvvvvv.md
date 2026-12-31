@@ -45,9 +45,10 @@ Gold's brought about 40 of the same at the same time, and one copy of each is ke
 `fixtures/desktop32` asks the same things in 27 of its lines, and the runtime answers as Wine 11.22 does, but for two answers
 that are Microsoft's documented ones. In Chrome it is also given a gamepad that comes and goes (`tests/run.sh desktop32`).
 
-Two imports have no answer: `CombineRgn` and `CreateRectRgn`. SDL uses them for shaped windows. (Three more had none
-until the ports of POSTAL and Super Hexagon: `SetLayeredWindowAttributes`, `DrawTextW`, `GetTextExtentPoint32A`.) No
-run has reached one: the `play` session passes with `SW_STRICT=1`, which stops at the first.
+Every import has an answer now. Five had none until later ports: `SetLayeredWindowAttributes`, `DrawTextW` and
+`GetTextExtentPoint32A` (POSTAL, Super Hexagon), `CombineRgn` and `CreateRectRgn`, which SDL uses for shaped windows
+([SteamWorld Dig](steamworld-dig.md)). No run had reached one: the `play` session passes with `SW_STRICT=1`, which stops
+at the first.
 
 ## Against Wine
 

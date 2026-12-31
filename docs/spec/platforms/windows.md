@@ -244,7 +244,8 @@ connection: an app may take one that fails for "connected".
   other: it is said in the log, `SW_STRICT` stops there, and else its 0 can read as a success.
 - `base/windows-x86` is Windows XP, which has no Network List Manager: the class is not registered.
 
-A COM class a base does not have is `REGDB_E_CLASSNOTREG`. `base/windows-x64` says it in the log once for each class,
+`base/windows-x86` has the classes of DirectSound (with its library `dsound`), DirectInput 8 (with `dinput8`) and WMI's
+locator. A COM class a base does not have is `REGDB_E_CLASSNOTREG`. `base/windows-x64` says it in the log once for each class,
 by its whole id; `SW_TRACE` shows each later time with the count.
 
 ## Services
@@ -409,7 +410,8 @@ prints the same on Windows (`.github/workflows/waits-windows.yml`).
   has its low bit set. After `SetFileCompletionNotificationModes` with `FILE_SKIP_COMPLETION_PORT_ON_SUCCESS` a file
   posts none at all, since every call that succeeds has ended when it returns.
 - **What can be given to a port:** a file or a named pipe opened with `FILE_FLAG_OVERLAPPED`, once, and a socket. Pipes
-  and sockets post nothing: no one is at the other end.
+  and sockets post nothing: no one is at the other end. A 32-bit app gets no pipe: `CreateNamedPipeA` fails with
+  `ERROR_NOT_SUPPORTED`.
 - **Cancelling.** `CancelIoEx` finds nothing to cancel of a file (`ERROR_NOT_FOUND`): it has ended. A pipe's pending
   `ConnectNamedPipe` ends when its `OVERLAPPED` is named: its event is set, and `GetOverlappedResult` says
   `ERROR_OPERATION_ABORTED`.
@@ -576,7 +578,8 @@ What `base/windows-x64` answers of user32, gdi32 and the DLLs beside them, besid
   - **One draw** brings at most 256 MiB of vertices (16 bytes for each attribute of each) and as much of indices. A larger one is left out, with `GL_OUT_OF_MEMORY`.
   - **GLSL's**: functions other than `main`, arrays, structures, `ivec` and `bvec` types, samplers but `sampler2D`, `do` loops, `++`, `--` and `=` within
     an expression, a uniform's own value, `texture2D` in a vertex shader, the fixed-function pipeline's variables, `gl_FragCoord`,
-    `gl_FragData`, derivatives, macros with arguments. Such a shader does not compile: its log has the line and the reason.
+    `gl_FragData`, derivatives, macros with arguments; of GLSL's own functions `texture2DProj` and the `Lod` forms, `refract`, `faceforward`,
+    `matrixCompMult`, `outerProduct`, `transpose`, the comparisons of vectors (`lessThan` and its kin, `equal`, `any`, `all`, `not`), `noise1` to `noise4`, `ftransform`. Such a shader does not compile: its log has the line and the reason.
   - Contexts share no objects (`wglShareLists` fails).
 - A window has a DC of its own, the same at every `GetDC` until `DestroyWindow`; the screen's is another. A window past the 64th that asks while 64 have one gets the screen's.
 - A hook (`SetWindowsHookExW`) is accepted and never called; the log says so.
@@ -638,6 +641,16 @@ no device. When the message queue is full, the notice waits until there is room;
 
 `hid.dll` and `setupapi.dll` are in both bases: there are no HID devices, and every list of devices is empty.
 
+In `base/windows-x86`, `xinput9_1_0.dll` answers for the first gamepad as `xinput1_3.dll` does, for a program that imports it:
+`XInputGetState`, `XInputSetState`, `XInputGetCapabilities`, `XInputGetDSoundAudioDeviceGuids`. DirectInput lists the mouse and
+the keyboard, and no controller.
+
+XAudio2 2.7 is a COM class and no DLL an app imports: in `base/windows-x86`, `CoCreateInstance` makes it when the recipe
+names the library `xaudio2`, and otherwise says the class is not registered. It plays PCM, 32-bit float and Microsoft's ADPCM,
+through submix voices and output matrices, and calls the engine's and the voices' callbacks. ADPCM's buffers are one stream of
+bytes: a block cut by a buffer's end goes on in the next buffer, and `FlushSourceBuffers` begins a new stream. It has no effects and no filters
+(each is said once; `SW_STRICT=1` stops), and refuses xWMA and XMA.
+
 ## Local time
 
 An app's local time is that of the computer it runs on. A host says the zone in `SW_TZ`, as the TZ rule of POSIX:
@@ -685,13 +698,32 @@ to a fixed address that lies inside a lifted instruction marks that instruction'
 read from memory each time the instruction runs. Thief Gold's software texture mappers set their strides and shifts
 this way. The lifter says how many fields there are (`self-modifying code: ...`), and how many instructions have their
 first byte written, which is not followed. A field it does not read is named in a line of its own: the target of a jump
-or a call, the count of an MMX shift, of `shld` and of `shrd`. A store through a register is not seen.
+or a call, the count of an MMX or SSE shift, the immediate of a shuffle, and a few more. A store through a register is
+not seen, and of a store that reaches into the next instruction only the first field is.
 
 ## The address space of a 32-bit app
 
 `base/windows-x86` gives an app the regions it asks for (`VirtualAlloc`) below 2 GiB. An exe whose header is marked
 `IMAGE_FILE_LARGE_ADDRESS_AWARE` is given them up to 4 GiB, as on 64-bit Windows. The exe's flag decides, not a
 DLL's.
+
+## Direct3D 9
+
+`base/windows-x86`'s, as the library `d3d9`. An app sees one adapter with vertex and pixel shaders to model 3.0.
+
+- **Shader model 3.0**: the vertex and the pixel shader meet by the semantics they declare: `COLOR0` and `COLOR1`, `FOG0`,
+  `TEXCOORD0` to `TEXCOORD9`, `NORMAL0`, `TANGENT0`, `BINORMAL0`. `vPos`, `vFace`, `texldl` and pixel constants to
+  `c223` work. The fixed fog is not put after a pixel shader of this model.
+- **Refused, with the reason in the log** (`SW_STRICT=1` stops): a texture read in a vertex shader, inputs and outputs
+  indexed by `aL`, a pixel shader that reads another semantic or one its vertex shader does not write.
+- **A sampler with no texture** reads black, opaque, whatever kind the shader declares.
+- **A depth buffer smaller than the target**: what is drawn with the two is drawn without depth, and the log says so once.
+  A clear of that buffer asked meanwhile is done when it is next drawn with. Windows' answer was not measured.
+- **The display's modes** (`EnumDisplaySettingsA`): those of a list of 32-bit modes that fit `run.display`, and its own
+  size when the list has it not. A recipe with no `display` has the whole list, to 1600x1200.
+
+`fixtures/d3d9/pixels.c` draws model 3's rules a square each (`tests/run.sh d3d9pixels`); `tests/run.sh sm` has the
+translator's refusals.
 
 ## OpenGL
 

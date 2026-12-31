@@ -70,15 +70,21 @@ static void mixer_main(Cpu *c, void *arg) {
 // A module without threads (rt/dotnet) has no mixer thread: it says so, and calls mixer_pump often while the app runs
 __attribute__((weak)) const int mixer_no_thread = 0;
 void mixer_pump(void) { if (started && !virtual_mix) mix_ahead(0, LEAD + LEAD / 2); }
+// (one mix at a time: a source may call the program back, and that, or another thread where the source lets the lock go
+// meanwhile, may move the clock again. The mix under way ends where it was going, and the clock's next move mixes the rest)
 void mixer_clock_moved(void) {
+  static int mixing;
   if (!started || !virtual_mix) return;
   u64 target = (rt_clock_virtual_us() - virtual_start_us) * MIXER_RATE / 1000000;
   pthread_mutex_lock(&mixer_lock);
+  if (mixing) { pthread_mutex_unlock(&mixer_lock); return; }
+  mixing = 1;
   while (virtual_mixed < target) {
     u32 n = target - virtual_mixed > BLOCK ? BLOCK : (u32)(target - virtual_mixed);
     mix_block(0, (u32)virtual_mixed, n);
     virtual_mixed += n; __atomic_store_n(&ring[0], (u32)virtual_mixed, __ATOMIC_RELEASE);
   }
+  mixing = 0;
   pthread_mutex_unlock(&mixer_lock);
 }
 void mixer_start(void) {

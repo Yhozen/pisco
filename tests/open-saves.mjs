@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 
 const [url, profile, app, mode] = process.argv.slice(2);
-const dbg = 30000 + Math.floor(Math.random() * 20000);
+const dbg = 10000 + Math.floor(Math.random() * 10000);   // (below 32768, from where Linux gives ports to outgoing connections, and beside store.sh's own: a taken one left Chrome without its DevTools in CI)
 const chrome = spawn(process.env.CHROME || 'google-chrome', ['--headless=new', `--remote-debugging-port=${dbg}`, `--user-data-dir=${profile}`, '--no-first-run', '--no-sandbox', 'about:blank'], { stdio: 'ignore' });
 // Chrome is closed through its DevTools (Browser.close), so that what the page wrote to OPFS is on disk in the profile
 // before the next run reads it (a kill may leave it unwritten on a slow machine)

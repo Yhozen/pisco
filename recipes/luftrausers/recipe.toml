@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The recipe for LUFTRAUSERS (2014, Vlambeer; Steam's Windows version, 32-bit, OpenGL with GLSL shaders), from the
+# person's own installed copy. What is known of the game on PISCO: docs/luftrausers.md.
+schema = 1
+name = "luftrausers"
+from = "base/windows-x86:1"
+libraries = ["opengl32", "dsound", "dinput8"]
+
+[about]
+display_name = "LUFTRAUSERS"
+version = "2014-03-21"
+revision = 1
+notes = "Steam's copy, ported unmodified. Steam's own API library runs as shipped and finds no Steam, as on a PC where it is not running."
+
+[[input]]
+# the person's own installed game: never stored in the repository, nor in any image that leaves the machine
+id = "game"
+kind = "folder"
+file = "LUFTRAUSERS"
+# Left out: glew32.dll, which no program of the game imports, steam_appid.txt, which it runs without, and data/sys, where
+# it writes its log when it is played: the digest is of these files alone
+files = [
+  "bin/Luftrausers.exe", "bin/SDL2.dll", "bin/libsndfile-1.dll", "bin/openal32.dll", "bin/steam_api.dll",
+  "data/CREDITS", "data/bgm/", "data/gfx/", "data/licenses/", "data/res/", "data/sfx/",
+]
+sha256 = "sha256:3a4caef4f1bbe06978c25653d288e0574c12ce36d884e8334cdb2d1febca893a"
+where = "Steam: the installed game's folder, steamapps/common/LUFTRAUSERS (Windows), with bin/ and data/ in it"
+steam = { app = 233150 }
+
+# Microsoft's C and C++ runtime, which Steam installs apart from the game: lifted with it
+[[input]]
+id = "vc2010"
+file = "vcredist_x86.exe"
+sha256 = "99dce3c841cc6028560830f7866c9ce2928c98cf3256892ef8e6cf755147b0d8"
+size = 8993744
+url = "https://download.microsoft.com/download/1/6/5/165255E7-1014-4D0A-B094-B6A430A6BFFC/vcredist_x86.exe"
+where = "Microsoft's Visual C++ 2010 SP1 redistributable, x86 (10.0.40219.325)"
+
+[[extract]]
+kind = "folder"
+input = "game"
+app = 'C:\Program Files\Steam\steamapps\common\LUFTRAUSERS'
+
+[[extract]]
+kind = "cab"
+input = "vc2010"
+files = ["msvcr100.dll", "msvcp100.dll"]
+to = 'C:\WINDOWS\system32'
+
+[run]
+exe = 'C:\Program Files\Steam\steamapps\common\LUFTRAUSERS\bin\Luftrausers.exe'
+# the game reads ..\data
+cwd = 'C:\Program Files\Steam\steamapps\common\LUFTRAUSERS\bin'
+display = "1024x768"
+
+[quirks]
+opengl = "2.1"

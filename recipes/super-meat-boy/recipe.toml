@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The recipe for Super Meat Boy (2010, Team Meat; the Windows version as Steam ships it, 32-bit, Direct3D 9), from the
+# person's own installed copy. What is known of the game on PISCO: docs/super-meat-boy.md.
+schema = 1
+name = "super-meat-boy"
+from = "base/windows-x86:1"
+libraries = ["d3d9", "dinput8", "xaudio2"]
+
+[about]
+display_name = "Super Meat Boy"
+revision = 1
+notes = "Steam's copy, ported unmodified. Steam's own API library runs as shipped and finds no Steam, as on a PC where it is not running; the game then goes on without achievements and leaderboards."
+
+[[input]]
+# the person's own installed game: never stored in the repository, nor in any image that leaves the machine
+id = "game"
+kind = "folder"
+file = "Super Meat Boy"
+# What the game reads. Left out: the set-up files (Prerequisites). A list also because the game keeps its log, its settings
+# and its saves inside its folder (UserData): the digest is of these files alone
+files = [
+  "SuperMeatBoy.exe", "steam_api.dll", "steam_appid.txt", "gamedata.dat", "gameaudio.dat", "locdb.txt",
+  "buttonmap.cfg", "resources/Fonts/Chinese.fnt", "resources/Fonts/Chinese_0.png", "resources/Fonts/Chinese_1.png",
+  "resources/Fonts/EFIGS.fnt", "resources/Fonts/EFIGS_0.png", "resources/Fonts/Japanese.fnt",
+  "resources/Fonts/Japanese_0.png", "resources/Fonts/Korean.fnt", "resources/Fonts/Korean_0.png",
+  "resources/Fonts/Korean_1.png", "resources/Fonts/Russian.fnt", "resources/Fonts/Russian_0.png",
+  "resources/Shaders/ShaderMacros.h", "resources/Shaders/psshaders.frags", "resources/Shaders/psshaders.psh",
+  "resources/Shaders/vsshaders.frags", "resources/Shaders/vsshaders.vsh", "resources/Textures/editoricons.h",
+  "resources/Textures/editoricons.tp",
+]
+sha256 = "19b09c58f02913e2affeabf983268c5ee859267183668810b9f8cf05a574763d"
+where = "Steam: the installed game's folder, steamapps/common/Super Meat Boy (Windows)"
+steam = { app = 40800 }
+
+[[input]]
+# Microsoft's DirectX redistributable of June 2010, unpacked: the game's own set-up files stop at D3DX 42, its exe imports 43
+id = "directx"
+kind = "folder"
+file = "directx_Jun2010_redist"
+files = ["Jun2010_d3dx9_43_x86.cab", "Jun2010_D3DCompiler_43_x86.cab"]
+sha256 = "34e58113afafe28a13c394b1755e9447e00c27d3792527d46e91f7f781d1f847"
+where = "Microsoft: directx_Jun2010_redist.exe, unpacked into a folder"
+
+[[extract]]
+kind = "folder"
+input = "game"
+app = 'C:\Program Files\Steam\steamapps\common\Super Meat Boy'
+
+[[extract]]
+kind = "copy"
+input = "directx"
+to = 'C:\Program Files\Steam\steamapps\common\Super Meat Boy\Prerequisites'
+
+[[extract]]
+kind = "cab"
+from = 'C:\Program Files\Steam\steamapps\common\Super Meat Boy\Prerequisites\Jun2010_d3dx9_43_x86.cab'
+files = ["d3dx9_43.dll"]
+to = 'C:\WINDOWS\system32'
+
+[[extract]]
+kind = "cab"
+# the HLSL compiler, which D3DX 43 loads itself (LoadLibrary) when the game compiles its shaders: beside the exe, where
+# the lifter takes such a DLL from, and where Windows looks first
+from = 'C:\Program Files\Steam\steamapps\common\Super Meat Boy\Prerequisites\Jun2010_D3DCompiler_43_x86.cab'
+files = ["D3DCompiler_43.dll"]
+to = 'C:\Program Files\Steam\steamapps\common\Super Meat Boy'
+
+[run]
+exe = 'C:\Program Files\Steam\steamapps\common\Super Meat Boy\SuperMeatBoy.exe'
+display = "1280x720"
+
+[files]
+# The game writes its log and its saves in UserData, stops when the folder is not there, and never makes it (it imports
+# no function that does). Steam makes it when it installs the game; a copy that was zipped may have none: this file makes it
+'C:\Program Files\Steam\steamapps\common\Super Meat Boy\UserData\readme.txt' = "The game keeps its log and its saves in this folder."
+
+[registry]
+# D3DX's switches for its processor-specific code, all off (as for Tag)
+'HKLM\Software\Microsoft\Direct3D' = { DisableMMX = 1, DisablePSGP = 1, DisableD3DXPSGP = 1 }
+
+[code]
+load = ["D3DCompiler_43.dll"]
+
+[shaders]
+# the pipelines the session drew with (sessions/level1.json), made while the game loads and not at a draw
+pipelines = "pipelines.txt"
+
+[hints.pisco]
+split = 32
+# without GVN's search for the store a load depends on (docs/ezengine.md, With main's lifter): it compiles sooner
+opt = "-O2 -mllvm -enable-gvn-memdep=false"

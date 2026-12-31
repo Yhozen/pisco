@@ -64,3 +64,9 @@ ALIAS(xinput1_3, "#5", XInputEnable, 4);
 ALIAS(xinput1_3, "#6", XInputGetDSoundAudioDeviceGuids, 12);
 ALIAS(xinput1_3, "#7", XInputGetBatteryInformation, 12);
 ALIAS(xinput1_3, "#8", XInputGetKeystroke, 12);
+
+// ---- xinput9_1_0.dll: Windows Vista's and later, for which a program needs no DirectX set-up. The same four functions, by name ----
+IMP(xinput9_1_0, XInputGetState) { imp_xinput1_3_XInputGetState(c); }
+IMP(xinput9_1_0, XInputSetState) { imp_xinput1_3_XInputSetState(c); }
+IMP(xinput9_1_0, XInputGetCapabilities) { imp_xinput1_3_XInputGetCapabilities(c); }
+IMP(xinput9_1_0, XInputGetDSoundAudioDeviceGuids) { imp_xinput1_3_XInputGetDSoundAudioDeviceGuids(c); }

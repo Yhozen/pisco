@@ -5,8 +5,8 @@ is its census, what it asked of the Windows x86 runtime that no app had asked be
 files, lifted code, logs and pictures stay outside the repository: this page holds names, counts, sizes and hashes only.
 
 It plays: the practice match against nine bots starts, draws and takes the keyboard and the mouse in headless Chrome with no
-graphics card. It drew about one frame a second there, which says little: the processor did the graphics card's work, and
-nobody has run it on a real one yet.
+graphics card. On an RTX 5080 Laptop it draws about 39 frames a second at 1280x720. **It does not last:** a minute or two into
+the match the game has used all 4 GiB a 32-bit program's memory can have, and stops ([Memory](#on-a-graphics-card-2026-12-31)).
 
 ## The files
 
@@ -96,10 +96,22 @@ player's hero in the base; the bots buy items and walk out. All of it was done b
 `STRIFE_DIR=<the installed game> REDIST_X86=<the three DLLs> tests/run.sh strife` builds the code and starts the match in Node,
 strict, until the player is in it.
 
+## On a graphics card (2026-12-31)
+
+Windows' Chrome on an RTX 5080 Laptop, 1280x720, the real clock, from Steam's installed copy, played by scripted mouse:
+
+- **39 frames a second** from the match's start, no WebGPU error, no draw left out. The player is in the match some three to
+  four minutes after the page was opened.
+- **The memory runs out.** With the module's memory at its most, 4,096 MiB, a `HeapAlloc` of 32,787 bytes asked by the engine
+  was refused, and PhysX then says "User allocator returned NULL" without end: the picture stands still. The game's clock
+  had passed 1:13 (one run, whose log was kept). What fills the memory was not looked
+  for: the game's own blocks, what the runtime keeps beside each Direct3D 11 resource, or blocks never given back
+  (`SW_D3D11_STATS=1` tells them apart, [memory.md](memory.md)).
+
 ## Not known
 
-- How it runs on a real graphics card, and at what speed.
+- What fills its memory, and how much of it a Windows PC gives the same match.
 - Its sound in a page: nobody listened to it, and no sound of a fight was heard or compared.
-- A match past its first minute: a fight, a tower, an end.
+- A match past its first two minutes: a fight, a tower, an end.
 - The shop: whether another way in opens it.
 - The editor, the replays, Direct3D 9 and OpenGL, and the main menu, which ends at the exception above.
