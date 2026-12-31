@@ -29,6 +29,7 @@ case ${1:-this} in
     fi
     (cd "$root/crates/native-gpu" && cargo build --release --locked ${over[@]+"${over[@]}"})
     if [ "$(uname)" = Darwin ]; then lib=libpisco_native_gpu.dylib os=darwin; else lib=libpisco_native_gpu.so os=linux; fi
+    triple=$(rustc -vV | sed -n 's/^host: //p')
     to=$out/pisco-native-gpu-$os-$(arch).node; cp "$CARGO_TARGET_DIR/release/$lib" "$to.new"; mv "$to.new" "$to" ;;
   windows)
     mingw=${MINGW:-$(ls -d "$tools"/llvm-mingw-* 2>/dev/null | tail -1)}; [ -x "$mingw/bin/x86_64-w64-mingw32-clang" ] || { echo "no llvm-mingw (MINGW, or tools/setup-toolchain.sh mingw)" >&2; exit 3; }
@@ -36,6 +37,7 @@ case ${1:-this} in
     stub=$CARGO_TARGET_DIR/stub; mkdir -p "$stub"; echo 'int pisco_no_node;' > "$stub/n.c"; "$mingw/bin/x86_64-w64-mingw32-clang" -shared -o "$stub/libnode.dll" "$stub/n.c"
     (cd "$root/crates/native-gpu" && PATH=$mingw/bin:$PATH LIBNODE_PATH=$stub CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER=x86_64-w64-mingw32-clang RUSTFLAGS="-C target-feature=+crt-static" \
       cargo build --release --locked --target x86_64-pc-windows-gnullvm)
+    triple=x86_64-pc-windows-gnullvm
     to=$out/pisco-native-gpu-win32-x64.node; cp "$CARGO_TARGET_DIR/x86_64-pc-windows-gnullvm/release/pisco_native_gpu.dll" "$to"
     for d in dxcompiler dxil; do if [ -f "$tools/dxc/bin/x64/$d.dll" ]; then cp "$tools/dxc/bin/x64/$d.dll" "$out/"; else echo "no $d.dll in $tools/dxc: Direct3D 12 without ray queries"; fi; done ;;
   *) echo "tools/build-native-gpu.sh [this | windows]" >&2; exit 2 ;;
@@ -43,7 +45,7 @@ esac
 # The translator of DXIL as a library beside it (tools/dxil-wgsl/dxil2spv.cpp), so that the native host translates a shader model 6
 # shader as the app makes it: from dxil-spirv's source (DXIL_SPIRV, default what tools/setup-toolchain.sh dxil put in ~/scratch/deps)
 D=${DXIL_SPIRV:-$HOME/scratch/deps/dxil-spirv}
-if [ ! -f "$D/CMakeLists.txt" ]; then echo "no dxil-spirv in $D (tools/setup-toolchain.sh dxil): no shader of shader model 6 is translated as an app runs"
+if [ ! -f "$D/CMakeLists.txt" ]; then D=; echo "no dxil-spirv in ${DXIL_SPIRV:-~/scratch/deps/dxil-spirv} (tools/setup-toolchain.sh dxil): no shader of shader model 6 is translated as an app runs"
 else
   B=$CARGO_TARGET_DIR/dxil-spirv-${1:-this}; how=(-DCMAKE_BUILD_TYPE=Release -DDXIL_SPIRV_CLI=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON) cxx=${CXX:-c++} ld=(-shared -fPIC) lib=pisco-dxil.so
   if [ "$(uname)" = Darwin ]; then lib=pisco-dxil.dylib; fi
@@ -55,4 +57,6 @@ else
   "$cxx" -O2 -std=c++17 -DPISCO_DXIL_LIBRARY "${ld[@]}" -I"$D" "$root/tools/dxil-wgsl/dxil2spv.cpp" -o "$out/$lib.new" -L"$B" -L"$B/bc" -L"$B/third_party" \
     -ldxil-spirv-c-static -ldxil-converter -ldxil-utils -ldxil-debug -lspirv-module -lllvm-bc -lbc-decoder -lglslang-spirv-builder -ldxbc-spirv -s; mv "$out/$lib.new" "$out/$lib"; ls -la "$out/$lib"
 fi
+# The licences of what is in both, which go with them into a kit
+node "$root/tools/native-licenses.mjs" "$triple" "$D" "${to%.node}.LICENSES.txt"
 ls -la "$to"

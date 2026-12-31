@@ -20,6 +20,10 @@ const groupWith = (data: "found" | "none", engine: "found" | "none") =>
     }),
   ).map(({ id }) => id);
 
+// Each group, and the names in it.
+const idsOf = (made: ReturnType<typeof shelve>) =>
+  grouped(made).map(({ games, id }) => [id, ...games.map(({ app }) => app.name)]);
+
 describe("the shelf", () => {
   it("games only; installed first, then by what a click takes; what no click can get is left out", () => {
     assert.deepStrictEqual(
@@ -80,6 +84,22 @@ describe("the shelf", () => {
         ["kernel", null, []],
       ],
     );
+  });
+
+  it("a PISCO that builds nothing: what is pulled is ready, what must be built is another computer's, installed or not", () => {
+    const steam = { libraries: [], apps: [inSteam("castle", "rom", "found")] };
+    const games = [maze, paint, pyramid, castle, kernel];
+    assert.deepStrictEqual(idsOf(shelve(games, [{ name: "pyramid" }], steam, false)), [
+      ["installed", "pyramid"],
+      ["ready", "maze"],
+      ["elsewhere", "paint", "castle"],
+    ]);
+    assert.deepStrictEqual(idsOf(shelve(games, [{ name: "pyramid" }], steam)), [
+      ["installed", "pyramid"],
+      ["ready", "maze"],
+      ["free", "paint"],
+      ["steam", "castle"],
+    ]);
   });
 
   it("knows which installed game PISCO plays in a window of its own", () => {

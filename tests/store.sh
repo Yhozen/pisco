@@ -40,6 +40,9 @@
 #      newer one with both the old kit and the user's files kept
 #      A 32-bit app's stdcall sizes: without llvm-mingw and without a kit's tables, `pisco gen imports` stops
 #      and says so (it used to give an empty table, and an app that stopped at its first call); the kit's have them
+#   8c. a kit with no lifter, as the one for Windows: pisco serve says it builds none (`builds`), and pisco build and
+#      pisco install refuse an app that has to be built before anything is fetched; an official image is asked of the
+#      registry with no recipe read. pisco launcher where another version is serving: exit code 3, and --replace ends that one
 #   9. the toolchain (packaging/toolchain.lock): with no WASI_SDK and an empty toolchain folder, the kit's build of
 #      section 8 fetches wasi-sdk (the publisher's archive, served from this machine: tests/files.mjs) into
 #      $PISCO_HOME/toolchain, checked by its sha256; the same archive with one byte changed is refused and not kept
@@ -364,6 +367,36 @@ for v in 0.0.0 "${V%.*}.$((${V##*.} + 10))"; do
 done
 for path in apps saves; do grep -qx kept "$PISCO_HOME/$path/note" || bad "pisco upgrade lost $path"; done
 unset PISCO_RELEASES
+# 8c. a kit that only plays (the one for Windows has no lifter)
+cp -r $K/kit $K/plays && rm $K/plays/bin/lifter; PL=$K/plays/bin/pisco
+export PISCO_HOME=$K/plays-home
+PISCO_HOME=$K/home-src $P install $root/recipes/hello32 > /dev/null 2>&1 || bad "pisco install hello32 (to copy from)"
+# (an app's folder of another store: its own blobs and no other app's, and where the link to them is not followed, as from
+# Windows into WSL, the store's beside it)
+for how in link beside; do
+  F=$K/from-$how; mkdir -p $F/apps $F/blobs/sha256; cp -r $K/home-src/apps/hello32 $F/apps/; cp $K/home-src/blobs/sha256/* $F/blobs/sha256/; echo other > $F/blobs/sha256/$(echo other | sha256sum | cut -d' ' -f1)
+  [ $how = beside ] && rm $F/apps/hello32/blobs
+  PISCO_HOME=$K/to-$how $PL install $F/apps/hello32 > $K/to.log 2>&1 && PISCO_HOME=$K/to-$how $PL run hello32 >> $K/to.log 2>&1; grep -q PASS $K/to.log || bad "an app's folder of another store ($how): $(cat $K/to.log)"
+  [ "$(ls $K/to-$how/blobs/sha256 | wc -l)" = "$(($(ls $F/blobs/sha256 | wc -l) - 1))" ] || bad "an app's folder of another store ($how): not its own blobs alone"
+done
+echo '{"schema":1,"apps":[{"name":"mine","needs":"yours"},{"name":"ours","needs":"pull"}]}' > $K/plays.json
+for what in "install mine --yes" "install @someone/slow --yes" "build $root/recipes/hello32"; do
+  out=$(cd $K && PISCO_CATALOGUE=$K/plays.json $PL $what 2>&1) && bad "a kit with no lifter: pisco $what went on"
+  grep -q "only plays apps" <<< "$out" || bad "a kit with no lifter: pisco $what does not say why: $out"
+done
+[ -e $PISCO_HOME/inputs ] && bad "a kit with no lifter fetched an input"
+out=$(cd $K && PISCO_CATALOGUE=$K/plays.json PISCO_REGISTRY=127.0.0.1:1/none $PL install ours 2>&1) && bad "an image came from no registry"
+grep -q "pulling the official image 127.0.0.1:1/none/ours:$V" <<< "$out" || bad "a kit with no lifter does not pull an official app: $out"
+node -e 'const fs = require("fs"), [port, home] = process.argv.slice(1); fs.mkdirSync(home, { recursive: true });
+fs.writeFileSync(`${home}/serve.json`, JSON.stringify({ port: +port, pid: process.pid, pisco: "0.0.1", token: "x" }));
+require("http").createServer((q, r) => r.end(JSON.stringify({ pisco: "0.0.1" }))).listen(+port, "127.0.0.1")' $PISCO_PORT $PISCO_HOME & old=$!
+for _ in $(seq 50); do curl -sf $S/v1/version > /dev/null && break; sleep 0.1; done
+$PL launcher --no-browser > $K/launcher.log 2>&1; c=$?; [ $c = 3 ] && kill -0 $old 2>/dev/null || bad "pisco launcher beside another version: exit code $c, $(cat $K/launcher.log)"
+$PL launcher --no-browser --replace > $K/launcher.log 2>&1 & srv=$!
+for _ in $(seq 80); do curl -s $S/v1/version | grep -q "\"pisco\":\"$V\"" && break; sleep 0.1; done
+curl -s $S/v1/version | grep -q '"builds":false' || bad "pisco launcher --replace, with no lifter: $(curl -s $S/v1/version) $(cat $K/launcher.log)"
+kill -0 $old 2>/dev/null && bad "pisco launcher --replace left the other version's server"
+kill $srv 2>/dev/null; wait $srv $old 2>/dev/null
 export PISCO_HOME=$K/home
 # 9. wasi-sdk from its publisher's archive (kept in $TOOLS/archives once fetched), served here: once with a byte changed,
 #    once at a link that is dead, and then by a server that fails twice before it answers

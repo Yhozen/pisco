@@ -25,6 +25,8 @@ export const Version = Schema.Struct({
   abi: Schema.optionalKey(Schema.String),
   api: Schema.optionalKey(Schema.Number),
   port: Schema.optionalKey(Schema.Number),
+  // Whether this PISCO builds apps. One for Windows only plays them; one that does not say it builds.
+  builds: Schema.optionalKey(Schema.Boolean),
 });
 
 export type Version = typeof Version.Type;

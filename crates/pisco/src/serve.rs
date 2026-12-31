@@ -167,6 +167,33 @@ pub fn running(port: u16) -> Option<String> {
     let body = s.split("\r\n\r\n").nth(1)?;
     serde_json::from_str::<Value>(body.trim()).ok()?["pisco"].as_str().map(String::from)
 }
+/// The server at `port` ended, for one of this version in its place: the process serve.json names for that port (an app
+/// in a window of its own goes on)
+pub fn end(port: u16) -> R<()> {
+    let f = info_file();
+    let v: Value = std::fs::read(&f).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+    let pid = v["pid"].as_u64().and_then(|p| u32::try_from(p).ok()).filter(|p| *p > 0 && v["port"] == port && v["pisco"].as_str() == running(port).as_deref());
+    let pid = pid.ok_or(format!("the server at 127.0.0.1:{port} is not the one {} names: stop it by hand", f.display()))?;
+    end_process(pid);
+    for _ in 0..50 { if running(port).is_none() { return Ok(()); } std::thread::sleep(Duration::from_millis(100)); }
+    Err(format!("the server at 127.0.0.1:{port} (process {pid}) did not stop"))
+}
+#[cfg(unix)]
+fn end_process(pid: u32) { unsafe { libc::kill(pid as i32, libc::SIGTERM); } }
+/// (with exit code 0: nothing went wrong, so the pisco-play.exe that waits for it says nothing)
+#[cfg(windows)]
+fn end_process(pid: u32) {
+    #[link(name = "kernel32")] unsafe extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut std::ffi::c_void;
+        fn TerminateProcess(process: *mut std::ffi::c_void, code: u32) -> i32;
+        fn CloseHandle(h: *mut std::ffi::c_void) -> i32;
+    }
+    const PROCESS_TERMINATE: u32 = 1;
+    // SAFETY: the handle is used only when Windows gave one, and closed once
+    unsafe { let h = OpenProcess(PROCESS_TERMINATE, 0, pid); if !h.is_null() { TerminateProcess(h, 0); CloseHandle(h); } }
+}
+#[cfg(not(any(unix, windows)))]
+fn end_process(_: u32) {}
 /// The server, listening, its threads started
 pub fn start(root: &Path) -> R<Arc<Server>> { start_on(root, port()) }
 pub fn start_on(root: &Path, port: u16) -> R<Arc<Server>> {
@@ -236,7 +263,7 @@ impl Server {
                 }
             } }
             if req.method != "GET" && req.method != "HEAD" { error(w, 405, "GET")?; return Ok(true); }
-            let body = format!("{}\n", json!({ "pisco": kit::VERSION, "abi": oci::ABI, "api": API, "port": self.port }));
+            let body = format!("{}\n", json!({ "pisco": kit::VERSION, "abi": oci::ABI, "api": API, "port": self.port, "builds": kit::builds(&self.root) }));
             if h.iter().any(|(k, _)| *k == "Cross-Origin-Resource-Policy") { respond_no_corp(w, 200, &h, body.as_bytes())?; } else { respond(w, 200, &h, body.as_bytes())?; }
             return Ok(true);
         }

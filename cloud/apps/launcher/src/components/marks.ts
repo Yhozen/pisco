@@ -14,6 +14,7 @@ export const GROUP_DOT: Record<GroupId, string> = {
   free: "bg-free",
   steam: "bg-steam",
   yours: "bg-yours",
+  elsewhere: "bg-muted",
 };
 
 export const GROUP_SHORT: Record<GroupId, string> = {
@@ -22,6 +23,7 @@ export const GROUP_SHORT: Record<GroupId, string> = {
   free: "Free",
   steam: "Steam",
   yours: "Your file",
+  elsewhere: "Elsewhere",
 };
 
 export const Dot = <M>(h: H<M>, color: string) =>
