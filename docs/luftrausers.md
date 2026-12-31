@@ -59,7 +59,7 @@ None of it is for this game only:
 
 ## What runs
 
-From the image `pisco build` makes, in Node and in headless Chrome (software WebGPU), with `SW_STRICT=1`, which stops at
+From the image `pisco build` makes, in Node and in Chrome (software WebGPU, and a graphics card, below), with `SW_STRICT=1`, which stops at
 anything PISCO does not know:
 
 - The first start: the notices, the opening scene, the title, the tutorial, its prompts to the end.
@@ -93,7 +93,13 @@ The sound, 48 kHz, on the real clock in Node: its loudness over time follows Win
 
 The game draws about 30 frames a second. PISCO's part of a frame is about 4 ms in Node (the x86 code, the OpenGL calls
 and the shaders' translation, without a GPU). In headless Chrome with software WebGPU on 4 processors it makes 13 to 20
-frames a second: there the picture is drawn by the processor. On a graphics card it has not been measured.
+frames a second: there the picture is drawn by the processor.
+
+On a graphics card (RTX 5080 Laptop, Windows' Chrome, 1024x768, the real clock, 2026-12-30) the session
+`start.json` drew 30 frames a second from the title to its end, the game's own rate: 3,004 frames, 39,510 draws, 20 shader
+modules, 10 pipelines, no draw left out, no WebGPU error. The notice, the opening scene, the title, the tutorial's flight
+and a hit were looked at in its pictures. A second start in the same browser found the save: no notices, and
+the opening scene at once. (That flight had won nothing, so no score was there to compare.)
 
 ## The test
 
@@ -106,7 +112,7 @@ The number of draws is another in each run (about 11,000 to 12,000 at `fire`), a
 
 ## Not known
 
-- A graphics card, and a person at the keyboard: every run here was played by scripted keys.
+- A person at the keyboard: every run here was played by scripted keys. On a graphics card only the first flight was.
 - A gamepad. The game reads one through SDL; none was tried.
 - The later enemies, the other parts, the other modes and the end.
 - Full screen at another size: the 32-bit desktop is 1024x768, and the game puts bars above and below its picture.

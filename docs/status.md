@@ -38,7 +38,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | bioshock-remastered | windows-x86 | builds (its code, from an installed folder; its image not yet made by `pisco build`; played in Chrome on a real GPU from a new game into its second level, its beginning by hand; nothing compared with Windows) | none yet | `bioshock` |
 | strife | windows-x86 | starts (its practice match against bots; the first view beside Wine's, the hero walked by scripted mouse in headless Chrome, by eye only) | Wine | `strife` |
 | shadow-warrior-classic-redux | windows-x86 | builds (its image; its menu and the first levels of both episodes run in headless Chrome on its owner's computer, past its question to Steam; not played by hand, nothing compared with Windows) | none yet | `win32sdl`, `steam` (programs of our own) |
-| luftrausers | windows-x86 | starts (the tutorial, fights, missions, the hangar and flights with new parts, by scripted keys in Node and headless Chrome; its pictures and sound beside Wine's) | Wine | `luftrausers` |
+| luftrausers | windows-x86 | starts (the tutorial, fights, missions, the hangar and flights with new parts, by scripted keys in Node and headless Chrome; its first flight on a graphics card, 30 frames a second, the game's own rate; its pictures and sound beside Wine's) | Wine | `luftrausers` |
 | duke-nukem-3d-megaton | windows-x86 | builds (locked; from the owner's Steam copy; without Steam it says so and ends, as the original; after Steam's yes not run) | none yet | none yet |
 | hello64 | windows-x64 | starts | Wine | `images` |
 | simple-triangle-desktop | windows-x64 | starts | Wine | `st` |
@@ -483,8 +483,8 @@ An engine of its maker's own on SDL 2, OpenAL Soft and OpenGL 2.1, from the fold
 ([luftrausers.md](luftrausers.md)). Its seven images build into a module of 27.9 MB, with Microsoft's C++ runtime of 2010
 out of Microsoft's own setup program. In headless Chrome with no graphics card scripted keys played its tutorial, fights,
 missions, the hangar and flights with new parts, and the save is kept. The still screens and the sound agree with
-Wine's. Steam's library runs as shipped and finds no Steam. `tests/run.sh luftrausers` plays its session in Node. Still to
-do: a graphics card, a gamepad, played by hand.
+Wine's. Steam's library runs as shipped and finds no Steam. `tests/run.sh luftrausers` plays its session in Node. On an
+RTX 5080 Laptop its first flight drew 30 frames a second, the game's own rate. Still to do: a gamepad, played by hand.
 
 ### BioShock Remastered (2016), the first Direct3D 11 game
 
