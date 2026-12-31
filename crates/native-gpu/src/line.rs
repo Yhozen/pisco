@@ -11,7 +11,7 @@
 //! millisecond, and the GPU stands still for 0.02 to 0.1 ms between two. An Unreal Engine frame has 90, most of them small. So
 //! what comes is held until the GPU has no more than AHEAD submissions left, and what was asked to follow it (a map, "is it
 //! done") follows it still. What was held goes in submissions of PART lists: the app hears of a fence when the submission it is
-//! in is over, and an engine that waits for one in the middle of a frame let the GPU run dry once all of it was one. A write of a buffer is a copy at its place among the lists, out of a mapped buffer of the line's.
+//! in is over, and an engine that waits for one in the middle of a frame let the GPU run dry once all of it was one. On Metal more are let queue first (AHEAD_METAL). A write of a buffer is a copy at its place among the lists, out of a mapped buffer of the line's.
 use crate::order::Order;
 use crate::{load, raw::{Raw, Region}, wrong, Done, Wait};
 use std::sync::{atomic::{AtomicU64, AtomicUsize, Ordering::*}, mpsc, Arc, Mutex};
@@ -19,13 +19,19 @@ use std::sync::{atomic::{AtomicU64, AtomicUsize, Ordering::*}, mpsc, Arc, Mutex}
 pub type Work = Box<dyn FnOnce(&mut Line) -> napi::Result<()> + Send>;
 type After = Box<dyn FnOnce(&wgpu::Queue) + Send>;
 pub struct Line { pub device: wgpu::Device, pub queue: wgpu::Queue, pub scopes: Vec<wgpu::ErrorScopeGuard>, waits: mpsc::Sender<Wait>, done: Option<Done>, submitted: bool, sent: u64, over: Arc<AtomicU64>,
-    ends: Vec<Ends>, encodes: Encodes, held: Vec<Encoded>, after: Vec<(usize, After)>, copies: Option<wgpu::CommandEncoder>, writes: Writes, raw: Option<Raw>, regions: Vec<Region> }
+    ends: Vec<Ends>, encodes: Encodes, held: Vec<Encoded>, after: Vec<(usize, After)>, copies: Option<wgpu::CommandEncoder>, writes: Writes, raw: Option<Raw>, regions: Vec<Region>,
+    /// The submissions the GPU has when more is held back
+    ahead: u64 }
 /// What WebGPU's destroy() is asked of
 pub enum Ends { Buffer(wgpu::Buffer), Texture(wgpu::Texture), Queries(wgpu::QuerySet) }
 /// Bytes for a buffer: where to, where from among the bytes given, how many
 pub struct Copy { pub to: wgpu::Buffer, pub at: u64, pub from: u64, pub size: u64 }
 /// Destroys kept back at most; the submissions the GPU has when more is held back; the lists held at most; the lists of a submission at most
 const KEPT: usize = 512; const AHEAD: u64 = 1; const HELD: usize = 256; const PART: usize = 48;
+/// On Metal more: holding back pays there only once many are queued. An M1, frames a second with 1, 24 and no end of them ahead:
+/// Horizon's forest (12 submissions a frame) 352, 457, 443; made-up frames of 90 small submissions 177, 174, 157
+const AHEAD_METAL: u64 = 24;
+fn ahead_on(b: wgpu::Backend) -> u64 { if b == wgpu::Backend::Metal { AHEAD_METAL } else { AHEAD } }
 impl Line {
     /// Lists of commands, sent with what is sent next
     pub fn lists(&mut self, l: Vec<Encoded>) { self.copied(); self.held.extend(l); }
@@ -88,7 +94,7 @@ impl Line {
     pub fn end(&mut self, e: Ends) { self.ends.push(e); }
     fn turn(&mut self) {
         let waits = !self.held.is_empty() || self.copies.is_some();
-        if waits && (self.sent - self.over.load(Acquire).min(self.sent) <= AHEAD || self.held.len() >= HELD || !self.scopes.is_empty()) { self.send(None); }
+        if waits && (self.sent - self.over.load(Acquire).min(self.sent) <= self.ahead || self.held.len() >= HELD || !self.scopes.is_empty()) { self.send(None); }
         // (a destroy() waits until no list is being encoded, wgpu's lock, and holds back those that would begin: so they are
         // done when none is, and none is held that may use what ends)
         if self.ends.is_empty() || ((self.encodes.open.load(Acquire) > 0 || !self.held.is_empty()) && self.ends.len() < KEPT) { return; }
@@ -152,11 +158,18 @@ impl Ahead {
     pub fn new(device: wgpu::Device, queue: wgpu::Queue, waits: mpsc::Sender<Wait>, done: Option<Done>, over: Arc<AtomicU64>, (line, works): (mpsc::Sender<Work>, mpsc::Receiver<Work>)) -> std::io::Result<Self> {
         let encodes = Encodes::new()?; let own = encodes.clone(); let raw = Raw::of(&device);
         std::thread::Builder::new().name("gpu line".into()).stack_size(16 << 20).spawn(move || {
-            let mut l = Line { device, queue, waits, scopes: vec![], submitted: false, done, sent: 0, over, ends: vec![], encodes: own, held: vec![], after: vec![], copies: None, writes: Writes::new(), raw, regions: vec![] };
+            let ahead = ahead_on(device.adapter_info().backend);
+            let mut l = Line { ahead, device, queue, waits, scopes: vec![], submitted: false, done, sent: 0, over, ends: vec![], encodes: own, held: vec![], after: vec![], copies: None, writes: Writes::new(), raw, regions: vec![] };
             for w in works { load::spent(7, || { if let Some(Err(e)) = caught(|| w(&mut l)) { wrong(e.reason.to_string()); } caught(|| l.turn()); }); }
         })?;
         Ok(Ahead { encodes, line })
     }
     pub fn finish(&self, e: (wgpu::CommandEncoder, Order), here: bool) -> Encoded { self.encodes.finish(e, here) }
     pub fn then(&self, f: impl FnOnce(&mut Line) -> napi::Result<()> + Send + 'static) -> napi::Result<()> { self.line.send(Box::new(f)).map_err(|_| napi::Error::from_reason("the GPU's line ended")) }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn more_is_queued_on_metal_alone() { use wgpu::Backend::*; assert_eq!([Metal, Vulkan, Dx12].map(super::ahead_on), [24, 1, 1]); }
 }

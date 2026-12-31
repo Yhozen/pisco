@@ -130,6 +130,18 @@ small lists back and sends up to 48 as one: each submission costs that thread 0.
 Vulkan's own, one command for each buffer (`raw.rs`). Up to 96 lists may owe the app their answers, where a page allows 16: a frame of
 Unreal Engine 5's is about 75 lists.
 
+How many submissions the GPU has before lists are held back depends on the back end: one, on Metal 24. On an M1, frames a second (two
+or three runs each; made-up frames: small passes, three frames in flight):
+
+| Submissions queued first | 1 | 24 | no end |
+|---|---|---|---|
+| Horizon's forest, about 12 submissions a frame | 343, 361 | 454, 459 | 449, 437 |
+| made-up frames of 12 submissions | 547, 547 | 1199, 1204 | 1192, 1194 |
+| made-up frames of 90 | 176, 177 | 174, 174 | 157, 157 |
+
+So holding back pays with many small submissions there too, and costs a game with few of them a fifth of its speed. Why the GPU stands still then
+was not looked into. No game with as many submissions as Unreal Engine's was run on a Mac's native host.
+
 ### The window
 
 **The window is the page's canvas.** The back end draws a frame at the size it is shown at, as it does for the page, into
