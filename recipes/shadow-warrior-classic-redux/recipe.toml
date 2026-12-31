@@ -13,24 +13,37 @@ display_name = "Shadow Warrior Classic Redux"
 version = "1.1.9"
 revision = 1
 
+# Steam has the game in two depots: its data, for every system, and a program for each system. On Linux and a Mac it
+# installs the data with that system's own program, and only the Windows program is missing there: an input of its own
 [[input]]
-id = "game"
+id = "data"
 kind = "folder"
 file = "Shadow Warrior Classic"
 # The game writes its settings, its log and its saves into gameroot/ itself: the files there are named, so that they do
-# not change the input. The 1997 game (gameroot/classic, with a DOSBox), the level editor and the debug symbols are left out
+# not change the input. The 1997 game (gameroot/classic, with a DOSBox) is left out but for its music, which this one
+# plays
 files = [
-  "bin/sw.exe", "bin/SDL2.dll", "bin/libwinpthread-1.dll", "bin/RocketCore.dll", "bin/RocketControls.dll", "bin/RocketDebugger.dll",
-  "bin/libogg.dll", "bin/libvorbis.dll", "bin/libvorbisfile.dll", "bin/msvcp100.dll", "bin/msvcr100.dll",
-  "bin/CrashRpt1402.dll", "bin/crashrpt_lang.ini",
   "gameroot/SW.GRP", "gameroot/stuff.dat", "gameroot/sw-redux.def", "gameroot/names.h", "gameroot/gamecontrollerdb.txt",
   "gameroot/JG44014.VOC", "gameroot/SWRDSTR1.VOC", "gameroot/crashrpt_lang.ini",
   "gameroot/$SEABASE.map", "gameroot/ascboard.map", "gameroot/boards.map", "gameroot/evilal.map", "gameroot/kensig.map", "gameroot/nsnoal.map", "gameroot/nukeland.map",
-  "gameroot/addons/", "gameroot/data/", "gameroot/hires/", "gameroot/maps/", "gameroot/tiles/", "gameroot/video/",
+  "gameroot/addons/", "gameroot/classic/MUSIC/", "gameroot/data/", "gameroot/hires/", "gameroot/maps/", "gameroot/tiles/", "gameroot/video/",
 ]
-sha256 = "0409254efcf4c218461ec8ab226f292fa7c71d8ac14c5197ea52e04357588c0e"
-where = "Shadow Warrior Classic Redux on Steam: the folder Steam installs, with bin/ and gameroot/ in it"
-steam = { app = 225160 }
+sha256 = "7427737e0170e5ff9034643dfd3c7b13da218cb7220739a10b51e97df08f0184"
+where = "Shadow Warrior Classic Redux on Steam: the folder Steam installs, with gameroot/ in it"
+steam = { app = 225160, depot = 225161, manifest = "4370089163666728974" }
+
+# The level editor and the debug symbols beside them are left out
+[[input]]
+id = "engine"
+kind = "folder"
+file = "bin"
+files = [
+  "sw.exe", "SDL2.dll", "libwinpthread-1.dll", "RocketCore.dll", "RocketControls.dll", "RocketDebugger.dll",
+  "libogg.dll", "libvorbis.dll", "libvorbisfile.dll", "msvcp100.dll", "msvcr100.dll", "CrashRpt1402.dll", "crashrpt_lang.ini",
+]
+sha256 = "bcbecf35e66b6541b46dc0b1cfecc7aeb394734bd0c3db19a713054da0b9b3e6"
+where = "Shadow Warrior Classic Redux for Windows on Steam: the folder bin/, with sw.exe in it"
+steam = { app = 225160, depot = 225162, manifest = "1469159180937875544", path = "bin" }
 
 # Microsoft's C and C++ runtimes, which Steam installs apart from the game: lifted with it
 [[input]]
@@ -51,8 +64,13 @@ where = "Microsoft's Visual C++ 2015 to 2022 redistributable, x86"
 
 [[extract]]
 kind = "folder"
-input = "game"
+input = "data"
 app = 'C:\Shadow Warrior Classic'
+
+[[extract]]
+kind = "copy"
+input = "engine"
+to = 'C:\Shadow Warrior Classic\bin'
 
 # CrashRpt's and libRocket's
 [[extract]]

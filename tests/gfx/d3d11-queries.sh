@@ -6,7 +6,8 @@
 # a query over three batches, begun again before its answer, in the same batch too, over a batch sent in parts, over one
 # as long with a buffer to read back, a count and a copy in the first part of such a batch (there with that part's
 # answers, before the last part's, a Map that waits for the copy too; an event ended there done only with the whole
-# batch, and a buffer used before it then written without waiting: the line with " order "), let go before it, 40
+# batch, and a buffer used before it then written without waiting: the line with " order "), before a texture mapped
+# when the back end is past its copy (there after the Map, one that waits or not, and one that writes), let go before it, 40
 # batches of them at once, events and timestamps ended after one, GetData with and without
 # D3D11_ASYNC_GETDATA_DONOTFLUSH, a predicate, a read back and a ResizeBuffers while answers are due, and frames that
 # ask for an answer two frames later.
@@ -20,13 +21,16 @@
 #         that long after the part before: the lines without " gpu ", and at most 16 answers owed at once, reached.
 #         Then --leave, which ends the program with 6 answers due: exit 0. The bytes of buffers come so late too; the
 #         lines with " order " are asked for at 40 ms only.
+#         A loop that asks until an answer is there asks 20,000 times at most, at 40 ms too: the runtime puts it to sleep
+#         between the asks. Then --polls, answers 5 ms late, on the host's clock: 900 asks made once each and loops
+#         with 10 us of work between two asks, none of which sleeps (the runtime's line, SW_D3D11_STATS).
 # chrome  both in headless Chrome (WebGPU): all the lines but the queries' with " order " (a GPU answers its parts as
 #         fast as it likes), no WebGPU error, at most 16 answers owed at once, the batch of 1,070 draws sent in 3 parts,
 #         the one with a read back sent up to its copy, then in 3 parts, and so each of the three whose first part is
 #         asked for first (their second copy in a part), and one with an event alone in 3: 12 parts, 4 cuts; then once
 #         more with each read back held until 60 ms after the one before, so that the parts' answers come one after
 #         the other however fast the GPU is: every line, the one with " order " too, which the page's own word of how
-#         far it is decides; --leave; and --frames with the device lost at its 20th read back: the program gets its
+#         far it is decides; once with each pass in a piece of its own (web/gpu/pieces.js); --leave; and --frames with the device lost at its 20th read back: the program gets its
 #         answers and ends. The reads the same, each read back held for 40 ms more, so that 16 are owed however fast
 #         the GPU is. With GPU=host the machine's own GPU draws.
 # D3D11QUERIES_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL.
@@ -69,6 +73,14 @@ judge_reads() { # part, name, exit code, output, filter
 left() { # part, name, exit code, output
   if [ $3 != 0 ] || ! grep -q -e '^queries: done, 6 answers due' -e '^reads: done, 6 copies due' "$4" || grep -q -e '^gpu: WebGPU error' -e '^page exception' "$4"; then result $1 "$2" FAIL "exit $3: $4"; else result $1 "$2" PASS "ended with 6 answers due"; fi
 }
+polled() { # name, exit code, output: each of the three kinds of ask that are counted was before the answer nearly always, and no ask slept (the loops with 10 us of work between two asks too)
+  local n; n=$(sed -n 's/^queries: polls: 300 answers there after a Map: 300; asked before the answer: \([0-9]*\), \([0-9]*\) and \([0-9]*\).*/\1 \2 \3/p' "$3")
+  local sleeps; sleeps=$(sed -n 's/.*d3d11: queries: asked [0-9]* times before the answer was there, slept \([0-9]*\) times for it.*/\1/p' "$3" | tail -1)
+  if [ $2 != 0 ] || ! grep -q '^queries: done' "$3"; then result node "$1" FAIL "exit $2: $3"
+  elif [ -z "$n" ] || [ -n "$(for i in $n; do [ $i -ge 250 ] || echo $i; done)" ]; then result node "$1" FAIL "not 250 asks of each kind before the answer: \"$n\" ($3)"
+  elif [ "$sleeps" != 0 ]; then result node "$1" FAIL "slept \"$sleeps\" times, not 0: $3"
+  else result node "$1" PASS "$n asks before the answer, no sleep"; fi
+}
 if has node; then
   for n in 64 32; do
     for ms in 0 5 40; do
@@ -78,6 +90,7 @@ if has node; then
       judge_reads node "reads$n, $ms ms" $? $o "$([ $ms = 40 ] && echo ' gpu ' || echo ' gpu \| order: ')"
     done
     o=$d/node$n-leave.txt; SW_GPU_COUNTS=40 SW_STRICT=1 SW_CLOCK=16667 timeout 120 node web/run-node.mjs $d/app$n/app.wasm $d/queries$n.exe --leave > $o 2>&1; left node "queries$n --leave" $? $o
+    o=$d/node$n-polls.txt; SW_GPU_COUNTS=5 SW_D3D11_STATS=1 SW_STRICT=1 timeout 120 node web/run-node.mjs $d/app$n/app.wasm $d/queries$n.exe --polls > $o 2>&1; polled "queries$n --polls" $? $o
     o=$d/node-reads$n-leave.txt; SW_GPU_COUNTS=40 SW_STRICT=1 SW_CLOCK=16667 timeout 120 node web/run-node.mjs $d/reads$n/app.wasm $d/reads$n.exe --leave > $o 2>&1; left node "reads$n --leave" $? $o
   done
   ran=1
@@ -95,6 +108,10 @@ if has chrome; then
         slow='const map = GPUBuffer.prototype.mapAsync; let last = Promise.resolve(); GPUBuffer.prototype.mapAsync = function (...a) { const p = map.apply(this, a), was = last; return last = p.then(() => was.catch(() => {})).then(() => new Promise((r) => setTimeout(r, 60))); };'
         o=$d/chrome$n-slow.txt; env CHROME="$chrome" INIT_SCRIPT="$slow" SW_STRICT=1 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $d/app$n/app.wasm $d/queries$n.exe > $o 2>&1; rc=$?
         judge chrome "queries$n, slow" $rc $o ' no such line ' slow
+        # (each pass in a piece of its own, web/gpu/pieces.js: the counts of a query, and the times, are over many submits)
+        o=$d/chrome$n-pieces.txt; env CHROME="$chrome" PAGE=pieces=1 SW_STRICT=1 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $d/app$n/app.wasm $d/queries$n.exe > $o 2>&1; rc=$?
+        judge chrome "queries$n, in pieces" $rc $o ' order: '
+        grep -q '^gpu pieces: [1-9][0-9]* of [0-9]* submits of lists sent in pieces of 1 passes' $o || result chrome "queries$n, in pieces" FAIL "nothing was sent in pieces: $o"
       fi
       # (a page script that holds each read back for 40 ms more: 16 lists are then owed however fast the GPU is)
       hold='const map = GPUBuffer.prototype.mapAsync; GPUBuffer.prototype.mapAsync = function (...a) { return map.apply(this, a).then(() => new Promise((r) => setTimeout(r, 40))); };'

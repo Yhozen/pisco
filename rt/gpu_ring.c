@@ -59,6 +59,23 @@ void rt_gpu_rec_end(void) {
 }
 void rt_gpu_rec_words(u32 op, const u32 *w, u32 n) { u8 *p = rt_gpu_rec_begin(op, 4 * n); memcpy(p, w, 4 * n); rt_gpu_rec_end(); }
 
+// Waits until the display has shown n frames more than when this last returned; at once when it has already. 0: the host
+// does not count them, or has stopped (a page that is not seen): the caller goes by its clock
+int rt_gpu_refresh(u32 n) {
+  static u32 seen, stopped; if (!ring) return 0;
+  u32 now = __atomic_load_n(&ring[GPU_H_REFRESHES], __ATOMIC_ACQUIRE);
+  if (!now || now == stopped) return 0;
+  stopped = 0; if (!seen) seen = now;
+  double until = host_now_us() + 16667.0 * n + 50000;
+  while ((s32)(now - seen) < (s32)n) {
+    double left = until - host_now_us();
+    if (left <= 0) { seen = stopped = now; return 0; }
+    __builtin_wasm_memory_atomic_wait32((int *)&ring[GPU_H_REFRESHES], (int)now, (s64)(left * 1000));
+    now = __atomic_load_n(&ring[GPU_H_REFRESHES], __ATOMIC_ACQUIRE);
+  }
+  seen = now; return 1;
+}
+
 static u32 presents;
 void rt_gpu_present(u32 resource, u64 token, u32 interval) { // D3D12's PresentX, DXGI's Present (rt/windows/dxgi_swapchain.c), Direct3D 9's Present
   u32 w[4] = {resource, (u32)token, (u32)(token >> 32), interval}; rt_gpu_rec_words(GPU_R_PRESENT, w, 4);
@@ -111,6 +128,23 @@ void rt_gpu_wait_settled(u32 at) {
     __builtin_wasm_memory_atomic_wait32((int *)word, (int)now, 50000000);
   }
 }
+// A thread that asks 32 times within 100 us does nothing else: it sleeps until the back end has written more, 1 ms at
+// most (the back end stores the word without waking anyone while it has more to read: web/gpu/ring.js, run). Then the
+// count begins again: work of more than about 3 us between two asks is not slowed, and a lock that the program holds around
+// each ask is free 32 times between two sleeps (docs/ezengine.md, "Queries, without waiting", has both measured).
+int rt_gpu_asked_again(GpuAsks *a, u32 at) {
+  if (!ring) return 0;
+  if (!a->n++) { a->since = host_now_us(); return 0; }
+  if (a->n < 32) return 0;
+  double now = host_now_us(); a->n = 0;
+  if (now - a->since > 100) return 0;
+  u32 told, *word = settled_word(&told);
+  if (!past(at, told)) {
+    __builtin_wasm_memory_atomic_notify((int *)&ring[GPU_H_HEAD], 4);
+    __builtin_wasm_memory_atomic_wait32((int *)word, (int)told, 1000000);
+  }
+  return 1;
+}
 void rt_gpu_wait_read(u32 at) {
   if (!ring) return;
   for (;;) {
@@ -128,6 +162,14 @@ void rt_gpu_drain(void) {
     __builtin_wasm_memory_atomic_notify((int *)&ring[GPU_H_HEAD], 4);
     __builtin_wasm_memory_atomic_wait32((int *)word, (int)at, 50000000);
   }
+}
+// (what the device can do is said once any record was read: d3d12_cmd.h; the end of no structure is one that does nothing)
+int rt_gpu_can(u32 feature) { return (rt_gpu_features() & feature) != 0; }
+u32 rt_gpu_features(void) {
+  static u32 has, asked; if (__atomic_load_n(&asked, __ATOMIC_ACQUIRE)) return has;
+  rt_gpu_open(); u32 none[2] = {0, 0}; rt_gpu_rec_words(GPU_R_RAYS_END, none, 2); rt_gpu_drain();
+  has = __atomic_load_n(&rt_gpu_ring[GPU_H_FEATURES], __ATOMIC_ACQUIRE); __atomic_store_n(&asked, 1, __ATOMIC_RELEASE);
+  return has;
 }
 void rt_gpu_finish(void) {
   static int gave_up; if (!ring || gave_up) return;   // (an app of two Direct3Ds asks twice)

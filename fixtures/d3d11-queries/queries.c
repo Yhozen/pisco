@@ -7,6 +7,7 @@
 // The line with " order " says what was there before what: it holds when the answers take their time (SW_GPU_COUNTS=40).
 // --leave: the program ends with answers still due. --frames: its 60 frames only (a test loses the device meanwhile);
 // --frames <n> <draws>: n of them, with that many draws more in each, and how long they took (a measurement).
+// --polls: asks as programs do that must not be put to sleep for it (polls(), below).
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -69,7 +70,8 @@ static void begin(ID3D11Query *q) { ID3D11DeviceContext_Begin(ctx, (ID3D11Asynch
 static void end(ID3D11Query *q) { ID3D11DeviceContext_End(ctx, (ID3D11Asynchronous *)q); }
 static void counted(ID3D11Query *q, int n) { begin(q); draw(n); end(q); }
 static HRESULT ask(ID3D11Query *q, void *v, UINT n, UINT flags) { memset(v, 0xEE, n); return ID3D11DeviceContext_GetData(ctx, (ID3D11Asynchronous *)q, v, n, flags); }
-static UINT64 wait_count(ID3D11Query *q) { UINT64 v; HRESULT hr; while ((hr = ask(q, &v, 8, 0)) == S_FALSE) Sleep(0); check(hr, "GetData"); return v; }
+static unsigned asks;   // (wait_count's)
+static UINT64 wait_count(ID3D11Query *q) { UINT64 v; HRESULT hr; while (asks++, (hr = ask(q, &v, 8, 0)) == S_FALSE) Sleep(0); check(hr, "GetData"); return v; }
 static void flush(void) { ID3D11DeviceContext_Flush(ctx); }
 // buffers of 24 bytes the program reads: copied into, there without waiting (D3D11_MAP_FLAG_DO_NOT_WAIT), their bytes
 static void copy_buffer(ID3D11Buffer *to, ID3D11Buffer *from) { ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)to, (ID3D11Resource *)from); }
@@ -90,6 +92,33 @@ static int holds(ID3D11Buffer *b, const float *want) {
   int r = !memcmp(m.pData, want, 24); ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)b, 0); return r;
 }
 static void present(void) { check(IDXGISwapChain_Present(swap, 0, 0), "Present"); state(); }
+
+// Asks that are no loop that only asks: the runtime puts none of them to sleep (SW_D3D11_STATS=1 says how often it
+// slept). One query used 300 times, asked once before its answer and once after a Map has waited for it; 300 queries of
+// one batch, asked once each; one ended 300 times on end, asked once each time; one asked until it is there, with 10 us of work
+// between two asks.
+static void now_and_then(ID3D11Query *q, LONGLONG gap) {
+  UINT64 v; HRESULT hr; LARGE_INTEGER a, b;
+  while ((hr = ask(q, &v, 8, 0)) == S_FALSE) { QueryPerformanceCounter(&a); do QueryPerformanceCounter(&b); while (b.QuadPart - a.QuadPart < gap); }
+  check(hr, "GetData (now and then)");
+}
+static void polls(void) {
+  static ID3D11Query *each[300]; ID3D11Query *q = make(D3D11_QUERY_OCCLUSION); ID3D11Buffer *copy; D3D11_MAPPED_SUBRESOURCE m; UINT64 v; LARGE_INTEGER hz;
+  int once = 0, there = 0, apart = 0, anew = 0; QueryPerformanceFrequency(&hz); LONGLONG gap = hz.QuadPart / 100000;
+  D3D11_BUFFER_DESC sb = {0}; sb.ByteWidth = 24; sb.Usage = D3D11_USAGE_STAGING; sb.CPUAccessFlags = D3D11_CPU_ACCESS_READ; check(ID3D11Device_CreateBuffer(dev, &sb, 0, &copy), "CreateBuffer");
+  for (int i = 0; i < 300; i++) {
+    counted(q, 1); copy_buffer(copy, vb); flush(); once += ask(q, &v, 8, 0) == S_FALSE;
+    check(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)copy, 0, D3D11_MAP_READ, 0, &m), "Map"); ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)copy, 0);
+    there += ask(q, &v, 8, 0) == S_OK && v == 1;
+  }
+  for (int i = 0; i < 300; i++) { each[i] = make(D3D11_QUERY_OCCLUSION); counted(each[i], 1); }
+  flush(); for (int i = 0; i < 300; i++) apart += ask(each[i], &v, 8, 0) == S_FALSE;
+  now_and_then(each[299], gap);
+  for (int i = 0; i < 300; i++) { counted(q, 1); flush(); anew += ask(q, &v, 8, 0) == S_FALSE; }
+  now_and_then(q, gap);
+  for (int i = 0; i < 10; i++) { counted(q, 1); flush(); now_and_then(q, gap); }
+  printf("queries: polls: 300 answers there after a Map: %d; asked before the answer: %d, %d and %d\n", there, once, apart, anew);
+}
 
 #define MANY 40
 int main(int argc, char **argv) {
@@ -114,6 +143,7 @@ int main(int argc, char **argv) {
 
   ID3D11Query *q = make(D3D11_QUERY_OCCLUSION), *other = make(D3D11_QUERY_OCCLUSION), *event = make(D3D11_QUERY_EVENT), *time = make(D3D11_QUERY_TIMESTAMP), *disjoint = make(D3D11_QUERY_TIMESTAMP_DISJOINT);
   UINT64 v, t[2]; HRESULT hr; int right = 0, late = 0; static ID3D11Query *over[8];
+  if (argc > 1 && !strcmp(argv[1], "--polls")) { polls(); printf("queries: done\n"); fflush(stdout); return 0; }
   if (frames_only) { for (int i = 0; i < 2; i++) over[i] = make(D3D11_QUERY_OCCLUSION); goto frames; }
 
   begin(q); draw(2); flush(); draw(3); flush(); flush(); draw(1); end(q);
@@ -161,6 +191,15 @@ int main(int argc, char **argv) {
   flush(); while (ask(q, &v, 8, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_FALSE) Sleep(0);
   printf("queries: not sent, asked a million times with DONOTFLUSH: answered %d times; once sent: %llu", answered, v);
   counted(q, 7); printf("; asked without it: %llu\n", wait_count(q));
+
+  // a loop that asks for an answer until it is there, and one that asks for two in turn: the runtime puts the thread to
+  // sleep between the asks, else there are over a million of them in the 40 ms and more an answer takes in Node (some 2,600 with the sleep)
+  unsigned most = 0, turns = 0; int a = 0, b2 = 0;
+  for (int i = 0; i < 6; i++) { counted(q, 1); flush(); asks = 0; wait_count(q); if (asks > most) most = asks; }
+  printf("queries: 6 waits for one answer: %s\n", most <= 20000 ? "20000 asks each at most" : "more than 20000 asks");
+  counted(q, 1); counted(other, 2); flush();
+  while (!a || !b2) { if (!a) a = ask(q, &v, 8, 0) == S_OK; if (!b2) b2 = ask(other, &v, 8, 0) == S_OK; turns++; Sleep(0); }
+  printf("queries: two answers asked for in turn: %s\n", turns <= 20000 ? "20000 turns at most" : "more than 20000 turns");
 
   D3D11_QUERY_DESC pd = {D3D11_QUERY_OCCLUSION_PREDICATE, 0}; ID3D11Predicate *seen, *unseen; BOOL b[2];
   check(ID3D11Device_CreatePredicate(dev, &pd, &seen), "CreatePredicate"); check(ID3D11Device_CreatePredicate(dev, &pd, &unseen), "CreatePredicate");
@@ -224,6 +263,42 @@ int main(int argc, char **argv) {
   printf("queries: a count, a copy and an event in the first part of a batch sent in parts, a count and copies in its last, 3 times, and an event alone: %d of 25 right\n", right);
   printf("queries: order: the first part's were there before the last part's, the event not before them: %d of 18\n", ahead);
 
+  // A texture mapped to be read when the back end is past its copy, with the answers of a query in its batch and of one
+  // in the batch before still due: they are there after the Map, one that asks without waiting until it is given the
+  // texture and one that waits. (A buffer the program writes, used in a batch after the copy, can be written once the
+  // back end has read that batch: the Map that waits comes after that, on any machine. The first Map without waiting
+  // has the texture's copies read back as they are made.)
+  right = 0;
+  for (int i = 0; i < 4; i++) {
+    UINT flags = i % 2 ? 0 : D3D11_MAP_FLAG_DO_NOT_WAIT;
+    counted(other, 9 + i); flush(); counted(q, 4 + i); ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)staging, (ID3D11Resource *)bb);
+    if (i % 2) { copy_buffer(vb3, up); flush(); while (!write_now(up, all)) Sleep(0); }
+    while ((hr = ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, flags, &m)) == (HRESULT)0x887A000A) Sleep(0);
+    check(hr, "Map (a texture)"); ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)staging, 0);
+    right += ask(q, &v, 8, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK && v == (UINT64)(4 + i); right += ask(other, &v, 8, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK && v == (UINT64)(9 + i);
+  }
+  printf("queries: a texture mapped when the back end is past its copy, twice without waiting and twice waiting: %d of 8 answers there after it\n", right);
+  // A layer of a texture mapped to be written, with the read back of a copy into it still due: the read back is done
+  // first (a query before the copy is answered), and does not land on what the program writes.
+  ID3D11Texture2D *layers, *mapped; D3D11_TEXTURE2D_DESC ld = desc2; static unsigned char texels[4 * W * H]; memset(texels, 0x11, sizeof texels);
+  D3D11_SUBRESOURCE_DATA li[2] = {{texels, 4 * W, 0}, {texels, 4 * W, 0}}; ld.ArraySize = 2; check(ID3D11Device_CreateTexture2D(dev, &ld, li, &layers), "CreateTexture2D");
+  ld.Usage = D3D11_USAGE_STAGING; ld.BindFlags = 0; ld.CPUAccessFlags = D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE; check(ID3D11Device_CreateTexture2D(dev, &ld, 0, &mapped), "CreateTexture2D");
+  while ((hr = ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)mapped, 1, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m)) == (HRESULT)0x887A000A) Sleep(0);
+  check(hr, "Map (two layers)"); ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)mapped, 1);
+  int kept = 0; right = 0;
+  for (int i = 0; i < 4; i++) {
+    counted(other, 3 + i); flush(); ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)mapped, (ID3D11Resource *)layers);
+    while ((hr = ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)mapped, 1, D3D11_MAP_WRITE, i % 2 ? 0 : D3D11_MAP_FLAG_DO_NOT_WAIT, &m)) == (HRESULT)0x887A000A) Sleep(0);
+    check(hr, "Map (WRITE, a layer)"); right += ask(other, &v, 8, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK && v == (UINT64)(3 + i);
+    for (int y = 0; y < H; y++) memset((char *)m.pData + y * m.RowPitch, 0x70 + i, 4 * W);
+    ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)mapped, 1);
+    check(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)mapped, 1, D3D11_MAP_READ, 0, &m), "Map (a layer)");
+    int same = 1; for (int y = 0; y < H; y++) for (int k = 0; k < 4 * W; k++) same &= ((unsigned char *)m.pData)[y * m.RowPitch + k] == 0x70 + i;
+    kept += same; ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)mapped, 1);
+  }
+  printf("queries: a layer of a texture mapped to be written after a copy into it, twice without waiting and twice waiting: %d of 4 answers there after it\n", right);
+  printf("queries: gpu the layer has the bytes written: %d of 4\n", kept);
+
   // let go before the answer: their memory is the program's again two presents later, and no count is written there then
   for (int i = 0; i < MANY; i++) ID3D11Query_Release(many[i]);
   static ID3D11Query *gone[200]; static unsigned char *block[4000]; int changed = 0;
@@ -236,6 +311,22 @@ int main(int argc, char **argv) {
   Sleep(60); counted(q, 2); v = wait_count(q);
   for (int i = 0; i < 4000; i++) for (int k = 0; k < 256; k++) if (block[i][k] != 0xA5) { changed++; break; }
   printf("queries: 200 let go before their answers: %d of 4000 blocks of memory taken since changed; the next query: %llu\n", changed, v);
+
+  // queries made anew each frame, as Unreal Engine makes its own, beside ones let go in the same batch with their
+  // answers due: an answer asked for again and again is not there yet, or is the query's own, never the other's
+  right = 0; int strays = 0;
+  for (int f = 0; f < 40; f++) {
+    ID3D11Query *fresh[6];
+    for (int i = 0; i < 6; i++) {
+      ID3D11Query *old = make(D3D11_QUERY_OCCLUSION); counted(old, 20 + i); if (i % 3 == 2) flush(); ID3D11Query_Release(old);
+      fresh[i] = make(D3D11_QUERY_OCCLUSION); counted(fresh[i], 1 + (f + i) % 7);
+    }
+    flush();
+    for (int i = 5; i >= 0; i--) { while ((hr = ask(fresh[i], &v, 8, D3D11_ASYNC_GETDATA_DONOTFLUSH)) == S_FALSE) Sleep(0); check(hr, "GetData (a new query)"); if (v == (UINT64)(1 + (f + i) % 7)) right++; else strays++; }
+    for (int i = 0; i < 6; i++) ID3D11Query_Release(fresh[i]);
+    present();
+  }
+  printf("queries: 6 made anew in each of 40 frames, each after one let go in its batch: %d of 240 right, %d with another's answer\n", right, strays);
 
   // the swap chain's buffers made anew while answers are due
   right = 0;

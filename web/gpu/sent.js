@@ -7,7 +7,8 @@
 // current on the GPU where guest memory changes only by a call the front end reports (GPU_L_BUFFER_HOME, or a memory
 // operation at its address): a buffer of a Vulkan app's that the app cannot map, and Direct3D 11's buffers but
 // staging ones (GPU_RESOURCE_REPORTED, rt/windows/d3d11.c). Others' bytes are sent again in each segment that reads
-// them (Direct3D 12's, which an app maps and writes with no call). What is current is kept by blocks of 256 bytes
+// them (Direct3D 12's, which an app maps and writes with no call; one of an upload heap that is read so time after
+// time is compared, below). What is current is kept by blocks of 256 bytes
 // (r.sentMap, one byte a block; r.unsent, the blocks that are not; r.full, how many are current in each group of 64
 // blocks, 16 KiB): a range read is widened to whole blocks, a report makes the blocks it touches not current, so
 // either costs the blocks it covers and no more (a list of ranges, cut by each of a frame's 6,000 reports of a
@@ -37,7 +38,9 @@
 import { shadows } from './shadow.js';
 import { GPU } from './cmd.gen.js';
 
-export const WRITE_ONLY = 0x40000000, REPORTED = 0x10000000, CBV_TAIL = 0x80000000, READ_LATE = 0x08000000;
+// (LARGES: how often a large range of one is sent before it gets a copy; COPIED: the largest that gets one)
+const LARGES = 4, COPIED = 128 << 20;
+export const WRITE_ONLY = 0x40000000, REPORTED = 0x10000000, CBV_TAIL = 0x80000000, READ_LATE = 0x08000000, UPLOAD = 0x04000000;
 // ranges [a, e) of a buffer's bytes, sorted and apart: with one more, without one, and the parts of one that are in
 // the list (inside) or in none of it
 export const rangesWith = (l, a, e) => { const out = []; for (const [x, y] of l) { if (y < a || x > e) out.push([x, y]); else { a = Math.min(a, x); e = Math.max(e, y); } } out.push([a, e]); return out.sort((p, q) => p[0] - q[0]); };
@@ -95,20 +98,25 @@ const setBlocks = (r, s, t, v) => {
 
 // g: the guest's memory (ring.js); write(r, offset, buffer, at, n): n bytes at `at` of an ArrayBuffer (the guest's, or the
 // copies') to the GPU (none: only counted). (No view of the bytes: at 1,350 writes a frame the views were garbage)
-export function sentBook({ memory, wide, g, log, write = null, verify = false }) {
+// place: where the ring is, { head(): the place up to which the app has published records, at(): that of the record being
+// run } (none: no compare counts for a report, `saw`)
+export function sentBook({ memory, wide, g, log, write = null, verify = false, place = null }) {
   const copies = shadows(memory, wide, log);
   let submits = 0;   // GPU_R_SUBMIT records seen (`changed`)
   // the account: this frame's, the sums, the first frame's and the most a frame
   const zero = () => Object.fromEntries([['bytes', 0], ['writes', 0], ...KINDS.map((k) => [k, 0])]);
-  const stats = { frames: 0, frame: zero(), sum: zero(), first: null, most: 0, verify: verify ? { compared: 0, missed: 0 } : null, buffers: { n: 0, bytes: 0, most: 0 } };
+  const stats = { frames: 0, again: 0, frame: zero(), sum: zero(), first: null, most: 0, seen: 0, verify: verify ? { compared: 0, missed: 0 } : null, buffers: { n: 0, bytes: 0, most: 0 } };
   const count = (kind, n) => { const f = stats.frame; f.bytes += n; f.writes++; f[kind] += n; };
   const kindOf = (r) => (r.flags & REPORTED ? (r.flags & WRITE_ONLY ? 'static' : 'dynamic') : 'mapped');
   // what was sent of it stays current until a report: a reported buffer, a Vulkan buffer the app cannot map
   const sends = (r) => !!(r.flags & REPORTED) || (!!(r.flags & WRITE_ONLY) && r.id >= GPU.ID_VULKAN);
   // compared page by page in a large range: a mapped Vulkan buffer; a reported one the app has written (r.reported)
-  // and the GPU has not (its copy would not have the GPU's bytes: held ones are not read back)
+  // and the GPU has not (its copy would not have the GPU's bytes: held ones are not read back); a Direct3D 12 upload
+  // heap's that work reads again and again (Metro Exodus writes a frame's constants and vertices into a few of
+  // them, and its 18 lists a frame each read most of it: 88 MiB a frame sent, where 6 had changed. One that is read
+  // once, a texture's texels on their way, is sent as it is: a copy would cost its size, and all of it sent once more)
   const compares = (r) => r.backing % 4 === 0 && r.size % 4 === 0
-    && (r.flags & WRITE_ONLY ? !!(r.flags & REPORTED) && r.reported && !r.gpuWrote : r.id >= GPU.ID_VULKAN || !!(r.flags & REPORTED));
+    && (r.flags & WRITE_ONLY ? !!(r.flags & REPORTED) && r.reported && !r.gpuWrote : r.id >= GPU.ID_VULKAN || !!(r.flags & REPORTED) || (!!(r.flags & UPLOAD) && r.larges >= LARGES && r.size <= COPIED));
   // (copies of parts of a buffer made on the GPU, backend.js uniformCopy: those that what is sent now makes old)
   const ages = (r, a, e) => { if (r.asUniform) for (const c of r.asUniform.values()) if (a < c.end && e > c.from) c.old = true; };
   const sendRaw = (r, u, v) => { ages(r, u, v); count(kindOf(r), v - u); if (write) { g.refresh(); write(r, u, g.buf, g.gp(r.backing + u), v - u); } };
@@ -117,9 +125,28 @@ export function sentBook({ memory, wide, g, log, write = null, verify = false })
   // A range compared since the submission began (GPU_R_SUBMIT; an app that sends none: every time) is not compared
   // again while nothing here wrote the buffer: what the app writes after a submit is not for its lists. vkQuake's
   // one submit a frame has three lists, and compared its 1 MiB buffer in the first and the third.
+  // An app writes a buffer's bytes before it publishes the record that reports them. So a compare that began with the
+  // ring's head past a report has seen that write, and has sent it: when the report is run, those bytes are current.
+  // r.seenU to r.seenV: what the last compare looked at, r.seenAt: the head as it began. (Metro Exodus appends to two
+  // vertex buffers of 8 MiB, 48 maps a frame, each reported whole and read from a draw's offset to the end: both were
+  // compared again in each part of a frame, 8 ms of the page's thread.) Not for a buffer with bytes the GPU wrote: a
+  // report says there that the app's are to be sent over them
+  // A Direct3D 12 upload heap's bytes have no report: the app writes them before it publishes the list that reads them. So
+  // a compare that began with the head past a list has seen all that list needs (Metro Exodus: 18 lists a frame, most
+  // published before the first of them is run). Not once a list has waited for a fence that the CPU signals (`waited`): the
+  // app may write what such a list reads until it signals.
+  let waits = 0;
+  const seen = (r) => !!place && r.seenV > r.seenU && r.seenWaits === waits && ((r.seenAt - place.at()) | 0) > 0 && !r.gpuWrote && !r.held?.length;
+  const saw = (r, u, v, head) => {
+    if (!place) return;
+    // (beside or over a range seen before and still good: both, as of the older look)
+    if (seen(r) && u <= r.seenV && r.seenU <= v && (r.seenU < u || r.seenV > v)) { r.seenU = Math.min(r.seenU, u); r.seenV = Math.max(r.seenV, v); return; }
+    r.seenU = u; r.seenV = v; r.seenAt = head; r.seenWaits = waits;
+  };
   const changed = (r, u, v) => {
+    const head = place ? place.head() : 0;   // (before the first byte is looked at)
     g.refresh();
-    if (!r.shadow) { r.shadow = copies.alloc(r.size); sendKept(r, 0, r.size); r.cmpAt = submits; r.cmpU = 0; r.cmpV = r.size; return; }
+    if (!r.shadow) { r.shadow = copies.alloc(r.size); sendKept(r, 0, r.size); r.cmpAt = submits; r.cmpU = 0; r.cmpV = r.size; saw(r, 0, Math.ceil(r.size / 4) * 4, head); return; }
     [u, v] = word4(r, u, v - u);
     if (submits && r.cmpAt === submits && r.cmpU <= u && v <= r.cmpV) return;
     const sh = r.shadow, ga = g.gp(r.backing);
@@ -129,9 +156,17 @@ export function sentBook({ memory, wide, g, log, write = null, verify = false })
     }
     if (r.cmpAt === submits && u <= r.cmpV && r.cmpU <= v) { r.cmpU = Math.min(r.cmpU, u); r.cmpV = Math.max(r.cmpV, v); }
     else { r.cmpAt = submits; r.cmpU = u; r.cmpV = v; }
+    saw(r, u, v, head);
   };
 
-  const sendPart = (r, u, v) => { if (v - u >= 65536 && compares(r)) changed(r, u, v); else send(r, u, v); };   // (large: compared first)
+  const sendPart = (r, u, v) => {   // (large: compared first)
+    // (an upload heap's: what a compare saw is on the GPU, for every list published before that compare began)
+    if (r.shadow && r.flags & UPLOAD && seen(r)) {
+      if (u >= r.seenU && v <= r.seenV) { stats.again += v - u; return; }
+      if (u >= r.seenU && u < r.seenV) { stats.again += r.seenV - u; u = r.seenV; } else if (v > r.seenU && v <= r.seenV) { stats.again += v - r.seenU; v = r.seenU; }
+    }
+    if (v - u < 65536) send(r, u, v); else if (compares(r)) changed(r, u, v); else { if (r.flags & UPLOAD) r.larges = (r.larges ?? 0) + 1; send(r, u, v); }
+  };
 
   // ---- SW_GPU_VERIFY ----
   // buffers with blocks that differed: r.pend, a block's first byte -> the frame it was noted. (By the block, as writes
@@ -179,14 +214,21 @@ export function sentBook({ memory, wide, g, log, write = null, verify = false })
   // whether all of a buffer is current (a static one after its first frame): nothing any work reads of it is to be sent
   // (asked without `sends`: r.unsent is there only on a buffer for which that is true, and the flags it asks never change)
   const settled = (r) => r.unsent === 0 && !r.held?.length && !verify;
+  // A block with bytes the GPU wrote (held): the rest of it, [a, e), is sent as it is, and the block marked once every
+  // part of it was looked at (`upload`: a range read is of whole blocks, so all its parts are in it). It is current then as
+  // any other: a hold ends only by a report, which marks its blocks. (These parts were sent again in each segment that
+  // read them: Metro Exodus keeps instances the GPU writes among its own in a buffer of 465 MiB, and 2,500 parts of
+  // about 128 bytes went each frame, each a copy of its own for the browser's GPU process)
+  const edges = []; let nEdges = 0;
+  const edge = (r, k, a, e) => { if (r.sentMap[k]) { if (verify && r.shadow) check(r, a, e); return; } sendPart(r, a, e); edges[nEdges++] = k; };
   // [x, y) of a buffer whose sent bytes are kept, held by nothing: its blocks that are not current sent, and marked so
   const blocks = (r, x, y) => {
     const m = r.sentMap, size4 = Math.ceil(r.size / 4) * 4, full = r.full, fast = !(verify && r.shadow);   // (fast: no current run to check)
-    // the blocks wholly in [x, y) (the last block: to the buffer's end); a part of one beside held bytes is sent as it is
+    // the blocks wholly in [x, y) (the last block: to the buffer's end); a part of one beside held bytes: `edge`
     const b0 = Math.ceil(x / BLOCK), b1 = y >= size4 ? m.length : Math.floor(y / BLOCK);
-    if (b0 >= b1) { sendPart(r, x, y); return; }
-    if (x < b0 * BLOCK) sendPart(r, x, b0 * BLOCK);
-    if (b1 < m.length && b1 * BLOCK < y) sendPart(r, b1 * BLOCK, y);
+    if (x < b0 * BLOCK) edge(r, b0 - 1, x, Math.min(y, b0 * BLOCK));
+    if (b1 < m.length && b1 >= b0 && b1 * BLOCK < y) edge(r, b1, b1 * BLOCK, y);
+    if (b0 >= b1) return;
     let run = -1, last = -1, cur = -1;   // (the run of blocks to send: its first and its last not current; cur: a run of current ones, checked)
     for (let k = b0; k < b1; k++) {
       // (a whole group all current is passed; one with none current is a run's 64 blocks at once)
@@ -205,6 +247,8 @@ export function sentBook({ memory, wide, g, log, write = null, verify = false })
   return {
     copies, stats, sends, compares, count, send, changed,
     submit() { submits++; },
+    // the queue waited for a fence that no GPU_R_SIGNAL writes: the CPU does
+    waited() { waits++; },
     // a buffer is made: with SW_GPU_VERIFY, the copy of what the GPU has of it (zeros, as a new GPU buffer is)
     created(r) {
       if (r.dim === 0) { const b = stats.buffers; r.gpuBytes = Math.ceil(r.size / 4) * 4 + (r.flags & CBV_TAIL ? 65536 : 0); b.n++; b.bytes += r.gpuBytes; b.most = Math.max(b.most, b.bytes); }
@@ -221,7 +265,9 @@ export function sentBook({ memory, wide, g, log, write = null, verify = false })
       if (!r.sentMap) r.sentMap = (r.unsent = Math.ceil(r.size / BLOCK), r.full = new Uint16Array(Math.ceil(r.unsent / GROUP)), new Uint8Array(r.unsent));
       if (settled(r)) return;
       const A = a - a % BLOCK, E = Math.min(Math.ceil(r.size / 4) * 4, Math.ceil(e / BLOCK) * BLOCK);
-      if (r.held?.length) for (const [x, y] of rangesPart(r.held, A, E, false)) blocks(r, x, y); else blocks(r, A, E);
+      if (!r.held?.length) { blocks(r, A, E); return; }
+      nEdges = 0; for (const [x, y] of rangesPart(r.held, A, E, false)) blocks(r, x, y);
+      for (let i = 0; i < nEdges; i++) setBlocks(r, edges[i], edges[i] + 1, 1);
     },
     settled,
     // whether an upload of [off, off + n) would send nothing: every block of it was sent and not written since
@@ -233,14 +279,19 @@ export function sentBook({ memory, wide, g, log, write = null, verify = false })
     },
     // guest bytes of a buffer written here, not on the GPU: its GPU copy is older
     stale(r, off, n) {
-      r.cmpAt = 0;
+      r.cmpAt = 0; if (r.flags & UPLOAD) r.seenU = r.seenV = 0;
       const a = Math.floor(off / 4) * 4, e = Math.min(Math.ceil(r.size / 4) * 4, Math.ceil((off + n) / 4) * 4), m = r.sentMap;   // (word4's, no array made)
       if (m) setBlocks(r, Math.floor(a / BLOCK), Math.min(m.length, Math.ceil(e / BLOCK)), 0);
       if (r.pend) for (const b of r.pend.keys()) if (b < e && b + BLOCK > a) r.pend.delete(b);
       if (r.said) for (const b of r.said) if (b < e && b + BLOCK > a) r.said.delete(b);
     },
     // the front end reports a write of the app's (GPU_L_BUFFER_HOME)
-    reported(r, off, n) { if (r.flags & REPORTED) r.reported = true; if (verify) { r.reportAt = stats.frames; r.reportFrom = off; r.reportBytes = n; } this.stale(r, off, n); },
+    reported(r, off, n) { if (r.flags & REPORTED) r.reported = true; if (verify) { r.reportAt = stats.frames; r.reportFrom = off; r.reportBytes = n; }
+      if (!seen(r)) { this.stale(r, off, n); return; }
+      const e = off + n, u = r.seenU, v = r.seenV; stats.seen++;   // (what a compare has seen of it stays current)
+      if (off < u) this.stale(r, off, Math.min(e, u) - off);
+      if (e > v) { const a = Math.max(off, v); this.stale(r, a, e - a); }
+    },
     // the GPU writes a buffer the app cannot read: what it writes is held on the GPU, so its copy would be old
     gpuWrote(r) { r.gpuWrote = true; },
     present() {

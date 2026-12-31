@@ -2,7 +2,7 @@
 import { serveObject } from "./bucket.ts";
 import { cataloguePage } from "./catalogue.ts";
 import { targetOf } from "./paths.ts";
-import { plain, withIsolation } from "./respond.ts";
+import { plain } from "./respond.ts";
 import { storeHome, storePage } from "./store.ts";
 
 export interface Env {
@@ -24,7 +24,7 @@ export default {
         return (
           (await storeHome(request, env.BUCKET)) ??
           (await cataloguePage(request, env.BUCKET, "/catalogue/")) ??
-          withIsolation(await env.ASSETS.fetch(request))
+          plain(404, "Not found")
         );
 
       case "catalogue":

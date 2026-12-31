@@ -5,7 +5,7 @@
 // module), so a text function says it failed, as do shapes that are not done, once in the log. Regions are real.
 #include "rt.h"
 
-enum { SCREEN_W = 1920, SCREEN_H = 1080 };   // desktop.c's
+#include "screen.h"
 enum { T_DC = 1, T_BITMAP, T_FONT, T_BRUSH, T_PEN, T_REGION };
 enum { STOCK = 0x80000000u, FIRST = 0x05050000, OBJECTS = 4096, HDC_SCREEN = 0x01010000 };
 typedef struct { s32 l, t, r, b; } Box;
@@ -213,6 +213,12 @@ IMP(gdi32, GetObjectW) {
   if (!out) { RET(n); return; }
   if (size < n) { if (o->type != T_FONT) { RET(0); return; } n = size; }
   memcpy((void *)GP(out), d, n); RET(n);
+}
+IMP(gdi32, GetObjectA) {   // the same, but for a font, whose name is narrow (LOGFONTA, 60 bytes)
+  Gdi *o = get(ARG(0), T_FONT); if (!o) { imp_gdi32_GetObjectW(c); return; }
+  u32 size = (u32)ARG(1); u8 d[60] = {0}; memcpy(d, o->logfont, 28); for (int i = 0; i < 31; i++) d[28 + i] = o->logfont[28 + 2 * i];
+  if (!ARG(2)) { RET(60); return; }
+  if (size > 60) size = 60; memcpy((void *)GP(ARG(2)), d, size); RET(size);
 }
 
 // ---- drawing ----

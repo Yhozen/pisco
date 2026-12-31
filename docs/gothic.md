@@ -4,14 +4,18 @@ A 64-bit Windows game of 2025 on Unreal Engine 5.4.3, by Alkimia Interactive for
 Gothic, GOG's build 1.1. It is the first Unreal Engine 5 game PISCO runs. This page says what the game is made of, what
 it asked of PISCO, what was measured, and what is not known.
 
-It plays: the first conversation, the first quest, walking about, saving, and going on from the save. The machine is an M1 with 16 GB; every picture and speed here is from headless Chrome on its own
+It plays: the first conversation, the first quest, walking about, saving, and going on from the save. A person played it
+on into the mine (2026-12-27). The machine is an M1 with 16 GB; every speed here is from headless Chrome on its own
 graphics card. The game's files, shaders and disassembly stay outside the repository: this page holds names, counts and
 sizes only.
 
+What held up the work, and what the next port should do sooner: [what-slows-a-port.md](what-slows-a-port.md).
+
 ## The files
 
-Installed, it is 2,390 files, 9,114,621,238 bytes; 7,661,212,320 of them are one archive, `G1R-Windows.ucas`. Every file
-had the MD5 that GOG's installer gives for it. The programs:
+Installed, it is 7,566 files, 11,024,649,389 bytes; 7,661,212,320 of them are one archive, `G1R-Windows.ucas`. Every file
+had the MD5 that GOG's installer gives for it, but two, which are empty. (This page said 2,390 files before 2026-12-29:
+that copy lacked the German, Polish and Russian voices and the installer's other set-ups.) The programs:
 
 | File | Size | What | Choice |
 |---|---|---|---|
@@ -32,13 +36,32 @@ what a PC without its client is told; the wrapper then says by itself that the g
 
 [recipes/gothic-nyras-prologue](../recipes/gothic-nyras-prologue/recipe.toml) holds the choices above, and:
 
-- `-dx11`: Direct3D 11 with shader model 5. The game's Direct3D 12 path was not tried.
+- `-dx11`: Direct3D 11 with shader model 5, which a browser can draw. Direct3D 12 runs on the native host ([below](#direct3d-12)).
 - `processors = 8` ([below](#the-crash-that-came-rarely)).
 - wasm64, the C in 160 files, and `-enable-gvn-memdep=false`: with it a file of 30 MB compiles in 46 seconds, without it
   not in 420.
 
-The installed folder is not pinned yet, and `pisco build` has not made the image: the runs here are of a module built with
-the same choices.
+- `[code] load` by whole paths: the engine keeps FMOD, Ogg Vorbis, Steamworks and its plugins' DLLs in folders of their
+  own, none beside the exe.
+
+`pisco build` makes the image in 20 minutes on an M1 with 4 jobs, 15 of them for the C (2026-12-28): 9.1 GB of files, most
+of it one data file of 7.66 GB, and a module of 510 MB. An image holds a second copy of the app's files, so the build took
+13.6 GB of the disk at most, 2.7 GB of it the cache. The installed folder it was made from lacked the voices of the other
+languages.
+
+The recipe names the game's two folders, `Engine` and `G1R`, and the C++ runtime's set-up, 7,404 files and 10,906,052,985
+bytes, and holds their digest (2026-12-29). What GOG's installer puts beside them is left out, so its uninstaller and
+lists do not change the digest; nor does playing, because the game keeps its saves and settings in the person's own
+folders. Built from that whole folder, the image is 11.4 GB, its module is the same to the byte as the day before, and the
+build took 14.2 GB of the disk with its cache. It opens, and "Continue" loads a save up to the game's "Press any key"; the
+Mac was in use, and the run was ended there for want of memory.
+
+The first image was opened with `pisco open` in headless Chrome on the M1's graphics card. On a first visit the menu comes, and
+a new game reaches the first camp. The game then runs at the settings it picks by itself, the highest at 1920x1080, and the
+tab and the GPU process held 15.9 GB together when the run was ended, on a Mac with 16 GB. With medium settings at 1280x720,
+kept from an earlier run, "Continue" loads a save at the mouth of the mine: 23.9 frames a second standing, 19.0 while
+walking, no error of WebGPU's, 14.9 GB for the two. "Save Game" keeps a new save. The runs below are of modules built
+by hand with the same choices.
 
 ## The lift
 
@@ -76,10 +99,15 @@ Each is a change of its own in the [changelog](../changelog/README.md), and none
 
 The three opening films with their sound, the menu with its music, a new game, the two pages of text, and the first camp.
 Diego comes up to the player and talks, with the camera's cuts, moving faces, subtitles and answers to choose from (the
-number keys choose, Space skips a line). His last answer brings the first quest, "A Place to Sleep"; he walks away and the
-player goes where they like. The quest log, picking a thing up, the pause menu and "Save Game" work; the save (480 KB) is
-kept by the browser, and in a new page "Continue" goes on from it. The menu is there about 35 seconds after the page is
-opened.
+number keys choose, the right mouse button skips a line, and Space takes the first answer). His last answer brings the
+first quest, "A Place to Sleep"; he walks away and the player goes where they like. The quest log, picking a thing up, the
+pause menu and "Save Game" work; the save (480 KB) is kept by the browser, and in a new page "Continue" goes on from it.
+The menu is there about 35 seconds after the page is opened.
+
+Further on (2026-12-28, headless Chrome on the M1, the keys and the mouse sent by a script, one run of 37 minutes with no
+error of WebGPU's): the way on from the mouth of the mine, the conversations with Ratford and with Drax, the quest
+"Scavenger Hunt", a sword picked up, worn and used, and the first fight, three scavengers killed beside Drax. That ends
+the hunt and brings the quest "Finding Jorik". A fight lost shows "Game Over", and a save loads from there.
 
 ## The crash that came rarely
 
@@ -160,13 +188,173 @@ from 10.4 a frame to 0.4, the pieces to 1.7, and the buffers' memory from 463.1 
 19.7 to 19.8, because the graphics card is the limit there. With the full-screen draws left out a frame took 37.5 ms and
 takes 34.7; with every draw left out 27.8 and 24.8.
 
+While the game waits for last frame's counts it asks for them in a loop. The thread that asks sleeps between two asks now,
+1 ms at most ([ezengine.md](ezengine.md), "Queries, without waiting"). At one place of one save, at 1280x720, medium settings,
+on an M1:
+
+| medians of seven laps and more | a frame | the page and the game together | Chrome's GPU process |
+|---|---|---|---|
+| the thread asks without a pause | 49.9 ms (49.4 to 51.1) | 332 % of a processor core | 64 % |
+| it sleeps between two asks | 50.5 ms (50.3 to 51.4) | 283 % | 61 % |
+
+It was one run of a trial build of 2026-12-25, in which the runtime switched between the two ways every 200 frames. The trial
+build had other changes too, to the page as well; the game was not measured with this change alone. The Mac did other work in
+the background, which fell on both ways alike. About 22 ms of each frame are slept. The frame
+rate is the same within the spread of the laps: the graphics card is the limit.
+
+A lamp or a fire throws its shadows into a cube of six faces, 512 pixels each, which the game draws with one draw a mesh. Since
+2026-12-25 they are drawn in one pass and not in six ([spec](spec/shaders.md#a-layer-of-the-target)). In the first
+conversation, at 1280x720 and medium settings on an M1, in one run that switched between the two ways, twice each:
+
+| | frames a second | the GPU's time a frame |
+|---|---|---|
+| a pass a face | 12.6 and 12.7 | 70 ms |
+| one pass over a strip | 16.1 and 16.6 | 53 ms |
+
+Two whole builds were compared on 2026-12-27 at the same view of the first conversation, at 1280x720 and medium settings, one
+run each: 12.4 frames a second with the build of 2026-12-25, 16.3 with main at `e7c9ffd6`. The longest stop was 3.4 s and
+is 2.6. Both had the shaders of earlier runs beside the game.
+
+A first visit was measured on 2026-12-28: a browser that had never run the game and had no compiled shaders of the system's, the
+shaders and the record of earlier runs beside the game, 1280x720 and medium settings, an M1. A save at the mouth of the mine is loaded
+and the tunnel walked, 33 s by the same steps. The record has 1,647 pipelines, 129 of them compute pipelines, which it has
+since that day ([rendering.md](rendering.md#pipelines)). By turns, with those lines and without, from the click on
+Continue to the end of the walk:
+
+| | frames over 250, 500 and 1,000 ms | the longest | waited for pipelines |
+|---|---|---|---|
+| without | 15, 6, 2 | 4.9 s | 10.4 s |
+| with | 1, 1, 1 | 1.5 s | 0.6 s |
+| without | 13, 4, 1 | 5.0 s | 8.7 s |
+| with | 2, 2, 1 | 1.6 s | 0.9 s |
+
+The walk ran at 23.5 and 22.9 frames a second with them, 18.2 and 19.8 without; the ways differed by a few steps, so these four
+say less than the table. Making the pipelines ahead took 109 and 113 s with them, 103 and 105 without, while the game
+started. 88 recorded pipelines had a shader without a translation beside the game: 77 were not used in these places (they
+came from a run with other settings), and 11 need a vertex shader joined to a geometry shader, two pairs, whose translations could not be
+shipped. They can since ([rendering.md](rendering.md#pipelines)). Four more first visits, by turns, the frame in which
+the world appears:
+
+| | that frame | of it for pipelines |
+|---|---|---|
+| without the pairs | 1,715 and 1,556 ms | 523 and 319 ms |
+| with them | 1,343 and 1,417 ms | none |
+
+What is left of it is the game's own work and the page's. The two runs with the pairs also stopped for 0.4 to 1.5 s twice each, near the end of
+the walk, for compute pipelines that neither record had: the walk that made the record did not pass there.
+
+Two whole builds were compared the same way the same day, by turns: main at `e7c9ffd6` with 1,079 shaders and a record of
+1,391 pipelines, all of them draws', and main at `926bea3e` with what longer walks recorded, 1,261 shaders and
+1,606 pipelines, 155 of them compute pipelines:
+
+| | frames over 250, 500 and 1,000 ms | the longest | waited for pipelines | frames a second in the walk |
+|---|---|---|---|---|
+| `926bea3e` | 3, 1, 1 | 1.3 s | 0.3 s | 23.7 |
+| `e7c9ffd6` | 26, 12, 4 | 5.8 s | 21.0 s | 9.5 |
+| `926bea3e` | 1, 1, 1 | 1.5 s | none | 24.0 |
+| `e7c9ffd6` | 15, 8, 4 | 5.9 s | 16.4 s | 13.8 |
+
+Making the pipelines ahead took 117 s at that first start, and 86 s with the older record; about 16 s where the system
+had compiled the shaders before. A place that no recorded walk passed can still stop a first visit.
+
+When a draw meets a pipeline state for the first time, the page looks through the rest of the frame's list for pipelines to
+ask for ahead ([rendering.md](rendering.md#pipelines)), also when nothing is missing. In a walk into the mine and two
+turns of the camera there, 40 s, it did so 203 times, each time with nothing missing: 138 ms in all, 3.7 ms at the
+most in one go. That is too little to change.
+
+In the mine the graphics card stood idle for 5 to 10 ms of each frame. The game waits for last frame's occlusion counts,
+and on a Mac Chrome held them back while it put a new picture on the screen. A frame's work is sent in pieces of 20 passes now
+and the counts come in time: at five views in and around the mine 22 to 28 frames a second in place of 21 to 26, 6 to
+15 % more. At the first camp, where the card is busy for most of the frame, it is 4 to 6 %
+([rendering.md](rendering.md#a-list-in-pieces)).
+
+The engine says of most of its render targets that a shader may write them, which on this card costs each of them its
+compression. Those no shader has written are made without that now: 0.6 to 2.8 ms less work for the card in each frame, of 33 to
+85 ms ([rendering.md](rendering.md#a-target-no-shader-writes)).
+
+The engine makes about 110 tiny buffers a frame for its small meshes and lets them go again. They are parts of larger ones
+now, and the page's thread stops half as often for its garbage: 6 times in 130 s in the mine, where it was 11, some
+25 to 35 ms each on an M1 ([rendering.md](rendering.md#the-pages-garbage)).
+
 The game does its benchmark again at each start until its settings file says `IsInstallationInitialized=True`. Whether the
 game sets that by itself after a normal first start was not seen yet.
 
+## Direct3D 12
+
+The game's own default is Direct3D 12 with shader model 6 (2026-12-30). There Unreal Engine draws with Nanite, Lumen and virtual shadow
+maps, which its Direct3D 11 path has not. The native host runs that ([native-host.md](native-host.md)); a browser's WebGPU has no 64-bit
+atomics on textures. The PC is an RTX 5080 Laptop with a Core Ultra 9 290HX Plus and Windows 11, the picture 2560x1600. The game picks
+the preset "Gothic" there by itself; "Alkimia Overdose" is the one above it, "High" the one below.
+
+**Against the real game** on the same PC, from the same save in the first camp, turned to the same six views. Each picture is cut into
+16x10 cells, and the number is how far a cell's brightness is from the real one's:
+
+| preset | a cell differs by | all of the picture |
+|---|---|---|
+| High | 3.9 to 5.6 % | 99 % as bright |
+| Gothic | 3.3 to 5.7 % | 98 to 102 % |
+| Alkimia Overdose | 3.3 to 4.0 % | 99 to 102 % |
+
+Two pictures of the real game are 1.9 to 12.8 % from each other: torches flicker and smoke drifts. In 12 more pictures of ours at "Gothic" a cell
+differed by 3.5 to 8.0 %. One, at the first start of a new build, was 15 % too bright, and the next start was not; why is not known.
+
+**The speed** in that camp, in frames a second, from 57 to 65 s after the start:
+
+| preset | ours | the real game |
+|---|---|---|
+| High | 33 to 34.5 | 52.3 |
+| Gothic | 28.2 to 29.1 | 44.7 to 45.2 |
+| Alkimia Overdose | 11.9 to 12.9 | 16.9 (another recording, by a person who played) |
+
+It is the same after four minutes. What makes the difference:
+
+- **Power.** The laptop has about 140 to 160 W for the processor and the GPU together. The real game takes 38 W on the processor and gives the
+  GPU 95 W. Ours takes 90 to 97 W on the processor, and the GPU gets 63 W and runs at 1.6 GHz, not 1.8. With seven busy threads beside it the real
+  game keeps its 95 W; so the firmware gives the GPU its power where the processor needs little, and not otherwise. With the
+  processor's clock held at 4.1 GHz ours makes 32.9 and 33.2 frames a second in the camp, where it makes 28.6 to 28.8 without; it then loads more slowly.
+- **The processor's work** is 5.4 cores: about 3.1 are the app's own code, spread over hundreds of functions, 2.3 the back end's and the driver's.
+- **The GPU's work** is about a quarter more cycles a frame than the real game's, and evenly so: with the fog off, with the shadows off, and
+  with both.
+
+What was tried and gave nothing (under 2 %): reading buffers in whole vectors, no index checks and no robust access, copies of buffers without a wait
+between them, lists in pieces, other limits of the WebAssembly compiler, no bounds checks in it, 5 processors in place of 8, Windows' efficiency mode for
+the threads. Of 319 waits between dispatches a frame that the app asks for, wgpu adds one.
+
+**What it asked for:**
+
+- **Shaders translated while it runs.** The engine makes most of its shaders as it meets a material, and a set translated before never had them
+  all. Their draws and dispatches were left out: black shadows at "Alkimia Overdose", surfaces without their material, and ghosts behind all that moved,
+  as the pass that says how far a pixel moved was missing. The native host translates them now
+  ([native-host.md](native-host.md#shaders-translated-as-an-app-runs)).
+- **Nanite.** The engine turns it on where a device says that it has 64-bit atomics on typed textures (`D3D12_FEATURE_D3D12_OPTIONS11`). Until
+  the evening of 2026-12-30 ours did not, and the game drew its simple meshes; this page said otherwise.
+- **Dispatches side by side.** Nanite has hundreds of them write one texture. wgpu has each wait for the last.
+- **Geometry shaders that make triangles**, for the fog: each triangle into as many slices of Unreal's fog volume as it touches. 20 draws a frame
+  were left out before. The fog takes 7 ms of the GPU in ours, and 5.6 ms in the real game.
+- **Elements of 16 bits written by a pixel shader.** Lumen sorts its distance fields into a grid so. Nothing was written, the grid was
+  empty, and the bounced light at "Alkimia Overdose" was too warm: a cell was 23 % from the real one's.
+- **The GPU's memory.** At "High" and below the engine makes its textures' room smaller by what the adapter says it has. We said 4 GiB always, and they
+  stayed blurred. The native host tells the real figure (`SW_GPU_MEMORY`).
+- **A draw that reads the level it draws into**, once while it loads: it reads a copy.
+- **A shift that keeps the sign.** Lumen marks a light that has shadows with `(x >> 31) & 16384`. naga 31 makes an unsigned shift of it where
+  the type is unsigned, and dxil-spirv writes every integer so. No light had shadows in the bounced light then, and the sun lit the
+  bottom of the canyon: brown walls, where the real ones are blue from the sky. 453 of the shaders had such a shift that
+  mattered. (None of 20,000 of Metro Exodus Enhanced Edition's has.)
+- **160,000 groups in one dispatch.** The engine builds its field of distances with them. wgpu makes a dispatch of more than 65,535 a side
+  nothing, and Direct3D's documentation has the same limit, but the game asks for it. The field stayed full of holes.
+- **The geometry shader of the colour table**: it passes its triangle on and chooses the slice. Without it every picture was black. Another
+  gives its triangle to each of the 6 faces of a cube.
+- **64-bit atomics on a texture**: Nanite's depth and triangle in one number.
+- What a device says it can do, down to where the answer stands: feature level 12_1, shader model 6.6, waves, 64-bit integers.
+
+**To run it**, as [the Enhanced Edition](metro-exodus-enhanced.md#run-it), with `-dx12` and the game's DLLs in `LOAD`; the Visual C++ ones in
+`SW_DLLS`. Shaders without a translation beside the
+game are translated as it runs; `SW_SHADER_STORE=<folder>` keeps them for the next run.
+
 ## What is not known
 
-- Anything past the first camp.
+- Anything past the start of the quest "Finding Jorik": the demo was not played to its end.
 - Its pictures were not compared with Windows'. Five of 1,200 made-up pixel shaders give another picture on the M1's
   graphics card than on the reference (`tools/diffcheck`).
 - Its sound was recorded and measured, not compared with Windows'.
-- Direct3D 12.
+- On Direct3D 12: anything past the first camp, the presets "Low" and "Medium", and why the GPU needs a quarter more cycles.

@@ -25,13 +25,15 @@ const SWZ = 'xyzw';
 const KIND = { 1: 10, 2: 1, 3: 2, 4: 3, 5: 4, 6: 5, 7: 6, 8: 7, 9: 8, 10: 9, 11: 11, 12: 12 };
 // The most storage buffers a stage may have before some are read through textures: what Chrome's adapters offer (10 on
 // Metal), so that a translation is the same for every device
+const SAT1 = 'fn _sat1(v: f32) -> f32 { return select(saturate(v), 0.0f, (bitcast<u32>(v) & 0x7fffffffu) > 0x7f800000u); }';   // (Direct3D's saturate of a NaN is 0)
+export const CB_ROWS = 4096;   // (rows of 16 bytes: 64 KiB, the largest constant buffer of Direct3D and the least WebGPU binds)
 const MAX_STORAGE = 10;
 export const ROW_TEXELS = 4096;   // (a buffer read through a texture: rgba32uint texels, this many a row)
 const f32 = new Float32Array(1), u32 = new Uint32Array(f32.buffer);
 const hex = (v) => `0x${(v >>> 0).toString(16)}u`;
 
 // ---- the container ----
-function chunks(b) {
+export function chunks(b) {
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   if (b.length < 32 || dv.getUint32(0, true) !== 0x43425844) throw new Error('not a DXBC container');
   const n = dv.getUint32(28, true), out = {};
@@ -41,7 +43,7 @@ function chunks(b) {
   }
   return out;
 }
-function signature(c, tag) {
+export function signature(c, tag) {
   if (!c) return [];
   const dv = new DataView(c.buffer, c.byteOffset, c.byteLength), n = dv.getUint32(0, true), off = dv.getUint32(4, true);
   const wide = tag.endsWith('1'), five = tag === 'OSG5', size = wide ? 32 : five ? 28 : 24, out = [];
@@ -53,6 +55,15 @@ function signature(c, tag) {
     out.push({ name, index, sysval, type: [null, 'u', 'i', 'f'][type] || 'f', register, mask, rw });
   }
   return out;
+}
+// Whether a pipeline with a hull and a domain shader can be drawn without them: its vertex shader makes a position, and
+// everything its pixel shader reads, in the registers it reads it from (bytes: the two containers; no pixel shader: null)
+export function drawnFlat(vs, ps) {
+  const of = (b, a, b1, five) => { const c = chunks(b); return signature(c[a] || c[b1] || (five && c.OSG5), c[a] ? a : c[b1] ? b1 : 'OSG5'); };
+  if (!isDxbc(vs) || (ps && !isDxbc(ps))) return false;
+  const made = of(vs, 'OSGN', 'OSG1', true);
+  if (!made.some((e) => e.sysval === 1)) return false;   // (SV_Position)
+  return !ps || of(ps, 'ISGN', 'ISG1').every((e) => e.sysval || !e.rw || made.some((m) => m.register === e.register && m.index === e.index && m.name.toUpperCase() === e.name.toUpperCase() && !(e.rw & ~m.mask)));
 }
 
 // ---- the tokens ----
@@ -122,6 +133,29 @@ export const texelWords = (name, binding, atomic) => [`@group(3) @binding(${bind
   `fn ${name}_at(p: vec3<u32>) -> u32 { return select((p.z * ${name}_size.y + p.y) * ${name}_size.w + p.x, arrayLength(&${name}) - 1u, any(p >= ${name}_size.xyz)); }`];
 export const texelSize = (register) => ({ kind: 'uavsize', space: 0, register, count: 1, resourceKind: 0, group: 3, binding: 64 + register });
 
+// The same texture as one, for a device with atomics on textures (the native host's: small, of 32 bits; large, of 64): no copies
+// to and fro. Such an atomic gives nothing back there, so a shader that takes what one gives keeps its words, and a signed
+// one's or an exchange has none. Returned: { code, info }, the given ones where nothing changes
+export function texelsOnTexture(code, info, { small, large }) {
+  const RK = { 2: '2d', 4: '3d', 7: '2d_array' }, AT = { '2d': 'p.xy', '3d': 'p', '2d_array': 'p.xy, p.z' }, OPS = { max: 'Max', min: 'Min', add: 'Add', and: 'And', or: 'Or', xor: 'Xor' }, done = new Set();
+  for (const r of info.resources) {
+    if (!r.texels || !(r.wide ? large : small) || !RK[r.resourceKind]) continue;
+    const n = `u${r.binding}`, used = Array.from(code.matchAll(new RegExp(`^fn ${n}_(\\w+)\\(`, 'gm')), (m) => m[1]), ops = used.filter((w) => !['at', 'load', 'store', 'dims'].includes(w));
+    if (ops.some((w) => !OPS[w] || (r.wide && w !== 'max' && w !== 'min'))) continue;
+    // (each call: its result has a name nothing in the rest of the function says again)
+    const calls = ops.length ? [...code.matchAll(new RegExp(`^(.*)\\b${n}_(?:${ops.join('|')})\\(`, 'gm'))].filter((m) => !m[1].startsWith('fn ')) : [];
+    if (calls.some((m) => { const name = /^\s*let (\w+) = $/.exec(m[1])?.[1]; if (!name) return !/^\s*_ = $/.test(m[1]); const end = code.indexOf('\n}\n', m.index); return new RegExp(`\\b${name}\\b`).test(code.slice(m.index + m[0].length, end < 0 ? undefined : end)); })) continue;
+    const dim = RK[r.resourceKind], at = AT[dim], [T, zero] = r.wide ? ['u64', '0lu'] : ['u32', '0u'];
+    code = code.replace(new RegExp(`^@group\\(3\\) @binding\\(${r.binding}\\) var<storage, read_write> ${n}: .*$`, 'm'), `@group(3) @binding(${r.binding}) var ${n}: texture_storage_${dim}<${r.wide ? 'r64uint' : 'r32uint'}, atomic>;`)
+      .replace(new RegExp(`^@group\\(3\\) @binding\\(${64 + r.binding}\\) var<uniform> ${n}_size: .*\\n`, 'm'), '').replace(new RegExp(`^fn ${n}_at\\(.*\\n`, 'm'), '')
+      .replace(new RegExp(`^fn ${n}_(\\w+)\\(.*$`, 'gm'), (x, w) => ({ load: `fn ${n}_load(p: vec3<u32>) -> vec4<${T}> { return textureLoad(${n}, ${at}); }`, store: `fn ${n}_store(p: vec3<u32>, v: vec4<${T}>) { textureStore(${n}, ${at}, v); }`, dims: `fn ${n}_dims() -> vec3<u32> { return ${dim === '3d' ? `textureDimensions(${n})` : `vec3<u32>(textureDimensions(${n}), ${dim === '2d' ? '1u' : `textureNumLayers(${n})`})`}; }` }[w]
+        ?? `fn ${n}_${w}(p: vec3<u32>, v: ${T}) -> ${T} { textureAtomic${OPS[w]}(${n}, ${at}, v); return ${zero}; }`));
+    done.add(r.binding);
+  }
+  if (!done.size) return { code, info };
+  return { code, info: { ...info, resources: info.resources.flatMap((r) => (r.kind === 'uavsize' && done.has(r.binding - 64) ? [] : r.texels && done.has(r.binding) ? [{ ...r, texels: undefined, wide: undefined, atomic: true, ...(r.wide ? { words64: true } : {}) }] : [r])) } };
+}
+
 // ---- typed buffers ----
 // What a typed buffer's view says, in the override tN_view or uN_view of the translation: its format (DXGI_FORMAT) in
 // the low 8 bits, then its place: the bytes from the bound range's start to the view's first element (0 to 255: WebGPU
@@ -156,7 +190,7 @@ export const elementBytes = (d) => typedBytes(d[2]) || d[6] || 4;
 // Typed buffers (their place is an override: typedView) and a texture's texels in words are left alone
 export const FIRST_SHIFT = 330;
 export function viewsAnywhere(code) {
-  const found = Array.from(code.matchAll(/^@group\((\d)\) @binding\((\d+)\) var<storage, (\w+)> ((?:g_)?[tu]\d+): array<(?:u32|atomic<u32>)>;$/gm), ([line, group, binding, access, name]) => ({ line, group, binding: +binding, name, written: access === 'read_write', sized: code.includes(`arrayLength(&${name})`) }))
+  const found = Array.from(code.matchAll(/^@group\((\d)\) @binding\((\d+)\) var<storage, (\w+)> ((?:g_)?[tu]\d+): array<(?:u32|atomic<u32>|vec([24])<u32>)>;$/gm), ([line, group, binding, access, name, of]) => ({ words: +(of ?? 1), line, group, binding: +binding, name, written: access === 'read_write', sized: code.includes(`arrayLength(&${name})`) }))
     .filter((b) => !new RegExp(`\\b${b.name}_(?:view|size)\\b`).test(code));
   if (!found.length) return null;
   let room = MAX_UNIFORM - (code.match(/^@group\(\d\) @binding\(\d+\) var<uniform>/gm) || []).length;
@@ -164,16 +198,18 @@ export function viewsAnywhere(code) {
   if (code.includes('@compute')) room -= (code.match(/ var u\d+: texture_storage_/g) || []).length;
   for (const b of [...found.filter((x) => x.written), ...found.filter((x) => !x.written && x.sized)]) if (room > 0 && b.binding < GEOMETRY_SHIFT) { b.exact = true; room--; }
   const by = new Map(found.map((b) => [b.name, b])), at = new RegExp(`\\b(${found.map((b) => b.name).join('|')})\\[`, 'g');
+  // (a buffer of vectors, a DXIL shader's: its elements are of 2 or 4 words, and so are the words before the view)
+  const firstOf = (n, c) => (by.get(n).words > 1 ? `${n}_first.${c} / ${by.get(n).words}u` : `${n}_first.${c}`);
   const placed = (text) => {
     let out = '', from = 0;
     for (let m; at.lastIndex = from, (m = at.exec(text));) {
       const open = at.lastIndex; let i = open, deep = 1; for (; deep; i++) deep += text[i] === '[' ? 1 : text[i] === ']' ? -1 : 0;
       const index = placed(text.slice(open, i - 1)), n = m[1];
-      out += text.slice(from, open) + (by.get(n).exact ? `_within(${n}_first.x, ${index})]` : `(arrayLength(&${n}) & 63u) + (${index})]`); from = i;
+      out += text.slice(from, open) + (by.get(n).exact ? `_within(${firstOf(n, 'x')}, ${index})]` : `(arrayLength(&${n}) & ${64 / by.get(n).words - 1}u) + (${index})]`); from = i;
     }
     return out + text.slice(from);
   };
-  let out = code.replace(new RegExp(`arrayLength\\(&(${found.map((b) => b.name).join('|')})\\)`, 'g'), (x, n) => (by.get(n).exact ? `(arrayLength(&${n}) - ${n}_first.x - ${n}_first.y)` : `(arrayLength(&${n}) & 0xffffffc0u)`));
+  let out = code.replace(new RegExp(`arrayLength\\(&(${found.map((b) => b.name).join('|')})\\)`, 'g'), (x, n) => (by.get(n).exact ? `(arrayLength(&${n}) - ${firstOf(n, 'x')} - ${firstOf(n, 'y')})` : `(arrayLength(&${n}) & 0x${(0x100000000 - 64 / by.get(n).words).toString(16)}u)`));
   out = placed(out);
   const exact = found.filter((b) => b.exact);
   for (const b of exact) out = out.replace(b.line, () => `${b.line}\n@group(${b.group}) @binding(${b.binding + FIRST_SHIFT}) var<uniform> ${b.name}_first: vec4<u32>;`);
@@ -231,15 +267,15 @@ export function toHalf(x) {
 }
 export const typedView = (format, first = 0, tail = 0) => (format & 0xff) | (first << 8) | (tail << 16);
 // why a buffer of a translation (its entry in info.resources) cannot be read or written by a view's format ('': it can;
-// compute: by a compute shader, which is made again to write small elements: smallStores)
-export const typedFault = (b, format, compute = false) => (!TYPED[format] ? 'a format that is not read here: its elements are zeros, and nothing is written'
+// made: by a compute or a pixel shader, which is made again to write small elements: smallStores)
+export const typedFault = (b, format, made = false) => (!TYPED[format] ? 'a format that is not read here: its elements are zeros, and nothing is written'
   : !fits(format, b.texelClass) ? `a format of another type than the shader's (${{ f: 'float', u: 'uint', i: 'int' }[b.texelClass]}): its elements are zeros, and nothing is written`
-  : b.written && bitsOf(format) < 32 && !compute ? 'elements smaller than 4 bytes: they are read, and nothing is written' : '');
+  : b.written && bitsOf(format) < 32 && !made ? 'elements smaller than 4 bytes: they are read, and nothing is written' : '');
 // Where the places are: at a binding of each stage's own, as the stages of a pipeline may share their groups
 export const PLACES = { group: 1, vertex: 480, compute: 480, pixel: 481 }, MAX_PLACES = 12;
 // a typed buffer's place in the shader: `& 0xffu` the first element's byte, `>> 8u` the bytes past the last
 const placeIn = (name, place) => (place === undefined ? `(${name}_view >> 8u)` : `_places[${place >> 2}].${'xyzw'[place & 3]}`);
-// The typed buffers of a compute shader that it writes and whose views have elements of less than 4 bytes, by the
+// The typed buffers of a compute or pixel shader that it writes and whose views have elements of less than 4 bytes, by the
 // overrides of its pipeline (constants: name to value): their names, which smallStores takes
 export const smallWritten = (info, constants) => info.resources.filter((b) => b.texel && b.written && TYPED[constants[b.texel] & 0xff] && bitsOf(constants[b.texel] & 0xff) < 32).map((b) => b.texel.replace('_view', ''));
 // A translation that writes them too. Two threads may write halves of one word, so the buffer is one of atomics here,
@@ -306,6 +342,40 @@ function typedFunctions({ name, cls, atomic, small = false, res }, body, used) {
     out.push(`fn ${name}_store(i: u32, v: vec4<u32>) {`, `  if (i >= ${name}_len()) { return; }`, `  let o = (${place} >> 2u) & 0x3fu;`, `  switch ${name}_view & 0xffu {`, ...lines, '    default: {}', '  }', '}');
   }
   return out;
+}
+
+// The atomics on a buffer's words as functions, for dxil-prep.js, whose calls they are: <name>_<what>(place, value) -> what was
+// there. used: which; args: the place's parameter; at: the word it is; past: the condition that it is none (nothing happens)
+export function atomicFunctions(name, used, args, at, past = '') {
+  const plain = { add: 'atomicAdd', sub: 'atomicSub', min: 'atomicMin', max: 'atomicMax', and: 'atomicAnd', or: 'atomicOr', xor: 'atomicXor', exchange: 'atomicExchange' }, p = `&${name}[${at}]`, none = past ? `if (${past}) { return 0u; } ` : '', out = [];
+  for (const w of used) {
+    const f = `fn ${name}_${w}(${args}`;
+    if (plain[w]) out.push(`${f}, v: u32) -> u32 { ${none}return ${plain[w]}(${p}, v); }`);
+    else if (w === 'inc' || w === 'dec') out.push(`${f}) -> u32 { ${none}return ${w === 'inc' ? 'atomicAdd' : 'atomicSub'}(${p}, 1u); }`);
+    else if (w === 'get') out.push(`${f}) -> u32 { ${none}return atomicLoad(${p}); }`);
+    else if (w === 'set') out.push(`${f}, v: u32) { ${none.replace('return 0u', 'return')}atomicStore(${p}, v); }`);
+    // (a compare and exchange that only fails where the value is another; signed ones as a loop of it: the words are unsigned)
+    else if (w === 'swap') out.push(`${f}, v: u32, c: u32) -> u32 { ${none}let at = ${at}; loop { let r = atomicCompareExchangeWeak(&${name}[at], c, v); if (r.exchanged || r.old_value != c) { return r.old_value; } } return 0u; }`);
+    else if (w === 'imin' || w === 'imax') out.push(`${f}, v: u32) -> u32 { ${none}let at = ${at}; var o = atomicLoad(&${name}[at]); loop { let r = atomicCompareExchangeWeak(&${name}[at], o, bitcast<u32>(${w.slice(1)}(bitcast<i32>(o), bitcast<i32>(v)))); if (r.exchanged) { break; } o = r.old_value; } return o; }`);
+  }
+  return out;
+}
+// The declarations and functions of a DXIL shader's typed buffers (dxil-prep.js), as a DXBC one's: list [{ name, group, binding, cls, atomic,
+// res: its entry in the JSON, used: which of its functions the code calls }]. others: the uniform buffers the shader has or may get
+export function typedParts(stage, list, others) {
+  const head = [], functions = [], notes = [], used = {}, inPlaces = PLACES[stage] !== undefined && others < MAX_UNIFORM && list.length <= MAX_PLACES;
+  list.forEach((x, k) => {
+    const { name, cls, res } = x, u = name[0] === 'u', view = { f: 2, u: 3, i: 4 }[cls] + (u ? 39 : 0);
+    Object.assign(res, { texel: `${name}_view`, texelClass: cls, texelDefault: view, ...(u ? { written: x.used.has('store'), ...(x.used.has('load') ? { loads: true } : {}) } : {}), ...(inPlaces ? { place: k } : {}) });
+    head.push(`@group(${x.group}) @binding(${x.binding}) var<storage, ${u ? 'read_write' : 'read'}> ${name}: array<${x.atomic ? 'atomic<u32>' : 'u32'}>;`, `override ${name}_view: u32 = ${view}u;`);
+    const atomics = x.atomic ? atomicFunctions(name, x.used, 'i: u32', `i + ((${placeIn(name, res.place)} >> 2u) & 0x3fu)`, `i >= ${name}_len()`) : [];
+    functions.push(...typedFunctions(x, [...x.used].map((w) => `${name}_${w}(`).concat(atomics), used), ...atomics);
+    notes.push(`${name}: a typed buffer, its elements by the view's format (the override ${name}_view)`);
+  });
+  const binding = PLACES[stage], places = inPlaces ? { kind: 'places', space: 0, register: 0, count: 1, resourceKind: 0, group: PLACES.group, binding } : null;
+  if (places) head.push(`@group(${PLACES.group}) @binding(${binding}) var<uniform> _places: array<vec4<u32>, ${Math.ceil(list.length / 4)}>;`);
+  if (used.sat) functions.push(SAT1);
+  return { head, functions, places, notes };
 }
 
 // ---- arrays that hold constants ----
@@ -500,6 +570,13 @@ function passedOn(prog, osg) {
 //   triangles  it may make in one of its instances, at most
 //   calls      the vertices a primitive is drawn with
 const VERTICES = { 1: 1, 2: 2, 3: 3 };
+export function trianglesFrom({ vertices, most, instances, emits, cuts, loops, length }) {
+  if (!loops) most = Math.min(most, emits);
+  if (!cuts) length = most;
+  if (length < 3 || length > most || most % length > 2) length = 0;
+  const triangles = length ? Math.floor(most / length) * (length - 2) : Math.max(1, most - 2);
+  return { vertices, length, triangles, instances, calls: 3 * triangles * instances };
+}
 function trianglesOf(prog) {
   const PRIM = { 6: 'lines with their neighbours', 7: 'triangles with their neighbours' }, TOPO = { 1: 'points', 3: 'line strips' };
   const FLOW = new Set([0x02, 0x03, 0x06, 0x07, 0x08, 0x0a, 0x12, 0x15, 0x16, 0x17, 0x1f, 0x30, 0x4c]);   // (what a block of code ends at)
@@ -521,15 +598,38 @@ function trianglesOf(prog) {
   if (!VERTICES[prim]) throw new Error(`a geometry shader of ${PRIM[prim] ?? `primitive ${prim}`}: only one of points, lines or triangles is drawn (WebGPU has no geometry stage)`);
   if (topo !== 5) throw new Error(`a geometry shader that makes ${TOPO[topo] ?? `topology ${topo}`}: only triangle strips are drawn`);
   if (!most) throw new Error('a geometry shader without its greatest number of vertices');
-  if (!loops) most = Math.min(most, emits);
-  if (!cuts) length = most;
-  if (length < 3 || length > most || most % length > 2) length = 0;
-  const triangles = length ? Math.floor(most / length) * (length - 2) : Math.max(1, most - 2);
-  return { vertices: VERTICES[prim], length, triangles, instances, calls: 3 * triangles * instances };
+  return trianglesFrom({ vertices: VERTICES[prim], most, instances, emits, cuts, loops, length });
+}
+// The function a geometry shader calls to emit a vertex: true when the call has what it is for. save: what keeps the outputs
+// as they are now, layer: where the triangle's is written, if it is. The triangle this call has a corner of: from the _first-th emit on. _lead: the layer its first vertex names, which is
+// the triangle's in Direct3D. The strip's second triangle, and every other after it, has its last two corners the other
+// way round, so that its first vertex stays the first and its face the same
+export function emitter(makes, save, layer) {
+  const lead = layer ? `_lead = ${layer}; ` : '', head = ['var<private> _first: u32;', 'var<private> _emitted: u32;', 'var<private> _whole: bool;', ...(layer ? ['var<private> _lead: u32;'] : [])];
+  if (makes.length) return [...head, 'var<private> _want: u32;', `fn _emit() -> bool { ${lead ? `if (_emitted == _first) { ${lead}} ` : ''}if (_emitted == _want) { ${save}} _emitted++; _whole = _emitted > _first + 2u; return _whole; }`];
+  return [...head, 'var<private> _corner: u32;', 'var<private> _since: u32;', 'var<private> _odd: u32;',
+    `fn _emit() -> bool { if (_emitted == _first) { _odd = _since & 1u; ${lead}} if (_emitted - _first == select(select(2u - _odd, 1u + _odd, _corner == 1u), 0u, _corner == 0u)) { ${save}} _emitted++; _since++; if (_emitted == _first + 3u) { _whole = _since >= 3u; return true; } return false; }`];
+}
+// What the entry point of the joined shader says before the geometry shader's: which corner of which triangle a call is
+export function cornerOf({ length, triangles, instances }) {
+  const n = length - 2, t = instances > 1 ? `(call / 3u) % ${triangles}u` : 'call / 3u';
+  if (length === 3) return [`  g__first = (${t}) * 3u;`, '  g__want = g__first + call % 3u;'];
+  if (length) return [`  let t = ${t};`, `  let odd = (t % ${n}u) & 1u;`, `  g__first = (t / ${n}u) * ${length}u + t % ${n}u;`, '  let corner = call % 3u;', '  g__want = g__first + select(select(2u - odd, 1u + odd, corner == 1u), 0u, corner == 0u);'];
+  return [`  g__first = ${t};`, '  g__corner = call % 3u;'];
+}
+// (the functions that read a primitive's vertices, empty: readingVertices)
+export const noVertices = (vertices) => ['var<private> _id: array<u32, 3>;   // (the numbers of the primitive\'s vertices)', 'var<private> _prim: u32;',
+  `fn _primitive(p: u32) -> bool {\n  _prim = p;\n  _id = array<u32, 3>(p * ${vertices}u, p * ${vertices}u + 1u, p * ${vertices}u + 2u);\n  return true;\n}`, 'fn _inputs(id: u32, instance: u32) {\n}'];
+// (both stages' bindings in one: more than WebGPU gives a stage is refused. The vertex shader's are within it)
+export function joinedFits(text, resources, joined) {
+  const count = (re) => (text.match(re) || []).length, too = (n, most, what) => { if (n > most) throw new Error(`a geometry shader that reads ${n} ${what} with its vertex shader: WebGPU has ${most} a stage`); };
+  if (joined.some((b) => b.kind === 'uav')) throw new Error('a geometry shader that writes buffers or textures');
+  too(count(/^@group\(\d\) @binding\(\d+\) var<uniform>/gm), MAX_UNIFORM, 'constant buffers'); too(count(/^@group\(\d\) @binding\(\d+\) var<storage/gm), MAX_STORAGE, 'buffers');
+  too(resources.filter((b) => b.kind === 'sampler').length, MAX_SAMPLED, 'samplers'); too(count(/^@group\(1\) @binding\(\d+\) var \w+: texture/gm), MAX_SAMPLED, 'textures');
 }
 // its declarations and its code beside the vertex shader's: every name of the module `g_`, every binding moved up
-function besideVertex(text, info) {
-  const names = new Set(Array.from(text.matchAll(/^(?:@\w+\([^)]*\) )*(?:var(?:<[^>]*>)?|const|override|fn) (\w+)/gm), (m) => m[1]));
+export function besideVertex(text, info) {
+  const names = new Set(Array.from(text.matchAll(/^(?:@\w+\([^)]*\) )*(?:var(?:<[^>]*>)?|const|override|fn|struct|alias) (\w+)/gm), (m) => m[1]));
   const named = (s) => s.replace(/(?<![.\w])[A-Za-z_]\w*/g, (n) => (names.has(n) ? `g_${n}` : n));
   const resources = info.resources.map((b) => ({ ...b, binding: b.binding + GEOMETRY_SHIFT, vis: VIS_GEOMETRY, ...(b.texel ? { texel: `g_${b.texel}` } : {}) }));
   return { named, resources, text: named(text).replace(/@binding\((\d+)\)/g, (m, n) => `@binding(${+n + GEOMETRY_SHIFT})`) };
@@ -566,7 +666,9 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
     switch (opc) {
       case 0x68: decl.temps = w[1]; break;
       case 0x69: decl.x[w[1]] = w[2]; break;
-      case 0x59: { const o = o0(); decl.cb[o.idx[0].imm] = o.idx[1].imm; break; }
+      // (one read at a row the shader works out is as large as Direct3D's largest, whatever is declared: Direct3D reads what
+      // is bound, and WGSL would hold the row inside the array. docs/spec/shaders.md#the-rows-of-a-constant-buffer)
+      case 0x59: { const o = o0(); decl.cb[o.idx[0].imm] = (t >> 11) & 1 ? CB_ROWS : o.idx[1].imm; break; }
       case 0x5a: { const o = o0(); decl.s[o.idx[0].imm] = { cmp: ((t >> 11) & 0xf) === 1 }; break; }
       case 0x58: { const [o, q] = operand(w, ins.q); const rt = w[q]; decl.t[o.idx[0].imm] = { dim: (t >> 11) & 0x1f, ty: [null, 'f', 'f', 'i', 'u', 'f'][rt & 0xf] || 'f', samples: (t >> 16) & 0x7f }; break; }
       case 0xa1: { const o = o0(); decl.t[o.idx[0].imm] = { dim: 11 }; break; }
@@ -1143,7 +1245,7 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
   if (used.ftou) out.push('fn _ftou(v: vec4<f32>) -> vec4<u32> { return select(select(vec4<u32>(v), vec4<u32>(0xffffffffu), v >= vec4<f32>(4294967296.0f)), vec4<u32>(0u), _nan(v)); }');
   // (Direct3D's saturate of a NaN is 0, its min and max of a NaN and a number the number)
   if (used.sat) out.push('fn _sat(v: vec4<f32>) -> vec4<f32> { return select(saturate(v), vec4<f32>(0.0f), _nan(v)); }',
-    'fn _sat1(v: f32) -> f32 { return select(saturate(v), 0.0f, (bitcast<u32>(v) & 0x7fffffffu) > 0x7f800000u); }');
+    SAT1);
   if (used.minmax) out.push('fn _min(a: vec4<f32>, b: vec4<f32>) -> vec4<f32> { return select(select(min(a, b), a, _nan(b)), b, _nan(a)); }',
     'fn _max(a: vec4<f32>, b: vec4<f32>) -> vec4<f32> { return select(select(max(a, b), a, _nan(b)), b, _nan(a)); }');
   if (used.f32tof16) out.push('fn _f32tof16(v: vec4<f32>) -> vec4<u32> { return vec4<u32>(pack2x16float(vec2<f32>(v.x, 0.0f)), pack2x16float(vec2<f32>(v.y, 0.0f)), pack2x16float(vec2<f32>(v.z, 0.0f)), pack2x16float(vec2<f32>(v.w, 0.0f))); }');
@@ -1166,14 +1268,8 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
   }
   if (strip) out.push('var<private> _want: u32;', 'var<private> _emitted: u32;', `fn _emit() -> bool { ${(arr[2].on ? ['reg'] : os).map((r) => `e${r} = o${r}; `).join('')}_emitted++; return _emitted > _want; }`);
   if (makes) {
-    // (the triangle this call has a corner of: from the _first-th emit on. _lead: the layer its first vertex names, which is
-    // the triangle's in Direct3D. The strip's second triangle, and every other after it, has its last two corners the other
-    // way round, so that its first vertex stays the first and its face the same)
-    const save = (arr[2].on ? ['reg'] : os).map((r) => `e${r} = o${r}; `).join(''), lay = osg.find((e) => e.sysval === 4), lead = lay ? `_lead = ${O(lay.register)}.${comp(lay)}; ` : '';
-    out.push('var<private> _first: u32;', 'var<private> _emitted: u32;', 'var<private> _whole: bool;', ...(lay ? ['var<private> _lead: u32;'] : []));
-    if (makes.length) out.push('var<private> _want: u32;', `fn _emit() -> bool { ${lead ? `if (_emitted == _first) { ${lead}} ` : ''}if (_emitted == _want) { ${save}} _emitted++; _whole = _emitted > _first + 2u; return _whole; }`);
-    else out.push('var<private> _corner: u32;', 'var<private> _since: u32;', 'var<private> _odd: u32;',
-      `fn _emit() -> bool { if (_emitted == _first) { _odd = _since & 1u; ${lead}} if (_emitted - _first == select(select(2u - _odd, 1u + _odd, _corner == 1u), 0u, _corner == 0u)) { ${save}} _emitted++; _since++; if (_emitted == _first + 3u) { _whole = _since >= 3u; return true; } return false; }`);
+    const save = (arr[2].on ? ['reg'] : os).map((r) => `e${r} = o${r}; `).join(''), lay = osg.find((e) => e.sysval === 4);
+    out.push(...emitter(makes, save, lay ? `${O(lay.register)}.${comp(lay)}` : ''));
   }
   // (_zero: 0, from an input's bits by way of floats: no compiler works out what a conversion may give)
   // (declared: the registers of the inputs the code reads. A signature may name others)
@@ -1297,12 +1393,8 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
   if (makes) return { text: out.join('\n'), info, outs, copyOut, notes, makes, vertsRead, wide: arr[1].on, reads: usedSpecial };
   if (strip) return { text: out.join('\n'), info, outs, copyOut, notes, max: strip, inputs: [...inRegs.keys()].map((r) => [r, V(r)]) };
   if (joined) {
-    // Both stages' bindings in one: more than WebGPU gives a stage is refused (the vertex shader's are within it)
-    const all = info.resources = [...info.resources, ...joined.resources], text = [...out, joined.text].join('\n');
-    const count = (re) => (text.match(re) || []).length, too = (n, most, what) => { if (n > most) throw new Error(`a geometry shader that reads ${n} ${what} with its vertex shader: WebGPU has ${most} a stage`); };
-    if (joined.resources.some((b) => b.kind === 'uav')) throw new Error('a geometry shader that writes buffers or textures');
-    too(count(/^@group\(\d\) @binding\(\d+\) var<uniform>/gm), MAX_UNIFORM, 'constant buffers'); too(count(/^@group\(\d\) @binding\(\d+\) var<storage/gm), MAX_STORAGE, 'buffers');
-    too(all.filter((b) => b.kind === 'sampler').length, MAX_SAMPLED, 'samplers'); too(count(/^@group\(1\) @binding\(\d+\) var \w+: texture/gm), MAX_SAMPLED, 'textures');
+    const all = info.resources = [...info.resources, ...joined.resources];
+    joinedFits([...out, joined.text].join('\n'), all, joined.resources);
     for (const n of joined.notes) notes.add(n);
     out.push(joined.text);
     const given = new Set(os);
@@ -1314,11 +1406,10 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
   }
   // the entry point of a vertex shader with a geometry shader that makes triangles
   function mainOfTriangles(g, given) {
-    const { vertices, length, triangles, instances, calls } = g.makes, m = g.makes, n = length - 2;
+    const { vertices, triangles, instances, calls } = g.makes;
     info.primitives = { vertices, calls };
     notes.add(`with a geometry shader: at most ${triangles * instances} triangles of each primitive, ${calls} calls for them, and in each the vertex shader ${g.vertsRead.size === 1 ? 'once' : `${g.vertsRead.size} times`}`);
-    out.push('var<private> _id: array<u32, 3>;   // (the numbers of the primitive\'s vertices)', 'var<private> _prim: u32;',
-      `fn _primitive(p: u32) -> bool {\n  _prim = p;\n  _id = array<u32, 3>(p * ${vertices}u, p * ${vertices}u + 1u, p * ${vertices}u + 2u);\n  return true;\n}`, 'fn _inputs(id: u32, instance: u32) {\n}',
+    out.push(...noVertices(vertices),
       'struct VsIn {', ...ins.map((x) => `  ${x},`), '}', 'struct VsOut {', ...outs.map((x) => `  ${x},`), '}', '@vertex', 'fn main(i: VsIn) -> VsOut {', '  var o: VsOut;', '  o.pos = vec4<f32>(2.0f, 2.0f, 2.0f, 1.0f);   // (no triangle: outside the clip volume)', DRAWN, `  if (!_primitive(i.vid / ${calls}u)) { return o; }`);
     for (const [k, regs] of [...g.vertsRead].sort((a, b) => a[0] - b[0])) {
       if (info.inputs.length) out.push(`  _inputs(_id[${k}], i.iid);`);
@@ -1328,10 +1419,7 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
     out.push(`  let call = i.vid % ${calls}u;`);
     if (g.reads.has(11)) out.push('  g_vPrim = _prim;');
     if (g.reads.has(37)) out.push(`  g_vGSInstanceID = call / ${3 * triangles}u;`);
-    const t = instances > 1 ? `(call / 3u) % ${triangles}u` : 'call / 3u';
-    if (m.length === 3) out.push(`  g__first = (${t}) * 3u;`, '  g__want = g__first + call % 3u;');
-    else if (m.length) out.push(`  let t = ${t};`, `  let odd = (t % ${n}u) & 1u;`, `  g__first = (t / ${n}u) * ${length}u + t % ${n}u;`, '  let corner = call % 3u;', '  g__want = g__first + select(select(2u - odd, 1u + odd, corner == 1u), 0u, corner == 0u);');
-    else out.push(`  g__first = ${t};`, '  g__corner = call % 3u;');
+    out.push(...cornerOf(g.makes));
     out.push('  g_run();', '  if (!g__whole) { return o; }', ...g.copyOut.map((x) => `  ${g.named(x)}`), '  return o;', '}');
     if (clipDistances && info.clipDistances) out.splice(1, 0, 'enable clip_distances;');
   }
@@ -1356,7 +1444,8 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
 // pass's own depth, bound read-only (docs/spec/shaders.md#the-tests-before-the-shader). cmp: WebGPU's name of the
 // pipeline's comparison, or `<comparison>:<near>:<far>`: a triangle that is not clipped at the near and far planes is
 // tested with its depth held between the viewport's (0 and 1 when they are not given)
-const EARLY = '// (the depth test comes first)', OP = { less: '<', 'less-equal': '<=', greater: '>', 'greater-equal': '>=', equal: '==', 'not-equal': '!=' };
+export const EARLY = '// (the depth test comes first)';
+const OP = { less: '<', 'less-equal': '<=', greater: '>', 'greater-equal': '>=', equal: '==', 'not-equal': '!=' };
 export const EARLY_DEPTH = { group: 1, binding: 499 };   // (past Direct3D 11's registers, under a stage's own, backend.js)
 export function earlyDepth(wgsl, test) {
   const [cmp, near = 0, far = 1] = test.split(':');
@@ -1369,15 +1458,30 @@ export function earlyDepth(wgsl, test) {
 // triangles go where the pass draws); layered() puts there what moves a vertex of another layer out of the clip volume.
 // The host gives a vertex input at `location`: the pass's layer, and how many the view has (Direct3D draws a layer out of
 // range into the first)
-const LAYER = '// (the layer: ';
+export const LAYER = '// (the layer: ';
+// (and of a triangle that goes to each of the first n: the pass's own. Only drawn a layer a pass)
+export const LAYER_EACH = '// (the layer: each of the first ';
+const EACH_AT = /^  \/\/ \(the layer: each of the first (\d+)\)$/m;
+const LAYER_AT = /^  \/\/ \(the layer: (\S+)\)$/m;
+const layerInput = (code, location) => withInput(code, `  @location(${location}) layer: vec2<u32>,`);
+const withInput = (code, input) => {
+  if (/^struct VsIn \{$/m.test(code)) return code.replace(/^struct VsIn \{$/m, `struct VsIn {\n${input}`);
+  return code.replace(/^struct VsOut \{$/m, `struct VsIn {\n${input}\n}\nstruct VsOut {`).replace(/^fn main\(\) -> VsOut/m, 'fn main(i: VsIn) -> VsOut');
+};
 // several: { layers, slot }, a pass that has so many layers, from the one the input says, each with attachments of its own:
 // the output at location `slot` tells severalLayers' pixel shader which of them the triangle goes to
 export function layered(wgsl, location, several = null) {
-  const input = `  @location(${location}) layer: vec2<u32>,`, out = '{ o.pos = vec4<f32>(2.0f, 2.0f, 2.0f, 1.0f); }';
-  let code = wgsl.replace(/^  \/\/ \(the layer: (\S+)\)$/m, (x, l) => (several ? `  o.slot = select(0u, ${l}, ${l} < i.layer.y) - i.layer.x;\n  if (o.slot >= ${several.layers}u) ${out}` : `  if (${l} != i.layer.x && (${l} < i.layer.y || i.layer.x != 0u)) ${out}`));
-  if (/^struct VsIn \{$/m.test(code)) code = code.replace(/^struct VsIn \{$/m, `struct VsIn {\n${input}`);
-  else code = code.replace(/^struct VsOut \{$/m, `struct VsIn {\n${input}\n}\nstruct VsOut {`).replace(/^fn main\(\) -> VsOut/m, 'fn main(i: VsIn) -> VsOut');
+  const out = '{ o.pos = vec4<f32>(2.0f, 2.0f, 2.0f, 1.0f); }', each = EACH_AT.exec(wgsl);
+  if (each) return several ? null : layerInput(wgsl.replace(EACH_AT, `  layer = i.layer.x;\n  if (layer >= ${each[1]}u) ${out}`), location);
+  const code = layerInput(wgsl.replace(LAYER_AT, (x, l) => (several ? `  o.slot = select(0u, ${l}, ${l} < i.layer.y) - i.layer.x;\n  if (o.slot >= ${several.layers}u) ${out}` : `  if (${l} != i.layer.x && (${l} < i.layer.y || i.layer.x != 0u)) ${out}`)), location);
   return several ? code.replace(/^struct VsOut \{$/m, `struct VsOut {\n  @location(${several.slot}) @interpolate(flat) slot: u32,`) : code;
+}
+// The same vertex shader for a pass that draws into many layers at once (WebGPU has none; the native host's multiview): it
+// runs once for each. The input at `location` is as layered()'s, with the first of the pass's layers. null: a shader this cannot be done to
+export function allLayers(wgsl, location) {
+  const out = '{ o.pos = vec4<f32>(2.0f, 2.0f, 2.0f, 1.0f); }', each = EACH_AT.exec(wgsl), input = '  @builtin(view_index) view: u32,'; if (!each && !LAYER_AT.test(wgsl)) return null;
+  const code = each ? wgsl.replace(EACH_AT, `  layer = i.layer.x + i.view;\n  if (layer >= ${each[1]}u) ${out}`) : wgsl.replace(LAYER_AT, (x, l) => `  if (${l} != i.layer.x + i.view && (${l} < i.layer.y || i.layer.x + i.view != 0u)) ${out}`);
+  return withInput(layerInput(code, location), input);
 }
 // A pixel shader for such a pass (docs/spec/shaders.md#a-layer-of-the-target): the outputs of the k-th layer are `targets`
 // locations after those of the one before it. The layer the triangle goes to gets what the shader gives, the others
@@ -1392,11 +1496,36 @@ export function severalLayers(wgsl, { layers, slot, targets }) {
   return code.replace(/^@fragment$/m, () => `struct PsIn {\n${input}}\n@fragment`).replace(/^fn main\(\)/m, 'fn main(i: PsIn)');
 }
 
+// The same vertex shader for one pass over a strip of all the layers, one under the other (docs/spec/shaders.md
+// #a-layer-of-the-target, Depth alone). The k-th begins at row k * pitchOf(its height) + ROOM. An even row, so that the 2x2
+// pixels a derivative is taken of are the layer's own. A triangle is cut ROOM rows outside of its layer: one that ends at
+// the layer's edge is not cut at all, and a cut that is a little off reaches no other layer (SwiftShader's are, for
+// triangles far larger than the layer). The edges of one that is cut may be a pixel off. The input is the layer's height
+// and how many there are. slot: the output that gives a pixel shader the layer's first row (inItsRow), null: none.
+// Returned: null for one with more than 6 clip distances of its own, as WebGPU has 8
+export const ROOM = 8, pitchOf = (height) => (height + 2 * ROOM + 1) & ~1;
+export function overStrip(wgsl, location, slot = null) {
+  const own = /^  o\.clip = array<f32, (\d+)>\((.*)\);\n/m.exec(wgsl), n = own ? +own[1] : 0; if (n > 6 || !LAYER_AT.test(wgsl)) return null;
+  const clip = `  @builtin(clip_distances) clip: array<f32, ${n + 2}>,\n`, down = slot === null ? '' : `  @location(${slot}) @interpolate(flat) down: f32,\n`;
+  const code = layerInput(wgsl.replace(own?.[0] ?? '', '').replace(LAYER_AT, (x, l) => `  {
+    let row = select(0u, ${l}, ${l} < i.layer.y); let h = f32(i.layer.x); let pitch = (i.layer.x + ${2 * ROOM + 1}u) & 0xfffffffeu;
+    let rows = f32(pitch * i.layer.y); let top = f32(row * pitch + ${ROOM}u); let edge = (1.0f + ${2 * ROOM}.0f / h) * o.pos.w;
+    o.clip = array<f32, ${n + 2}>(${own ? `${own[2]}, ` : ''}edge - o.pos.y, edge + o.pos.y);${down && '\n    o.down = top;'}
+    o.pos.y = h / rows * o.pos.y + (1.0f - (2.0f * top + h) / rows) * o.pos.w;
+  }`), location).replace(/^  @builtin\(clip_distances\) clip: [^\n]*\n/m, '').replace(/^struct VsOut \{\n/m, (x) => x + clip + down);
+  return n ? code : `enable clip_distances;\n${code}`;
+}
+// ... and its pixel shader, whose position is the layer's, not the strip's. null: one that reads no position stays as it is
+export function inItsRow(wgsl, slot) {
+  if (!/\bi\.pos\b/.test(wgsl)) return null;
+  return wgsl.replace(/^struct PsIn \{\n/m, (x) => `${x}  @location(${slot}) @interpolate(flat) down: f32,\n`).replace(/^fn main\(i: PsIn\)(.*)\n/m, 'fn main(given: PsIn)$1\n  var i = given; i.pos.y -= i.down;\n');
+}
+
 // SV_PrimitiveID in a pixel shader (docs/spec/shaders.md#the-number-of-a-primitive): Direct3D takes it from the geometry
 // shader, where there is one, and else counts, which WebGPU does not: 0. The translation marks the place; primitiveIdFrom()
 // puts there the output of the vertex shader joined to a geometry shader that writes it. from: that one's info.primitiveId,
 // "<location>:<component>". The whole location is of u32 there, and is read so
-const PRIMITIVE_ID = '   // (SV_PrimitiveID)';
+export const PRIMITIVE_ID = '   // (SV_PrimitiveID)';
 export function primitiveIdFrom(wgsl, from) {
   const [at, c] = from.split(':'), input = `  @location(${at}) @interpolate(flat) l${at}: vec4<u32>,\n`, own = new RegExp(`^  @location\\(${at}\\) @interpolate\\([^)]*\\) l${at}: [^\\n]*\\n`, 'm');
   let code = wgsl.replace(new RegExp(`^(  \\S+ = )(?:bitcast<vec4<u32>>\\()?i\\.l${at}\\)?;$`, 'm'), (x, to) => `${to}i.l${at};`)
@@ -1415,7 +1544,7 @@ export function primitiveIdFrom(wgsl, from) {
 // draw, say where in them it begins: the first index, the base vertex (without indices the first one) and the first
 // instance; and the bytes from each buffer's start to its slot's, a byte a slot. null: a slot too many
 export const FETCH = 460;
-const DRAWN = '  // (the draw)';
+export const DRAWN = '  // (the draw)';
 export function readingVertices(wgsl, inputs, how) {
   const [first, ...elements] = how.split(','), topology = parseInt(first, 10), wide = first.endsWith('w'), indexed = wide || first.endsWith('h');
   const slots = [], heads = [], fns = [], reads = [], array = /^var<private> vreg:/m.test(wgsl);

@@ -40,11 +40,14 @@
 //     look was 2 GiB or more of the ring ago, or 4 GiB, where its place is between the reader and the writer again;
 //     and over place 2^32, where a place wraps: the writer at it, the reader before it and the last look after it, one
 //     walk over it
+//   - tools/pipelines-record.mjs: two records made into one, its shaders that have no translation, and what is no record
+//     refused with its line (another version, a text cut short, a module with another name than a digest, a text)
 //   - Direct3D 9's record (tools/d3d9-record.mjs): out of a log and out of a record, the stages and pipelines of two
 //     runs once each with the places put right, a stage no pipeline has left out, another version refused; two runs
 //     in one text as two texts
 const P = await import(new URL('../web/gpu/pipelines.js', import.meta.url));
 const { GPU } = await import(new URL('../web/gpu/cmd.gen.js', import.meta.url));
+const { merge, lacking, fault } = await import(new URL('../tools/pipelines-record.mjs', import.meta.url));
 const { leave } = await import(new URL('../web/leave.mjs', import.meta.url));
 let fails = 0, checks = 0;
 const check = (ok, what) => { checks++; if (!ok) { fails++; if (fails <= 20) console.log(`FAIL ${what}`); } };
@@ -216,7 +219,8 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
     && same(P.parseName('abc|p=2:x|e=less|s'), ['abc', { shift: true, alias: '', primitiveId: '2:x', early: 'less' }])
     && same(P.parseName('abc|l|c=3'), ['abc', { shift: false, alias: '', layered: true, stored: '3' }])
     && same(P.parseName('abc|m=1:l|l=4:2|c=3'), ['abc', { shift: false, alias: '', read: '1:l', layered: '4:2', stored: '3' }]) && same(P.parseName('abc|l=4:2:2|s'), ['abc', { shift: true, alias: '', layered: '4:2:2' }])
-    && same(P.parseName('abc|b|a=17=8|s'), ['abc', { shift: true, alias: '17=8', anywhere: true }]), 'a name\'s digest, shift, alias, storage formats, early test, outputs, inputs not given, the ways outputs are interpolated, stored constants, views that start anywhere, vertices read by the shader, the primitive\'s number, the layer, and the layers of a pass of several');
+    && same(P.parseName('abc|m=1:l|t=3|c=3'), ['abc', { shift: false, alias: '', read: '1:l', strip: '3', stored: '3' }]) && same(P.parseName('abc|t'), ['abc', { shift: false, alias: '', strip: '' }])
+    && same(P.parseName('abc|b|a=17=8|s'), ['abc', { shift: true, alias: '17=8', anywhere: true }]), 'a name\'s digest, shift, alias, storage formats, early test, outputs, inputs not given, the ways outputs are interpolated, stored constants, views that start anywhere, vertices read by the shader, the primitive\'s number, the layer, the layers of a pass of several, and the strip');
 }
 
 // ---- several layers of the targets in one pass (docs/spec/shaders.md#a-layer-of-the-target) ----
@@ -240,6 +244,29 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   const ps = (at, type = 'vec4<f32>') => `struct PsOut {\n  @location(0) t0: vec4<f32>,\n  @location(${at}) t${at}: ${type},\n}\n@fragment\nfn main() -> PsOut {\n  run();\n  var o: PsOut;\n  return o;\n}\n`, q = severalLayers(ps(1), { layers: 2, slot: 5, targets: 2 });
   check(q.includes('@location(3) t3: vec4<f32>,') && q.includes('o.t3 = select(vec4<f32>(), o.t1, i.slot == 1u);') && q.indexOf('o.t2 = ') < q.indexOf('o.t0 = ') && q.includes('struct PsIn {\n  @location(5) @interpolate(flat) slot: u32,\n}') && q.includes('fn main(i: PsIn)'), 'a pixel shader that gives each layer its outputs or zeros');
   check(severalLayers(ps(2), { layers: 2, slot: 5, targets: 2 }) === null && severalLayers(ps(1, 'vec4<u32>'), { layers: 2, slot: 5, targets: 2 }) === null, 'none of an output past the targets, or of whole numbers');
+}
+
+// ---- depth alone into several layers, over a strip (the same place) ----
+{
+  const desc = (depthStencil = {}, more = {}) => ({ depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less-equal', ...depthStencil }, multisample: { count: 1 }, primitive: { topology: 'triangle-list' }, ...more });
+  check(P.depthAlone(desc()) && P.depthAlone(desc({ depthCompare: 'greater-equal' }, { fragment: { targets: [] } })) && P.depthAlone(desc({ depthCompare: 'always' }, { fragment: { targets: [null, null] }, primitive: { topology: 'triangle-strip' } })), 'depth alone, with and without a pixel shader');
+  check([desc({ depthCompare: 'equal' }), desc({ depthCompare: 'not-equal' }), desc({ stencilFront: {} }), desc({}, { multisample: { count: 4 } }), desc({}, { primitive: { topology: 'line-list' } }), desc({}, { fragment: { targets: [null, { format: 'r8unorm', writeMask: 0 }] } }), desc({}, { depthStencil: undefined })].every((d) => !P.depthAlone(d)), 'not with a test for equal depth, a stencil, several samples, lines, a target or no depth');
+  const has = { strip: {} }, ind = ['drawIndirect', [{}, 0]], whole = (n) => [['setPipeline', [has]], ['setViewport', [0, 0, n, n, 0.25, 0.5]], ['setScissorRect', [0, 0, n, n]]], now = (n, ...ops) => P.stripNow([...whole(n), ...ops], 6, n, n), few = { why: 'too little is drawn' }, yes = { lacks: [] };
+  check(same(now(256, ind), yes) && same(now(512, ind), few) && same(now(512, ind, ind), yes) && same(now(1024, ind, ind, ind, ind), few) && same(now(1024, ind, ind, ind, ind, ind), yes), 'a strip for indirect draws: one at 256, two at 512, five at 1024');
+  check(same(now(256, ['draw', [209716, 1, 0, 0]]), yes) && same(now(256, ['draw', [209715, 1, 0, 0]]), few) && same(now(64, ['drawIndexed', [36, 5826, 0, 0, 0]]), yes) && same(now(64, ['drawIndexed', [36, 5825, 0, 0, 0]]), few) && same(P.stripNow([...whole(64), ind], 4, 64, 64), few), 'and for as many vertices as it saves');
+  const other = { why: 'a viewport or scissor other than the whole layer' };
+  check(same(now(256, ['setViewport', [0, 0, 128, 256, 0, 1]], ind), other) && same(now(256, ['setScissorRect', [0, 1, 256, 255]], ind), other) && same(P.stripNow([['setPipeline', [has]], ind], 6, 256, 256), yes), 'none for a part of the layer');
+  const not = { strip: null }, asks = {};
+  check(same(now(256, ['setPipeline', [not]], ind), { why: 'a pipeline that cannot be drawn so' }) && P.stripNow([['setPipeline', [asks]], ind, ['setPipeline', [has]], ind, ['setPipeline', [asks]], ind], 6, 256, 256).lacks[0] === asks, 'the pipelines it lacks yet, and one that has no such form');
+  const { overStrip, inItsRow, pitchOf, ROOM } = await import(new URL('../web/gpu/dxbc2wgsl.js', import.meta.url));
+  check(ROOM === 8 && pitchOf(256) === 272 && pitchOf(255) === 272 && pitchOf(1) === 18, "a layer's rows and the room beside them, an even number");
+  const vs = (k = 0) => `// a shader\n${k ? 'enable clip_distances;\n' : ''}struct VsOut {\n  @builtin(position) @invariant pos: vec4<f32>,\n${k ? `  @builtin(clip_distances) clip: array<f32, ${k}>,\n` : ''}}\n@vertex\nfn main() -> VsOut {\n  var o: VsOut;\n${k ? `  o.clip = array<f32, ${k}>(${Array(k).fill('bitcast<f32>(o2.x)').join(', ')});\n` : ''}  // (the layer: o1.x)\n  return o;\n}\n`;
+  const plain = overStrip(vs(), 3), own = overStrip(vs(2), 3, 5), count = (s, x) => s.split(x).length - 1;
+  check(count(plain, 'enable clip_distances;') === 1 && plain.startsWith('enable') && plain.includes('clip: array<f32, 2>') && plain.includes('@location(3) layer: vec2<u32>,') && plain.includes('let row = select(0u, o1.x, o1.x < i.layer.y);') && !plain.includes('down'), 'a vertex shader over a strip');
+  check(count(own, 'enable clip_distances;') === 1 && count(own, 'clip_distances) clip') === 1 && count(own, 'o.clip = ') === 1 && own.includes('o.clip = array<f32, 4>(bitcast<f32>(o2.x), bitcast<f32>(o2.x), edge - o.pos.y, edge + o.pos.y);') && own.includes('@location(5) @interpolate(flat) down: f32,') && own.includes('o.down = top;'), 'with clip distances of its own, and a pixel shader that reads its position');
+  check(overStrip(vs(6), 3)?.includes('array<f32, 8>') && overStrip(vs(7), 3) === null && overStrip(vs().replace('// (the layer', '// (no'), 3) === null, 'none past eight clip distances, or without a layer');
+  const ps = (...lines) => `struct PsIn {\n  @builtin(position) pos: vec4<f32>,\n}\n@fragment\nfn main(i: PsIn) {\n${lines.map((x) => `  ${x}\n`).join('')}}\n`, q = inItsRow(ps('v0 = i.pos;', 'v1 = i.pos.xyz;'), 5);
+  check(q.includes('struct PsIn {\n  @location(5) @interpolate(flat) down: f32,\n') && q.includes('fn main(given: PsIn) {\n  var i = given; i.pos.y -= i.down;\n  v0 = i.pos;\n  v1 = i.pos.xyz;') && inItsRow(ps('run();'), 5) === null, 'a pixel shader whose position is its layer\'s, and one that reads none');
 }
 
 // ---- the warm-up ----
@@ -458,6 +485,8 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(psOwn.wgsl.includes('v2.x = 0u;') && !psOwn.wgsl.includes('@location(2)') && own.includes('v2.x = i.l2.x;') && own.includes(flat(2)) && shared.split('@location(1)').length === 2 && shared.includes(flat(1)) && shared.includes('  v1 = i.l1;\n  v1.w = i.l1.w;'), 'a pixel shader\'s SV_PrimitiveID: 0, or from the location it is given at, of its own or one with floats');
   const b = (kind, group, binding) => ({ kind, group, binding }), entry = (kind, type, sampled = false) => L.entryOf(b(kind, 0, 3), type, sampled);
   check(same(entry('cbv', 'array<vec4<u32>, 17>'), { binding: 3, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 272 } }), 'entryOf: a constant buffer, as large as declared');
+  check(same(entry('cbv', 'array<vec4<f32>, 17>'), entry('cbv', 'array<vec4<u32>, 17>')), "entryOf: a DXIL shader's constant buffer, of floats, the same");
+  check(same(entry('srv', 'acceleration_structure'), { binding: 3, accelerationStructure: {} }), 'entryOf: an acceleration structure');
   check(entry('cbv', 'CB0') === null && entry('uav', 'ptr<storage>') === null && entry('srv', 'ptr<storage>') === null, 'entryOf: a struct, another type: none');
   check(same(entry('uav', 'array<atomic<u32>>').buffer, { type: 'storage' }) && same(entry('uav', 'texture_storage_2d_array<rgba16float, write>').storageTexture, { access: 'write-only', format: 'rgba16float', viewDimension: '2d-array' })
     && same(entry('uav', 'texture_storage_3d<r32uint, read_write>').storageTexture, { access: 'read-write', format: 'r32uint', viewDimension: '3d' }) && same(entry('uavsize', 'vec4<u32>').buffer, { type: 'uniform', minBindingSize: 16 }), 'entryOf: what a compute shader writes, and the size of a texture it has as words');
@@ -481,7 +510,8 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(g[1][0].texture.sampleType === 'unfilterable-float' && g[1][1].texture.sampleType === 'float' && g[2] === undefined && g[3][0].visibility === 2, 'groupsOf: the textures and samplers, a group nothing is in');
   check(L.groupsOf([vs, ps], 3) !== null && L.groupsOf([vs, ps], 2) === null, "groupsOf: 3 constant buffers on a device that allows 3, and 2 (WebGPU's layout)");
   check(L.groupsOf([stage([], [b('srv', 1, 0), 'texture_2d<f32>'])], 8) === null, "groupsOf: no constant buffer: WebGPU's");
-  check(L.groupsOf([vs, stage([], [b('uav', 2, 64), 'array<u32>'])], 8) === null, "groupsOf: a binding of another kind: WebGPU's");
+  const wr = [[], [b('uav', 3, 0), 'array<u32>']], pw = L.groupsOf([vs, stage(...wr)], 8);
+  check(pw && pw[3][0].buffer.type === 'storage' && pw[3][0].visibility === 2 && L.groupsOf([stage([], [b('cbv', 0, 0), 'array<vec4<u32>, 1>'], [b('uav', 3, 0), 'array<u32>']), ps], 8) === null, "groupsOf: a buffer a pixel shader writes, and one a vertex shader does: WebGPU's");
   check(L.groupsOf([stage([], [b('cbv', 0, 0), 'array<vec4<u32>, 1>'], [b('sampler', 0, 1), 'sampler'])], 8) === null, "groupsOf: constants in a group with a sampler: WebGPU's");
   const both = L.groupsOf([stage(['1/0'], [b('cbv', 0, 0), 'array<vec4<u32>, 4>'], [b('srv', 1, 0), 'texture_2d<f32>']), stage([], [b('cbv', 0, 0), 'array<vec4<u32>, 6>'], [b('srv', 1, 0), 'texture_2d<f32>'])], 1);
   check(both && same([both[0].length, both[0][0].visibility, both[0][0].buffer.minBindingSize, both[1][0].texture.sampleType, both[1][0].visibility], [1, 3, 96, 'float', 3]), 'groupsOf: read by both stages: once, the larger size, filtered if one filters');
@@ -520,6 +550,50 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   }
   check(vertexSlot(vb, 0x12340000, 0, 32) === null && vertexSlot(vb, 0, 0, 0) === null, 'a vertex slot told it has nothing');
   check(same(vertexSlot(null, 5, 6, 7), { va: 5, size: 6, stride: 7, epoch: -1, f: null }), 'a vertex slot that had nothing');
+}
+
+// ---- tools/pipelines-record.mjs: records made into one, and what is no record refused ----
+{
+  const D = (n) => String(n).repeat(32), key = (v, p, more = {}) => P.keyOf({ layout: 'auto', vertex: { module: v, entryPoint: 'main', buffers: [] }, ...(p ? { fragment: { module: p, entryPoint: 'main', targets: [{ format: 'rgba8unorm', writeMask: 15 }] } } : {}), ...more });
+  const a = key(D(1), `${D(2)}|s`), b = key(`${D(1)}|m=1:lc,2:-|l`, `${D(3)}|e=less:0.5:1|s`), c = key(`${D(1)}+${D(4)}`, 'none'), d = key(D(5));
+  const rec = (...l) => [P.RECORD, ...l, ''].join('\n'), r = merge([['one', rec(`5 7 ${a}`, `3 2 ${b}`)], ['two', rec(`4 1 ${a}`, `1 9 ${c}`, `1 3 ${d}`)]]);
+  check(r.text === rec(`9 1 ${a}`, `3 2 ${b}`, `1 3 ${d}`, `1 9 ${c}`) && r.pipelines === 4 && r.left === 0, 'two records merged: the frames added, the lowest first, most used first');
+  check(P.PipelineRecord.parse(r.text).text() === r.text && fault(r.text) === null, 'the merged record is read back the same');
+  check(same([...r.shaders].sort(), [[D(1), 2], [D(2), 1], [D(3), 1], [D(5), 1], [`${D(1)}+${D(4)}`, 1]].sort()), 'its shaders, each with the pipelines that need it, without the empty pixel stage');
+  const there = new Set([`${D(1)}.wgsl`, `${D(2)}.wgsl`, `${D(2)}.json`]), l = lacking(r.shaders, (f) => there.has(f));
+  check(same(l, { shaders: [[D(1), 2], [D(3), 1], [D(5), 1]], joined: [[`${D(1)}+${D(4)}`, 1]] }), 'lacking: one of the two files is not enough, most needed first, those joined to a geometry shader apart');
+  check(lacking(r.shaders, (f) => f.includes('+')).joined.length === 0, 'lacking: a pair whose files are there is not named');
+  const why = (text) => { try { merge([['ok', rec(`1 1 ${a}`)], ['x.txt', text]]); return 'taken'; } catch (e) { return e.message; } };
+  check(/^x\.txt: line 1: not/.test(why(`pisco pipelines 0\n1 1 ${a}\n`)) && /^x\.txt: line 1: not/.test(why('')), 'a record of another version, and an empty file: refused');
+  check(/^x\.txt: line 3: no pipeline/.test(why(rec(`1 1 ${a}`, 'a note'))) && /line 2: no pipeline/.test(why(rec('1 1 {not json}'))), 'a line that is no pipeline: refused, by its number');
+  // (compute pipelines, which have a stage of their own)
+  const comp = (m, more = {}) => P.keyOf({ layout: 'auto', compute: { module: m, entryPoint: 'main', ...more } }), e1 = comp(D(6), { constants: { u0_view: 62 } }), e2 = comp(`${D(6)}|b|n=u0_view,u1_view|f=0=r8unorm`);
+  const rc = merge([['one', rec(`5 7 ${a}`, `3 2 ${e1}`)], ['two', rec(`4 1 ${e2}`, `1 1 ${e1}`)]]);
+  check(rc.pipelines === 3 && rc.shaders.get(D(6)) === 2 && fault(rc.text) === null && P.PipelineRecord.parse(rc.text).text() === rc.text, 'compute pipelines in a record: merged, their shader counted, read back the same');
+  check(same(P.parseName(`${D(6)}|b|n=u0_view,u1_view|f=0=r8unorm`), [D(6), { shift: false, alias: '', anywhere: true, small: 'u0_view,u1_view', formats: '0=r8unorm' }]), 'a compute shader\'s name taken apart');
+  check(P.commonState(P.PipelineRecord.parse(rec(`9 1 ${e1}`))) === null, 'a compute pipeline has no state that foresight could guess from');
+  check(/line 2: a module that is not named/.test(why(rec(`1 1 ${comp('none')}`))) && /line 2: no pipeline/.test(why(rec(`1 1 ${JSON.stringify({ ...JSON.parse(a), compute: JSON.parse(e1).compute })}`))), 'a compute pipeline without a shader, and one that is a draw\'s too: refused');
+  check(/line 3: the last line has no end/.test(why(rec(`1 1 ${a}`, `1 1 ${b}`).slice(0, -20))), 'a text cut in its last line: refused');
+  check(/line 2: a module that is not named/.test(why(rec(`1 1 ${key('main.hlsl')}`))) && /line 2: a module that is not named/.test(why(rec(`1 1 ${key(D(1), `${D(2)}|s=a b`)}`))), 'a module with another name: refused');
+  check(/line 2: more than a pipeline's state: @fragment/.test(why(rec(`1 1 ${key(D(1), D(2), { note: '@fragment fn main() {}' })}`))), 'a text in a descriptor: refused');
+  const many = rec(...Array.from({ length: 16390 }, (_, i) => `${i + 1} 0 ${key(D(1), null, { multisample: { count: 1, mask: i } })}`)), m = merge([['many', many]]);
+  check(m.pipelines === 16384 && m.left === 6 && m.text.split('\n').length === 16386, 'at most 16,384 pipelines, the least used left out');
+}
+// ---- a record's pipelines whose shaders come from the app (LateShaders) ----
+{
+  const D = (n) => String(n).repeat(32), key = (v, f) => P.keyOf({ layout: 'auto', vertex: { module: v, entryPoint: 'main' }, ...(f ? { fragment: { module: f, entryPoint: 'main', targets: [] } } : {}) });
+  const a = key(D(1), `${D(2)}|s`), b = key(D(1), D(3)), c = key(D(4)), d = P.keyOf({ layout: 'auto', compute: { module: D(5), entryPoint: 'main' } }), e = key(D(3), D(3));
+  const l = new P.LateShaders({ map: new Map([a, b, c, d, e].map((k) => [k, {}])) });
+  check(l.wants(D(2)) && l.wants(D(5)) && !l.wants(D(9)), 'late shaders: those a recorded pipeline has are wanted, whatever was done to them, and no other');
+  check(same(l.came(D(9)), []) && same(l.came(D(1)), []), 'late shaders: one of two does not make a pipeline');
+  check(same(l.came(D(3)), [b, e]) && same(l.came(D(2)), [a]), 'late shaders: the last one does, one that is both stages too');
+  check(same(l.came(D(4)), [c]) && same(l.came(D(5)), [d]) && same(l.came(D(1)), []) && !l.wants(D(1)), 'late shaders: of one stage, of a dispatch; and each comes once');
+}
+
+// ---- who is told of a frame's waits (web/gpu/stops.js) ----
+{
+  const told = [], b = new P.FrameBudget(P.pipelinePolicy(), P.pipelineStats()); check(await b.wait(Promise.resolve(1)), 'a wait nobody is told of'); b.around = (kind, p) => { told.push(kind); return p; };
+  await b.wait(Promise.resolve(1)); await b.wait(Promise.resolve(1), 'shaders'); check(same(told, ['pipelines', 'shaders']) && b.stats.waits === 3, 'each wait told, with what it is of');
 }
 
 console.log(`${fails ? 'FAIL' : 'PASS'} pipelines: ${checks - fails} of ${checks} checks`);

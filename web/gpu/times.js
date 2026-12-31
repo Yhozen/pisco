@@ -13,15 +13,15 @@
 // 0.1 ms or so unless it is started with --enable-webgpu-developer-features.
 import { GPU } from './cmd.gen.js';
 
-// PASSES: of a window, two entries of its query set each. WINDOWS: at once, those the ring may owe answers for and the
+// PASSES: of a window, two entries of its query set each. windows: at once, those the ring may owe answers for and the
 // open one. An M1 has room for 131,072 entries in all of Chrome's query sets, these are 17,408
-const PASSES = 512, WINDOWS = GPU.ANSWERS_DUE + 1, QUIET = 64, OFF = 60e9;
+const PASSES = 512, QUIET = 64, OFF = 60e9;
 const now = () => performance.now() * 1e6;
 export const timeOf = (mark) => BigInt(Math.round(mark.time ?? now()));
 
 export class Times {
-  constructor(device) {
-    this.device = device; this.can = device.features.has('timestamp-query'); this.on = false; this.quiet = 0;
+  constructor(device, windows = GPU.ANSWERS_DUE + 1) {
+    this.device = device; this.windows = windows; this.can = device.features.has('timestamp-query'); this.on = false; this.quiet = 0;
     // a window: the passes timed since the last read back, {set, resolved, staging, n: passes, from: the submission's first, marks}
     this.window = null; this.free = []; this.sent = []; this.from = 0;   // (sent: the promises of those being read)
     this.last = 0; this.shift = null;   // (the last time given; what is added to the GPU's)
@@ -72,7 +72,7 @@ export class Times {
     this.sent.push(p); return p;
   }
   // before the next submission's passes: a window for them, waited for when all are on their way (a promise, or null)
-  room() { if (this.free.length || this.n.windows < WINDOWS) return null; this.n.waits++; return this.sent[0]; }
+  room() { if (this.free.length || this.n.windows < this.windows) return null; this.n.waits++; return this.sent[0]; }
   // t: a begin and an end a pass, in the order the passes were encoded; null: the device is lost. A time that is 0 was not written
   land(w, t) {
     const page = now(), raw = t ? Array.from(t, (v) => (v < 1n << 63n ? Number(v) : 0)) : [], top = raw.reduce((a, b) => Math.max(a, b), 0);

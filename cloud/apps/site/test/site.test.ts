@@ -39,14 +39,13 @@ const writeTree = Effect.fn("writeTree")(function* (files: ReadonlyMap<string, U
 });
 
 layer(environment)("the site", (it) => {
-  it.effect("serves the smoke test's file whole, by range and compressed, from a page that is isolated", () =>
+  it.effect("serves the smoke test's file whole, by range and compressed", () =>
     Effect.gen(function* () {
       const { url } = yield* LocalSite;
       const fs = yield* FileSystem.FileSystem;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "pisco-smoke-" });
       yield* writeSmokeTree(root);
       yield* putTree(root);
-      yield* pageIsIsolated(url);
       yield* logoIsServed(url);
       yield* fileWhole(url);
       yield* fileByRange(url);
@@ -189,13 +188,13 @@ ${["doom", "fastfetch", "cowsay", "tag"].map(row).join("\n")}
 </tbody></table></body></html>
 `;
 
-  it.effect("is the Soon page while the bucket has no catalogue", () =>
+  it.effect("is not found while the bucket has no store and no catalogue", () =>
     Effect.gen(function* () {
       const { url } = yield* LocalSite;
       const home = yield* rawGet(`${url}/`);
 
-      assert.strictEqual(home.status, 200);
-      assert.match(home.body.toString("utf8"), /Soon/);
+      assert.strictEqual(home.status, 404);
+      assert.strictEqual(home.headers["cross-origin-embedder-policy"], "require-corp");
       assert.strictEqual((yield* rawGet(`${url}/catalogue/`)).status, 404);
     }),
   );
@@ -255,6 +254,7 @@ layer(environment)("the store", (it) => {
     Effect.gen(function* () {
       const { url } = yield* LocalSite;
       yield* putTree(yield* writeTree(store));
+      yield* pageIsIsolated(url);
 
       for (const [address, words] of [
         ["/", "home"],

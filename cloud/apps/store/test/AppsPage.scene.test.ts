@@ -12,6 +12,9 @@ import { apps, CatalogueFixture } from "./fixture.ts";
 
 const button = (name: string) => HtmlLocator.role("button", { name });
 const cards = HtmlLocator.role("article");
+
+// The test programs' cards too: they are in a closed <details>, which a query leaves out unless asked.
+const everyCard = HtmlLocator.role("article", { hidden: true });
 const search = HtmlLocator.role("searchbox", { name: "Search apps" });
 
 describe("AppsPage", () => {
@@ -20,6 +23,8 @@ describe("AppsPage", () => {
       const s = yield* HtmlScene.make(AppsPageNoDeps, { route: StoreRoute.Apps() });
       s.loaded("apps", apps)
         .expect(cards)
+        .toHaveCount(5)
+        .expect(everyCard)
         .toHaveCount(6)
         .expect(button("All 5"))
         .toHaveAttribute("aria-pressed", "true")
@@ -66,7 +71,7 @@ layer(AppTest, { buildPerTest: true })("the catalogue's filters, in the address"
       yield* play.expect(cards).toHaveCount(0);
 
       yield* play.click("Show every app");
-      yield* play.expect(cards).toHaveCount(6);
+      yield* play.expect(everyCard).toHaveCount(6);
       yield* play.expect(search).toHaveValue("");
       assert.strictEqual(yield* address, "/apps");
     }),

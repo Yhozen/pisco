@@ -217,7 +217,7 @@ const BITS: &[(&str, u32)] = &[("fpu", 1), ("tsc", 2), ("cx8", 4), ("cmov", 8), 
     ("sse4.1", 0x400), ("sse4.2", 0x800), ("popcnt", 0x1000), ("cx16", 0x2000), ("pclmul", 0x4000)];
 /// recipe.gen.c: what an app's recipe says, for the runtime (rt/rt.h has the types): cpu.features (the virtual CPU;
 /// without it, every feature the lifter supports), the registry (key, name, type, value), quirks.heap_fill,
-/// run.display's size and refresh, quirks.vsync, quirks.longest_frame, quirks.pool_work_first and quirks.one_processor. `from` names the recipe's file in the first line; without a recipe, the
+/// run.display's size and refresh, quirks.vsync, quirks.longest_frame, quirks.pool_work_first, quirks.one_processor and quirks.opengl. `from` names the recipe's file in the first line; without a recipe, the
 /// defaults
 pub fn recipe_c(recipe: Option<&Value>, from: Option<&str>) -> R<String> {
     let null = Value::Null;
@@ -283,6 +283,13 @@ pub fn recipe_c(recipe: Option<&Value>, from: Option<&str>) -> R<String> {
         v => v.as_i64().filter(|n| (1..=1000).contains(n)).ok_or(format!("pisco gen recipe: quirks.pool_work_first is 1 to 1000 milliseconds, not {v}"))?,
     };
     c.push_str(&format!("const int rt_pool_work_first = {first};\n"));
+    // [quirks] opengl = "2.1": the version of OpenGL the app is told, times ten (rt/windows-x86/opengl32.c)
+    let opengl = match &r["quirks"]["opengl"] {
+        serde_json::Value::Null => 11,
+        v if v.as_str() == Some("2.1") => 21,
+        v => return Err(format!("pisco gen recipe: quirks.opengl is \"2.1\", not {v}")),
+    };
+    c.push_str(&format!("const int rt_opengl = {opengl};\n"));
     // [quirks] one_processor = true: the app's code runs in one of its threads at a time (rt/process.c)
     let one = match &r["quirks"]["one_processor"] { Value::Null => false, Value::Bool(true) => true, v => return Err(format!("pisco gen recipe: quirks.one_processor is true, not {v}")) };
     c.push_str(&format!("const int rt_one_processor = {};\n", one as i32));
@@ -292,7 +299,8 @@ fn py_list(v: &[&str]) -> String { format!("[{}]", v.iter().map(|s| format!("'{s
 /// The lifter's options the recipe implies: `--builtin name.dll` for each `[dll] "name.dll" = "builtin"` (a shipped
 /// DLL the runtime answers for)
 pub fn lifter_options(recipe: &Value) -> String {
-    recipe["dll"].as_object().into_iter().flatten().filter(|(_, how)| *how == "builtin").map(|(n, _)| format!("--builtin {n}")).collect::<Vec<_>>().join(" ")
+    let dlls = recipe["dll"].as_object().into_iter().flatten().filter(|(_, how)| *how == "builtin").map(|(n, _)| format!("--builtin {n}"));
+    dlls.chain((recipe["cpu"]["ordered"] == true).then(|| "--ordered".to_string())).collect::<Vec<_>>().join(" ")
 }
 
 /// `pisco gen imports|recipe|lifter-options ...` (above). `table`: how a DLL's table is found (native.rs's)
@@ -351,6 +359,13 @@ mod tests {
         assert!(c.contains("rt_display_w = 0, rt_display_h = 0;") && c.contains("rt_processors = 1;"), "{c}");
     }
     #[test]
+    fn recipe_ordered_is_a_lifter_option() {
+        let j = |s: &str| lifter_options(&serde_json::from_str(s).unwrap());
+        assert_eq!(j(r#"{"cpu":{"processors":4}}"#), "");
+        assert_eq!(j(r#"{"cpu":{"ordered":true}}"#), "--ordered");
+        assert_eq!(j(r#"{"cpu":{"ordered":true},"dll":{"a.dll":"builtin","b.dll":"native"}}"#), "--builtin a.dll --ordered");
+    }
+    #[test]
     fn recipe_processors() {
         let c = recipe_c(Some(&serde_json::json!({ "cpu": { "features": ["fpu"], "processors": 4 } })), None).unwrap();
         assert!(c.contains("rt_processors = 4;"), "{c}");
@@ -378,6 +393,13 @@ mod tests {
         assert!(recipe_c(None, None).unwrap().contains("rt_pool_work_first = 0;"));
         assert!(recipe_c(Some(&serde_json::json!({ "quirks": { "pool_work_first": 0 } })), None).is_err());
         assert!(recipe_c(Some(&serde_json::json!({ "quirks": { "pool_work_first": 1001 } })), None).is_err());
+    }
+    #[test]
+    fn recipe_opengl() {
+        let c = recipe_c(Some(&serde_json::json!({ "quirks": { "opengl": "2.1" } })), None).unwrap();
+        assert!(c.contains("rt_opengl = 21;"), "{c}");
+        assert!(recipe_c(None, None).unwrap().contains("rt_opengl = 11;"));
+        assert!(recipe_c(Some(&serde_json::json!({ "quirks": { "opengl": "3.0" } })), None).is_err());
     }
     #[test]
     fn recipe_display() {

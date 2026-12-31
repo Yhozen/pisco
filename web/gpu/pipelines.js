@@ -7,7 +7,8 @@
 // A pipeline's key is its WebGPU descriptor as JSON, each stage's module given by its name: the shader's digest, then
 // what was changed of its translation for this pipeline (`|s`: its bindings moved up by 500, the pixel stage's own;
 // `|a=17=8,...`: registers that read another's view). The same key is the same pipeline, so a key from a record is
-// made into the pipeline a draw asks for, whatever its pipeline state's number in this run.
+// made into the pipeline a draw asks for, whatever its pipeline state's number in this run. A compute pipeline's is its
+// descriptor too, with `compute` where a draw's has `vertex`.
 //
 // The record ("pisco pipelines 1"): a line a pipeline, `<frames> <first> <key>`: the frames it was drawn in, the
 // first of them, and its key. Shader digests and the state words of a descriptor only: no shader, no name of the app.
@@ -37,17 +38,18 @@ export function pipelinePolicy(v) {
 // asked for; translated: shaders translated here (no translation in the image or the
 // page's store); stored: shaders read from the page's store. warm: the warm-up's: the pipelines in the records (records), asked for, made,
 // asked for by a draw before the warm-up came to them (before), failed, without their shaders in the image (noShader),
+// made once the app had made their shaders (late: LateShaders),
 // made by it and then used by a draw (hit), and how long it took (ms)
 // foresight: the shaders the app made (GPU_R_SHADER_MADE: vertex, pixel), the pipelines guessed for the pixel ones
 // (asked, made, failed), those passed over (made again, drawn with, in a record before their turn and not translated
 // in this run, without a translation, or with too many textures), those then drawn with (hit), and the milliseconds
 // from the first asked to the last made
 export const pipelineStats = (policy = 'wait') => ({ policy, made: 0, compute: 0, failed: 0, asked: 0, scouted: 0, waits: 0, waited: 0, longest: 0, skipped: 0, skippedSeen: 0, modules: 0, modulesAgain: 0, modulesCollected: 0, collections: 0, translated: 0, stored: 0,
-  warm: { records: 0, asked: 0, made: 0, before: 0, failed: 0, noShader: 0, hit: 0, ms: 0 },
+  warm: { records: 0, asked: 0, made: 0, before: 0, failed: 0, noShader: 0, late: 0, hit: 0, ms: 0 },
   foresight: { vertex: 0, pixel: 0, asked: 0, made: 0, failed: 0, passed: 0, hit: 0, ms: 0 } });
 export const statsLine = (s) => `${s.made} made (${s.asked} at a draw, ${s.scouted} ahead of their draws, ${s.compute} compute${s.failed ? `, ${s.failed} failed` : ''}), `
   + `${s.waits} waits of ${Math.round(s.waited)} ms in all (the longest ${Math.round(s.longest)} ms), ${s.skipped} draws skipped (${s.policy}), ${s.modules} shader modules (${s.modulesAgain} once more, ${s.modulesCollected} let go and freed, ${s.translated} shaders translated here, ${s.stored} from the page's store); `
-  + `warm-up: ${s.warm.made} of ${s.warm.records} recorded made (${s.warm.hit} then used by a draw), ${s.warm.before} drawn with before${s.warm.failed ? `, ${s.warm.failed} failed` : ''}${s.warm.noShader ? `, ${s.warm.noShader} without their shaders` : ''}`
+  + `warm-up: ${s.warm.made} of ${s.warm.records} recorded made (${s.warm.hit} then used by a draw), ${s.warm.before} drawn with before${s.warm.failed ? `, ${s.warm.failed} failed` : ''}${s.warm.noShader ? `, ${s.warm.noShader} without their shaders` : ''}${s.warm.late ? `, ${s.warm.late} once the app had made their shaders` : ''}`
   + (s.foresight.pixel + s.foresight.vertex ? `; foresight: ${s.foresight.made} of ${s.foresight.pixel} pixel shaders compiled ahead (${s.foresight.hit} then drawn with), ${s.foresight.passed} passed over${s.foresight.failed ? `, ${s.foresight.failed} failed` : ''}` : '');
 
 // The shader modules in use. The browser's GPU process keeps a module's whole translation as long as the page has the
@@ -86,10 +88,10 @@ export function fromKey(key, modules) {
   for (const st of [d.vertex, d.fragment]) if (st) { const m = modules.get(st.module); if (!m) return null; st.module = m; }
   return d;
 }
-// a module's name: the digest and what was done to its translation, as [digest, {shift, alias, formats, early, kinds, lacks, read, stored, anywhere, layered, fetch, primitiveId}] (all but the first two only where the name has them; layered: true, or for a pass of several layers what `l=` says)
+// a module's name: the digest and what was done to its translation, as [digest, {shift, alias, formats, early, kinds, lacks, read, stored, anywhere, layered, strip, views, fetch, primitiveId, small}] (all but the first two only where the name has them; layered: true, or for a pass of several layers what `l=` says; views: how many layers its pass draws into at once; strip: what `t=` says, '' for `t`)
 export function parseName(name) {
   const [digest, ...parts] = String(name).split('|'), out = { shift: false, alias: '' };
-  for (const p of parts) { if (p === 's') out.shift = true; else if (p === 'b') out.anywhere = true; else if (p === 'l') out.layered = true; else if (p.startsWith('l=')) out.layered = p.slice(2); else if (p.startsWith('a=')) out.alias = p.slice(2); else if (p.startsWith('f=')) out.formats = p.slice(2); else if (p.startsWith('e=')) out.early = p.slice(2); else if (p.startsWith('o=')) out.kinds = p.slice(2); else if (p.startsWith('i=')) out.lacks = p.slice(2); else if (p.startsWith('m=')) out.read = p.slice(2); else if (p.startsWith('p=')) out.primitiveId = p.slice(2); else if (p.startsWith('g=')) out.fetch = p.slice(2); else if (p.startsWith('c=')) out.stored = p.slice(2); }
+  for (const p of parts) { if (p === 's') out.shift = true; else if (p === 'b') out.anywhere = true; else if (p === 'l') out.layered = true; else if (p.startsWith('l=')) out.layered = p.slice(2); else if (p.startsWith('v=')) out.views = +p.slice(2); else if (p === 't') out.strip = ''; else if (p.startsWith('t=')) out.strip = p.slice(2); else if (p.startsWith('a=')) out.alias = p.slice(2); else if (p.startsWith('f=')) out.formats = p.slice(2); else if (p.startsWith('e=')) out.early = p.slice(2); else if (p.startsWith('o=')) out.kinds = p.slice(2); else if (p.startsWith('i=')) out.lacks = p.slice(2); else if (p.startsWith('m=')) out.read = p.slice(2); else if (p.startsWith('p=')) out.primitiveId = p.slice(2); else if (p.startsWith('g=')) out.fetch = p.slice(2); else if (p.startsWith('c=')) out.stored = p.slice(2); else if (p.startsWith('n=')) out.small = p.slice(2); }
   return [digest, out];
 }
 
@@ -137,6 +139,26 @@ export function severalNow(ops, n, size) {
   return how && n >= how.layers && triangles * size <= n * FEW_PIXELS ? how : null;
 }
 
+// Depth alone into several layers, over a strip of them in one pass (docs/spec/shaders.md#a-layer-of-the-target; the
+// back end's overStrip). Whether a pipeline (its descriptor) may be drawn so: no target, no stencil, one sample, triangles,
+// and no test for equal depth, as the strip's depths differ a little from a layer's own
+export const depthAlone = (desc) => !!desc.depthStencil && !desc.depthStencil.stencilFront && !['equal', 'not-equal'].includes(desc.depthStencil.depthCompare) && desc.multisample.count === 1
+  && !desc.fragment?.targets.some(Boolean) && desc.primitive.topology.startsWith('triangle');
+// ... and whether what a pass of n layers of w x h was given is: { lacks }, its pipelines that do not have their other form
+// yet (strip: undefined), or { why } not. A pass a layer has the GPU work each vertex out n times, a strip once. For that each
+// of its texels is cleared, stored and copied: about what a vertex costs an M1. How many vertices an indirect draw has only
+// the GPU knows: it counts as OF_INDIRECT, a guess. Under LEAST_SAVED the passes more than eat it up
+export const LEAST_SAVED = 1 << 20, OF_INDIRECT = 1 << 18;
+export function stripNow(ops, n, w, h) {
+  const lacks = new Set(); let vertices = 0;
+  for (const [what, a] of ops) {
+    if (what === 'setPipeline') { if (a[0].strip === null) return { why: 'a pipeline that cannot be drawn so' }; if (!a[0].strip) lacks.add(a[0]); }
+    else if ((what === 'setViewport' || what === 'setScissorRect') && !(a[0] === 0 && a[1] === 0 && a[2] === w && a[3] === h)) return { why: 'a viewport or scissor other than the whole layer' };
+    else if (what === 'draw' || what === 'drawIndexed') vertices += a[0] * a[1]; else if (what === 'drawIndirect' || what === 'drawIndexedIndirect') vertices += OF_INDIRECT;
+  }
+  return (n - 1) * vertices >= Math.max(LEAST_SAVED, n * w * h) ? { lacks: [...lacks] } : { why: 'too little is drawn' };
+}
+
 // The record of a run: key -> { frames, first }. use(key, frame): a pipeline drawn with in that frame
 export class PipelineRecord {
   constructor() { this.map = new Map(); this.changed = false; this.fresh = 0; }   // (fresh: keys new since the owner last reset it)
@@ -168,18 +190,18 @@ export class PipelineRecord {
 // A frame's wait: whether the ring may still wait for pipelines in this frame, and for how long: until the policy's
 // milliseconds after the last present (begun: the back end's start). And the counters of the waits
 export class FrameBudget {
-  constructor(policy, stats, now = () => performance.now()) { this.policy = policy; this.stats = stats; this.now = now; this.start = now(); }
+  constructor(policy, stats, now = () => performance.now()) { this.policy = policy; this.stats = stats; this.now = now; this.start = now(); this.around = null; }   // (around(kind, promise): told each wait, stops.js; the promise to wait for)
   present() { this.start = this.now(); }
   // how long the frame may still wait (Infinity: wait)
   left() { return Number.isFinite(this.policy.budget) ? this.policy.budget - (this.now() - this.start) : Infinity; }
   // whether a draw whose pipeline is not ready waits for it (or is skipped)
   waits() { return this.left() > 0; }
-  // the ring waits for `promise`, at most what is left of the frame; true when it came in time
-  async wait(promise) {
+  // the ring waits for `promise`, at most what is left of the frame; true when it came in time. kind: what it is of
+  async wait(promise, kind = 'pipelines') {
     const t0 = this.now(), left = this.left();
     let timer = null, late = false;
     const capped = Number.isFinite(left) ? Promise.race([promise, new Promise((r) => { timer = setTimeout(() => { late = true; r(); }, Math.max(0, left)); })]) : promise;
-    try { await capped; } finally { if (timer) clearTimeout(timer); }
+    try { await (this.around ? this.around(kind, capped) : capped); } finally { if (timer) clearTimeout(timer); }
     const ms = this.now() - t0;
     this.stats.waits++; this.stats.waited += ms; if (ms > this.stats.longest) this.stats.longest = ms;
     return !late;
@@ -206,6 +228,26 @@ export function warmUp(record, { make, concurrency = 6, max = 8192, stats, log =
     if (list.length) log(`gpu: warm-up: ${stats.made} of the record's ${list.length} pipelines made in ${(stats.ms / 1000).toFixed(1)} s${stats.before ? `, ${stats.before} drawn with before` : ''}${stats.noShader ? `, ${stats.noShader} without their shaders` : ''}${stats.failed ? `, ${stats.failed} failed` : ''}`);
   });
   return done;
+}
+
+// A record's pipelines whose shaders the image has no translation of, as those an app keeps in archives of its own: the
+// app gives the shaders' bytes when it makes them (GPU_R_SHADER_MADE), and a pipeline can be made once all of its are
+// there. wants(digest): a recorded pipeline has it, and it has not come; came(digest): it is there now -> the keys of
+// the pipelines that waited for it last
+export class LateShaders {
+  constructor(record) {
+    this.of = new Map(); this.left = new Map();
+    for (const key of record.map.keys()) {
+      const all = new Set(stageNames(key).map((n) => parseName(n)[0]).filter((d) => /^[0-9a-f]{16,}(\+[0-9a-f]{16,})?$/.test(d))); if (!all.size) continue;
+      this.left.set(key, all.size); for (const d of all) { const l = this.of.get(d); if (l) l.push(key); else this.of.set(d, [key]); }
+    }
+  }
+  wants(digest) { return this.of.has(digest); }
+  came(digest) {
+    const l = this.of.get(digest), out = []; if (!l) return out; this.of.delete(digest);
+    for (const key of l) { const n = this.left.get(key) - 1; if (n) this.left.set(key, n); else { this.left.delete(key); out.push(key); } }
+    return out;
+  }
 }
 
 // A file's text (or what its JSON says), as { is }, or { why } when it cannot be had: there is none (absent), the server
@@ -294,8 +336,9 @@ export function guessDescriptor(io, common) {
 }
 
 // Direct3D's topologies 33 to 64: lists of patches of 1 to 32 control points, which a hull and a domain shader make
-// triangles of. WebGPU has neither stage, and their vertex shader alone draws nothing of them: such a draw is left out
-export const isPatches = (topology) => topology >= 33 && topology <= 64;
+// triangles of. WebGPU has neither stage: such a draw is left out, but for one of triangles (PATCHES_OF_3) whose vertex
+// shader does all its pixel shader needs (dxbc2wgsl.js drawnFlat): each patch is drawn as the triangle it is
+export const isPatches = (topology) => topology >= 33 && topology <= 64, PATCHES_OF_3 = 35;
 
 // The null back end's count (Node, null.js): the different pipelines the draws of Direct3D 11's and 12's lists need,
 // as the page's back end keys them (a pipeline state, its topology, the strides of the vertex buffers its input layout

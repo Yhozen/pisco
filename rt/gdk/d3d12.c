@@ -12,11 +12,12 @@
 #include <time.h>
 #include "rt.h"
 #include "d3d12_cmd.h"
+#include "private_data.h"
 #include "d3d12_layout.gen.h"
 #include "input.h"
 
 #include "d3d12.h"
-static const char *const cls_name[C_COUNT] = {"Device", "CommandQueue", "CommandAllocator", "CommandList", "Fence", "Resource", "DescriptorHeap", "RootSignature", "PipelineState", "Heap", "QueryHeap", "CommandSignature"};
+static const char *const cls_name[C_COUNT] = {"Device", "CommandQueue", "CommandAllocator", "CommandList", "Fence", "Resource", "DescriptorHeap", "RootSignature", "PipelineState", "Heap", "QueryHeap", "CommandSignature", "StateObject", "StateObjectProperties"};
 static Device *the_device[2]; // [console]
 static u32 next_id = 1;
 static pthread_mutex_t d3d_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -120,6 +121,7 @@ static void *obj_new(int cls, size_t size, int flavour) {
   pthread_mutex_lock(&d3d_lock); o->id = next_id++; pthread_mutex_unlock(&d3d_lock);
   return o;
 }
+void *d3d12_new(int cls, size_t size, int console) { return obj_new(cls, size, console); }
 Obj *d3d12_obj(u64 p) { Obj *o = (Obj *)GP(p); return p && o->magic == OMAGIC ? o : 0; }
 u32 d3d12_id_of(u64 p) { Obj *o = d3d12_obj(p); return o ? o->id : 0; }
 // the resources alive, by id: a view's descriptor says no more of its resource
@@ -143,6 +145,7 @@ static int has_iid(int cls, u64 riid) {
   for (unsigned i = 0; i < l->iid_count; i++) if (iid_is(riid, l->iids[i])) return 1;
   return 0;
 }
+int d3d12_has_iid(int cls, u64 riid) { return has_iid(cls, riid); }
 // hands out `o` through (riid, ppv) as QueryInterface does
 u32 d3d12_give(Obj *o, u64 riid, u64 ppv) {
   if (!ppv) return S_FALSE;
@@ -155,7 +158,11 @@ u64 rt_dxgi_device(u64 d3d_device); // dxgi.c: the device's IDXGIDevice
 int rt_d3d12_is_device_iid(u64 riid) { return has_iid(C_DEVICE, riid); }
 IMP(d3d12, Object_QueryInterface) {
   Obj *o = d3d12_obj(ARG(0));
-  if (o && has_iid((int)o->cls, ARG(1))) { o->refs++; M64(ARG(2)) = ARG(0); RET(S_OK); return; }
+  // (a pipeline's properties are the pipeline by every other interface, IUnknown too: that says which objects are one)
+  if (o && o->cls == C_STATEPROPS && d3d12_state_other(o, ARG(1), ARG(2))) { RET(S_OK); return; }
+  if (o && has_iid((int)o->cls, ARG(1))) { __atomic_add_fetch(&d3d12_state_whole(o)->refs, 1, __ATOMIC_RELAXED); M64(ARG(2)) = ARG(0); RET(S_OK); return; }
+  // a raytracing pipeline's properties, and back: two interfaces of one object (d3d12_rays.c)
+  if (o && o->cls == C_STATEOBJ && d3d12_state_other(o, ARG(1), ARG(2))) { RET(S_OK); return; }
   // IDXGIDevice, IDXGIDevice1..4: the display side of the device (dxgi.c)
   if (o && o->cls == C_DEVICE && (iid_is(ARG(1), "54ec77fa-1377-44e6-8c32-88fd5f44c84c") || iid_is(ARG(1), "77db970f-6276-48ba-ba28-070143b4392c") || iid_is(ARG(1), "05008617-fbfd-4051-a790-144884b4f6a9") || iid_is(ARG(1), "6007896c-3244-4afd-bf18-a6d3beda5023") || iid_is(ARG(1), "95b4f95f-d8da-4ca4-9ee6-3b76d5968a10"))) {
     M64(ARG(2)) = rt_dxgi_device(ARG(0)); RET(S_OK); return; }
@@ -163,16 +170,19 @@ IMP(d3d12, Object_QueryInterface) {
   if (ARG(2)) M64(ARG(2)) = 0;
   RET(E_NOINTERFACE);
 }
-IMP(d3d12, Object_AddRef) { Obj *o = d3d12_obj(ARG(0)); RET(o ? ++o->refs : 1); }
+// (counted atomically: an app lets its objects go on whatever thread it is, two at once for one of them)
+IMP(d3d12, Object_AddRef) { Obj *o = d3d12_state_whole(d3d12_obj(ARG(0))); RET(o ? __atomic_add_fetch(&o->refs, 1, __ATOMIC_RELAXED) : 1); }
 IMP(d3d12, Object_Release) {
-  Obj *o = d3d12_obj(ARG(0)); if (!o) { RET(0); return; }
-  s32 r = --o->refs;
+  Obj *o = d3d12_state_whole(d3d12_obj(ARG(0))); if (!o) { RET(0); return; }
+  s32 r = __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
+  if (r == 0) { rt_privates_gone(o); rt_private_release(c); }
   if (r == 0 && o->cls == C_RESOURCE) { listed((Resource *)o, 0); u32 w = o->id; rec_words(GPU_R_DESTROY, &w, 1); } // its guest backing is kept: the GPU may still read it
   RET(r < 0 ? 0 : r);
 }
-IMP(d3d12, Object_GetPrivateData) { RET(0x887A0002u); } // DXGI_ERROR_NOT_FOUND
-IMP(d3d12, Object_SetPrivateData) { RET(S_OK); }
-IMP(d3d12, Object_SetPrivateDataInterface) { RET(S_OK); }
+// (rt/private_data.c; an interface kept so is counted by its own AddRef and Release, ours or the app's)
+IMP(d3d12, Object_GetPrivateData) { rt_private_get(c, 0); }
+IMP(d3d12, Object_SetPrivateData) { rt_private_set(c, 0, 0); }
+IMP(d3d12, Object_SetPrivateDataInterface) { rt_private_set(c, 1, 0); }
 IMP(d3d12, Object_SetName) { RET(S_OK); }
 IMP(d3d12, Object_GetDevice) { Obj *o = d3d12_obj(ARG(0)); Device *d = the_device[o && o->console]; RET(d ? d3d12_give(&d->o, ARG(1), ARG(2)) : E_INVALIDARG); if (d) d->o.refs++; }
 
@@ -217,33 +227,36 @@ IMP(d3d12, Blob_Release) { Blob *b = (Blob *)GP(ARG(0)); s32 r = --b->refs; if (
 IMP(d3d12, Blob_GetBufferPointer) { RET(((Blob *)GP(ARG(0)))->data); }
 IMP(d3d12, Blob_GetBufferSize) { RET(((Blob *)GP(ARG(0)))->size); }
 
-// D3D12SerializeRootSignature(desc, version, &blob, &errors): the RTS0 bytes of a version 1.0 description
+// D3D12SerializeRootSignature(desc, version, &blob, &errors) and D3D12SerializeVersionedRootSignature({version, desc},
+// &blob, &errors): the description as RTS0 bytes. Version 2 (1.1) has flags in its tables' ranges, before the offset, and
+// in its root descriptors; version 3 (1.2) has them in its static samplers too
 static void put32(u8 **p, u32 v) { memcpy(*p, &v, 4); *p += 4; }
-static void serialize_root(Cpu *c) {
-  u64 d = ARG(0); u32 np = M32(d), ns = M32(d + 16); u64 params = M64(d + 8), samplers = M64(d + 24);
-  size_t cap = 24 + 12 * np + 52 * ns; for (u32 i = 0; i < np; i++) cap += 8 + 12 + 20ull * (M32(params + 32 * i) == 0 ? M32(params + 32 * i + 8) : 0);
+static void serialize_root(Cpu *c, u32 version, u64 d, u64 blob, u64 errors) {
+  if (errors) M64(errors) = 0;
+  if (version < 1 || version > 3) { rt_log("d3d12: a root signature of version %u is not known", version); if (blob) M64(blob) = 0; RET(E_INVALIDARG); return; }
+  u32 np = M32(d), ns = M32(d + 16), range = version == 1 ? 20 : 24, desc = version == 1 ? 8 : 12, sampler = version == 3 ? 56 : 52; u64 params = M64(d + 8), samplers = M64(d + 24);
+  size_t cap = 24 + 12 * np + (size_t)sampler * ns; for (u32 i = 0; i < np; i++) cap += 8 + 12 + (u64)range * (M32(params + 32 * i) == 0 ? M32(params + 32 * i + 8) : 0);
   u8 *buf = calloc(1, cap), *p = buf;
-  put32(&p, 1); put32(&p, np); put32(&p, 24); put32(&p, ns); put32(&p, 0); put32(&p, M32(d + 32));
+  put32(&p, version); put32(&p, np); put32(&p, 24); put32(&p, ns); put32(&p, 0); put32(&p, M32(d + 32));
   u32 data = 24 + 12 * np;
   for (u32 i = 0; i < np; i++) { // the parameters, their data after them
-    u64 q = params + 32 * i; u32 type = M32(q), n = type == 0 ? 8 + 20 * M32(q + 8) : type == 1 ? 12 : 8;
+    u64 q = params + 32 * i; u32 type = M32(q), n = type == 0 ? 8 + range * M32(q + 8) : type == 1 ? 12 : desc;
     put32(&p, type); put32(&p, M32(q + 24)); put32(&p, data);
     u8 *e = buf + data;
-    if (type == 0) { u32 k = M32(q + 8); put32(&e, k); put32(&e, data + 8); memcpy(e, (void *)GP(M64(q + 16)), 20ull * k); }
-    else if (type == 1) { put32(&e, M32(q + 8)); put32(&e, M32(q + 12)); put32(&e, M32(q + 16)); }
-    else { put32(&e, M32(q + 8)); put32(&e, M32(q + 12)); }
+    if (type == 0) { u32 k = M32(q + 8); put32(&e, k); put32(&e, data + 8); memcpy(e, (void *)GP(M64(q + 16)), (size_t)range * k); }
+    else memcpy(e, (void *)GP(q + 8), n);
     data += n;
   }
   u32 *hdr = (u32 *)buf; hdr[4] = data;
-  if (ns) memcpy(buf + data, (void *)GP(samplers), 52ull * ns);
-  data += 52 * ns;
-  if (ARG(2)) M64(ARG(2)) = rt_blob_new(buf, data);
-  if (ARG(3)) M64(ARG(3)) = 0;
+  if (ns) memcpy(buf + data, (void *)GP(samplers), (size_t)sampler * ns);
+  data += sampler * ns;
+  if (blob) M64(blob) = rt_blob_new(buf, data);
   free(buf);
   RET(S_OK);
 }
-IMP(d3d12, D3D12SerializeRootSignature) { serialize_root(c); }
-IMP(d3d12_xs, D3D12SerializeRootSignature) { serialize_root(c); }
+IMP(d3d12, D3D12SerializeRootSignature) { serialize_root(c, 1, ARG(0), ARG(2), ARG(3)); }
+IMP(d3d12_xs, D3D12SerializeRootSignature) { serialize_root(c, 1, ARG(0), ARG(2), ARG(3)); }
+IMP(d3d12, D3D12SerializeVersionedRootSignature) { serialize_root(c, M32(ARG(0)), ARG(0) + 8, ARG(1), ARG(2)); }
 IMP(d3d12, D3D12EnableExperimentalFeatures) { RET(E_NOINTERFACE); }
 
 // ---- device ----
@@ -272,20 +285,28 @@ IMP(d3d12, Device_CreateCommandList1) { // (node mask, type, flags, riid, ppv): 
   Obj *d = d3d12_obj(ARG(0)); List *l = obj_new(C_LIST, sizeof(List), d->console); l->type = (u32)ARG(2);
   RET(d3d12_give(&l->o, ARG(4), ARG(5)));
 }
+static int rays_for(Obj *d) { return d && !d->console && rt_gpu_can(GPU_FEATURE_RAYS); }
+// (waves, and 64-bit integers with atomics: what shader model 6.6 asks for)
+static int wide_for(Obj *d) { return d && !d->console && rt_gpu_can(GPU_FEATURE_INT64) && rt_gpu_can(GPU_FEATURE_WAVES); }
 IMP(d3d12, Device_CheckFeatureSupport) { // (feature, data, size)
-  u32 f = (u32)ARG(1); u64 p = ARG(2), n = ARG(3);
+  u32 f = (u32)ARG(1); u64 p = ARG(2), n = ARG(3); if (rt_trace) rt_log("d3d12: CheckFeatureSupport(%u), %u bytes, asked of %x; the back end has %x", f, (u32)n, n >= 4 ? M32(p) : 0, d3d12_obj(ARG(0))->console ? 0 : rt_gpu_features());
   switch (f) {
   // D3D12_OPTIONS {double ops, logic op, min precision (+8), tiled tier (+12), binding tier (+16), ..., GPU VA bits
   // per resource (+36), ..., resource heap tier (+56)}: binding tier 3, heap tier 1 (a heap holds one kind of
   // resource: buffers, targets or other textures); tiled resources on the console only
   case 0: if (n >= 60) { Obj *d = d3d12_obj(ARG(0)); memset((void *)GP(p), 0, n); M32(p + 8) = 3; M32(p + 12) = d && d->console ? 1 : 0; M32(p + 16) = 3; M32(p + 36) = 40; M32(p + 56) = 1; } RET(S_OK); return;
-  case 2: if (n >= 16) { u32 cnt = M32(p), best = 0; for (u32 i = 0; i < cnt; i++) { u32 lv = M32(M64(p + 8) + 4 * i); if (lv <= 0xc100 && lv > best) best = lv; } M32(p + 12) = best; } RET(S_OK); return; // feature levels
+  case 2: if (n >= 24) { u32 cnt = M32(p), best = 0; for (u32 i = 0; i < cnt; i++) { u32 lv = M32(M64(p + 8) + 4 * i); if (lv <= 0xc100 && lv > best) best = lv; } M32(p + 16) = best; } RET(S_OK); return; // feature levels {how many, (+8) the list, (+16) the highest there is}
   case 3: if (n >= 12) { M32(p + 4) = 0xFFFFFFFF; M32(p + 8) = 0xFFFFFFFF; } RET(S_OK); return; // format support: everything
-  case 7: if (n >= 4) M32(p) = 0x60; RET(S_OK); return; // shader model 6.0
+  case 7: if (n >= 4) { Obj *d = d3d12_obj(ARG(0)); u32 most = !rays_for(d) ? 0x60 : wide_for(d) ? 0x66 : 0x65; if (!M32(p) || M32(p) > most) M32(p) = most; } RET(S_OK); return; // shader model 6.0; 6.5, the first with ray queries, on a device that has them; 6.6, the first with 64-bit atomics, on one that has those and waves too
+  case 8: { memset((void *)GP(p), 0, n); u32 has = rt_gpu_features(), least = has >> GPU_FEATURE_WAVE_LEAST_SHIFT & 15, most = has >> GPU_FEATURE_WAVE_MOST_SHIFT & 15; if (n >= 24 && wide_for(d3d12_obj(ARG(0)))) { M32(p) = 1; M32(p + 4) = 1u << least; M32(p + 8) = 1u << most; M32(p + 12) = 128u << most; M32(p + 20) = 1; } RET(S_OK); return; } // D3D12_OPTIONS1 {waves, lanes in one at least, at most, in all, compute resource states, 64-bit integers}
+  case 37: { memset((void *)GP(p), 0, n); if (n >= 16 && wide_for(d3d12_obj(ARG(0)))) { M32(p + 8) = 1; M32(p + 12) = 1; } RET(S_OK); return; } // D3D12_OPTIONS9 {mesh shaders' two, 64-bit atomics on typed resources, on shared memory, ...}
+  // D3D12_OPTIONS11 {64-bit atomics on what a descriptor table binds}: Unreal Engine draws without Nanite on a device that says no
+  case 40: memset((void *)GP(p), 0, n); if (n >= 4) M32(p) = wide_for(d3d12_obj(ARG(0))); RET(S_OK); return;
   case 1: if (n >= 16) { Obj *d = d3d12_obj(ARG(0)); int uma = d && d->console; M32(p + 4) = 0; M32(p + 8) = uma; M32(p + 12) = uma; } RET(S_OK); return; // architecture {node, tile-based, UMA, cache-coherent UMA}: UMA on the console
   case 4: if (n >= 16) { M32(p + 12) = 1; } RET(S_OK); return; // multisample quality levels
-  case 27: memset((void *)GP(p), 0, n); RET(S_OK); return; // D3D12_OPTIONS5: no render passes tier, no raytracing (WebGPU has none)
+  case 27: memset((void *)GP(p), 0, n); if (n >= 12 && rays_for(d3d12_obj(ARG(0)))) M32(p + 8) = 11; RET(S_OK); return; // D3D12_OPTIONS5: no render passes tier; raytracing tier 1.1 on a device with ray queries (d3d12_rays.c)
   case 5: if (n >= 8) M8(p + 4) = 1; RET(S_OK); return; // format info: one plane
+  case 23: { Obj *d = d3d12_obj(ARG(0)); memset((void *)GP(p), 0, n); if (n >= 12) M32(p + 8) = d && !d->console && rt_gpu_can(GPU_FEATURE_16BIT); RET(S_OK); return; } // D3D12_OPTIONS4 {64 KiB multisampled, shared resources' tier, 16-bit shader operations}
   case 6: if (n >= 8) { M32(p) = 40; M32(p + 4) = 40; } RET(S_OK); return; // GPU virtual address bits per resource / process
   case 12: if (n >= 4) { if (M32(p) > 2) M32(p) = 2; } RET(S_OK); return; // root signature: up to version 1.1
   case 16: { Obj *d = d3d12_obj(ARG(0)); int uma = d && d->console; memset((void *)GP(p + 4), 0, n > 4 ? n - 4 : 0); if (n >= 16) { M32(p + 8) = uma; M32(p + 12) = uma; } RET(S_OK); return; } // architecture1 {node, tile-based, UMA, cache-coherent UMA, isolated MMU}: UMA on the console
@@ -345,8 +366,9 @@ IMP(d3d12, Device_CreateDepthStencilView) { // desc: format, dim, flags, then th
 }
 IMP(d3d12, Device_CreateShaderResourceView) { // desc: format, dim, 4-component mapping, then the union at 16
   u64 d = ARG(2);
-  if (d && M32(d + 4) == 11) { // a raytracing acceleration structure: the console's BVH descriptor (no raytracing on WebGPU)
-    u64 va = M64(d + 16); u32 *w = (u32 *)GP(ARG(3)); memset(w, 0, GPU_DESC_BYTES);
+  if (d && M32(d + 4) == 11) { // a raytracing acceleration structure, by its address; the console's BVH descriptor
+    u64 va = M64(d + 16); u32 *w = (u32 *)GP(ARG(3)); memset(w, 0, GPU_DESC_BYTES); Obj *dev = d3d12_obj(ARG(0));
+    if (!dev || !dev->console) { w[0] = GPU_D_RAYS; w[2] = (u32)va; w[3] = (u32)(va >> 32); return; }
     w[0] = (u32)(va >> 8); w[1] = ((u32)(va >> 40) & 0xFF) | 1u << 31; w[2] = 0xFFFFFFFFu; return;
   }
   if (!d) { put_whole(ARG(3), GPU_D_SRV, ARG(1)); return; }
@@ -401,10 +423,22 @@ static u32 fmt_bytes(u32 f, u32 *block) {
   default: return 4;
   }
 }
+// the levels of a texture whose description asks for 0: all, down to one texel (a 3D one's depth counts too)
+static u32 desc_mips(const u8 *desc) {
+  u32 n = *(u16 *)(desc + 30), dim = *(u32 *)desc; if (n || dim == 1) return n ? n : 1;
+  u64 m = *(u64 *)(desc + 16); u32 h = *(u32 *)(desc + 24), d = *(u16 *)(desc + 28);
+  if (h > m) m = h;
+  if (dim == 4 && d > m) m = d;
+  for (n = 1; m > 1; m >>= 1) n++;
+  return n;
+}
+// Where each subresource lies in a buffer. A compressed one is whole 4x4 blocks, its smallest mips too: an app copies
+// height / 4 rows, and 0 rows of a mip told as 1 texel high left what was in the buffer (Metro Exodus' sky, whose last mip
+// is its ambient light, was blue or red). The offsets are aligned from `base`, not from 0, and the total ends with the last
+// row's bytes, not with its pitch (fixtures/d3d12/objects.c, on Windows)
 void d3d12_footprints(const u8 *desc, u32 first, u32 num, u64 base, u64 layouts, u64 rows, u64 sizes, u64 total) {
-  u32 dim = *(u32 *)desc; u64 width = *(u64 *)(desc + 16); u32 height = *(u32 *)(desc + 24); u16 da = *(u16 *)(desc + 28), mips = *(u16 *)(desc + 30); u32 fmt = *(u32 *)(desc + 32);
-  if (!mips) mips = 1;
-  u64 off = base;
+  u32 dim = *(u32 *)desc; u64 width = *(u64 *)(desc + 16); u32 height = *(u32 *)(desc + 24); u16 da = *(u16 *)(desc + 28); u32 mips = desc_mips(desc), fmt = *(u32 *)(desc + 32);
+  u64 off = 0, end = 0;
   for (u32 i = 0; i < num; i++) {
     u32 sub = first + i, mip = sub % mips;
     u32 block, bpe = fmt_bytes(fmt, &block);
@@ -413,19 +447,18 @@ void d3d12_footprints(const u8 *desc, u32 first, u32 num, u64 base, u64 layouts,
     u32 d = dim == 4 ? (da >> mip ? da >> mip : 1) : 1;
     u64 row, nrows, pitch;
     if (dim == 1) { row = width; nrows = 1; pitch = (width + 255) & ~255ull; h = 1; d = 1; w = width; fmt = 0; }
-    else { u64 bw = (w + block - 1) / block; nrows = (h + block - 1) / block; row = bw * bpe; pitch = (row + 255) & ~255ull; }
+    else { u64 bw = (w + block - 1) / block; nrows = (h + block - 1) / block; row = bw * bpe; pitch = (row + 255) & ~255ull; w = bw * block; h = (u32)nrows * block; }
     off = (off + 511) & ~511ull;
-    if (layouts) { u64 l = layouts + 32ull * i; M64(l) = off; M32(l + 8) = fmt; M32(l + 12) = (u32)w; M32(l + 16) = h; M32(l + 20) = d; M32(l + 24) = (u32)pitch; }
+    if (layouts) { u64 l = layouts + 32ull * i; M64(l) = base + off; M32(l + 8) = fmt; M32(l + 12) = (u32)w; M32(l + 16) = h; M32(l + 20) = d; M32(l + 24) = (u32)pitch; }
     if (rows) M32(rows + 4ull * i) = (u32)nrows;
     if (sizes) M64(sizes + 8ull * i) = row;
-    off += pitch * nrows * d;
-    if (dim == 1) off = base + width;
+    end = off + pitch * (nrows * d - 1) + row; off += pitch * nrows * d;
   }
-  if (total) M64(total) = off - base;
+  if (total) M64(total) = end;
 }
 IMP(d3d12, Device_GetCopyableFootprints) { d3d12_footprints((u8 *)GP(ARG(1)), (u32)ARG(2), (u32)ARG(3), ARG(4), ARG(5), ARG(6), ARG(7), ARG(8)); }
 // every subresource: a 3D texture's depth is not slices
-u64 d3d12_alloc_info(const u8 *desc) { u64 t = 0; u16 mips = *(u16 *)(desc + 30); d3d12_footprints(desc, 0, (*(u32 *)desc == 4 ? 1 : *(u16 *)(desc + 28)) * (mips ? mips : 1), 0, 0, 0, 0, (uptr)&t); return (t + 65535) & ~65535ull; }
+u64 d3d12_alloc_info(const u8 *desc) { u64 t = 0; d3d12_footprints(desc, 0, (*(u32 *)desc == 4 ? 1 : *(u16 *)(desc + 28)) * desc_mips(desc), 0, 0, 0, 0, (uptr)&t); return (t + 65535) & ~65535ull; }
 IMP(d3d12, Device_GetResourceAllocationInfo) { // hidden return pointer (PC), then (visible mask, count, descs)
   u64 ret = ARG(1); u64 n = ARG(3), descs = ARG(4), size = 0;
   for (u64 i = 0; i < n; i++) size += d3d12_alloc_info((u8 *)GP(descs + 56 * i));
@@ -441,12 +474,15 @@ static u64 va_next = sizeof(uptr) == 8 ? 1ull << 40 : 0x200000000ull;
 // upload and readback buffers up to 64 MiB go to the coherent window 3 (XCL's rule), the rest to window 0.
 // A texture placed at app memory (CreatePlacedResourceX) has its texels there.
 u32 d3d12_create_resource(Obj *dev, u32 heap, u32 cpu_page, u64 desc, u64 at, u64 riid, u64 ppv) {
+  if (M32(desc) != 1 && M32(desc + 36) > 1 && desc_mips((u8 *)GP(desc)) > 1) return E_INVALIDARG;   // (several samples: one level)
   Resource *r = obj_new(C_RESOURCE, sizeof(Resource), dev->console);
-  memcpy(r->desc, (void *)GP(desc), 56);
-  r->dim = M32(desc); r->width = M64(desc + 16); r->height = M32(desc + 24); r->depth = M16(desc + 28); r->mips = M16(desc + 30);
+  // (GetDesc tells the levels and the alignment it got, not the 0 it asked for: Metro Exodus draws each level of its
+  // terrain's mask, as many as GetDesc says, and had none but the first)
+  memcpy(r->desc, (void *)GP(desc), 56); *(u16 *)(r->desc + 30) = (u16)desc_mips((u8 *)GP(desc));
+  if (!*(u64 *)(r->desc + 8)) *(u64 *)(r->desc + 8) = M32(desc) != 1 && M32(desc + 36) > 1 ? 4194304 : 65536;
+  r->dim = M32(desc); r->width = M64(desc + 16); r->height = M32(desc + 24); r->depth = M16(desc + 28); r->mips = *(u16 *)(r->desc + 30);
   r->format = M32(desc + 32); r->samples = M32(desc + 36); r->flags = M32(desc + 48);
   r->heap = heap ? heap : 1;
-  if (!r->mips) { u64 m = r->width > r->height ? r->width : r->height; r->mips = 1; while (m > 1) { m >>= 1; r->mips++; } if (r->dim == 1) r->mips = 1; }
   if (!r->depth) r->depth = 1;
   listed(r, 1);
   u32 cpu = r->heap == 2 || r->heap == 3 || (r->heap == 4 && cpu_page >= 2);
@@ -462,7 +498,7 @@ u32 d3d12_create_resource(Obj *dev, u32 heap, u32 cpu_page, u64 desc, u64 at, u6
     else { pthread_mutex_lock(&d3d_lock); r->va = va_next; va_next += (r->width + 65535) & ~65535ull; pthread_mutex_unlock(&d3d_lock); }
   }
   if (rt_trace) rt_log("d3d12: resource %u dim %u %llux%u format %u heap %u backing 0x%llx va 0x%llx", r->o.id, r->dim, r->width, r->height, r->format, r->heap, r->backing, r->va);
-  u32 w[15] = {r->o.id, r->dim == 1 ? 0 : r->dim - 1, r->format, (u32)r->width, (u32)(r->width >> 32), r->height, r->depth, r->mips, r->samples ? r->samples : 1, r->flags | (r->dim == 1 ? GPU_RESOURCE_CBV_TAIL : 0) | (r->dim == 1 && r->heap == 3 && !dev->console ? GPU_RESOURCE_READ_LATE : 0), r->heap, (u32)r->backing, (u32)r->va, (u32)(r->va >> 32), (u32)(r->backing >> 32)};
+  u32 w[15] = {r->o.id, r->dim == 1 ? 0 : r->dim - 1, r->format, (u32)r->width, (u32)(r->width >> 32), r->height, r->depth, r->mips, r->samples ? r->samples : 1, r->flags | (r->dim == 1 ? GPU_RESOURCE_CBV_TAIL : 0) | (r->dim == 1 && r->heap == 3 && !dev->console ? GPU_RESOURCE_READ_LATE : 0) | (r->dim == 1 && r->heap == 2 && !dev->console ? GPU_RESOURCE_UPLOAD : 0), r->heap, (u32)r->backing, (u32)r->va, (u32)(r->va >> 32), (u32)(r->backing >> 32)};
   rec_words(GPU_R_RESOURCE, w, 15);
   if (!ppv) return S_FALSE;
   return d3d12_give(&r->o, riid, ppv);
@@ -482,7 +518,7 @@ IMP(d3d12, Device_CreatePlacedResourceX) { // #44 (app address, desc, state, cle
 }
 IMP(d3d12, Device_CreateHeap) { // ({size, properties {type, cpu page, pool, ...}, alignment, flags}, riid, ppv)
   Obj *d = d3d12_obj(ARG(0)); HeapObj *h = obj_new(C_HEAPOBJ, sizeof(HeapObj), d->console); u64 desc = ARG(1);
-  h->size = M64(desc); h->type = M32(desc + 8); h->cpu_page = M32(desc + 12);
+  h->size = M64(desc); h->type = M32(desc + 8); h->cpu_page = M32(desc + 12); memcpy(h->desc, (void *)GP(desc), 48);
   if (d->console) { h->va = rt_gfx_alloc(h->size, 65536, (h->type == 2 || h->type == 3) && h->size <= (64ull << 20) ? 3 : 0); if (!h->va) { RET(E_OUTOFMEMORY); return; } }
   RET(d3d12_give(&h->o, ARG(2), ARG(3)));
 }
@@ -498,7 +534,7 @@ IMP(d3d12, Device_CreateCommittedResource3) { // (heap properties, heap flags, d
 }
 IMP(d3d12, Device_CreateHeap1) { // (desc, session, riid, ppv)
   Obj *d = d3d12_obj(ARG(0)); HeapObj *h = obj_new(C_HEAPOBJ, sizeof(HeapObj), d->console); u64 desc = ARG(1);
-  h->size = M64(desc); h->type = M32(desc + 8); h->cpu_page = M32(desc + 12);
+  h->size = M64(desc); h->type = M32(desc + 8); h->cpu_page = M32(desc + 12); memcpy(h->desc, (void *)GP(desc), 48);
   if (d->console) { h->va = rt_gfx_alloc(h->size, 65536, (h->type == 2 || h->type == 3) && h->size <= (64ull << 20) ? 3 : 0); if (!h->va) { RET(E_OUTOFMEMORY); return; } }
   RET(d3d12_give(&h->o, ARG(3), ARG(4)));
 }
@@ -531,8 +567,9 @@ IMP(d3d12, Device_CreateQueryHeap) { // ({type, count, node}, riid, ppv)
 // buffers has no word in a list
 IMP(d3d12, Device_CreateCommandSignature) {
   Obj *d = d3d12_obj(ARG(0)); u64 desc = ARG(1); u32 stride = M32(desc), n = M32(desc + 4), kind = n ? M32(M64(desc + 8)) : ~0u;
-  static const u32 least[3] = {16, 20, 12};
-  if (n != 1 || kind > 2) { unanswered("CreateCommandSignature with %u arguments, the first of kind %u", n, kind); if (ARG(4)) M64(ARG(4)) = 0; RET(E_NOTIMPL); return; }
+  static const u32 least[4] = {16, 20, 12, 104};
+  if (kind == 9 && rays_for(d)) kind = 3;   // (DispatchRays: made, and none of its commands runs)
+  if (n != 1 || kind > 3) { unanswered("CreateCommandSignature with %u arguments, the first of kind %u", n, kind); if (ARG(4)) M64(ARG(4)) = 0; RET(E_NOTIMPL); return; }
   if (stride < least[kind]) { if (ARG(4)) M64(ARG(4)) = 0; RET(E_INVALIDARG); return; }
   CmdSig *s = obj_new(C_CMDSIG, sizeof(CmdSig), d->console); s->kind = kind; s->stride = stride;
   RET(d3d12_give(&s->o, ARG(3), ARG(4)));
@@ -554,6 +591,7 @@ IMP(d3d12, Device_CreateFence) { // (initial value, flags, riid, ppv)
 IMP(d3d12, Device_GetDeviceRemovedReason) { RET(S_OK); }
 IMP(d3d12, Device_MakeResident) { RET(S_OK); }
 IMP(d3d12, Device_Evict) { RET(S_OK); }
+IMP(d3d12, Device_SetResidencyPriority) { RET(S_OK); }   // (count, objects, priorities): which to keep on the card first, when it is full
 IMP(d3d12, Device_SetStablePowerState) { RET(S_OK); }
 IMP(d3d12, Device_GetAdapterLuid) { u64 ret = ARG(1); M64(ret) = 0x5357; RET(ret); }
 IMP(d3d12, Device_GetCustomHeapProperties) { u64 ret = ARG(1); M32(ret) = 4; M32(ret + 4) = M32(ret + 8) = 0; M32(ret + 12) = 1; M32(ret + 16) = 1; u32 t = (u32)ARG(3); if (t == 2 || t == 3) { M32(ret + 4) = t == 2 ? 2 : 3; M32(ret + 8) = 1; } else { M32(ret + 4) = 1; M32(ret + 8) = 1; } RET(ret); }
@@ -604,8 +642,7 @@ IMP(d3d12, Device_CreateDerivedPipelineStateX) {
   p->rec = rec; p->bytes = base->bytes;
   RET(d3d12_give(&p->o, ARG(4), ARG(5)));
 }
-IMP(d3d12, Device_CreateComputePipelineState) { // ({root signature, CS {ptr, size}, node, cached, flags}, riid, ppv)
-  Obj *d = d3d12_obj(ARG(0)); u64 desc = ARG(1);
+static u32 compute_pso(Obj *d, u64 desc, u64 riid, u64 ppv) { // ({root signature, CS {ptr, size}, node, cached, flags}, riid, ppv)
   Pso *p = obj_new(C_PSO, sizeof(Pso), d->console);
   u64 n = M64(desc + 16);
   u8 *rec = rec_begin(GPU_R_PSO, (u32)(16 + 56 + ((n + 7) & ~7ull)));
@@ -613,7 +650,32 @@ IMP(d3d12, Device_CreateComputePipelineState) { // ({root signature, CS {ptr, si
   memcpy(rec + 16, (void *)GP(desc), 56);
   u32 at = 16 + 56; *(u64 *)(rec + 16 + 8) = blob_put(rec, &at, M64(desc + 8), n); *(u64 *)(rec + 16) = 0;
   rec_end();
-  RET(d3d12_give(&p->o, ARG(2), ARG(3)));
+  return d3d12_give(&p->o, riid, ppv);
+}
+IMP(d3d12, Device_CreateComputePipelineState) { RET(compute_pso(d3d12_obj(ARG(0)), ARG(1), ARG(2), ARG(3))); }
+#define tell(bit, ...) do { static u32 told; if (!(__atomic_fetch_or(&told, bit, __ATOMIC_RELAXED) & (bit))) rt_log(__VA_ARGS__); } while (0)
+// ID3D12Device2's CreatePipelineState({bytes, stream}, riid, ppv): the parts of a description one after another, each a type
+// and what it holds, at multiples of 8. They are put where the older descriptions have them; what is absent is Direct3D's default
+IMP(d3d12, Device_CreatePipelineState) {
+  static const struct { u16 at, bytes, to; } part[] = { // where the part has its data, how much, and its place in D3D12_GRAPHICS_PIPELINE_STATE_DESC
+    {8, 8, 0}, {8, 16, 8}, {8, 16, 24}, {8, 16, 40}, {8, 16, 56}, {8, 16, 72}, {8, 16, 0 /* the compute shader */}, {8, 32, 88}, {4, 328, 120}, {4, 4, 448}, {4, 44, 452}, {4, 52, 496}, {8, 16, 552}, {4, 4, 568}, {4, 4, 572},
+    {4, 36, 0 /* the targets' formats */}, {4, 4, 612}, {4, 8, 616}, {4, 4, 624}, {8, 16, 632}, {4, 4, 648}, {4, 56, 496 /* with a test of bounds */}, {8, 24, 0 /* views at once */} };
+  Obj *d = d3d12_obj(ARG(0)); u64 at = M64(ARG(1) + 8), end = at + M64(ARG(1)), cs[7] = {0}; _Alignas(8) u8 g[656] = {0};
+  *(u32 *)(g + 448) = ~0u; *(u32 *)(g + 616) = 1; { u32 *k = (u32 *)(g + 452); k[0] = 3; k[1] = 3; k[6] = 1; }   // every sample, one of them; solid, no back faces, clipped by depth
+  { u32 *k = (u32 *)(g + 496); k[0] = 1; k[1] = 1; k[2] = 2; }   // depth tested and written, less
+  for (int i = 0; i < 8; i++) { u32 *k = (u32 *)(g + 128 + 40 * i); k[2] = 2; k[3] = 1; k[4] = 1; k[5] = 2; k[6] = 1; k[7] = 1; k[8] = 4; g[128 + 40 * i + 36] = 15; }   // no blending, every channel
+  while (at + 8 <= end) {
+    u32 t = M32(at); if (t >= sizeof part / sizeof *part) { rt_log("d3d12: CreatePipelineState: a part of type %u is not here", t); RET(E_INVALIDARG); return; }
+    u32 bytes = part[t].bytes; const u8 *from = (u8 *)GP(at + part[t].at);
+    if (t == 6) memcpy(cs + 1, from, 16);
+    else if (t == 15) { memcpy(g + 580, from, 32); memcpy(g + 576, from + 32, 4); }
+    else if (t == 21) { memcpy(g + 496, from, 52); if (*(u32 *)(from + 52)) tell(128, "d3d12: CreatePipelineState: a test of depth bounds is not made"); }
+    else if (t == 22) { if (*(u32 *)from) tell(256, "d3d12: CreatePipelineState: several views at once are not drawn"); }
+    else memcpy(g + part[t].to, from, bytes);
+    at = (at + part[t].at + bytes + 7) & ~7ull;
+  }
+  if (cs[1]) { cs[0] = *(u64 *)g; RET(compute_pso(d, (u64)(uptr)cs, ARG(2), ARG(3))); return; }
+  RET(graphics_pso(d, (u64)(uptr)g, ARG(2), ARG(3)));
 }
 
 // ---- queue ----
@@ -685,6 +747,8 @@ IMP(d3d12, Resource_GetDesc) { THIS(Resource); u64 ret = ARG(1); memcpy((void *)
 IMP(d3d12, Resource_GetHeapProperties) { THIS(Resource); if (ARG(1)) { memset((void *)GP(ARG(1)), 0, 20); M32(ARG(1)) = self->heap; M32(ARG(1) + 12) = 1; M32(ARG(1) + 16) = 1; } if (ARG(2)) M32(ARG(2)) = 0; RET(S_OK); }
 IMP(d3d12, Resource_WriteToSubresource) { RET(E_NOTIMPL); }
 IMP(d3d12, Resource_ReadFromSubresource) { RET(E_NOTIMPL); }
+IMP(d3d12, Resource_GetDesc1) { THIS(Resource); u64 ret = ARG(1); memset((void *)GP(ret), 0, 72); memcpy((void *)GP(ret), self->desc, 56); RET(ret); }   // (and no region of sampler feedback)
+IMP(d3d12, Heap_GetDesc) { THIS(HeapObj); u64 ret = ARG(1); memcpy((void *)GP(ret), self->desc, 48); if (!M64(ret + 32)) M64(ret + 32) = 65536; RET(ret); }   // (alignment 0 means 64 KiB)
 IMP(d3d12, DescriptorHeap_GetDesc) { THIS(DescHeap); u64 ret = ARG(1); M32(ret) = self->type; M32(ret + 4) = self->count; M32(ret + 8) = self->flags; M32(ret + 12) = 0; RET(ret); }
 // PC: a hidden pointer to the returned handle; console: the handle in RAX
 IMP(d3d12, DescriptorHeap_GetCPUDescriptorHandleForHeapStart) { THIS(DescHeap); if (self->o.console) { RET(self->storage); return; } M64(ARG(1)) = self->storage; RET(ARG(1)); }
@@ -728,7 +792,11 @@ IMP(d3d12, CommandList_RSSetScissorRects) { LIST; u32 n = (u32)ARG(1); u32 *p = 
 IMP(d3d12, CommandList_OMSetBlendFactor) { LIST; u32 *p = d3d12_emit(self, GPU_L_BLEND_FACTOR, 4); if (ARG(1)) memcpy(p, (void *)GP(ARG(1)), 16); else { float one = 1; for (int i = 0; i < 4; i++) memcpy(p + i, &one, 4); } }
 IMP(d3d12, CommandList_OMSetStencilRef) { LIST; d3d12_emit(self, GPU_L_STENCIL_REF, 1)[0] = (u32)ARG(1); }
 IMP(d3d12, CommandList_SetPipelineState) { LIST; d3d12_emit(self, GPU_L_PSO, 1)[0] = d3d12_id_of(ARG(1)); }
-IMP(d3d12, CommandList_ResourceBarrier) {}
+// (the host keeps track of what each resource is used for: only the order of writes from shaders is not to be seen there)
+IMP(d3d12, CommandList_ResourceBarrier) {
+  LIST; u32 n = (u32)ARG(1); const u32 *b = (const u32 *)GP(ARG(2));   // (D3D12_RESOURCE_BARRIER, 32 bytes: type, flags; of a transition the resource, subresource, state before, after)
+  for (u32 i = 0; i < n; i++, b += 8) if (b[0] || (b[5] | b[6]) & 8) { d3d12_emit(self, GPU_L_BARRIER, 0); return; }
+}
 IMP(d3d12, CommandList_SetDescriptorHeaps) {} // descriptor tables are addresses in the heaps' storage
 static void root_sig(Cpu *c, u32 bp) { LIST; u32 *p = d3d12_emit(self, GPU_L_ROOTSIG, 2); p[0] = bp; p[1] = d3d12_id_of(ARG(1)); }
 static void table(Cpu *c, u32 bp) { LIST; u32 *p = d3d12_emit(self, GPU_L_TABLE, 4); u64 h = ARG(2); p[0] = bp; p[1] = (u32)ARG(1); p[2] = (u32)h; p[3] = (u32)(h >> 32); }
@@ -798,6 +866,7 @@ IMP(d3d12, CommandList_ClearUnorderedAccessViewFloat) { clear_uav(c, 1); }
 // (signature, most commands, arguments, offset, count buffer, its offset): the arguments stay on the GPU
 IMP(d3d12, CommandList_ExecuteIndirect) {
   LIST; Obj *so = d3d12_obj(ARG(1)); CmdSig *s = so && so->cls == C_CMDSIG ? (CmdSig *)so : 0; if (!s) return;
+  { Obj *s = d3d12_obj(ARG(1)); if (s && s->cls == C_CMDSIG && ((CmdSig *)s)->kind == 3) { unanswered("ExecuteIndirect of DispatchRays: none of its commands runs"); return; } }
   if (ARG(5)) { unanswered("ExecuteIndirect with a count buffer: none of its commands runs"); return; }
   static const u32 op[3] = {GPU_L_DRAW_INDIRECT, GPU_L_DRAW_INDEXED_INDIRECT, GPU_L_DISPATCH_INDIRECT};
   u64 at = ARG(4); u32 id = d3d12_id_of(ARG(3));
