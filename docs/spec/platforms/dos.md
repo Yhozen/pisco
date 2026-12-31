@@ -6,7 +6,7 @@
 
 | Kind | The file | The program finds |
 |---|---|---|
-| protected mode | a 32-bit Linear Executable (LE) behind an MZ extender stub | DPMI, flat selectors |
+| protected mode | a 32-bit Linear Executable (LE) behind an MZ extender stub, or bound to its extender (DOS/4GW Professional: the extender's MZ image, its `BW` modules, then the program's own MZ header) | DPMI, flat selectors |
 | real mode | a 16-bit MZ program, as it is or packed by PKLITE 1.12 (its "large" kind with extra compression) | the first megabyte in paragraphs, the interrupt table at 0, DOS's memory calls (48h, 49h, 4Ah), expanded memory (int 67h) |
 
 Both find DOS and BIOS services, keyboard scan codes, the timer, the clock's periodic interrupt (IRQ 8), an `int 33h`

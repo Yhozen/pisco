@@ -465,6 +465,9 @@
 #            ~/games/postal): its program built by tools/build-postal.sh, the image by pisco build, its config the
 #            spec's, and its three sessions run by pisco run, strict, in Node: each checkpoint at its frame
 #            (recipes/postal/traces/), a game saved, the settings written and the program ended (minutes the first time)
+#   duke     Duke Nukem 3D: Atomic Edition from its recipe (recipes/duke-nukem-3d), when Megaton's classic folder is there
+#            (DUKE, default ~/games/duke/gameroot/classic) and its DUKE3D.EXE is Megaton's 1.5: built by pisco build, its
+#            config the spec's, and its session (a new game, a save, a load) played to its end by pisco run
 #   nd       Narbacular Drop, when the installed game is there (ND: its folder; default: the oracle's prefix):
 #            built with its recipe and run in strict mode. Its calls until it asks for Direct3D 9 must be the
 #            ones it makes under Wine (recipes/narbacular-drop/traces/start.txt). Then the menu-to-level session
@@ -1736,6 +1739,17 @@ postal() {
   [ -n "$(find $d/saves-exit -iname postal.ini -size +0)" ] || { echo "exit: the settings were not written ($d/saves-exit)"; return 1; }
   echo "strict, in Node: the menu, the first level played and a game saved, and the way out: $(cat recipes/postal/traces/*.txt | wc -l) checkpoints at their frames"
 }
+duke() {
+  local d=out/duke-image sha n
+  sha=$(sha256sum "$DUKE/DUKE3D.EXE" | cut -c1-64)
+  [ "$sha" = cbcb71b33df0b7ac477746f787a6d5d7e2910a35b257f27a6e4a96b60de83f70 ] || { echo "$DUKE/DUKE3D.EXE is not Megaton's 1.5 (sha256 $sha)"; return 1; }
+  image_of duke-nukem-3d $d --input folder="$DUKE" || return 1
+  SW_CLOCK=16667 SW_SESSION=recipes/duke-nukem-3d/sessions/first-level.json timeout 300 target/release/pisco run $d/image > $d/run.log 2>&1 || { echo "the session did not end well ($d/run.log)"; tail -3 $d/run.log; return 1; }
+  n=$(grep -c '^pisco: checkpoint ' $d/run.log)
+  grep -q '^pisco: session done' $d/run.log && [ "$n" = 8 ] || { echo "the session stopped early, $n of 8 checkpoints ($d/run.log)"; tail -3 $d/run.log; return 1; }
+  grep -q 'VESA mode 0x103, 800x600' $d/run.log || { echo "it did not set 800x600 ($d/run.log)"; return 1; }
+  echo "the session played: a new game, a save, a load ($n checkpoints)"
+}
 nd() {
   RECIPE=recipes/narbacular-drop/recipe.toml SPLIT=16 OPT=-O1 tools/build-app.sh "$ND/Narbacular Drop.exe" out/nd > out/nd.build.log 2>&1 || { echo "build failed (out/nd.build.log)"; return 1; }
   # start-up, every call traced: a session of one empty step ends the run when the first frame has been presented
@@ -1804,6 +1818,7 @@ POSTAL=${POSTAL:-$HOME/games/postal}
 DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
 ARENA=${ARENA:-$HOME/games/arena/ARENA}
 NAM=${NAM:-$HOME/games/nam/NAM}
+DUKE=${DUKE:-$HOME/games/duke/gameroot/classic}
 # (Microsoft's 32-bit DLLs, never in the repository: a folder of the tester's, else, in WSL, Windows' own: SysWOW64)
 SYSWOW64=${SYSWOW64:-/mnt/c/Windows/SysWOW64}
 VC110=${VC110:-$HOME/games/vc110}; [ -f "$VC110/msvcr110.dll" ] || [ ! -f "$SYSWOW64/msvcr110.dll" ] || VC110=$SYSWOW64
@@ -1904,6 +1919,7 @@ for s in ${*:-$default}; do case $s in
   daggerfall) if [ -f "$DAGGER/FALL.EXE" ]; then step daggerfall daggerfall; else echo "skip  daggerfall: no FALL.EXE in DAGGER=$DAGGER (Steam's DAGGER folder)"; fi ;;
   arena) if [ -f "$ARENA/ACD.EXE" ]; then step arena arena; else echo "skip  arena: no ACD.EXE in ARENA=$ARENA (Steam's ARENA folder)"; fi ;;
   nam)    if [ -f "$NAM/NAM.EXE" ]; then step nam nam; else echo "skip  nam: no NAM.EXE in NAM=$NAM (Steam's NAM folder)"; fi ;;
+  duke)   if [ -f "$DUKE/DUKE3D.EXE" ]; then step duke duke; else echo "skip  duke: no DUKE3D.EXE in DUKE=$DUKE (gameroot/classic of Steam's Megaton Edition)"; fi ;;
   nd)     if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=3 step nd nd; else echo "skip  nd: the game is not installed (ND=$ND)"; fi ;;
   ffp)    if command -v naga > /dev/null; then step ffp tests/gfx/d3d9-ffp.sh; else echo "skip  ffp: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;
   dxbc)   if [ ! -f "${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}" ]; then echo "skip  dxbc: no ezEngine release at EZ_ZIP=${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}"

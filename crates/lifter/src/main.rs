@@ -83,7 +83,7 @@ impl Image {
         if ps5::is_ps5(data) {
             return Image::from_ps5_elf(data);
         }
-        if dos::is_le(data) {
+        if dos::le_start(data).is_some() {
             return Image::from_le(data);
         }
         if data.starts_with(b"\x7fELF") {
@@ -1649,7 +1649,8 @@ impl Values<'_> {
 ///   A 0 does not: a case the source says never comes. Where the first slot is none, or lies before a jump the read goes
 ///   on behind, the index's lower bound may be what is lost: what is read starts in the function's code, and an address
 ///   there (the jump's own, a `push offset f`) says nothing about where the table ends. (Not covered: such a read that starts
-///   behind the jump, on an entry of an earlier table of the function. The lower bound would have to be known for that);
+///   behind the jump, on an entry of an earlier table of the function. The lower bound would have to be known for that.
+///   In a DOS program, whose tables lie before their jumps, the same holds for the entry of any table before this one);
 /// - the same behind `movzx I, byte ptr [J+index_table]`: the bound is the index table's;
 /// - `jmp reg`: the code addresses the register was loaded with in this function, or the position-independent
 ///   table LLVM makes (`call $+5; pop R; add R,[I*4+table]; jmp R`).
@@ -1679,13 +1680,12 @@ fn jump_tables32(img: &Image, f: &Func, pending: &[u64]) -> Vec<(u64, Vec<u64>, 
                 continue;
             }
             targets.extend(s.iter().map(|&t| t as u64));
-        } else if is_table_jump(jmp) {
+        } else if let Some((index, at)) = table_index(img, f, &sources, jmp) {
             let table = jmp.memory_displacement64() as i64;
-            let index = jmp.memory_index().full_register();
-            let set = v.before(ip, Loc::Reg(index), &Vec::new(), 0).or_else(|| {
+            let set = v.before(at, Loc::Reg(index), &Vec::new(), 0).or_else(|| {
                 // the 64-bit lifter's rule: the closest `cmp I,N` or `and I,mask` before the jump, in address order
-                let prev: Vec<&Instruction> = f.insns.range(..=ip).rev().take(65).map(|(_, i)| i).collect();
-                let n = table_bound(&prev, ip, index)?;
+                let prev: Vec<&Instruction> = f.insns.range(..=at).rev().take(65).map(|(_, i)| i).collect();
+                let n = table_bound(&prev, at, index)?;
                 if debug { eprintln!("table at 0x{ip:x}: bound {n} by address order"); }
                 Some((0..n.min(MAX_VALUES as u64) as i64).collect())
             });
@@ -1694,8 +1694,8 @@ fn jump_tables32(img: &Image, f: &Func, pending: &[u64]) -> Vec<(u64, Vec<u64>, 
             // left says "0". Then the compare before the jump in address order bounds it, as in 64-bit code.
             let set = match set {
                 Some(s) if v.cut && s.iter().all(|&k| k >= 0) => {
-                    let prev: Vec<&Instruction> = f.insns.range(..=ip).rev().take(65).map(|(_, i)| i).collect();
-                    match table_bound(&prev, ip, index) {
+                    let prev: Vec<&Instruction> = f.insns.range(..=at).rev().take(65).map(|(_, i)| i).collect();
+                    match table_bound(&prev, at, index) {
                         Some(n) if n as usize > s.len() && s.iter().all(|&k| (k as u64) < n) => {
                             if debug { eprintln!("table at 0x{ip:x}: {} values found with a way in left out; bound {n} by address order", s.len()); }
                             Some((0..n.min(MAX_VALUES as u64) as i64).collect())
@@ -1709,7 +1709,7 @@ fn jump_tables32(img: &Image, f: &Func, pending: &[u64]) -> Vec<(u64, Vec<u64>, 
                 if debug { eprintln!("table without bound: jmp at 0x{ip:x}"); }
                 continue;
             };
-            let named = !img.dos && img.relocated(jmp.next_ip() - 4);   // (the displacement is the jump's last field)
+            let named = img.relocated(jmp.next_ip() - 4);   // (the displacement is the jump's last field)
             let slot = |k: &i64| (table + 4 * k) as u64 & 0xFFFF_FFFF;
             let (lowest, highest) = (slot(set.first().unwrap()), slot(set.last().unwrap()));
             let mut held: Option<(u64, u64)> = None;   // from the first entry that is one to the last: the table's bytes
@@ -1720,7 +1720,7 @@ fn jump_tables32(img: &Image, f: &Func, pending: &[u64]) -> Vec<(u64, Vec<u64>, 
                     Some(t) => { targets.push(t); held = Some((held.map_or(at, |h| h.0), at + 4)); }
                     None => {
                         if debug { eprintln!("table at 0x{ip:x}: entry {k} (0x{at:x}) is no code address"); }
-                        let starts = held.is_some_and(|h| h.0 == lowest) && (lowest >= jmp.next_ip() || highest < ip);
+                        let starts = held.is_some_and(|h| h.0 == lowest) && (img.dos || lowest >= jmp.next_ip() || highest < ip);   // (Watcom C puts a table before its jump)
                         if named && starts && entry != Some(0) { break; }
                     }
                 }
@@ -1777,9 +1777,36 @@ fn spilled_jump(img: &Image, i: &Instruction) -> bool {
     img.bits == 64 && !img.elf && i.op0_kind() == OpKind::Memory && i.memory_base() == Register::RSP && i.memory_index() == Register::None
 }
 
-/// `jmp dword ptr [I*4+table]`: the form of a `switch` in 32-bit code.
+/// The index of a jump through a table, and where it still holds the entry's number: at the jump, or in a DOS program at
+/// the `shl` or `lea` before it that makes 4 times it. Watcom C without optimisation writes `shl I,2; jmp cs:[I+table]`, or `lea R,[I*4]` and
+/// `jmp cs:[R+table]`. Between the two is one straight line that leaves the jump's register alone, and a fixup names the table's address.
+fn table_index(img: &Image, f: &Func, sources: &BTreeMap<u64, Vec<u64>>, jmp: &Instruction) -> Option<(Register, u64)> {
+    if is_table_jump(jmp) { return Some((jmp.memory_index().full_register(), jmp.ip())); }
+    let reg = jmp.memory_base();
+    if !img.dos || jmp.op0_kind() != OpKind::Memory || !reg.is_gpr32() || jmp.memory_index() != Register::None
+        || !matches!(jmp.segment_prefix(), Register::None | Register::CS) || !img.relocated(jmp.next_ip() - 4) { return None; }
+    let (mut next, mut info) = (jmp.ip(), InstructionInfoFactory::new());
+    for (&at, i) in f.insns.range(..jmp.ip()).rev().take(12) {
+        if i.next_ip() != next || i.flow_control() != FlowControl::Next || sources.contains_key(&next) { return None; }
+        if i.mnemonic() == Mnemonic::Shl && i.op0_kind() == OpKind::Register && i.op0_register() == reg {
+            return (is_imm(i.op_kind(1)) && i.immediate(1) == 2).then(|| (reg.full_register(), at));
+        }
+        if i.mnemonic() == Mnemonic::Lea && i.op0_register() == reg {
+            let times4 = i.memory_base() == Register::None && i.memory_index().is_gpr32() && i.memory_index_scale() == 4 && i.memory_displacement64() == 0;
+            return times4.then(|| (i.memory_index().full_register(), at));
+        }
+        let writes = |a| matches!(a, OpAccess::Write | OpAccess::CondWrite | OpAccess::ReadWrite | OpAccess::ReadCondWrite);
+        if info.info(i).used_registers().iter().any(|u| writes(u.access()) && u.register().full_register() == reg.full_register()) { return None; }
+        next = at;
+    }
+    None
+}
+/// `jmp dword ptr [I*4+table]`: the form of a `switch` in 32-bit code. Watcom C (DOS) writes it with the prefix CS. In a
+/// program's own code CS's base is the flat 0 as DS's is. Not in a driver HMI's library loads: there it is where the driver
+/// was loaded, so the table's address is an offset from that, no fixup names it, and what is read at it here is no code
+/// address: such a jump stays open.
 fn is_table_jump(i: &Instruction) -> bool {
-    i.op0_kind() == OpKind::Memory && i.memory_base() == Register::None && i.memory_index() != Register::None && i.memory_index_scale() == 4 && i.segment_prefix() == Register::None
+    i.op0_kind() == OpKind::Memory && i.memory_base() == Register::None && i.memory_index() != Register::None && i.memory_index_scale() == 4 && matches!(i.segment_prefix(), Register::None | Register::CS)
 }
 
 /// Decodes the function at `entry` by following its control flow. `entries` are the entries that cut a function:
