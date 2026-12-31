@@ -72,15 +72,19 @@ pub struct Recipe {
     pub display_name: Option<String>, pub version: Option<String>, pub revision: Option<i64>,
     pub inputs: Vec<Input>, pub primary: Input,
     pub exe: String, pub display: Option<String>, pub args: Vec<String>,
+    /// [run] native: the app gains from the native host (a window of its own, ray queries), and its arguments there
+    pub native: Option<Vec<String>>,
     /// [run] cwd: a Windows app's current folder at its start, a folder of C: (none: C:\title, the exe's folder)
     pub cwd: Option<String>,
     pub cpu: Option<Vec<String>>, pub dll: BTreeMap<String, String>, pub registry: Vec<RegValue>,
     pub processors: Option<u32>, // cpu.processors: the processors Windows reports to the app (one when not said)
+    pub ordered: bool, // cpu.ordered: the app's loads and stores stay in the order its code has them
     pub split: usize, pub entries: Vec<u64>, pub base_address: Option<u64>, pub opt: String,
     /// [hints.pisco] width: the module's memory, "wasm32" (the default: at most 4 GiB) or "wasm64" (Memory64, up to
     /// 16 GiB: a 64-bit Windows app on base/windows-x64; docs/memory.md)
     pub width: String,
-    /// [code] load: DLLs the app loads itself (LoadLibrary) from its folder or below it, lifted with it
+    /// [code] load: DLLs the app loads itself (LoadLibrary), lifted with it: by their path below the exe's folder, or
+    /// by their whole path where they are elsewhere (loaded)
     pub load: Vec<String>,
     /// [files]: small text files a setup step would write (settings), by their place on C:
     pub files: BTreeMap<String, String>,
@@ -102,6 +106,8 @@ pub struct Recipe {
     /// [shaders] translate: the app's own shader bytecode (an engine's shader cache), by its place on the drive: each
     /// file, or every file below each folder, translated to WGSL when the image is built (docs/spec/recipe.md#shaders)
     pub translate: Vec<String>,
+    /// [shaders] without: shaders among them, by digest, that the app never uses and that have no translation
+    pub without: Vec<String>,
     /// [shaders] pipelines: a file of the recipe, a record of the pipelines a run of the app drew with (shader digests
     /// and pipeline state, web/gpu/pipelines.js), shipped as `shaders/pipelines.txt`: the page makes them at the start
     /// (docs/spec/recipe.md#shaders)
@@ -185,14 +191,36 @@ pub fn drive_path(p: &str) -> R<String> {
     Ok(rest.split('\\').filter(|s| !s.is_empty()).collect::<Vec<_>>().join("/"))
 }
 
+/// What a [code] load entry names: the file on the app's drive, and the name its module gets from the lifter. That is its
+/// path below the exe's folder, or "c:/..." where the entry is a whole path ("C:\\..."): an engine keeps its plugins' DLLs
+/// in folders of their own. (The runtime makes the path an app is told of either: rt/kernel32.c module_path_of)
+pub fn loaded(exe: &str, l: &str) -> R<(String, String)> {
+    if l.contains(':') {
+        let p = drive_path(l)?;
+        if l.contains('/') || p.is_empty() || l[3..].split('\\').any(|x| x.is_empty() || x == "." || x == "..") { return Err(format!("{l}: a file's whole path, as 'C:\\Games\\X\\y.dll'")); }
+        return Ok((p.clone(), format!("c:/{p}")));
+    }
+    let rel = l.replace('\\', "/");
+    let dir = drive_path(exe)?.rsplit_once('/').map(|x| x.0.to_string()).unwrap_or_default();
+    Ok((if dir.is_empty() { rel.clone() } else { format!("{dir}/{rel}") }, rel))
+}
+/// The way from the exe's folder to a file of the drive ("../Plugins/x.dll"), for an app that is no image yet
+pub fn from_exe(exe: &str, file: &str) -> R<String> {
+    let exe = drive_path(exe)?;
+    let (a, b): (Vec<&str>, Vec<&str>) = (exe.split('/').collect(), file.split('/').collect());
+    let folders = a.len() - 1;
+    let same = a[..folders].iter().zip(&b).take_while(|(x, y)| x.eq_ignore_ascii_case(y)).count();
+    Ok("../".repeat(folders - same) + &b[same..].join("/"))
+}
+
 /// Every key a recipe of schema 1 may have, "table.key" (docs/spec/recipe.md has the same list: tests/run.sh spec)
 pub const KEYS: &[&str] = &["schema", "name", "from", "libraries",
     "about.display_name", "about.version", "about.revision", "about.notes",
     "input.id", "input.kind", "input.file", "input.files", "input.sha256", "input.built_by", "input.unpinned", "input.url", "input.size", "input.where", "input.steam", "input.beside",
     "extract.kind", "extract.input", "extract.app", "extract.map", "extract.language", "extract.root", "extract.groups", "extract.from", "extract.files", "extract.to",
-    "run.exe", "run.cwd", "run.display", "run.args",
-    "cpu.features", "cpu.processors", "dll", "registry", "files", "quirks",
-    "code.entries", "code.base", "code.load", "warmup.frames", "warmup.session", "shaders.translate", "shaders.pipelines", "shaders.pipeline_wait", "permissions.network", "hints"];
+    "run.exe", "run.cwd", "run.display", "run.args", "run.native",
+    "cpu.features", "cpu.processors", "cpu.ordered", "dll", "registry", "files", "quirks",
+    "code.entries", "code.base", "code.load", "warmup.frames", "warmup.session", "shaders.translate", "shaders.without", "shaders.pipelines", "shaders.pipeline_wait", "permissions.network", "hints"];
 /// [hints.pisco] opt as clang's arguments: its level (-O0 to -O3, -Os, -Oz), then any of LLVM's own options, each as
 /// `-mllvm -<name>` or `-mllvm -<name>=<value>` (ezEngine's recipes turn off GVN's memory dependence, which is most
 /// of their build's time: docs/ezengine.md). Nothing else: a recipe does not choose clang's other arguments.
@@ -436,7 +464,7 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
 
     // [run], by platform
     let run = table(&t, "run")?.ok_or(format!("{at}: no [run]"))?;
-    let run_keys: &[&str] = match platform.as_str() { "linux-x64" | "linux-a64" | "linux-rv64" | "ps5" | "dos" | "dotnet" => &["exe", "args"], "atari-2600" | "atari-800xl" | "react-native" => &["exe"], "windows-x86" | "windows-x64" => &["exe", "cwd", "display", "args"], _ => &["exe", "display", "args"] };
+    let run_keys: &[&str] = match platform.as_str() { "linux-x64" | "linux-a64" | "linux-rv64" | "ps5" | "dos" | "dotnet" => &["exe", "args"], "atari-2600" | "atari-800xl" | "react-native" => &["exe"], "windows-x86" | "windows-x64" => &["exe", "cwd", "display", "args", "native"], _ => &["exe", "display", "args"] };
     if let Some(k) = run.keys().find(|k| !run_keys.contains(&k.as_str())) { return Err(format!("{at}: [run] {k}: not a key of {platform}'s [run] ({}; docs/spec/platforms/)", run_keys.join(", "))); }
     let exe = s(run, "exe").ok_or(format!("{at}: [run] exe"))?;
 
@@ -452,10 +480,18 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
         Some(_) if !platform.starts_with("windows-") => return Err(format!("{at}: cpu.processors: for a Windows app (base/windows-x86, base/windows-x64)")),
         Some(v) => Some(v.as_integer().filter(|n| (1..=32).contains(n)).ok_or(format!("{at}: cpu.processors: a number, 1 to 32"))? as u32),
     };
+    let ordered = match table(&t, "cpu")?.and_then(|c| c.get("ordered")) {
+        None => false,
+        Some(_) if !platform.starts_with("windows-") => return Err(format!("{at}: cpu.ordered: for a Windows app (base/windows-x86, base/windows-x64)")),
+        Some(toml::Value::Boolean(true)) => true,
+        Some(_) => return Err(format!("{at}: cpu.ordered: true (loads and stores stay in the order the code has them)")),
+    };
     if let Some(f) = cpu.iter().flatten().find(|f| !CPU_FEATURES.contains(&f.as_str())) { return Err(format!("{at}: cpu.features: {f} is not one of {}", CPU_FEATURES.join(" "))); }
     let quirks = table(&t, "quirks")?.cloned().unwrap_or_default();
     if let Some(k) = quirks.keys().find(|k| !QUIRKS.contains(&k.as_str())) { return Err(format!("{at}: [quirks] {k}: not a quirk ({})", QUIRKS.join(", "))); }
     let code = table(&t, "code")?.cloned().unwrap_or_default();
+    let load = strs(&code, "load")?.unwrap_or_default();
+    for l in &load { loaded(&exe, l).map_err(|e| format!("{at}: code.load: {e}"))?; }
     let hints = table(&t, "hints")?.cloned().unwrap_or_default();
     for (k, v) in &hints { if !v.is_table() { return Err(format!("{at}: hints.{k}: a table, [hints.{k}]")); } }
     let ours = table(&hints, "pisco")?.cloned().unwrap_or_default();
@@ -473,16 +509,20 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
             Some(d) => { display_mode(&d).map_err(|e| format!("{at}: run.display: {e}"))?; Some(d) }
         },
         args: strs(run, "args")?.unwrap_or_default(),
+        native: match strs(run, "native")? {
+            Some(_) if s(run, "display").is_none() => return Err(format!("{at}: run.native: for an app that draws (run.display)")),
+            n => n,
+        },
         cwd: match run.get("cwd") {
             None => None,
             Some(Value::String(d)) if d.starts_with("C:\\") && !d.contains('/') && !d[3..].split('\\').any(|p| p.is_empty() || p == "." || p == "..") => Some(d.clone()),
             Some(_) => return Err(format!("{at}: run.cwd: a folder of C:, as 'C:\\Games\\X'")),
         },
-        cpu, processors, dll, files,
+        cpu, processors, ordered, dll, files,
         registry: registry(table(&t, "registry")?)?,
         split: ours.get("split").map(|v| v.as_integer().filter(|n| *n >= 1).ok_or(format!("{at}: hints.pisco.split: a number from 1"))).transpose()?.unwrap_or(8) as usize,
         entries: match code.get("entries") { Some(Value::Array(a)) => a.iter().map(|v| int(v, "code.entries")).collect::<R<_>>()?, Some(_) => return Err(format!("{at}: code.entries: a list")), None => vec![] },
-        load: strs(&code, "load")?.unwrap_or_default(),
+        load,
         base_address: code.get("base").map(|v| int(v, "code.base")).transpose()?,
         opt: { let o = s(&ours, "opt").unwrap_or("-O2".into()); opt_words(&o).map_err(|e| format!("{at}: hints.pisco.opt: {e}"))?; o },
         width: match ours.get("width") {
@@ -537,6 +577,15 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
             Some(sh) if sh.contains_key("translate") => {
                 let v = strs(sh, "translate")?.filter(|v| !v.is_empty()).ok_or(format!("{at}: [shaders] translate = [<a folder or file of the app's>, ...]"))?;
                 for p in &v { drive_path(p).map_err(|e| format!("{at}: shaders.translate: {e}"))?; }
+                v
+            }
+            _ => vec![],
+        },
+        without: match table(&t, "shaders")? {
+            Some(sh) if sh.contains_key("without") => {
+                let v = strs(sh, "without")?.unwrap_or_default();
+                if !sh.contains_key("translate") { return Err(format!("{at}: shaders.without: which of shaders.translate's shaders are left out, and there is no translate")); }
+                if let Some(d) = v.iter().find(|d| d.len() != 32 || !d.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))) { return Err(format!("{at}: shaders.without: {d}: a shader's digest (32 hex digits, as tools/shader-prep.mjs names it)")); }
                 v
             }
             _ => vec![],
@@ -709,4 +758,23 @@ pub fn implemented(root: &Path, files: &[String]) -> R<Vec<String>> {
     }
     out.sort(); out.dedup();
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // [code] load: a DLL in the exe's folder or below it by its path from there, one elsewhere by its whole path
+    #[test]
+    fn a_dll_the_app_loads() {
+        let exe = "C:\\Games\\X\\Game\\Binaries\\x.exe";
+        let of = |l: &str| loaded(exe, l);
+        assert_eq!(of("a.dll").unwrap(), ("Games/X/Game/Binaries/a.dll".to_string(), "a.dll".to_string()));
+        assert_eq!(of("sub\\a.dll").unwrap(), ("Games/X/Game/Binaries/sub/a.dll".to_string(), "sub/a.dll".to_string()));
+        assert_eq!(of("C:\\Games\\X\\Game\\Plugins\\a.dll").unwrap(), ("Games/X/Game/Plugins/a.dll".to_string(), "c:/Games/X/Game/Plugins/a.dll".to_string()));
+        for wrong in ["D:\\a.dll", "C:a.dll", "C:\\", "C:\\x\\..\\a.dll", "C:\\x\\\\a.dll", "C:\\x/a.dll", "/x:/a.dll"] { assert!(of(wrong).is_err(), "{wrong}"); }
+        assert_eq!(from_exe(exe, "Games/X/Game/Plugins/a.dll").unwrap(), "../Plugins/a.dll");
+        assert_eq!(from_exe(exe, "games/x/Engine/a.dll").unwrap(), "../../Engine/a.dll");
+        assert_eq!(from_exe(exe, "Games/X/Game/Binaries/sub/a.dll").unwrap(), "sub/a.dll");
+        assert_eq!(from_exe("C:\\x.exe", "a/b.dll").unwrap(), "a/b.dll");
+    }
 }

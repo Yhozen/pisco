@@ -18,6 +18,8 @@ export const Play = UiSchema.TaggedEnum({
   // The player, from the click to its first picture. `run` keys it: a new run is a new player.
   Starting: { play: Schema.String, run: Schema.Number },
   Running: { play: Schema.String, run: Schema.Number, firstMs: Schema.Number },
+  // It is in a window of its own, on PISCO's native host: from the click until PISCO says that it ended.
+  Window: {},
   Ended: { play: Schema.String, run: Schema.Number, code: Schema.Number, ms: Schema.Number },
   Failed: { message: Schema.String },
 });
@@ -30,6 +32,7 @@ const building = ["compiler", "fetch", "check", "unpack", "read", "compile", "sy
 // What Play does with a game, as it stands.
 export const FirstStep = UiSchema.TaggedEnum({
   Start: { play: Schema.String },
+  Open: {},
   Ask: {},
   Install: { fetch: Schema.Boolean, build: BuildSteps },
   Tell: { play: Play },
@@ -38,6 +41,10 @@ export const FirstStep = UiSchema.TaggedEnum({
 export type FirstStep = typeof FirstStep.Type;
 
 export const firstStep = (game: Game): FirstStep => {
+  if (game.installed !== null && game.installed.window) {
+    return FirstStep.Open();
+  }
+
   if (game.installed !== null && game.installed.play !== null) {
     return FirstStep.Start({ play: game.installed.play });
   }
@@ -62,5 +69,8 @@ export const firstStep = (game: Game): FirstStep => {
 
 export const afterYes = (): BuildSteps => expect(building);
 
-// The states in which the game has the window, and the pad is its own.
+// The states in which the player is on the page.
 export const isPlaying = Play.isAnyOf(["Starting", "Running"]);
+
+// The states in which the pad is the game's: it has this window, or one of its own.
+export const hasPad = Play.isAnyOf(["Starting", "Running", "Window"]);

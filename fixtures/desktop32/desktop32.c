@@ -2,10 +2,13 @@
 // A 32-bit program that asks what SDL 2 asks of the desktop before its first frame (VVVVVV, docs/vvvvvv.md): the
 // monitor and its mode, the keyboard's layout, rectangles, the screen's pixel format through GetDIBits, messages to a
 // thread and the wait for them, notices of devices, HID and SetupAPI with no device, XInput 1.3 with no pad, DirectInput
-// through COM, the clipboard, a file that is no device. One line a check. expected.txt is what Wine 11.22 prints on a
+// through COM, the clipboard, a file that is no device; and what its message box and the HLSL compiler ask (Super
+// Hexagon, docs/super-hexagon.md): a text's extent, DrawText, a layered window, msvcrt.dll's _s functions. One line a check. expected.txt is what Wine 11.22 prints on a
 // screen of 1024x768 (tools/oracle-wine/oracle.sh run), but for two answers that are Windows's as Microsoft documents
 // them: an extended key's scan code has 0xE0 above it (VK_LEFT: e04b; Wine 4b), and a message to a thread there is not
 // is ERROR_INVALID_THREAD_ID (1444; Wine 87).
+// The line of two threads that each read their own messages is by Microsoft's pages for GetMessage, PostThreadMessage,
+// SetTimer and PostQuitMessage: Wine was not asked.
 // With the argument "pad" it does one other thing: it asks for notices of HID devices for two windows and of disks for
 // a third, and a gamepad comes, goes, comes and goes: once with the queue full, once with room for one window's notice
 // only, and at the end one notice is given up while its message is in the queue. It prints what each window was told and
@@ -71,6 +74,62 @@ static int pad(void) {
   int first = UnregisterDeviceNotification(h[0]), third = UnregisterDeviceNotification(h[2]); int again = UnregisterDeviceNotification(h[1]);
   printf("given up: %d %d %d, and once more %d\n", first, up, third, again); return 0;
 }
+// a text's extent and DrawText's lines, in lines and in the extent's own numbers: no font's sizes are said
+static void texts(HWND w) {
+  HDC dc = CreateCompatibleDC(0); TEXTMETRICW tm = {0}; GetTextMetricsW(dc, &tm); SIZE one, two = {0, 0}; int h = tm.tmHeight;   // (a DC in memory, as SDL's)
+  if (h < 1) { printf("GetTextMetricsW: no font\n"); return; }
+  int ok = GetTextExtentPoint32W(dc, L"abc", 3, &one), ok2 = GetTextExtentPoint32A(dc, "abc", 3, &two);
+  printf("GetTextExtentPoint32: wide %d, narrow %d, the same %d, the font's height %d", ok, ok2, one.cx > 0 && one.cx == two.cx && one.cy == two.cy, one.cy == h);
+  ok = GetTextExtentPoint32W(dc, L"abc", 0, &two); printf("; of nothing %d: %ld\n", ok, two.cx);
+  static const struct { const WCHAR *t; int n; UINT flags; } d[] = {{L"abc", -1, 0}, {L"abc", 3, 0}, {L"abc\nabc", -1, 0}, {L"abc\r\nabc", -1, 0}, {L"abc\n", -1, 0}, {L"abc\n\nabc", -1, 0}, {L"\n", -1, 0},
+    {L"abc\nabc", -1, DT_SINGLELINE}, {L"", -1, 0}, {L"", -1, DT_SINGLELINE}, {L"abc", 0, 0}, {L"", 0, 0}};
+  printf("DrawTextW, measured (lines answered, the rectangle's, as wide as abc):");
+  for (int i = 0; i < 12; i++) { RECT r = {7, 5, 9, 6}; int a = DrawTextW(dc, d[i].t, d[i].n, &r, d[i].flags | DT_CALCRECT | DT_NOPREFIX); if (r.right == 9 && r.bottom == 6) printf(" %d as it was", a / h); else printf(" %d %ld %d", a / h, (r.bottom - 5) / h, r.right - 7 == one.cx); printf(i < 11 ? "," : "\n"); }
+  DeleteDC(dc);
+  SetLastError(0); ok = SetLayeredWindowAttributes(w, 0, 128, LWA_ALPHA); printf("SetLayeredWindowAttributes: of a window that is not layered %d", ok);
+  SetWindowLongW(w, GWL_EXSTYLE, GetWindowLongW(w, GWL_EXSTYLE) | WS_EX_LAYERED); printf("; layered %d", SetLayeredWindowAttributes(w, 0, 128, LWA_ALPHA));
+  SetLastError(0); ok = SetLayeredWindowAttributes((HWND)0x7777, 0, 128, LWA_ALPHA); printf("; of no window %d, error %lu\n", ok, GetLastError());
+}
+// what a DLL of Windows takes from msvcrt.dll (the program's own C runtime is another), with '#' where nothing was written
+static void crt(void) {
+  HMODULE m = LoadLibraryW(L"msvcrt.dll"); WCHAR b[8]; char a[8];
+#define F(r, n, ...) r (__cdecl *n)(__VA_ARGS__) = (void *)GetProcAddress(m, #n)
+  F(int, _vsnwprintf, WCHAR *, size_t, const WCHAR *, va_list); F(int, _snwprintf_s, WCHAR *, size_t, size_t, const WCHAR *, ...); F(int, swprintf_s, WCHAR *, size_t, const WCHAR *, ...);
+  F(int, sprintf_s, char *, size_t, const char *, ...); F(int, memcpy_s, void *, size_t, const void *, size_t); F(int, _memicmp, const void *, const void *, size_t); F(void, _ftol2, void);
+  static const DWORD args[] = {12345}; va_list v = (va_list)args; int n;
+#define CLEAR for (int i = 0; i < 8; i++) b[i] = a[i] = '#'
+#define SHOW(t, x) printf(t " %d ", n); for (int i = 0; i < 8; i++) putchar((x)[i] ? (int)(x)[i] : '.')
+  CLEAR; n = _vsnwprintf(b, 8, L"%d", v); SHOW("_vsnwprintf: in 8", b); CLEAR; n = _vsnwprintf(b, 5, L"%d", v); SHOW(", in 5", b); CLEAR; n = _vsnwprintf(b, 3, L"%d", v); SHOW(", in 3", b);
+  CLEAR; n = _vsnwprintf(b, 0x7FFFFFFF, L"%d", v); SHOW(", in 0x7fffffff", b); n = _vsnwprintf(0, 0, L"%d", v); printf(", its length %d\n", n);
+  CLEAR; n = _snwprintf_s(b, 8, 7, L"%d", 12345); SHOW("_snwprintf_s: in 8", b); CLEAR; n = _snwprintf_s(b, 8, 3, L"%d", 12345); SHOW(", three of it", b); CLEAR; n = _snwprintf_s(b, 4, (size_t)-1, L"%d", 12345); SHOW(", cut", b); printf("\n");
+  CLEAR; n = swprintf_s(b, 8, L"%s", L"ab"); SHOW("swprintf_s", b); CLEAR; n = sprintf_s(a, 8, "%s", "ab"); SHOW("; sprintf_s", a); CLEAR; n = memcpy_s(a, 8, "xyz", 3); SHOW("; memcpy_s", a);
+  printf("; _memicmp %d %d\n", _memicmp("aBc", "AbC", 3), _memicmp("abc", "abd", 3) < 0);
+  static const double x[] = {2.9, -2.9, 5e9, 1e30}; printf("_ftol2:"); for (int i = 0; i < 4; i++) { DWORD lo, hi; __asm__ volatile("fldl %2; call *%3" : "=a"(lo), "=d"(hi) : "m"(x[i]), "c"(_ftol2) : "cc", "memory"); printf(" %lx:%lx", hi, lo); } printf("\n");
+}
+// Two threads with a queue each: `other` hears its own timer and what is posted to it, and closes the first thread's
+// window, whose procedure posts WM_QUIT: that one is the first thread's
+static HWND second; static HANDLE ready, go; static char heard[200];
+static LRESULT CALLBACK ends(HWND w, UINT m, WPARAM wp, LPARAM lp) { if (m == WM_DESTROY) PostQuitMessage(9); return DefWindowProcW(w, m, wp, lp); }
+static DWORD WINAPI other(void *p) {
+  MSG m; (void)p; SetEvent(ready); WaitForSingleObject(go, INFINITE);
+  UINT_PTR t = SetTimer(0, 0, 10, 0); BOOL g = GetMessageW(&m, 0, 0, 0); KillTimer(0, t);
+  int n = sprintf(heard, "its timer %d", g && m.message == WM_TIMER && m.wParam == t && !m.hwnd);
+  while (PeekMessageW(&m, 0, 0, 0, PM_REMOVE)) {} SetEvent(ready);
+  g = GetMessageW(&m, 0, 0, 0); n += sprintf(heard + n, ", a message posted to it %d", g && m.message == WM_APP + 5 && !m.hwnd);
+  Sleep(50); SendMessageW(second, WM_CLOSE, 0, 0); n += sprintf(heard + n, ", a WM_QUIT %d", PeekMessageW(&m, 0, 0, 0, PM_NOREMOVE));
+  return 0;
+}
+static void two_threads(void) {
+  WNDCLASSW wc; memset(&wc, 0, sizeof wc); wc.lpfnWndProc = ends; wc.lpszClassName = L"desktop32 ends"; wc.hInstance = GetModuleHandleW(0); RegisterClassW(&wc);
+  second = CreateWindowExW(0, L"desktop32 ends", L"second", WS_OVERLAPPEDWINDOW, 0, 0, 200, 100, 0, 0, 0, 0);
+  ready = CreateEventW(0, FALSE, FALSE, 0); go = CreateEventW(0, FALSE, FALSE, 0); DWORD id; HANDLE t = CreateThread(0, 0, other, 0, 0, &id);
+  WaitForSingleObject(ready, INFINITE); SetLastError(0); BOOL early = PostThreadMessageW(id, WM_APP + 4, 0, 0); DWORD e = GetLastError();
+  SetEvent(go); WaitForSingleObject(ready, INFINITE); BOOL then = PostThreadMessageW(id, WM_APP + 5, 0, 0);
+  MSG m; int strange = 0; while (GetMessageW(&m, 0, 0, 0)) { strange += m.message == WM_APP + 5 || m.message == WM_TIMER; DispatchMessageW(&m); }
+  DWORD ended = WaitForSingleObject(t, 5000);
+  printf("two threads: a message to one that has no queue yet %d, error %lu, once it has %d; it hears %s; the first gets WM_QUIT(%d), and of the other's %d; ended %d\n",
+    early, e, then, heard, m.message == WM_QUIT ? (int)m.wParam : -1, strange, ended == WAIT_OBJECT_0);
+}
 int main(int argc, char **argv) {
   setvbuf(stdout, 0, _IONBF, 0); if (argc > 1 && !strcmp(argv[1], "pad")) return pad();
   // the monitor and its mode
@@ -111,12 +170,14 @@ int main(int argc, char **argv) {
   ok = GetDIBits(dc, six, 0, 3, got, (BITMAPINFO *)&bi, DIB_RGB_COLORS); printf("GetDIBits, 2x3, the top row first %d: %lu %lu %lu %lu %lu %lu", ok, got[0], got[1], got[2], got[3], got[4], got[5]);
   bi.h.biHeight = 3; ok = GetDIBits(dc, six, 0, 3, got, (BITMAPINFO *)&bi, DIB_RGB_COLORS); printf("; the bottom row first %d: %lu %lu %lu %lu %lu %lu\n", ok, got[0], got[1], got[2], got[3], got[4], got[5]);
   DeleteObject(bm); DeleteObject(six); ReleaseDC(0, dc);
+  texts(w); crt();
   // messages to a thread, and the wait for them
   MSG msg; while (PeekMessageW(&msg, 0, 0, 0, PM_REMOVE)) {}
   HANDLE ev = CreateEventW(0, TRUE, FALSE, 0); printf("MsgWaitForMultipleObjects: nothing 0x%lx", MsgWaitForMultipleObjects(1, &ev, FALSE, 20, QS_ALLINPUT));
   printf("; PostThreadMessageW %d", PostThreadMessageW(GetCurrentThreadId(), WM_APP + 1, 2, 3)); printf(", a message waits 0x%lx", MsgWaitForMultipleObjects(1, &ev, FALSE, 1000, QS_ALLINPUT));
   ok = PeekMessageW(&msg, 0, 0, 0, PM_REMOVE); printf(", it is %x %u %ld, window %d", msg.message - WM_APP, (unsigned)msg.wParam, (long)msg.lParam, msg.hwnd != 0); SetEvent(ev); printf("; the event 0x%lx\n", MsgWaitForMultipleObjects(1, &ev, FALSE, 1000, QS_ALLINPUT));
   SetLastError(0); ok = PostThreadMessageW(0x7FFFFFF0, WM_APP, 0, 0); printf("PostThreadMessageW to no thread: %d, error %lu\n", ok, GetLastError());
+  two_threads();
   // devices: a notice asked for and given up; none of HID's; a file is none
   DEV_BROADCAST_DEVICEINTERFACE_W f; memset(&f, 0, sizeof f); f.dbcc_size = sizeof f; f.dbcc_devicetype = DBT_DEVTYP_DEVICEINTERFACE;
   HDEVNOTIFY dn = RegisterDeviceNotificationW(w, &f, DEVICE_NOTIFY_WINDOW_HANDLE | DEVICE_NOTIFY_ALL_INTERFACE_CLASSES); printf("RegisterDeviceNotificationW: a handle %d", dn != 0); printf(", given up %d\n", UnregisterDeviceNotification(dn));

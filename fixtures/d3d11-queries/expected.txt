@@ -17,6 +17,7 @@ queries: a texture mapped when the back end is past its copy, twice without wait
 queries: a layer of a texture mapped to be written after a copy into it, twice without waiting and twice waiting: 4 of 4 answers there after it
 queries: gpu the layer has the bytes written: 4 of 4
 queries: 200 let go before their answers: 0 of 4000 blocks of memory taken since changed; the next query: 2
+queries: 6 made anew in each of 40 frames, each after one let go in its batch: 240 of 240 right, 0 with another's answer
 queries: ResizeBuffers with 8 answers due: 8 of 8 right; the next query: 3
 queries: 60 frames, each answer asked for two frames later: 58 of 58 right
 queries: done

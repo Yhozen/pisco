@@ -1,0 +1,10 @@
+plain
+two words
+[{"name":"a b"}]
+{"x":1}
+C:\dir\
+C:\my dir\
+back\"slash
+\\server\a b
+
+a	tab

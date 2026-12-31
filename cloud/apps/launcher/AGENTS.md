@@ -24,7 +24,7 @@ It is a second client of what exists, and changes none of them:
 - **A person's file never leaves the computer.** The launcher names it and gives the command; it uploads nothing.
 - **A click costs what it says.** Before a download from a game's maker, the person sees what, from where and how big
   (the catalogue's inputs) and says yes.
-- **Effect UI, as the store's [AGENTS.md](../store/AGENTS.md) says**: the Model is a Schema, the chain is one tagged
+- **Effect UI, as in [the store](../store/)**: the Model is a Schema, the chain is one tagged
   union (`src/play/chain.ts`), messages are facts, I/O is a Command. Read `node_modules/effect/AGENTS.md` and the
   UI guides first. No React, no other interface library. Its look is Tailwind (`src/launcher.css`), after
   [docs/design/launcher/](../../../docs/design/launcher/README.md): A for a mouse, B (`/tv`, `mode=tv`) for a pad.

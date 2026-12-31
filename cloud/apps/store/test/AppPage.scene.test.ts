@@ -34,7 +34,10 @@ describe("AppPage", () => {
   it.effect("a number the catalogue does not have is not on the page", () =>
     Effect.gen(function* () {
       const s = yield* open(cow);
-      s.expect(heading("Run it here")).toExist().expect(Locator.text("Download")).toBeAbsent();
+      s.expect(heading("Run it here"))
+        .toExist()
+        .expect(Locator.text("Download", { exact: false }))
+        .toBeAbsent();
     }),
   );
 
@@ -82,7 +85,9 @@ describe("AppPage", () => {
 
       const inputs = pyramid.inputs.map((input) => ({ ...input, steam: { app: 1_812_390, path: "DF/DAGGER" } }));
       const s = yield* open({ ...pyramid, inputs });
-      s.expect(Locator.text("In your Steam library, PISCO finds it by itself: no folder to point it to."))
+      s.expect(
+        Locator.text("In your Steam library, PISCO finds it by itself: no folder to point it to.", { exact: false }),
+      )
         .toExist()
         .expect(link("Install it in Steam"))
         .toHaveAttribute("href", "steam://install/1812390");
@@ -102,7 +107,7 @@ describe("AppPage", () => {
       s.expect(Locator.text("Temple"))
         .toExist()
         // In the facts, which name every input, and not as a second thing to have.
-        .expect(Locator.text("windows-program"))
+        .expect(Locator.text("windows-program", { exact: false }))
         .toHaveCount(1)
         .expect(Locator.text("Its Windows program."))
         .toExist()

@@ -152,10 +152,12 @@ describe("a game", () => {
         .toHaveText(
           /^binIts Windows program, the folder bin\. shop\.exampleSteam’s console \(steam:\/\/open\/console\) downloads it with this line:download_depot 7 72 5$/,
         )
-        .expect(Locator.text("Steam has the rest of it on this computer. Once this is there too, go back"))
+        .expect(
+          Locator.text("Steam has the rest of it on this computer. Once this is there too, go back", { exact: false }),
+        )
         .toExist()
         // There is no file to give in a terminal.
-        .expect(Locator.text("pisco install temple"))
+        .expect(Locator.text("pisco install temple", { exact: false }))
         .toBeAbsent();
     }),
   );
@@ -167,7 +169,7 @@ describe("a game", () => {
         .click(button("Play Pyramid"))
         .expect(HtmlLocator.role("list", { name: "Still to get" }))
         .toHaveText(/Install it in Steam\. Where Steam does not[\s\S]*download_depot 7 72 5/)
-        .expect(Locator.text("Steam has the rest of it"))
+        .expect(Locator.text("Steam has the rest of it", { exact: false }))
         .toBeAbsent();
     }),
   );
@@ -177,7 +179,11 @@ describe("a game", () => {
       const s = yield* HtmlScene.make(GamePageNoDeps, { name: "abbey" });
       const steam = [inSteam("abbey", "data", "found"), inSteam("abbey", "engine", "found")];
       s.loaded("shelf", [{ app: abbey, installed: null, steam }])
-        .expect(Locator.text("Its files are in your Steam library. PISCO asks before it downloads the rest"))
+        .expect(
+          Locator.text("Its files are in your Steam library. PISCO asks before it downloads the rest", {
+            exact: false,
+          }),
+        )
         .toExist()
         .click(button("Play Abbey"))
         .expect(HtmlLocator.role("group", { name: "Download what it needs?" }))

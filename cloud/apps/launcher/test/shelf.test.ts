@@ -82,6 +82,18 @@ describe("the shelf", () => {
     );
   });
 
+  it("knows which installed game PISCO plays in a window of its own", () => {
+    const made = shelve([maze, paint], [{ name: "maze", play: "/play/?app=maze", window: true }, { name: "paint" }], {
+      libraries: [],
+      apps: [],
+    });
+
+    assert.deepStrictEqual(
+      made.map(({ installed }) => installed?.window),
+      [true, false],
+    );
+  });
+
   it("a game of two parts in Steam is there when both are; with one of them it still needs the other", () => {
     assert.deepStrictEqual(groupWith("found", "found"), ["steam"]);
     assert.deepStrictEqual(groupWith("found", "none"), ["yours"]);

@@ -6,7 +6,7 @@ description: Port one screen of the store's mocks (docs/design/store/) to an Eff
 # Port a mock to an Effect UI page
 
 The mocks in `docs/design/store/` are the design (direction "Index"). A port keeps how they look and moves what
-they do into Effect UI's shape: a Model, Messages, `update`, `view`. Read `cloud/apps/store/AGENTS.md` and
+they do into Effect UI's shape: a Model, Messages, `update`, `view`. Read `cloud/AGENTS.md` and
 `node_modules/effect/ai-docs/src/90_ui/01_basics/LLMS.md` first.
 
 ## 1. Find the mock's parts

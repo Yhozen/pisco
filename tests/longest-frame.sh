@@ -1,13 +1,13 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tests/longest-frame.sh: a recipe's [quirks] longest_frame (docs/spec/recipe.md#quirks), on fixtures/longest-frame:
-# a program of our own that presents frames with Direct3D 11 and reads four clocks around five long ones.
+# a program of our own that presents frames with Direct3D 11 and reads four clocks around six long ones.
 # No game file: fixtures/longest-frame/build.sh builds it, tools/build-app.sh lifts it on base/windows-x86 (and, for
 # one part, on base/windows-x64), and it runs strict in Node on the host's clock. Each part is said as PASS or FAIL:
 # plain    built without a recipe: every clock moves by all of each long frame (fixtures/longest-frame/expected.txt)
 # held     built with fixtures/longest-frame/held/recipe.toml, which says 50 ms: the frame in which the frame thread
 #          waits, with no time-out, for a thread that sleeps 300 ms is 50 ms on the four clocks and for the thread
-#          that slept; the frames the frame thread itself sleeps, waits out or reads the clock through pass in full;
+#          that slept, and so for one that waits in a select, whose time-out is the host's; the frames the frame thread itself sleeps, waits out or reads the clock through pass in full;
 #          the clocks agree and none goes back (held/expected.txt)
 # held64   the same as a 64-bit program (held64/recipe.toml): the same lines
 # virtual  the 32-bit build on a virtual clock (SW_CLOCK): the quirk does nothing there, the lines are the plain ones

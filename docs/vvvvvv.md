@@ -42,12 +42,12 @@ Gold's brought about 40 of the same at the same time, and one copy of each is ke
   looked `hid.dll` up again on every frame (49,469 times in one short run) until each function it asks for was there.
 - **The user's folder** through `userenv.dll`: PhysicsFS does not start without it.
 
-`fixtures/desktop32` asks the same things in 27 lines, and the runtime answers as Wine 11.22 does, but for two answers
+`fixtures/desktop32` asks the same things in 27 of its lines, and the runtime answers as Wine 11.22 does, but for two answers
 that are Microsoft's documented ones. In Chrome it is also given a gamepad that comes and goes (`tests/run.sh desktop32`).
 
-Three imports have no answer: `CombineRgn`, `CreateRectRgn` and `SetLayeredWindowAttributes`. SDL uses them for
-drawing without a GPU and for shaped windows. No run has reached one: the `play` session passes with `SW_STRICT=1`,
-which stops at the first.
+Two imports have no answer: `CombineRgn` and `CreateRectRgn`. SDL uses them for shaped windows. (Three more had none
+until the ports of POSTAL and Super Hexagon: `SetLayeredWindowAttributes`, `DrawTextW`, `GetTextExtentPoint32A`.) No
+run has reached one: the `play` session passes with `SW_STRICT=1`, which stops at the first.
 
 ## Against Wine
 

@@ -602,6 +602,20 @@ another function's jump table as code, past a call that does not return, and the
 function's first. Both have a fixture now. The first one also corrected an expected answer of ours, written by hand
 from the documentation: Wine prints the CR we had left out.
 
+### 3.48 Super Hexagon, as far as Steam's question (2026-12-27)
+
+A 32-bit game on SDL2 and FNA3D ([super-hexagon.md](super-hexagon.md)). Its first act is to ask Steam, and
+no signed-in Steam has been asked about it yet, so nothing past that question has run. What it stands on was tested in its place: a program
+of our own on the same `SDL2.dll` and on FNA3D, whose shaders Microsoft's HLSL compiler, lifted, compiles while it runs. Its
+pixels in Chrome are Wine's.
+
+- **A number is not a pointer.** `SDL2.dll` is moved to a low address, where numbers in its tables look like addresses of its
+  code. The lifter believed them, and five real functions were lost behind false ones. The DLL's own relocations say which
+  words are pointers.
+- **Ask Wine before believing a memory.** Some answers of `DrawText`, `SetLayeredWindowAttributes` and `_vsnwprintf` were
+  written from what we thought Windows does. A review doubted them, Wine was asked, and it answers otherwise.
+- **A clean merge is not a right one.** Two ports had written `DrawTextW` at the same time. Git put both in without a word.
+
 ## 4. Roadblocks
 
 ### Resolved

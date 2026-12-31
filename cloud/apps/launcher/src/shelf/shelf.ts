@@ -9,8 +9,9 @@ import { CatalogueApp as CatalogueAppSchema } from "@pisco-cloud/store/catalogue
 
 export const Game = Schema.Struct({
   app: CatalogueAppSchema,
-  // Installed: the player's address for it (null when PISCO did not give one).
-  installed: Schema.NullOr(Schema.Struct({ play: Schema.NullOr(Schema.String) })),
+  // Installed: the player's address for it (null when PISCO did not give one), and whether PISCO here plays it in a
+  // window of its own instead (its native host: docs/native-host.md).
+  installed: Schema.NullOr(Schema.Struct({ play: Schema.NullOr(Schema.String), window: Schema.Boolean })),
   // Its inputs that Steam ships, and whether Steam has each here. Steam can ship a game in parts, each an input.
   steam: Schema.Array(SteamApp),
 });
@@ -47,7 +48,7 @@ export const shelve = (
     return [
       {
         app,
-        installed: here === undefined ? null : { play: here.play ?? null },
+        installed: here === undefined ? null : { play: here.play ?? null, window: here.window === true },
         steam: steam.apps.filter((s) => s.app === app.name),
       },
     ];

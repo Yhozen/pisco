@@ -10,7 +10,7 @@ GDK's console build, whose kernel is a Windows one).
 |---|---|---|---|
 | `exe` | string | yes | the program the app starts with: `C:\...\x.exe` |
 | `display` | string | no | the screen: its size, `<width>x<height>` (a full-screen app's mode, a window's client area), and its refresh, `@<hz>` (60 when not said; what `[quirks] vsync = "forced"` waits for) |
-| `args` | list of strings | no | its command line after the program's name |
+| `args` | list of strings | no | its command line after the program's name, one string an argument: the app's own parser (`CommandLineToArgvW`, the C runtime's) gives them back as they were, with their spaces, quotes and backslashes |
 
 ## The drive
 
@@ -151,13 +151,58 @@ The functions take no memory from the app's heap: a C runtime asks for the versi
 `GetVersionEx`, `GetVersion`, `RtlGetVersion`, `VerifyVersionInfo`, the PEB's version fields, and its registry's
 `CurrentMajorVersionNumber`, `CurrentMinorVersionNumber` and `CurrentBuildNumber`. It answers as Windows 10 answers
 an app whose manifest names Windows 10; one that does not would be told 6.2, build 9200 there. That case is not
-modelled.
+modelled. `RtlGetVersion` succeeds whatever size the app's structure says, as Windows 11 does for sizes up to 284: the
+version and an empty name are written, and the service pack, suite and product only for 284. Metro Exodus says 156.
 
 `version.dll` reads a file's version resource from the app's drive, in both desktop bases.
 
 ## The network
 
-There is none. In `base/windows-x64`: WinINet has no connection and resolves no name, WinHTTP has no proxy, no other
+There is none beyond the app itself. What it sends from one of its own sockets to another does arrive, in every
+Windows base: a game whose client and server are one process plays over it.
+
+- **Datagrams (UDP) to `127.0.0.0/8`** go into the queue of the app's socket bound to that port, whole and in order: the one
+  bound to that address, else the one bound to any. `getsockname` says the address it is bound to (`0.0.0.0`: any), and `WSAEINVAL`
+  before it is; `gethostbyname` says `127.0.0.1` for every name ([below](#names) for `getaddrinfo`). `SO_RCVBUF` bounds the queue (64 KiB when not set): what does not fit
+  is lost, as on Windows. `select`, `WSAPoll`, `FIONREAD` and `FD_READ` tell of what waits; `MSG_PEEK` leaves it there;
+  a buffer too small takes the start and says `WSAEMSGSIZE`, as does one of more than 65,507 bytes sent.
+- `select` and `WSAPoll` wait for their time-out, and a datagram that arrives ends the wait. On a virtual clock it is told when the
+  time has passed. A wait with no time-out does not wait: it answers at once.
+  `select` with no socket in any set is `WSAEINVAL`, and with a closed one `WSAENOTSOCK`.
+  One closed while it waits is readable, `WSAENOTSOCK` in the except set, and `POLLNVAL` for `WSAPoll`. A time-out below 0 is none.
+- Sent anywhere else, a datagram goes nowhere, and the call succeeds. So it is with a port on `127.0.0.1` that nobody has;
+  Windows then ends the sender's next receive with `WSAECONNRESET`, and here it hears nothing.
+- An address and port are one socket's: another's bind is `WSAEADDRINUSE`, unless both have `SO_REUSEADDR`
+  (`WSAEACCES` when only the second has it). IPv6 has ports of its
+  own, and no datagram arrives there. Port 0 is one from 49152 on.
+- A receive that blocks waits for a datagram: for ever, for `SO_RCVTIMEO`'s time (`WSAETIMEDOUT`), or until another thread
+  closes the socket (`WSAEINTR`).
+- **A connection (TCP) to an app's own socket that listens** on `127.0.0.0/8` or on `::1` is made, both sides at once: the
+  listener's waits to be accepted, as many as `listen` allows. What one side sends the other reads in order; a side takes
+  64 KiB before its reader must read, and a send that blocks waits for room. `recv` gives 0 once the other side shut down or
+  closed. One that closed with bytes unread broke off: `WSAECONNRESET`. An IPv6 socket meets IPv6 ones only.
+- `select`, `WSAPoll` and the events (`FD_ACCEPT`, `FD_CONNECT`, `FD_READ`, `FD_WRITE`, `FD_CLOSE`) tell of streams as Windows
+  does: one that is not connected can be neither read nor written.
+- Where nobody listens, `connect` is refused (`WSAECONNREFUSED`), and at once: Windows tries for two seconds. A socket that
+  does not block says `WSAEWOULDBLOCK` for a loopback address, and `select`'s except set and `SO_ERROR` tell how it went. For
+  any other address it is refused at once, whether it blocks or not. A socket of datagrams cannot be connected: it is refused too.
+- A connected stream's send or receive with an `OVERLAPPED` stops the app with a message: it is not implemented. `AcceptEx` is a
+  stub.
+- A send or a receive given an `OVERLAPPED` ends at once and sets its event; a completion port gets no packet for it,
+  and a completion routine is not called. With
+  nothing to read, a receive does not stay pending: `WSAEWOULDBLOCK` on a socket that does not block, and one that blocks
+  waits first, as above.
+
+### Names
+
+`getaddrinfo` answers what needs no server as Windows does: an address written as one, `localhost` (`::1`, then `127.0.0.1`), and
+no name at all (this computer, or any address of it with `AI_PASSIVE`). Every other name is not found (`WSAHOST_NOT_FOUND`), the
+computer's own (`gethostname`: `pisco`) too. A service is a number, `http` or `https`: there is no list of services.
+`tests/run.sh streams` compares this section's connections and names with Windows 11.
+
+### Other parts of it
+
+In `base/windows-x64`: WinINet has no connection and resolves no name, WinHTTP has no proxy, no other
 computer's name is found, there is no network adapter (`GetAdaptersInfo` and `GetAdaptersAddresses` say
 `ERROR_NO_DATA`), a ping reaches nothing (`IcmpSendEcho`: `ERROR_NETWORK_UNREACHABLE`), and the Network List Manager (COM's class
 `dcb00c01-570f-4a9b-8d69-199fdba5723b`, `INetworkListManager`) is there, as since Windows Vista, and says that the
@@ -168,8 +213,11 @@ connection: an app may take one that fails for "connected".
   and `IDispatch`'s four (a call by name). They are `E_NOTIMPL`. It has no connection points, so it tells of no
   change, and no `INetworkCostManager`: `E_NOINTERFACE`, which `SW_TRACE` shows with the interface's id.
 - A socket's event (`WSACreateEvent` and its kin) is an event object of the system, reset by hand:
-  `WaitForMultipleObjects` takes it too. `WSAEventSelect` makes the socket one that does not block. Of the network
-  events only `FD_WRITE` of a datagram socket ever happens, at once: what it sends goes nowhere.
+  `WaitForMultipleObjects` takes it too. `WSAEventSelect` makes the socket one that does not block. A stream's
+  events are said above. A datagram socket's are `FD_WRITE`, at once, and `FD_READ` when a datagram waits: as it arrives, after a read
+  that leaves one, and when the event is asked for and it was not told before.
+- secur32's `InitSecurityInterfaceA` gives its table of functions, as libcurl takes it at its start. No server is reached to sign
+  in to, and each function stops by its name.
 - crypt32's certificate stores open and are empty, the system's too: no certificate is found (`CRYPT_E_NOT_FOUND`).
 - A network call the base does not have (WinINet's `InternetAttemptConnect`) is a stub like any
   other: it is said in the log, `SW_STRICT` stops there, and else its 0 can read as a success.
@@ -178,7 +226,16 @@ connection: an app may take one that fails for "connected".
 A COM class a base does not have is `REGDB_E_CLASSNOTREG`. `base/windows-x64` says it in the log once for each class,
 by its whole id; `SW_TRACE` shows each later time with the count.
 
+## Services
+
+The service control manager (`OpenSCManager`) can be asked by a program without an administrator's rights, and has no service: any
+name is `ERROR_SERVICE_DOES_NOT_EXIST`, those of Windows itself too. To make or change one is `ERROR_ACCESS_DENIED`.
+
 ## GOG Galaxy
+
+An app's own `Galaxy64.dll` can run as shipped (SDK 1.139.2 does: Metro Exodus), with no library and no `[dll]` line. It is told what
+is so here: no client's service is installed, nobody listens on its port of this computer, and no network. It says by itself
+that nobody is signed in. Or the base answers for it:
 
 The library `galaxy` of `base/windows-x64` answers for `galaxy64.dll` as GOG's SDK does on a PC without the Galaxy client:
 nobody is signed in, a sign-in fails, and what needs a user is refused. It says nothing about ownership.
@@ -187,7 +244,7 @@ nobody is signed in, a sign-in fails, and what needs a user is refused. It says 
   (`galaxy64_x.dll`), `LoadLibrary` fails with error 126.
 - The methods' places in the SDK's interfaces changed between its versions. The library takes them from the file version of
   the app's own `Galaxy64.dll`: the first one `LoadLibrary` was given a path to, else the one beside the exe. It reads
-  nothing else of that file. Versions 1.150 and 1.152.10 are known, and a later one is taken to be as 1.152.10; without a
+  nothing else of that file. Versions 1.139.2, 1.150 and 1.152.10 are known, and a later one is taken to be as 1.152.10; without a
   file, or without a version in it, it is 1.152.10. Another version stops the run at `Init`, with its number.
 
 ## Steam
@@ -218,6 +275,7 @@ The library `steam` answers for `steam_api.dll` (`base/windows-x86`) and `steam_
 |---|---|---|
 | Shadow Warrior Classic Redux | 1.62 | `SteamUser023`, `SteamFriends017`, `STEAMUSERSTATS_INTERFACE_VERSION013`, `STEAMREMOTESTORAGE_INTERFACE_VERSION016`, `STEAMUGC_INTERFACE_VERSION020`, `SteamUtils010` |
 | Duke Nukem 3D: Megaton Edition | of 2014 | `SteamUser017`, `SteamFriends014`, `STEAMUSERSTATS_INTERFACE_VERSION011`, `STEAMREMOTESTORAGE_INTERFACE_VERSION012`, `STEAMUGC_INTERFACE_VERSION002`, `SteamUtils007`, `SteamNetworking005`, `SteamMatchMaking009` |
+| Super Hexagon | of 2013 | `SteamUser017`, `SteamFriends014`, `STEAMUSERSTATS_INTERFACE_VERSION011`, `STEAMREMOTESTORAGE_INTERFACE_VERSION012` |
 | Volgarr the Viking | of 2015 | `SteamUser018`, `SteamFriends015`, `STEAMUSERSTATS_INTERFACE_VERSION011`, `STEAMSCREENSHOTS_INTERFACE_VERSION002` |
 | World of Goo (`base/windows-x64`) | 1.62 | `SteamUser023`, `SteamUtils010`, `STEAMUSERSTATS_INTERFACE_VERSION013`, `STEAMAPPS_INTERFACE_VERSION008` |
 
@@ -273,8 +331,15 @@ which keep no such order for plain loads and stores. What an app gets:
   what follows it, a store after what comes before it. Visual C++ writes the list for `volatile` and `std::atomic`
   accesses into x64 images by default since Visual Studio 2019 16.10 (`/volatileMetadata`): the load configuration's
   `VolatileMetadataPointer`. The build says how many it found.
+- **A 64-bit program that marks its atomic loads and stores** has them in order too: a `mov` to or from memory with a DS
+  segment prefix (`3E`), which does nothing in 64-bit code. It is for a program built from source whose compiler
+  writes no list (Rust's, MinGW's). The build says how many it found.
 - **Any other plain load or store** has no order to rely on: a 32-bit program's, one built earlier or by another compiler, and code of a
   listed program that its list does not cover. Such a program may, rarely, see a flag before the data it stands for.
+- **A recipe's `cpu.ordered = true`** has the compiler do every load and store of the app's code, each in its place. On an
+  x86 host other threads then see them as on Windows. On an ARM host the processor may still move them. Metro Exodus
+  (Visual Studio 2017, no list), told of 12 processors, read a render command before it was written in each of 5 runs, and
+  in none of 6 with this. In `fixtures/bench` it costs 7 to 9 % of the sort and nothing that can be measured of the other four.
 
 `tests/run.sh order` checks a list of our own.
 
@@ -291,6 +356,11 @@ mutexes and threads' ends, for `WaitForSingleObject` and for `WaitForMultipleObj
 - A wait for all of several objects takes none of them until it can take them all. Here it ends too when the last
   one is set and reset at once; on Windows Server 2025 it did so 1 or 2 times of 10, so no program can count on it.
 - A wait whose time limit ends as the signal comes either has the signal or leaves it for the next wait.
+- **Calls queued to a thread** (`QueueUserAPC`) are made in its next alertable wait, which ends (`WAIT_IO_COMPLETION`) before it looks at
+  what it waits for: `SleepEx`, `WaitForSingleObjectEx`, `WaitForMultipleObjectsEx`, `SignalObjectAndWait`,
+  `WSAWaitForMultipleEvents`, and `GetQueuedCompletionStatusEx`, which fails with that error. A plain wait leaves them. One queued
+  before the thread starts is made first; to a thread that has ended, `ERROR_GEN_FAILURE`. On a virtual clock an alertable
+  `SleepEx` with a time makes the calls that are there before and after it (`tests/run.sh apcs`, compared with Windows 11).
 - A wait holds what it waits for: when another thread closes the handle meanwhile, the wait goes on. Only a completion
   port's last handle ends the waits on it.
 - Of several threads that wait, the one that began first is taken first. Windows promises no order. A completion port is
@@ -298,7 +368,7 @@ mutexes and threads' ends, for `WaitForSingleObject` and for `WaitForMultipleObj
 
 A waitable timer (`CreateWaitableTimerA`, `W`) is signalled by its time: at a date or a time from now, once or every
 period. Periods that pass with no wait are not counted: it is signalled once. Setting it again clears its signal;
-cancelling it does not. A completion routine is not called (nothing here makes an alertable wait's calls), and the log
+cancelling it does not. A completion routine is not called, and the log
 says so. Its time is the host's, as a `Sleep`'s, also where `longest_frame` holds the clock; on a virtual clock it is
 that clock's, and passes as a `Sleep`'s does ([sessions.md](../sessions.md)).
 
@@ -424,8 +494,12 @@ A present may wait for the display's vertical blank, as the app asks:
   whatever the app asked ([recipe.md](../recipe.md#quirks)).
 - **DXGI**: by `Present`'s sync interval, 0 to 4.
 
-The blanks are those of a display at `run.display`'s refresh (60 Hz when the recipe names none; DXGI's are always
-60 Hz), counted on the host's clock from the first present that waits. A frame that comes later than its blank is
+- **Vulkan** (64-bit): one blank in `FIFO` and `FIFO_RELAXED`, none in `IMMEDIATE` and `MAILBOX`.
+
+The blanks are those of a display at `run.display`'s refresh (60 Hz when the recipe names none; DXGI's and Vulkan's are
+always 60 Hz in a browser, and the real display's in the native host's window). DXGI and Vulkan count the host's own refreshes where it says them (`GPU_H_REFRESHES`,
+[host.md](../host.md)); a host that does not, or a page that is not seen, and Direct3D 9 go by the host's clock, from the
+first present that waits. A frame that comes later than its blank is
 shown at once, and the blanks are counted again from it: an app slower than the display does not wait a period more
 after every frame, as it would on a display, and one that holds itself to fewer frames a second than the display
 never waits. Nothing waits on a virtual clock (`SW_CLOCK`), where a frame is its time already, nor with
@@ -474,6 +548,18 @@ What `base/windows-x64` answers of user32, gdi32 and the DLLs beside them, besid
 - `ShellExecute` starts nothing and opens no page (`SE_ERR_FNF`). The log says what was asked for, up to a `?`.
 - The window manager composes (`DwmIsCompositionEnabled`), at 60 Hz: `DwmFlush` waits for the next refresh, on a virtual
   clock too.
+
+## Whose messages a thread gets
+
+`GetMessage` and `PeekMessage` give a thread what is its own: the messages of the windows it made, those posted to it
+(`PostThreadMessage`, winmm's `CALLBACK_THREAD`), its windows' `WM_PAINT`, its timers and its `WM_QUIT`. In a 32-bit app
+each thread has a queue of 256 messages, made when it makes a window, looks for a message or posts itself one.
+`PostThreadMessage` to a thread without one fails with `ERROR_INVALID_THREAD_ID`, as on Windows. A window's procedure
+runs on the thread that sends the message, not on the window's own; what it posts with `PostQuitMessage` is still for
+the window's thread. In a 64-bit app the threads' messages are kept in one row of 256, each with its thread, and
+`PostThreadMessage` takes any thread that is there. A window's `WM_PAINT` comes when no posted message is
+left, after a `RedrawWindow` with `RDW_INTERNALPAINT` (once, however often it was asked for before that). A window made
+with a parameter gets `WM_NCCREATE` and `WM_CREATE`; one made without gets no message at its creation.
 
 ## The pointer
 
@@ -572,8 +658,8 @@ DLL's.
 ## Direct3D 11 and DXGI
 
 `base/windows-x64` answers for `d3d11.dll` and `dxgi.dll` itself. `base/windows-x86` has them as the library
-`d3d11`: a recipe of a 32-bit Direct3D 11 app names it (`libraries = ["d3d11"]`), and an app that loads `dxgi.dll`
-by name finds it then. Both give the same Direct3D 11:
+`d3d11`: a recipe of a 32-bit Direct3D 11 app names it (`libraries = ["d3d11"]`), and an app that loads `d3d11.dll`
+or `dxgi.dll` by name finds it then. Both give the same Direct3D 11:
 
 - One adapter, a hardware one. `D3D11CreateDevice` takes the first of the app's feature levels from 9_1 to 11_1
   (11_0 when it names none).
@@ -582,18 +668,30 @@ by name finds it then. Both give the same Direct3D 11:
   area, at creation and in `ResizeBuffers`.
 - Shaders are DXBC (shader models 4 and 5). An image may carry their translation ([recipe.md](../recipe.md#shaders));
   a host translates the others when the app makes them.
+- `SetPrivateData`, `SetPrivateDataInterface` and `GetPrivateData` keep an object's data until it is released; an interface kept
+  so has a reference for as long.
 - A blend, depth, rasterizer or sampler state made again while one of the same description is there is that object, with a
   reference more.
 - Deferred contexts are refused: `CreateDeferredContext` fails with `E_NOTIMPL` and gives no context.
 
-Direct3D 12 is `base/windows-x64`'s only: on `base/windows-x86` a swap chain is made for a Direct3D 11 device.
+Direct3D 12 is `base/windows-x64`'s only: on `base/windows-x86` a swap chain is made for a Direct3D 11 device. What its
+objects say is as on Windows 11 (`fixtures/d3d12/objects.c`):
+
+- **A resource's description** (`GetDesc`) has the levels and the alignment it got: a texture made with 0 levels says how
+  many it has, and alignment 0 is 65536 (4 MiB with several samples, which take one level).
+- **`GetCopyableFootprints`**: a compressed format's levels are whole blocks of 4x4, the smallest too. Offsets are aligned
+  to 512 from the base offset, and the total ends with the last row's bytes.
+- **Private data** is kept as Direct3D 11's is, on the device and on every object it makes.
+- **Root signatures** are serialized in versions 1.0, 1.1 and 1.2. The flags of 1.1 and 1.2 are kept in the blob and change nothing.
+- **The adapter** is "pisco WebGPU", and its vendor and device id are 0x5357: Metro Exodus takes no adapter whose device id is 0.
+- `SetResidencyPriority` succeeds and does nothing.
 
 The display differs, as the bases' windows do:
 
 | | `base/windows-x86` | `base/windows-x64` |
 |---|---|---|
 | `IDXGIAdapter::EnumOutputs` | one output, `\\.\DISPLAY1`, whose desktop is the screen's mode: 1024x768 until the app changes it | one output, `\\.\DISPLAY1`, whose desktop is the screen user32 tells of (1920x1080); its `HMONITOR` is the one `MonitorFromWindow` and `GetMonitorInfo` take |
-| `GetDisplayModeList`, `FindClosestMatchingMode` | at 60 Hz, for the formats a display shows: of 16 sizes from 640x480 to 1920x1200, those that fit `run.display`, and `run.display`'s own size last when it is none of them; all 16 when the recipe names no display. An app that takes the largest mode it is offered draws at the recipe's size | |
-| `SetFullscreenState` | the window fills the screen at the swap chain's size, and goes back to its place | accepted; the state stays windowed |
-| `ResizeTarget` | the window's client area takes the size (`WM_SIZE`) | not answered (`E_NOTIMPL`) |
+| `GetDisplayModeList`, `FindClosestMatchingMode` | at 60 Hz, for the formats a display shows: of 16 sizes from 640x480 to 1920x1200, those that fit `run.display`, and `run.display`'s own size last when it is none of them; all 16 when the recipe names no display. With `SW_DISPLAY` (the native host's window) that display stands for the recipe's. An app that takes the largest mode it is offered draws at the recipe's size | |
+| `SetFullscreenState` | the window fills the screen at the swap chain's size, and goes back to its place | the window is the whole display already: `GetFullscreenState` says what was asked for (Direct3D 11), and nothing moves; a Direct3D 12 swap chain's state stays windowed |
+| `ResizeTarget` | the window's client area takes the size (`WM_SIZE`) | the same |
 

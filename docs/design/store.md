@@ -173,7 +173,7 @@ events, installers read inside `pisco`, and how a page on the web finds it (Priv
 [cloud/](../../cloud/README.md) (C0, C2). Building in the tab, measured, in
 [research/builder-in-the-page.md](../research/builder-in-the-page.md) (X0), and built as
 [building-in-the-page.md](../building-in-the-page.md) says. The store and the library
-served by `pisco serve` from this computer (S5, [cloud/apps/store/](../../cloud/apps/store/AGENTS.md)), and a Mac
+served by `pisco serve` from this computer (S5, [cloud/apps/store/](../../cloud/apps/store/)), and a Mac
 app that starts PISCO (question 6: PISCO Play, [launcher/README.md](../../launcher/README.md)). The full list of asks and its numbers: [folded](../folded.md#store-engineering-asks).
 
 ### Questions only the owner can answer

@@ -69,13 +69,17 @@ const pisco = (seen: Ref.Ref<ReadonlyArray<Seen>>, options: { readonly steam: bo
                                 },
                               ],
                             })
-                          : route === "POST /v1/install" && request.headers["authorization"] === "Bearer t0ken"
+                          : route === "POST /v1/apps/rays/run" && authorized
                             ? new Response(
-                                `${JSON.stringify({ event: "job", id: "j1", app: "hello32", state: "queued" })}\n${recording}`,
+                                `${JSON.stringify({ event: "run", app: "rays", state: "running" })}\n${JSON.stringify({ event: "wait" })}\n${JSON.stringify({ event: "run", app: "rays", state: "ended", code: 0, seconds: 61.5, line: null, log: "/h/logs/rays.log" })}\n`,
                               )
-                            : route === "POST /v1/install"
-                              ? json(401, { error: "this changes something: it needs the token" })
-                              : json(404, { error: `${route}: not a path of the API` });
+                            : route === "POST /v1/install" && request.headers["authorization"] === "Bearer t0ken"
+                              ? new Response(
+                                  `${JSON.stringify({ event: "job", id: "j1", app: "hello32", state: "queued" })}\n${recording}`,
+                                )
+                              : route === "POST /v1/install"
+                                ? json(401, { error: "this changes something: it needs the token" })
+                                : json(404, { error: `${route}: not a path of the API` });
 
         return HttpClientResponse.fromWeb(request, answer);
       }),
@@ -98,6 +102,23 @@ const run = <A, E>(
   });
 
 describe("Local", () => {
+  it.effect("an app in a window of its own: that it runs, then how it ended, with the token", () =>
+    run(true, (local, seen) =>
+      Effect.gen(function* () {
+        const events = yield* Stream.runCollect(local.run("rays"));
+        assert.deepStrictEqual(
+          [...events].map((event) => [event.state, event.code]),
+          [
+            ["running", undefined],
+            ["ended", 0],
+          ],
+        );
+        const sent = (yield* Ref.get(seen)).find((request) => request.path === "/v1/apps/rays/run");
+        assert.deepStrictEqual([sent?.method, sent?.authorization, sent?.body], ["POST", "Bearer t0ken", ""]);
+      }),
+    ),
+  );
+
   it.effect(
     "the library's calls: space and jobs read; a dropped file kept and an install started, with the token",
     () =>

@@ -5,8 +5,7 @@ import { Context, Effect, Layer, Option, Schema, Stream } from "effect";
 import { Ndjson } from "effect/encoding";
 import type { HttpClientError, HttpClientResponse } from "effect/http";
 import { HttpClient, HttpClientRequest } from "effect/http";
-import type { InstallEvent } from "./events.ts";
-import { JobState, readEvent } from "./events.ts";
+import { InstallEvent, JobState } from "./events.ts";
 
 // Nothing answered, or what answered is not PISCO's API.
 export class LocalUnreachable extends Schema.TaggedError<LocalUnreachable>()("LocalUnreachable", {
@@ -40,6 +39,8 @@ export const InstalledApp = Schema.Struct({
   bytes: Schema.optionalKey(Schema.Number),
   own_bytes: Schema.optionalKey(Schema.Number),
   saves: Schema.optionalKey(Schema.Boolean),
+  // Whether PISCO here plays it on its native host, in a window of its own (`run`), rather than in a page.
+  window: Schema.optionalKey(Schema.Boolean),
   // The player's address for it.
   play: Schema.optionalKey(Schema.NullOr(Schema.String)),
   // Its entry in the catalogue, as the catalogue has it (null: none): a page decodes it with its own schema.
@@ -102,6 +103,19 @@ export const Kept = Schema.Struct({
 
 export type Kept = typeof Kept.Type;
 
+// An app in a window of its own, as POST /v1/apps/<name>/run tells it: that it runs, then how it ended. `line`: what it
+// said last, when it did not end well.
+export const RunEvent = Schema.Struct({
+  event: Schema.Literal("run"),
+  app: Schema.String,
+  state: Schema.Literals(["running", "ended"]),
+  code: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  seconds: Schema.optionalKey(Schema.Number),
+  line: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+
+export type RunEvent = typeof RunEvent.Type;
+
 const noSteam: Steam = { libraries: [], apps: [] };
 
 const Token = Schema.Struct({ token: Schema.String });
@@ -130,8 +144,11 @@ const answered = (response: HttpClientResponse.HttpClientResponse) =>
         Effect.flatMap((message) => Effect.fail(new LocalRefused({ status: response.status, message }))),
       );
 
-// An install's events, one per line as PISCO writes them; a line it does not know is skipped.
-const eventsOf = (response: Effect.Effect<HttpClientResponse.HttpClientResponse, LocalError>) =>
+// A stream's events, one per line as PISCO writes them; a line `schema` does not know is skipped.
+const linesOf = <S extends Schema.Decoder<unknown>>(
+  response: Effect.Effect<HttpClientResponse.HttpClientResponse, LocalError>,
+  schema: S,
+) =>
   response.pipe(
     Effect.map((answer) =>
       answer.stream.pipe(
@@ -140,8 +157,11 @@ const eventsOf = (response: Effect.Effect<HttpClientResponse.HttpClientResponse,
       ),
     ),
     Stream.unwrap,
-    Stream.flatMap((line) => Stream.fromIterable(Option.toArray(readEvent(line)))),
+    Stream.flatMap((line) => Stream.fromIterable(Option.toArray(Schema.decodeUnknownOption(schema)(line)))),
   );
+
+const eventsOf = (response: Effect.Effect<HttpClientResponse.HttpClientResponse, LocalError>) =>
+  linesOf(response, InstallEvent);
 
 const decoded =
   <S extends Schema.Top>(schema: S) =>
@@ -178,6 +198,8 @@ export class Local extends Context.Service<
     // A file the person dropped, its bytes kept by PISCO if a recipe names it.
     readonly keep: (bytes: Uint8Array) => Effect.Effect<Kept, LocalError>;
     readonly cancel: (job: string) => Effect.Effect<void, LocalError>;
+    // The app started in a window of its own, on this computer; the stream lasts as long as it runs.
+    readonly run: (name: string) => Stream.Stream<RunEvent, LocalError>;
     readonly remove: (name: string) => Effect.Effect<void, LocalError>;
   }
 >()("pisco-cloud/local/Local") {
@@ -229,6 +251,8 @@ export class Local extends Context.Service<
             ).pipe(Effect.flatMap(decoded(Kept))),
           cancel: (job) =>
             Effect.asVoid(withToken(HttpClientRequest.post(`/v1/jobs/${encodeURIComponent(job)}/cancel`))),
+          run: (name) =>
+            linesOf(withToken(HttpClientRequest.post(`/v1/apps/${encodeURIComponent(name)}/run`)), RunEvent),
           remove: (name) => Effect.asVoid(withToken(HttpClientRequest.delete(`/v1/apps/${encodeURIComponent(name)}`))),
         });
       }),

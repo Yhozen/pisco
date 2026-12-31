@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The recipe for Horizon (Minecraft: Java Edition 26.3 rewritten in Rust, drawn through wgpu), its Windows build made from source
+# with atomic loads and stores marked (docs/horizon.md#the-build). Neither the program nor the game's data is in this
+# repository: the user gives a folder with both.
+schema = 1
+name = "horizon"
+from = "base/windows-x64:1"
+
+[about]
+display_name = "Horizon"
+version = "26.3"
+revision = 1
+
+[[input]]
+# horizon-client.exe, and data.bin: Horizon's prepared resources (.local/horizon-client/26.3 of its source tree, made
+# from the user's own Minecraft) in one file, read as the folder data beside the exe. source/build.sh makes both
+id = "game"
+kind = "folder"
+file = "horizon-root"
+unpinned = "built from source by the user, with data made from their own Minecraft"
+where = "a folder with Horizon's Windows build and its data (docs/horizon.md#the-build)"
+
+[[extract]]
+kind = "folder"
+input = "game"
+app = 'C:\Game'
+
+[cpu]
+# the game makes two workers for terrain fewer than it is told of. With 8, a Mac of four fast cores and four slow ones
+# had the render thread wait for a core (docs/horizon.md#fewer-long-frames)
+processors = 6
+
+[run]
+exe = 'C:\Game\horizon-client.exe'
+args = ["--resources", 'C:\Game\data', "--width", "2560", "--height", "1440"]
+display = "2560x1440"
+
+[hints.pisco]
+# seven million instructions lifted
+split = 48
+opt = "-O1"

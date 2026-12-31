@@ -11,6 +11,7 @@
 // This program printed those last lines, the heaps' and dinput.dll's (but for GetCapabilities) under Wine 11.22 too
 // (with a stand-in for Galaxy.dll), the same but for two: GetAdaptersInfo with a size is 111 there, on a machine that
 // has an adapter, and CreateInstanceEnum of a class there is not succeeds (Windows documents WBEM_E_INVALID_CLASS).
+// The screen's lines (Strife's engine needed them, docs/strife.md) are the same under Wine 11.22.
 // It prints one line per check. expected.txt is what each function is documented to answer on Windows for the
 // machine the runtime describes (Windows XP SP3 unless a recipe's registry says another; the user "player", the
 // computer "PISCO", a classic frame of 3 pixels and a caption of 26); each line was checked by hand against the
@@ -69,6 +70,12 @@ W32(void *) GetMenu(void *); W32(int) SetMenu(void *, void *);
 // gdi32
 W32(void *) CreateDIBitmap(void *, const void *, u32, const void *, const void *, u32); W32(int) GetObjectA(void *, int, void *); W32(int) DeleteObject(void *);
 W32(void *) CreateFontW(int, int, int, int, int, u32, u32, u32, u32, u32, u32, u32, u32, const u16 *);
+// the screen, its modes and its monitor, a wait that messages end, bitmaps from memory, the process's memory (Strife, docs/strife.md)
+W32(int) GetSystemMetrics(int); W32(int) EnumDisplaySettingsW(const u16 *, u32, void *); W32(int) EnumDisplaySettingsExW(const u16 *, u32, void *, u32); W32(int) ChangeDisplaySettingsW(void *, u32);
+W32(int) EnumDisplayMonitors(void *, const s32 *, int (__stdcall *)(void *, void *, s32 *, s32), s32); W32(void *) MonitorFromWindow(void *, u32); W32(void *) MonitorFromPoint(s32, s32, u32); W32(int) GetMonitorInfoW(void *, void *);
+W32(u32) MsgWaitForMultipleObjects(u32, void *const *, int, u32, u32); W32(void *) CreateEventA(void *, int, int, const char *); W32(int) CloseHandle(void *);
+W32(u32) GetMessagePos(void); W32(int) GetCursorPos(s32 *); W32(u32) GetDoubleClickTime(void); W32(u32) MapVirtualKeyExW(u32, u32, void *);
+W32(void *) CreateBitmap(int, int, u32, u32, const void *); W32(void *) CreateIconIndirect(void *); W32(int) K32GetProcessMemoryInfo(void *, void *, u32);
 // whole path names, a version resource, modules by name
 W32(u32) GetFullPathNameA(const char *, u32, char *, char **); W32(u32) GetFullPathNameW(const u16 *, u32, u16 *, u16 **);
 W32(void *) CreateFileA(const char *, u32, u32, void *, u32, u32, void *); W32(int) DeleteFileA(const char *);
@@ -305,6 +312,23 @@ static void bitmaps(void) {
   n = GetObjectA(f, 60, lf); P("CreateFontW: %d; GetObject %d: height %d weight %d face \"%s\"\n", f != 0, n, *(s32 *)lf, *(s32 *)(lf + 16), (char *)lf + 28); DeleteObject(f);
 }
 
+// the window station, a window's children and PatBlt (Strife's OpenSSL and engine, docs/strife.md)
+W32(void *) GetProcessWindowStation(void); W32(int) GetUserObjectInformationW(void *, int, void *, u32, u32 *); W32(int) EnumChildWindows(void *, int (__stdcall *)(void *, s32), s32);
+W32(void *) CreateCompatibleDC(void *); W32(void *) SelectObject(void *, void *); W32(void *) CreateDIBSection(void *, const void *, u32, void **, void *, u32); W32(int) PatBlt(void *, int, int, int, int, u32); W32(int) DeleteDC(void *); W32(void *) CreateSolidBrush(u32);
+static int children_seen; static void *child_last;
+static int __stdcall on_child(void *w, s32 stop) { children_seen++; child_last = w; return !stop; }
+static void station(void) {
+  void *ws = GetProcessWindowStation(); u16 name[32]; u32 need = 0, flags[3] = {9, 9, 9}; int ok = GetUserObjectInformationW(ws, 2, name, sizeof name, &need); P("GetUserObjectInformationW, the station: %d \"%s\" %u bytes", ok, narrow(name), need);
+  ok = GetUserObjectInformationW(ws, 1, flags, sizeof flags, &need); P("; its flags: %d, visible %u, %u bytes", ok, flags[2], need); SetLastError(0); ok = GetUserObjectInformationW(ws, 2, name, 4, &need); P("; in 4 bytes: %d error %u\n", ok, GetLastError());
+  WndClassExW k; zero(&k, sizeof k); k.size = sizeof k; k.proc = DefWindowProcW; k.name = L"Win32ApiChild"; k.instance = (void *)0x400000; RegisterClassExW(&k);
+  void *top = CreateWindowExW(0, L"Win32ApiChild", L"top", 0x80000000, 0, 0, 90, 90, 0, 0, 0, 0), *a = CreateWindowExW(0, L"Win32ApiChild", L"a", 0x40000000, 0, 0, 40, 40, top, 0, 0, 0), *b = CreateWindowExW(0, L"Win32ApiChild", L"b", 0x40000000, 0, 0, 9, 9, a, 0, 0, 0);
+  EnumChildWindows(top, on_child, 0); P("EnumChildWindows: %d children, the last is the inner one %d", children_seen, child_last == b); children_seen = 0; EnumChildWindows(top, on_child, 1); P("; stopped at the first: %d", children_seen); children_seen = 0; EnumChildWindows(b, on_child, 0); P("; of one with none: %d\n", children_seen); DestroyWindow(top);
+  struct { u32 size; s32 w, h; u16 planes, bpp; u32 rest[6]; } bi; zero(&bi, sizeof bi); bi.size = 40; bi.w = 4; bi.h = -2; bi.planes = 1; bi.bpp = 32; u32 *px = 0;
+  void *dc = CreateCompatibleDC(0), *bmp = CreateDIBSection(0, &bi, 0, (void **)&px, 0, 0), *old = SelectObject(dc, bmp), *red = CreateSolidBrush(0xFF), *was = SelectObject(dc, red);
+  ok = PatBlt(dc, 0, 0, 4, 2, 0xFF0062); P("PatBlt: white %d %x", ok, px[7] & 0xFFFFFF); ok = PatBlt(dc, 1, 0, 2, 1, 0xF00021); P(", the brush %d %x beside %x", ok, px[1] & 0xFFFFFF, px[3] & 0xFFFFFF); ok = PatBlt(dc, 3, 1, -1, -1, 0x42); P(", black from the corner back %d %x beside %x\n", ok, px[7] & 0xFFFFFF, px[6] & 0xFFFFFF);
+  SelectObject(dc, was); SelectObject(dc, old); DeleteDC(dc); DeleteObject(bmp); DeleteObject(red);
+}
+
 // how much memory the video adapter has, as id Tech 4 asks at its first start
 W32(s32) CoInitialize(void *); W32(void) CoUninitialize(void); W32(s32) CoCreateInstance(const void *, void *, u32, const void *, void **);
 W32(s32) CoSetProxyBlanket(void *, u32, u32, u16 *, u32, u32, void *, u32); W32(u16 *) SysAllocString(const u16 *); W32(void) SysFreeString(u16 *); W32(s32) VariantClear(void *);
@@ -492,6 +516,36 @@ static void files(void) {
   P("ReadFile at the end: %d error %u, %u bytes\n", ok, e, n); CloseHandle(f); DeleteFileA("at.bin");
 }
 
+static void *seen_monitor; static s32 seen_rect[4], seen_data; static int monitors_seen;
+static int __stdcall on_monitor(void *m, void *dc, s32 *r, s32 data) { (void)dc; seen_monitor = m; for (int i = 0; i < 4; i++) seen_rect[i] = r[i]; seen_data = data; monitors_seen++; return 1; }
+static void screen(void) {
+  s32 w = GetSystemMetrics(0), h = GetSystemMetrics(1); u8 now[220], mode[220];
+#define AT(p, o) (*(u32 *)((p) + (o)))
+  zero(now, 220); *(u16 *)(now + 68) = 220; int ok = EnumDisplaySettingsExW(0, 0xFFFFFFFF, now, 0);
+  P("EnumDisplaySettingsExW, the current mode: %d, the screen's size %d, %u bits\n", ok, AT(now, 172) == (u32)w && AT(now, 176) == (u32)h, AT(now, 168));
+  int n = 0, listed = 0; for (;; n++) { zero(mode, 220); *(u16 *)(mode + 68) = 220; if (!EnumDisplaySettingsW(0, (u32)n, mode)) break; listed |= AT(mode, 172) == (u32)w && AT(mode, 176) == (u32)h; }
+  P("EnumDisplaySettingsW: more than one mode %d, the current one among them %d\n", n > 1, listed);
+  P("ChangeDisplaySettingsW, to the mode it has, as a test: %d, the screen as it was %d\n", ChangeDisplaySettingsW(now, 2), GetSystemMetrics(0) == w && GetSystemMetrics(1) == h);
+  ok = EnumDisplayMonitors(0, 0, on_monitor, 77);
+  P("EnumDisplayMonitors: %d, monitors %d, the screen's rectangle %d, our data %d\n", ok, monitors_seen, !seen_rect[0] && !seen_rect[1] && seen_rect[2] == w && seen_rect[3] == h, seen_data);
+  struct { u32 size; s32 all[4], work[4]; u32 flags; u16 name[32]; } mi; zero(&mi, sizeof mi); mi.size = sizeof mi; ok = GetMonitorInfoW(seen_monitor, &mi);
+  P("GetMonitorInfoW: %d, the screen %d, flags %u, \"%s\"\n", ok, mi.all[2] == w && mi.all[3] == h, mi.flags, narrow(mi.name));
+  SetLastError(0); mi.size = sizeof mi; ok = GetMonitorInfoW((void *)0x1234567, &mi); P("GetMonitorInfoW of no monitor: %d error %u\n", ok, GetLastError());
+  P("MonitorFromPoint %d, MonitorFromWindow %d: the same one\n", MonitorFromPoint(1, 1, 1) == seen_monitor, MonitorFromWindow(0, 1) == seen_monitor);
+  void *e = CreateEventA(0, 0, 0, 0), *set = CreateEventA(0, 1, 1, 0), *both[2] = {e, set}; Msg m; while (PeekMessageW(&m, 0, 0, 0, 1)) {}
+  u32 a = MsgWaitForMultipleObjects(1, &e, 0, 5, 0x4FF), b = MsgWaitForMultipleObjects(2, both, 0, 5, 0x4FF); PostMessageW(0, 0x400, 1, 2);
+  u32 d = MsgWaitForMultipleObjects(1, &e, 0, 5, 0x4FF), f = MsgWaitForMultipleObjects(0, 0, 0, 5, 0x4FF);
+  P("MsgWaitForMultipleObjects: nothing %u, the second is set %u, a message %u, and with no handles %u\n", a, b, d, f); CloseHandle(e); CloseHandle(set);
+  s32 at[2]; GetCursorPos(at); ok = PeekMessageW(&m, 0, 0x400, 0x400, 1); P("that message: %d, GetMessagePos where the cursor is %d\n", ok, GetMessagePos() == ((u32)(at[0] & 0xFFFF) | (u32)at[1] << 16));
+  P("GetDoubleClickTime %u, MapVirtualKeyExW of A %u\n", GetDoubleClickTime(), MapVirtualKeyExW('A', 0, 0));
+  static const u32 px[4] = {1, 2, 3, 4}; static const u16 mask[2] = {0, 0}; void *colour = CreateBitmap(2, 2, 1, 32, px), *mono = CreateBitmap(2, 2, 1, 1, mask); u8 bm[24]; zero(bm, 24);
+  n = GetObjectA(colour, 24, bm); P("CreateBitmap: %d, %d: %ux%u, %u bytes a row, %u bits\n", colour != 0, n, AT(bm, 4), AT(bm, 8), AT(bm, 12), *(u16 *)(bm + 18));
+  struct { int icon; u32 x, y; void *mask, *colour; } ii = {0, 0, 0, mono, colour}; P("CreateIconIndirect, a cursor: %d\n", CreateIconIndirect(&ii) != 0); DeleteObject(colour); DeleteObject(mono);
+  u32 pmc[11]; zero(pmc, sizeof pmc); SetLastError(0); ok = K32GetProcessMemoryInfo(GetCurrentProcess(), pmc, 44);
+  P("GetProcessMemoryInfo: %d, some memory %d, the most no less %d\n", ok, pmc[3] > 0, pmc[2] >= pmc[3]);
+  SetLastError(0); ok = K32GetProcessMemoryInfo(GetCurrentProcess(), pmc, 39); P("GetProcessMemoryInfo in 39 bytes: %d error %u\n", ok, GetLastError());
+}
+
 // Code that writes over its own instructions: a displacement, an immediate and a shift's count are placeholders until
 // written, by an instruction with a fixed address (Thief Gold's texture mappers do this for each surface)
 __asm__(".intel_syntax noprefix\n.text\n.p2align 4\n"
@@ -510,6 +564,6 @@ static void own_code(void) {
 }
 
 void start(void) {
-  version(); strings(); times_and_names(); paths(); resource(); windows(); bitmaps(); video_memory(); input(); heaps(); files(); regions(); threads(); ucrt(); galaxy(); own_code();
+  version(); strings(); times_and_names(); paths(); resource(); windows(); bitmaps(); screen(); station(); video_memory(); input(); heaps(); files(); regions(); threads(); ucrt(); galaxy(); own_code();
   ExitProcess(0);
 }

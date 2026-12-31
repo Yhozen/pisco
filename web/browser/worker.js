@@ -266,6 +266,16 @@ function run(d) {
       if (!asked) waited += Math.min(performance.now() - since, 100);
     }
   };
+  // The page's log of long frames (&hitches=, web/gpu/stops.js) is told of each call for a file that took 1 ms or more, the
+  // waits for a piece on its way and for the request alike. Nothing is wrapped without it
+  if (d.hitches) for (const call of ['read_file', 'stat', 'mtime', 'list', 'link', 'exec']) {
+    const f = host[call];
+    host[call] = (name, nlen, ...a) => {
+      const from = clock(), r = f(name, nlen, ...a), to = clock();
+      if (to - from >= 1) bus.postMessage({ waited: { thread: tid, call: call === 'read_file' ? 'read' : call, name: text(name, nlen), ...(call === 'read_file' ? { at: Number(a[0]), bytes: r } : {}), from, to } });
+      return r;
+    };
+  }
   // a wasm64 build: its pointers and sizes come as BigInts, numbers here (fault's address is the guest's)
   if (wide) for (const o of [wasi, host]) for (const [k, f] of Object.entries(o)) if (k !== 'fault') o[k] = (...a) => f(...a.map((x) => (typeof x === 'bigint' ? Number(x) : x)));
   const instance = new WebAssembly.Instance(module, { env: { memory }, wasi_snapshot_preview1: wasi, wasi: { 'thread-spawn': spawn }, host });

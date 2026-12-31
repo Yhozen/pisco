@@ -35,6 +35,16 @@ IMP(kernel32, GetStringTypeA) {
   for (s32 i = 0; i < n; i++) M16(out + 2 * i) = type == 1 ? ctype1(s[i]) : 0;
   RET(1);
 }
+// The same with the locale first, for both: (locale, type, text, characters, types). A type that is none: ERROR_INVALID_FLAGS
+static void string_type_ex(Cpu *c, int wide) {
+  u32 type = (u32)ARG(1); u64 s = ARG(2), out = ARG(4); s32 n = (s32)ARG(3);
+  if (type != 1 && type != 2 && type != 4) { SET_LAST_ERROR(1004); RET(0); return; }
+  if (n < 0) n = 1 + (s32)(wide ? rt_wcslen(GWSTR(s)) : strlen(GSTR(s)));
+  for (s32 i = 0; i < n; i++) M16(out + 2 * i) = type == 1 ? ctype1(wide ? M16(s + 2 * i) : M8(s + i)) : 0;
+  RET(1);
+}
+IMP(kernel32, GetStringTypeExA) { string_type_ex(c, 0); }
+IMP(kernel32, GetStringTypeExW) { string_type_ex(c, 1); }
 // LCMAP_LOWERCASE 0x100, LCMAP_UPPERCASE 0x200; anything else copies. A size of 0 asks how much room is needed.
 IMP(kernel32, LCMapStringW) {
   u32 flags = (u32)ARG(1); const wchar16 *s = GWSTR(ARG(2)); s32 n = (s32)ARG(3), cap = (s32)ARG(5); wchar16 *out = GWSTR(ARG(4));

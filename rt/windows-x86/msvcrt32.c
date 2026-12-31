@@ -128,3 +128,50 @@ IMP(msvcrt, _tempnam) { // (folder, prefix): a malloc'd name in the temporary fo
   snprintf(b, sizeof b, "%s\\%s%u.tmp", dir, ARG(1) ? GSTR(ARG(1)) : "", ++seq);
   RET((uptr)strdup(b));
 }
+
+// ---- what a DLL of Windows itself takes from msvcrt.dll (d3dcompiler_47.dll does) ----
+int rt_wide_format(Cpu *c, u64 buf, u64 cap, u64 wfmt, u64 va);
+void rt_msvcrt_format(Cpu *c, u64 file, u64 buf, u64 cap, u64 fmt, u64 va, int *len);
+IMP(msvcrt, __isascii) { RET((u32)ARG(0) < 128); }
+// the x87's top as a 64-bit integer, truncated, in EDX:EAX
+static void ftol(Cpu *c) { double v = (double)ST(0); fpop(c); RET64(v >= -9223372036854775808.0 && v < 9223372036854775808.0 ? (u64)(s64)v : 1ull << 63); }
+IMP(msvcrt, _ftol2) { ftol(c); }
+IMP(msvcrt, _ftol2_sse) { ftol(c); }
+IMP(msvcrt, _memicmp) { // (a, b, bytes)
+  const u8 *a = (const u8 *)GP(ARG(0)), *b = (const u8 *)GP(ARG(1)); int d = 0;
+  for (u32 i = 0, n = (u32)ARG(2); i < n && !d; i++) d = tolower(a[i]) - tolower(b[i]);
+  RET((s64)d);
+}
+IMP(msvcrt, _mbscmp) { int d = strcmp(GSTR(ARG(0)), GSTR(ARG(1))); RET((s64)((d > 0) - (d < 0))); }   // code page 1252: a character is a byte
+IMP(msvcrt, _mbstrlen) { RET(strlen(GSTR(ARG(0)))); }
+IMP(msvcrt, memcpy_s) { // (to, its size, from, bytes)
+  u32 cap = (u32)ARG(1), n = (u32)ARG(3);
+  if (!n) { RET(0); return; }
+  if (!ARG(0)) { RET(22); return; }   // EINVAL
+  if (!ARG(2) || n > cap) { memset((void *)GP(ARG(0)), 0, cap); RET(ARG(2) ? 34 : 22); return; }   // ERANGE
+  memcpy((void *)GP(ARG(0)), (void *)GP(ARG(2)), n); RET(0);
+}
+// The _s ones empty the buffer when the text does not fit, and answer -1; with a count of _TRUNCATE (-1) they cut it
+// short. The runtime of Windows ends the program for sprintf_s's; here it is the empty text.
+IMP(msvcrt, sprintf_s) { // (buffer, size, format, ...)
+  int len; u32 cap = (u32)ARG(1); rt_msvcrt_format(c, 0, ARG(0), cap, ARG(2), R[RSP] + 16, &len);
+  if (len >= 0 && (u32)len < cap) { M8(ARG(0) + (u32)len) = 0; RET((s64)len); } else { if (cap) M8(ARG(0)) = 0; RET(-1); }
+}
+IMP(msvcrt, swprintf_s) { // (buffer, size in characters, format, ...)
+  int n = rt_wide_format(c, ARG(0), (u32)ARG(1), ARG(2), R[RSP] + 16);
+  if (n < 0 && ARG(1)) M16(ARG(0)) = 0;
+  RET((s64)n);
+}
+IMP(msvcrt, _snwprintf_s) { // (buffer, size, count, format, ...)
+  u32 cap = (u32)ARG(1), max = (u32)ARG(2); int n = rt_wide_format(c, ARG(0), max < cap ? max + 1 : cap, ARG(3), R[RSP] + 20);
+  if (n < 0 && cap && max != 0xFFFFFFFFu && max >= cap) M16(ARG(0)) = 0;
+  RET((s64)n);
+}
+IMP(msvcrt, _vsnwprintf) { // (buffer, count, format, va_list): no terminator when the text fills the buffer
+  // (in a block of its own: rt_wide_format makes 4,095 characters at most, whatever the count says)
+  u32 cap = (u32)ARG(1); u64 t = (uptr)malloc(2 * 4096); int n = rt_wide_format(c, t, 4096, ARG(2), ARG(3));
+  if (ARG(0) && cap) memcpy((void *)GP(ARG(0)), (void *)GP(t), 2 * ((u32)n < cap ? (u64)n + 1 : cap));
+  free((void *)GP(t)); RET(ARG(0) && (u32)n > cap ? -1 : (s64)n);   // (no buffer: the length it needs)
+}
+IMP(msvcrt, _wgetenv) { RET(0); }   // as getenv: none is set
+IMP(msvcrt, time) { u32 t = (u32)(rt_now_us() / 1000000); if (ARG(0)) M32(ARG(0)) = t; RET(t); }   // 32 bits of _time64
