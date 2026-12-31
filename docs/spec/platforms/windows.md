@@ -94,6 +94,12 @@ Latin-1, though Windows changes those. The C runtime's `_mbspbrk` goes byte by b
 code page is 1252 in `base/windows-x86` and 65001 (UTF-8) in the 64-bit bases, and the C runtime takes no byte of
 either for the first of two.
 
+`MultiByteToWideChar` and `WideCharToMultiByte` read UTF-8 (65001) as Windows does: what is broken is U+FFFD, or an error
+when the program asks for one, and what follows it stays. In a 64-bit base every other page, also one named by its number,
+is what the A functions read and write: UTF-8, where a byte that is none is a Latin-1 letter by itself. Windows gives a named
+page's own bytes there. In `base/windows-x86` every other page is Latin-1, one byte a letter; one it lacks is `?` or the
+caller's own, never a similar one (Windows puts `A` for U+0100).
+
 `base/windows-x64` has one locale, US English, for the user and the system (`GetUserPreferredUILanguages`,
 `LCIDToLocaleName`, `LocaleNameToLCID`), and the invariant one. Any other name or id is one it does not know
 (`ERROR_INVALID_PARAMETER`), though Windows knows it.
@@ -536,11 +542,28 @@ only what a program asks about the graphics card.
 
 What `base/windows-x64` answers of user32, gdi32 and the DLLs beside them, besides the window itself:
 
-- **What GDI draws is shown nowhere.** The window shows the frames of Direct3D and Vulkan. Drawing on the screen or in a
+- **What GDI draws is shown nowhere.** The window shows the frames of Direct3D, Vulkan and OpenGL. Drawing on the screen or in a
   window succeeds. A bitmap has pixels: `FillRect`, `Rectangle`, `LineTo` and `BitBlt` between bitmaps are done, and a
   DIB section's are the app's to read. Regions are real.
 - **There is no font.** `TextOutW`, `DrawTextW` and `GetTextExtentPoint32W` fail, and the log says so once.
-- **No menus, dialogs, touch screen, input method or OpenGL**: what makes one fails with Windows' error for it.
+- **No menus, dialogs, touch screen, input method or window timers** (`SetTimer`): what makes one fails with Windows' error for it.
+- **OpenGL is a library** (`libraries = ["opengl32"]`). Without it `LoadLibrary("opengl32.dll")` finds nothing and there is no pixel
+  format to choose. With it there are two (32 bits of colour, 24 of depth, with 8 of stencil and without), double-buffered, and
+  OpenGL 2.1 as a program with GLSL shaders uses it: programs of one vertex and one fragment shader in GLSL 1.10 or 1.20, vertices from
+  memory or buffer objects, 2D textures of 8-bit formats with mipmaps, framebuffer objects with a texture's first level and a depth
+  buffer. The one extension it names is `GL_ARB_framebuffer_object`. A window's picture is the window's, whichever context draws there. The first use of something here that is not
+  done is said in the log, and stops a strict run; a function that is not there at all has no address (`wglGetProcAddress` gives 0; `SW_GL_STATS` logs each):
+  - **OpenGL's**: a draw without a program (the fixed-function pipeline), the stencil test, `glBlitFramebuffer`, renderbuffers with
+    samples, textures that are not 2D or whose first level is not 0, `GL_CLAMP_TO_BORDER` (`GL_CLAMP` repeats the edge), buffers that pixels are read from
+    or written to. Not there: copies from the screen into a texture, `glGetTexImage`, a constant blend colour, `glDrawBuffers`, `glUniform2i` to `4i`, compressed textures, `glPolygonMode`, and
+    much of what only asks for state. A framebuffer whose texture is of a luminance or an alpha format is
+    not supported (`GL_FRAMEBUFFER_UNSUPPORTED`). Lines and points are a pixel wide, whatever is asked: the only width `glGet` names.
+  - **One draw** brings at most 256 MiB of vertices (16 bytes for each attribute of each) and as much of indices. A larger one is left out, with `GL_OUT_OF_MEMORY`.
+  - **GLSL's**: functions other than `main`, arrays, structures, `ivec` and `bvec` types, samplers but `sampler2D`, `do` loops, `++`, `--` and `=` within
+    an expression, a uniform's own value, `texture2D` in a vertex shader, the fixed-function pipeline's variables, `gl_FragCoord`,
+    `gl_FragData`, derivatives, macros with arguments. Such a shader does not compile: its log has the line and the reason.
+  - Contexts share no objects (`wglShareLists` fails).
+- A window has a DC of its own, the same at every `GetDC` until `DestroyWindow`; the screen's is another. A window past the 64th that asks while 64 have one gets the screen's.
 - A hook (`SetWindowsHookExW`) is accepted and never called; the log says so.
 - **A program makes no input** (in a 32-bit app too): `SendInput` inserts none and fails with `ERROR_ACCESS_DENIED`; the log
   says so once. There is no caret: `SetCaretPos` fails the same way.
@@ -654,6 +677,43 @@ or a call, the count of an MMX shift, of `shld` and of `shrd`. A store through a
 `base/windows-x86` gives an app the regions it asks for (`VirtualAlloc`) below 2 GiB. An exe whose header is marked
 `IMAGE_FILE_LARGE_ADDRESS_AWARE` is given them up to 4 GiB, as on 64-bit Windows. The exe's flag decides, not a
 DLL's.
+
+## OpenGL
+
+The library `opengl32` of `base/windows-x86` draws with the page's WebGPU. What an app is told, and what is there:
+
+| | without a quirk | `[quirks] opengl = "2.1"` |
+|---|---|---|
+| `GL_VERSION`, `GL_SHADING_LANGUAGE_VERSION` | `1.1.0`, none (`GL_INVALID_ENUM`) | `2.1.0`, `1.20` |
+| `GL_EXTENSIONS` | the extensions id Tech 3 and id Tech 4 draw with | those, `GL_EXT_framebuffer_object`, `GL_EXT_blend_func_separate`, `GL_EXT_blend_minmax`, `GL_EXT_blend_subtract`, `GL_EXT_draw_range_elements` |
+| `wglGetProcAddress` | every function of OpenGL 1.1 to 2.1 and of these extensions | the same |
+
+- **GLSL** 1.10 and 1.20: a vertex and a fragment shader. A shader with a mistake, or with what is not done, does not
+  compile, and `glGetShaderInfoLog` says the line. Of the fixed function's variables a vertex shader has its inputs
+  (`gl_Vertex`, `gl_Normal`, `gl_Color`, `gl_MultiTexCoord0` to `7`); the matrices and `gl_TexCoord` are not there. A
+  sampler is read by the fragment shader only; 8 textures, 16 attributes, 15 rows of varyings, 1,022 rows of uniforms, and at most 64
+  names of each of these kinds. A `?:` with a function that has an effect is not there: both sides would be computed.
+  What a browser would refuse does not compile either: more than 40 blocks (a loop is up to 3) or 64 parentheses inside
+  each other, 250 terms or 120 `else if`s in a row. `gl_PointSize` can be written and does nothing: a point is a pixel.
+  What else is not translated is listed in `rt/windows-x86/gl_glsl.h`.
+- **A framebuffer object** has one colour buffer (a level of a 2D texture, or a renderbuffer) and one depth and stencil
+  buffer (a renderbuffer or a depth texture, whatever its format: 24 and 8 bits). `glCheckFramebufferStatusEXT` answers
+  `GL_FRAMEBUFFER_UNSUPPORTED_EXT` for a cube map's face, a 3D texture, a second colour buffer, and a depth buffer
+  alone; a draw into one that is not complete is left out, with `GL_INVALID_FRAMEBUFFER_OPERATION_EXT`.
+  With only a depth or only a stencil buffer attached, the test of the other passes.
+- **Pixel buffers**: a texture's pixels come from a buffer object bound to `GL_PIXEL_UNPACK_BUFFER`, and what is read
+  goes into one bound to `GL_PIXEL_PACK_BUFFER` (`glReadPixels`, `glGetTexImage`), at once. One that is mapped, or whose
+  end is passed, is `GL_INVALID_OPERATION`.
+- **A depth texture** is only drawn into. It has one level and starts without pixels; a draw that reads one is said in
+  the log: a shader reads black, and the fixed function draws as if the unit had no texture.
+- **Texture levels** are made by `glGenerateMipmapEXT`, and by `GL_GENERATE_MIPMAP` each time level 0 is given or changed
+  (not of a cube map). Every level is made anew then, which is slow for an app that changes a large texture often.
+- **`glBegin`** with a GLSL program: each vertex has its position, colour and the coordinates of units 0 and 1. What else
+  the program reads (`gl_Normal`, other units, its own attributes) is what it was at the first vertex, for every
+  vertex; one that changed since is said in the log.
+- An occlusion query's counter has 0 bits (`GL_QUERY_COUNTER_BITS_ARB`), OpenGL's way to say there is none.
+- **Not done** (each said once in the log; `SW_STRICT` stops there): 3D textures, sRGB textures, fog coordinates and secondary colours from arrays,
+  `glStencilFuncSeparate` and its kin, the attribute forms no app here has used (`glVertexAttrib4sv`...), and what `rt/windows-x86/opengl32.c`'s header lists.
 
 ## Direct3D 11 and DXGI
 

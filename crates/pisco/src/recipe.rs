@@ -100,6 +100,9 @@ pub struct Recipe {
     /// [quirks] pool_work_first = <ms>: a call that gives work to the thread pool returns when the work's callback has
     /// returned, or after that much time (the Windows bases; rt/kernel32.c)
     pub pool_work_first: Option<u32>,
+    /// [quirks] opengl = "2.1": the app is told of OpenGL 2.1, GLSL 1.20 and framebuffer objects, not of 1.1
+    /// (base/windows-x86's opengl32)
+    pub opengl_21: bool,
     /// [quirks] one_processor = true: the app's code runs in one of its threads at a time (base/windows-x86; rt/process.c)
     pub one_processor: bool,
     pub shaders: Option<Shaders>,
@@ -252,11 +255,11 @@ pub const STEAM_KEYS: &[&str] = &["app", "depot", "manifest", "path"];
 pub const BESIDE_KEYS: &[&str] = &["file", "size", "sha256"];
 pub const EXTRACT_KINDS: &[&str] = &["innosetup", "zip", "wise", "installshield-setup", "installshield", "file", "folder", "cab", "copy"];
 pub const DLL_CHOICES: &[&str] = &["native", "builtin"];
-pub const QUIRKS: &[&str] = &["heap_fill", "longest_frame", "one_processor", "pool_work_first", "vsync"];
+pub const QUIRKS: &[&str] = &["heap_fill", "longest_frame", "one_processor", "opengl", "pool_work_first", "vsync"];
 impl Recipe {
     /// [quirks] as gen.rs's recipe_c reads it: the one place, for `pisco recipe --json` and for `pisco build`
     pub fn quirks_json(&self) -> serde_json::Value {
-        serde_json::json!({ "heap_fill": self.heap_fill, "longest_frame": self.longest_frame, "one_processor": self.one_processor.then_some(true), "pool_work_first": self.pool_work_first, "vsync": self.vsync_forced.then_some("forced") })
+        serde_json::json!({ "heap_fill": self.heap_fill, "longest_frame": self.longest_frame, "one_processor": self.one_processor.then_some(true), "opengl": self.opengl_21.then_some("2.1"), "pool_work_first": self.pool_work_first, "vsync": self.vsync_forced.then_some("forced") })
     }
 }
 /// The CPU features a recipe may name (crates/pisco/src/gen.rs has their bits)
@@ -556,6 +559,14 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
                 Some(v.as_integer().filter(|n| (1..=1000).contains(n)).ok_or(format!("{at}: quirks.pool_work_first: milliseconds, 1 to 1000"))? as u32)
             }
         },
+        opengl_21: match quirks.get("opengl") {
+            None => false,
+            Some(v) if v.as_str() == Some("2.1") => {
+                if platform != "windows-x86" { return Err(format!("{at}: [quirks] opengl: for base/windows-x86's opengl32")); }
+                true
+            }
+            Some(_) => return Err(format!("{at}: quirks.opengl: \"2.1\" (the version the app is told; without it, 1.1)")),
+        },
         one_processor: match quirks.get("one_processor") {
             None => false,
             Some(v) if v.as_bool() == Some(true) => {
@@ -611,8 +622,8 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
 /// form: it would be shipped, and every pipeline still made at its draw, without a word.
 /// The page reads its own record at an app's first pipeline state (GPU_R_PSO; web/gpu/backend.js startWarm). Only
 /// Direct3D 11, Direct3D 12 and Vulkan send one: the runtimes of base/windows-x64 and base/xbox-series, and
-/// base/windows-x86's d3d11 library. Direct3D 9's record is read by base/windows-x86's d3d9 library. That base's
-/// OpenGL draws through the explicit records, as Direct3D 9 does, and reads no record. A recipe with d3d9 and d3d11
+/// base/windows-x86's d3d11 library. Direct3D 9's record is read by base/windows-x86's d3d9 library. The
+/// OpenGL of both bases draws through the explicit records, as Direct3D 9 does, and reads no record. A recipe with d3d9 and d3d11
 /// may draw with either (BioShock Remastered asks Direct3D 9 about the adapter and draws with Direct3D 11): both pass.
 /// The error goes after the file's name.
 fn pipelines_record(first: &str, platform: &str, libraries: &[String]) -> R<()> {
