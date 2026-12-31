@@ -15,10 +15,16 @@ T=${PROOFS_TOOLS:-$HOME/tools/proofs}
 mkdir -p "$T"
 [ "$(uname -s)-$(uname -m)" = Linux-x86_64 ] || { echo "setup: these archives are for Linux on x86-64" >&2; exit 1; }
 
-# fetch <url> <sha256> <file>
+# fetch <url> <sha256> <file>: tried again after a wait when it fails. A file that is there (a cache's, say) is checked
+# too, and fetched again when it is another
 fetch() {
-  [ -f "$3" ] || curl -fsSL -o "$3" "$1"
-  local got; got=$(sha256sum "$3" | cut -d' ' -f1)
+  local got
+  if [ -f "$3" ]; then
+    got=$(sha256sum "$3" | cut -d' ' -f1); [ "$got" = "$2" ] && return 0
+    echo "$3: sha256 $got, expected $2: fetched again"
+  fi
+  curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o "$3.part" "$1"; mv -f "$3.part" "$3"
+  got=$(sha256sum "$3" | cut -d' ' -f1)
   [ "$got" = "$2" ] || { echo "$1: sha256 $got, expected $2: refused" >&2; rm -f "$3"; exit 1; }
 }
 
@@ -31,7 +37,6 @@ cbmc() {
 }
 
 tla() {
-  [ -f "$T/tla2tools.jar" ] && return 0
   fetch https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar \
     936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88 "$T/tla2tools.jar"
 }
