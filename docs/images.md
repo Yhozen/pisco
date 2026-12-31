@@ -180,7 +180,7 @@ pisco --version
 `packaging/install.sh` checks the archive for this machine against the release's `SHA256SUMS`, unpacks it into
 `$PISCO_HOME/kit/<version>` and links `$PISCO_HOME/bin/pisco` to its program. `PISCO_HOME` defaults to `~/.pisco`.
 
-**On Windows** (x86-64, from the first release after 0.5.0), in PowerShell:
+**On Windows** (x86-64, from 0.6.0), in PowerShell:
 
 ```powershell
 irm https://github.com/Yhozen/pisco/releases/latest/download/install.ps1 | iex   # or: powershell -ExecutionPolicy Bypass -File install.ps1 [version]
