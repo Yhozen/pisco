@@ -57,8 +57,11 @@ mod wsl {
         let me = std::env::current_exe().ok()?;
         let exe = std::fs::canonicalize(&me).unwrap_or(me).with_file_name("pisco-steam.exe");
         if !exe.is_file() { return None; }
-        // (an exit code without an answer's line, or none at all, is a no to whoever asked)
-        Some(std::process::Command::new(exe).arg(app.to_string()).env_clear().stdin(std::process::Stdio::null()).status().ok().and_then(|s| s.code()).unwrap_or(2))
+        // (it takes this program's place: its line and its exit code are the answer. No child is started, which with Rust's
+        // library would need a glibc newer than the 2.34 the releases promise)
+        let e = std::os::unix::process::CommandExt::exec(std::process::Command::new(exe).arg(app.to_string()).env_clear());
+        println!("pisco-steam: no {app}: pisco-steam.exe does not start ({e})");
+        Some(2)
     }
 }
 
