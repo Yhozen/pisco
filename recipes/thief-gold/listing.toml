@@ -17,7 +17,7 @@ The files never leave your computer.
 devices = ["keyboard", "mouse"]
 
 [get.game]
-how = "Your own copy, installed by Steam: the folder steamapps/common/Thief Gold."
+how = "Your own copy, installed by Steam: the folder steamapps/common/thief_gold."
 
 # How the launcher draws its title card (docs/spec/catalogue.md#card): a gradient, the title's ink and type, a motif.
 [card]

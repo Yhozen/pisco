@@ -15,9 +15,9 @@ revision = 1
 # the person's own installed game: never stored in the repository, nor in any image that leaves the machine
 id = "game"
 kind = "folder"
-file = "Thief Gold"
+file = "thief_gold"
 unpinned = "the installed folder holds the player's saved games and settings as well as the game"
-where = "Steam: the installed game's folder, steamapps/common/Thief Gold (Windows)"
+where = "Steam: the installed game's folder, steamapps/common/thief_gold (Windows)"
 steam = { app = 211600, depot = 211601 }
 
 [[extract]]
