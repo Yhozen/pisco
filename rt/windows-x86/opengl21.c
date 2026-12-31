@@ -40,9 +40,11 @@ static void one_of_many(Cpu *c, void (*draw)(Cpu *), const u32 *args, int n) {  
 IMP(opengl32, glDrawRangeElements) { u32 a[4] = {(u32)ARG(0), (u32)ARG(3), (u32)ARG(4), (u32)ARG(5)}; one_of_many(c, imp_opengl32_glDrawElements, a, 4); }   // (mode, start, end, count, type, indices)
 IMP(opengl32, glDrawRangeElementsEXT) { imp_opengl32_glDrawRangeElements(c); }
 IMP(opengl32, glMultiDrawArrays) { // (mode, first[], count[], how many)
+  if (gl_negative((u32)ARG(3))) return;
   for (u32 i = 0, n = (u32)ARG(3); i < n; i++) { u32 a[3] = {(u32)ARG(0), M32(ARG(1) + 4 * i), M32(ARG(2) + 4 * i)}; one_of_many(c, imp_opengl32_glDrawArrays, a, 3); }
 }
 IMP(opengl32, glMultiDrawElements) { // (mode, count[], type, indices[], how many)
+  if (gl_negative((u32)ARG(4))) return;
   for (u32 i = 0, n = (u32)ARG(4); i < n; i++) { u32 a[4] = {(u32)ARG(0), M32(ARG(1) + 4 * i), (u32)ARG(2), M32(ARG(3) + 4 * i)}; one_of_many(c, imp_opengl32_glDrawElements, a, 4); }
 }
 static void texcoords(Cpu *c, int n, int at_pointer) {
@@ -96,8 +98,8 @@ IMP(opengl32, glDrawBuffers) { // (n, buffers): the one colour buffer there is, 
 }
 // ---- occlusion queries: names, and counters of no bits ----
 static u32 query_next = 1;
-IMP(opengl32, glGenQueries) { for (u32 i = 0; i < (u32)ARG(0); i++) M32(ARG(1) + 4 * i) = query_next++; }
-IMP(opengl32, glDeleteQueries) {}
+IMP(opengl32, glGenQueries) { if (gl_negative((u32)ARG(0))) return; for (u32 i = 0; i < (u32)ARG(0); i++) M32(ARG(1) + 4 * i) = query_next++; }
+IMP(opengl32, glDeleteQueries) { gl_negative((u32)ARG(0)); }
 IMP(opengl32, glIsQuery) { RET(ARG(0) && (u32)ARG(0) < query_next); }
 IMP(opengl32, glBeginQuery) {}
 IMP(opengl32, glEndQuery) {}
@@ -140,7 +142,7 @@ static void release_program(u32 name) {
 }
 IMP(opengl32, glDeleteProgram) { if (!ARG(0)) return; GlProgram *p = program_of((u32)ARG(0)); if (p) { p->deleted = 1; release_program((u32)ARG(0)); } }
 IMP(opengl32, glShaderSource) { // (shader, count, strings, lengths or 0; a length below 0: to the string's end)
-  Shader *s = shader_of((u32)ARG(0)); u32 n = (u32)ARG(1), total = 0; if (!s) return;
+  Shader *s = shader_of((u32)ARG(0)); u32 n = (u32)ARG(1), total = 0; if (!s || gl_negative(n)) return;
   for (int pass = 0; pass < 2; pass++) {
     u32 at = 0;
     for (u32 i = 0; i < n; i++) {

@@ -987,7 +987,8 @@ size_t gl_glsl_wgsl(int stage, const char *text, size_t len, int alpha_test, GlG
       if (c.uses_coord) put(&t, "g_coord = vec4f(v.position.x / pisco_scale, u.misc.z + u.misc.w * v.position.y / pisco_scale, v.position.zw);\n");
       if (c.uses_facing) put(&t, "g_facing = facing;\n");
       put(&t, "%s%sf_main_%d();\nlet o = clamp(g_color, vec4f(0.0), vec4f(1.0));\n", c.in.p ? c.in.p : "", c.init.p ? c.init.p : "", m);
-      if (alpha_test > 0 && alpha_test < 8) put(&t, "{ let a = round(o.w * 255.0) / 255.0; let r = u.misc.x; if (!(%s)) { discard; } }\n", tests[alpha_test]);
+      // (both as the colour buffer holds them, and as whole numbers: gl_ffp.c)
+      if (alpha_test > 0 && alpha_test < 8) put(&t, "{ let a = round(o.w * 255.0); let r = round(u.misc.x * 255.0); if (!(%s)) { discard; } }\n", tests[alpha_test]);
       put(&t, "return o;\n}\n");
     }
     if (stage == GL_GLSL_FRAGMENT) p->uses_facing = c.uses_facing;

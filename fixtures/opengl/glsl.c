@@ -20,6 +20,11 @@
 //   values     what a macro in its own argument and sums in parentheses give; a constant with a varying's name
 //   left       a loop that only discard ends, and FLT_MAX
 //   kept       a depth buffer beside a texture that gets more levels
+//   mirrored   GL_MIRRORED_REPEAT
+//   pixel buffers  a texture's pixels from a buffer object, and pixels read into one
+//   one of two  a framebuffer object with a depth buffer only, and with a stencil buffer only
+//   reference  the alpha test with a program and without: bytes are compared
+//   counts     below 0
 //   deleted    a texture and a depth buffer deleted while the framebuffer object they are in is bound
 #include "scene.h"
 static GLuint (APIENTRY *create_shader)(GLenum), (APIENTRY *create_program)(void);
@@ -271,6 +276,52 @@ void glsl(int mistake) {
     framebuffer_texture(FRAMEBUFFER, COLOR, GL_TEXTURE_2D, plain, 0); status[1] = framebuffer_status(FRAMEBUFFER); framebuffer_texture(FRAMEBUFFER, COLOR + 1, GL_TEXTURE_2D, 0, 0); status[2] = framebuffer_status(FRAMEBUFFER);
     sprintf(line, "opengl: a second colour: %04x %04x, off %04x\n", status[0], status[1], status[2]); out(line);
   }
+  // mirrored: red and green, read at 1.75 (0.25, the other way round) and at 1.25 (0.75)
+  static const unsigned char pair[8] = {255, 0, 0, 255, 0, 255, 0, 255}; GLuint more[2]; glGenTextures(2, more);
+  use_program(0); clear(); glColor4ub(255, 255, 255, 255); glEnable(GL_TEXTURE_2D);
+  glBindTexture(GL_TEXTURE_2D, more[0]); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 2, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, pair); nearest(); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x8370);   // GL_MIRRORED_REPEAT
+  for (int i = 0; i < 2; i++) { glBegin(GL_QUADS); for (int k = 0; k < 4; k++) { glTexCoord2f(i ? 1.25f : 1.75f, 0.5f); glVertex2f((float)(16 * i + (k == 1 || k == 2 ? 16 : 0)), k < 2 ? 0 : 16); } glEnd(); }
+  sprintf(line, "opengl: mirrored %06x %06x, errors %04x\n", px(8, 8), px(24, 8), glGetError()); out(line);
+  // pixel buffers: 336699 and 66cc33 from the fifth byte of one; the first of them again over the second; one texel too
+  // many for it, and one from it while it is mapped (each is GL_INVALID_OPERATION and changes nothing); a pixel read into it
+  static const unsigned char bytes[12] = {0, 0, 0, 0, 0x33, 0x66, 0x99, 255, 0x66, 0xCC, 0x33, 255}; unsigned char back[4] = {0}; GLuint buffer; GLint told = 0; GLenum wrongs[2]; unsigned was[4];
+  void (APIENTRY *gen_buffers)(GLsizei, GLuint *) = ext("glGenBuffers"), (APIENTRY *bind_buffer)(GLenum, GLuint) = ext("glBindBuffer"), (APIENTRY *buffer_data)(GLenum, int, const void *, GLenum) = ext("glBufferData");
+  void (APIENTRY *buffer_back)(GLenum, int, int, void *) = ext("glGetBufferSubData"), *(APIENTRY *map_buffer)(GLenum, GLenum) = ext("glMapBuffer"); GLboolean (APIENTRY *unmap_buffer)(GLenum) = ext("glUnmapBuffer");
+  gen_buffers(1, &buffer); bind_buffer(0x88EC, buffer); buffer_data(0x88EC, 12, bytes, 0x88E4); glGetIntegerv(0x88EF, &told);   // GL_PIXEL_UNPACK_BUFFER, GL_STATIC_DRAW, GL_PIXEL_UNPACK_BUFFER_BINDING
+  glBindTexture(GL_TEXTURE_2D, more[1]); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 2, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, (void *)4); nearest(); quad(0, 0, 32, 16); was[0] = px(8, 8); was[1] = px(24, 8);
+  glTexSubImage2D(GL_TEXTURE_2D, 0, 1, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, (void *)4); quad(0, 0, 32, 16); was[2] = px(8, 8); was[3] = px(24, 8);
+  glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 2, 1, GL_RGBA, GL_UNSIGNED_BYTE, (void *)8); wrongs[0] = glGetError();
+  map_buffer(0x88EC, 0x88BA); glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, (void *)8); wrongs[1] = glGetError(); unmap_buffer(0x88EC); bind_buffer(0x88EC, 0);
+  quad(0, 0, 32, 16); bind_buffer(0x88EB, buffer); glReadPixels(8, 8, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, (void *)8); buffer_back(0x88EB, 8, 4, back); bind_buffer(0x88EB, 0); glDisable(GL_TEXTURE_2D);   // GL_PIXEL_PACK_BUFFER
+  sprintf(line, "opengl: pixel buffers %06x %06x, a part %06x %06x, bound %d, wrong ones %04x %04x, read back %02x%02x%02x%02x, errors %04x\n", was[0], was[1], was[2], was[3], told == (GLint)buffer, wrongs[0], wrongs[1], back[0], back[1], back[2], back[3], glGetError()); out(line);
+  // one of two: a framebuffer object with a depth buffer only (a stencil test nothing would pass: 336699 is drawn), then
+  // with a stencil buffer only (a depth test nothing would pass: green is drawn), whose stencil test counts: 1 is there
+  // after its clear, so where 2 is asked for nothing is drawn
+  bind_framebuffer(FRAMEBUFFER, framebuffer[0]); glViewport(0, 0, 64, 64); glClearColor(1, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+  glEnable(GL_STENCIL_TEST); glStencilFunc(GL_NEVER, 1, 255); use_program(flat); square(0, 0, 0.5f, 1, 0); was[0] = px(8, 8);
+  framebuffer_renderbuffer(FRAMEBUFFER, DEPTH, RENDERBUFFER, 0); framebuffer_renderbuffer(FRAMEBUFFER, 0x8D20, RENDERBUFFER, depth); GLenum only = framebuffer_status(FRAMEBUFFER);   // GL_STENCIL_ATTACHMENT_EXT
+  glClearStencil(1); glClear(GL_STENCIL_BUFFER_BIT); glClearStencil(0); glEnable(GL_DEPTH_TEST); glDepthFunc(GL_NEVER);
+  glStencilFunc(GL_EQUAL, 1, 255); use_program(sides); square(0, 0, 0.5f, 1, 0); was[1] = px(8, 8); glStencilFunc(GL_EQUAL, 2, 255); use_program(flat); square(0, 0, 0.5f, 1, 0); was[2] = px(8, 8);
+  glDepthFunc(GL_LESS); glDisable(GL_DEPTH_TEST); glStencilFunc(GL_ALWAYS, 0, 255); glDisable(GL_STENCIL_TEST); framebuffer_renderbuffer(FRAMEBUFFER, 0x8D20, RENDERBUFFER, 0);
+  bind_framebuffer(FRAMEBUFFER, 0); glViewport(0, 0, N, N); sprintf(line, "opengl: one of two %06x, %04x %06x %06x, errors %04x\n", was[0], only, was[1], was[2], glGetError()); out(line);
+  // reference: the alpha test compares bytes. 0.5 is 128 (127.5, to the even number): an alpha of 128 is equal to it,
+  // without a program and with one; then each alpha of 256 beside a reference of the same number, a pixel each
+  static unsigned char cells[16 * 16 * 4]; int equal = 0;
+  clear(); glEnable(GL_ALPHA_TEST); glAlphaFunc(GL_EQUAL, 0.5f); use_program(0); glColor4ub(255, 255, 255, 128); quad(0, 0, 16, 16); glColor4ub(255, 255, 255, 255);
+  use_program(flat); uniform4f(uniform_location(flat, "color[2]"), 0, 0, 0, 0); uniform4f(color, 1, 1, 1, 128 / 255.0f); square(0.25f, 0, 0.5f, 0.25f, 0); was[0] = px(8, 8); was[1] = px(40, 8);
+  clear(); for (int k = 0; k < 256; k++) { float x = (float)(k % 16) / N, y = (float)(k / 16) / N; glAlphaFunc(GL_EQUAL, (float)k / 255.0f); uniform4f(color, 1, 1, 1, (float)k / 255.0f); square(x, y, x + 1.0f / N, y + 1.0f / N, 0); }
+  glDisable(GL_ALPHA_TEST); glAlphaFunc(GL_ALWAYS, 0); use_program(0); glReadPixels(0, 0, 16, 16, GL_RGBA, GL_UNSIGNED_BYTE, cells); for (int k = 0; k < 256; k++) equal += cells[4 * k] == 255;
+  sprintf(line, "opengl: reference %06x %06x, equal %d of 256, errors %04x\n", was[0], was[1], equal, glGetError()); out(line);
+  // counts: one below 0 is GL_INVALID_VALUE, and nothing is written, deleted or drawn
+  static const char *const names[] = {"glGenTextures", "glDeleteTextures", "glGenBuffers", "glDeleteBuffers", "glGenProgramsARB", "glDeleteProgramsARB", "glGenQueries", "glDeleteQueries",
+    "glGenFramebuffersEXT", "glDeleteFramebuffersEXT", "glGenRenderbuffersEXT", "glDeleteRenderbuffersEXT"};
+  enum { NAMES = sizeof names / sizeof names[0] }; GLuint untouched = 77; int refused = 0;
+  for (int i = 0; i < NAMES; i++) { void (APIENTRY *f)(GLsizei, GLuint *) = i == 0 ? glGenTextures : i == 1 ? (void (APIENTRY *)(GLsizei, GLuint *))glDeleteTextures : (void (APIENTRY *)(GLsizei, GLuint *))ext(names[i]); f(-1, &untouched); refused += glGetError() == GL_INVALID_VALUE; }
+  void (APIENTRY *many)(GLenum, const GLint *, const GLsizei *, GLsizei) = ext("glMultiDrawArrays"), (APIENTRY *many_elements)(GLenum, const GLsizei *, GLenum, const void *const *, GLsizei) = ext("glMultiDrawElements");
+  many(GL_TRIANGLES, 0, 0, -1); refused += glGetError() == GL_INVALID_VALUE; many_elements(GL_TRIANGLES, 0, GL_UNSIGNED_SHORT, 0, -1); refused += glGetError() == GL_INVALID_VALUE;
+  glDrawArrays(GL_TRIANGLES, 0, -1); refused += glGetError() == GL_INVALID_VALUE; glDrawElements(GL_TRIANGLES, -1, GL_UNSIGNED_SHORT, 0); refused += glGetError() == GL_INVALID_VALUE;
+  shader_source(part, -1, &green, 0); refused += glGetError() == GL_INVALID_VALUE;
+  sprintf(line, "opengl: counts below 0, refused %d of %d, %u\n", refused, NAMES + 5, untouched); out(line);
   // deleted: what is deleted leaves the framebuffer object bound: the depth buffer, then the only colour
   void (APIENTRY *delete_renderbuffers)(GLsizei, const GLuint *) = ext("glDeleteRenderbuffersEXT"); GLenum left[3];
   use_program(0); bind_framebuffer(FRAMEBUFFER, framebuffer[1]); framebuffer_texture(FRAMEBUFFER, COLOR, GL_TEXTURE_2D, plain, 0); framebuffer_renderbuffer(FRAMEBUFFER, DEPTH, RENDERBUFFER, depth);

@@ -25,7 +25,8 @@
 // whole variable of the function, a matrix and a scalar added, matrices divided or compared, outerProduct, noise1 to 4, a
 // type with its size (`float[2] a`), an element of several components (`v.xy[0]`), an assignment to what is in
 // parentheses, a macro whose text is the name of one with parameters, a function of the shader's own with a built-in
-// one's name and other parameters. A program is one shader of each stage. Refused as well is what a browser would refuse:
+// one's name and other parameters, `?:` with a function that has an effect (WGSL computes both sides). A program is one
+// shader of each stage, with at most 64 names of each kind of variable (GL_GLSL_VARS: uniforms, attributes, varyings). Refused as well is what a browser would refuse:
 // more than 40 blocks (a loop is up to 3) or 64 parentheses inside each other, 250 terms or 120 else ifs in a row, and a
 // loop without an end; and a shader that takes more than 128 MB to translate.
 //
