@@ -363,7 +363,7 @@ IMP(dxgi, Output_GetDisplayModeList1) {
   M32(pn) = n; RET(S_OK);
 }
 IMP(dxgi, Output_FindClosestMatchingMode1) { imp_dxgi_Output_FindClosestMatchingMode(c); if ((u32)R[RAX] == S_OK) M32(ARG(2) + 28) = 0; }
-IMP(dxgi, Output_WaitForVBlank) { rt_clock_vblank_wait((u32)rt_display_hz, 1); RET(S_OK); }
+IMP(dxgi, Output_WaitForVBlank) { static VBlank waited; rt_clock_vblank_wait(&waited, (u32)rt_display_hz, 1); RET(S_OK); }
 IMP(dxgi, Output_TakeOwnership) { RET(S_OK); }
 IMP(dxgi, Output_ReleaseOwnership) {}
 // gamma: the page shows the frame as it is. The capabilities say a ramp of 1025 points without scale and offset; a

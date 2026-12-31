@@ -326,8 +326,8 @@ static void draw_cursor(void) {   // as the window system would, over the finish
 void gl_swap(int interval) {
   if (!gl.window) return;
   draw_cursor(); if (window_is_fresh) { Target t = {gl.window, gl.w, gl.h, 0, 1, 1, &window_is_fresh}; begin_pass(&t, 0); }
-  if (interval) rt_clock_vblank_wait(60, (u32)(interval < 0 ? 1 : interval));
   rt_gpu_present(gl.window, ++gl.frames, interval ? 1 : 0); gl.pass = 0; gl.view_target = 0;
+  static VBlank shown; if (interval) rt_clock_vblank_wait(&shown, 60, (u32)(interval < 0 ? 1 : interval));   // (after it, as the others: the frame is on its way while this waits)
   rt_clock_advance_frame();
 }
 void rt_gpu_drain_if_open(void) { if (rt_gpu_ring) rt_gpu_drain(); }

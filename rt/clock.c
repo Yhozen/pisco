@@ -130,14 +130,19 @@ int rt_host_display(s32 *w, s32 *h, u32 *hz) {
 // DXGI's Present, rt/windows/dxgi_swapchain.c), and an app that holds itself to fewer frames than the display's
 // (San Andreas, to 25 a second) never waits here. On a virtual clock a frame is its time already, and SW_PACE=off
 // waits for nothing.
-void rt_clock_vblank_wait(u32 hz, u32 blanks) {
+// Where the host counts its display's refreshes, about 60 a second, and the app's display is one of 60 Hz, the blanks are
+// those (rt/gpu_ring.c). Each that waits has a VBlank of its own: an app that waits for the blank and then flips
+// (DirectDraw's WaitForVerticalBlank, Flip) has a frame every blank, not every second.
+__attribute__((weak)) int rt_gpu_refresh_paced(u32 *seen, u32 n);   // (not in a program without the GPU's ring)
+void rt_clock_vblank_wait(VBlank *v, u32 hz, u32 blanks) {
   static int off = -1; if (off < 0) { const char *e = getenv("SW_PACE"); off = e && !strcmp(e, "off"); }
   if (rt_clock_virtual() || off || !hz || !blanks) return;
-  static u64 next; u64 now = (u64)host_now_us(), period = 1000000ull * blanks / hz;
-  if (!next) next = now;
-  next += period;
-  if (next > now) { struct timespec ts = {(time_t)((next - now) / 1000000), (long)((next - now) % 1000000) * 1000}; nanosleep(&ts, 0); }
-  else next = now;
+  if (hz == 60 && rt_gpu_refresh_paced && rt_gpu_refresh_paced(&v->seen, blanks)) return;
+  u64 now = (u64)host_now_us(), period = 1000000ull * blanks / hz;
+  if (!v->next) v->next = now;
+  v->next += period;
+  if (v->next > now) { struct timespec ts = {(time_t)((v->next - now) / 1000000), (long)((v->next - now) % 1000000) * 1000}; nanosleep(&ts, 0); }
+  else v->next = now;
 }
 void rt_clock_advance_frame(void) {
   if (rt_clock_held()) { held_frame_shown(); return; }

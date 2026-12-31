@@ -21,6 +21,9 @@ The app is a folder on `C:`, as for a [Windows app](windows.md). `[run]` has `ex
 There is no `display`: the window is as large as the program makes it. `[dll]`, `[registry]`, `[cpu]`, `[quirks]` and
 `[code]` have nothing to act on.
 
+A swap interval (`SDL_GL_SetSwapInterval`) waits for that many of the display's blanks, 60 a second, once the frame is sent:
+the host's refreshes or its clock, by the rule of [windows.md](windows.md#a-present-and-the-display).
+
 ```toml
 [[extract]]
 kind = "zip"

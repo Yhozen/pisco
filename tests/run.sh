@@ -336,7 +336,8 @@
 #            shader translator alone gives WGSL that Chrome compiles, or refuses (tests/dotnet-glsl.c), then our own program,
 #            fixtures/dotnet-hello, compiled for .NET Framework 4, built by `pisco build` and run in Node and headless
 #            Chrome: its checks (files, XML, hashes, numbers, delegates, SDL2, OpenGL) are ok, what it wrote is
-#            what is kept, and its 30 frames in Chrome are the picture first recorded
+#            what is kept, its 30 frames in Chrome are the picture first recorded, and a swap interval waits for the
+#            refreshes a display counts
 #   hammerwatch  tests/dotnet.sh game: Hammerwatch from its recipe (docs/hammerwatch.md), when the user's copy is there
 #            (HAMMERWATCH_DIR, default the one Steam installed): its session in Node, from the first start through the
 #            menus and the first floor of the castle to the pause menu, on the virtual clock: 1,046 frames, the draws
@@ -729,7 +730,8 @@
 #            many of a 60 Hz display's vertical blanks a frame took. Strict in Node on the host's clock: none for
 #            IMMEDIATE, one for DEFAULT and ONE, two to four for TWO, THREE and FOUR, and a frame later than its
 #            blank shown at once. Built with a recipe that says [quirks] vsync = "forced": one, whatever it asked.
-#            With SW_PACE=off nothing waits, nor on a virtual clock. And the Node host's own output: the program
+#            With SW_PACE=off nothing waits, nor on a virtual clock. On a display that counts its refreshes (tests/display.mjs)
+#            the presents go by those at 58 Hz, and stay at about 60 a second at 120 and 144 Hz, at 30 and where they stop. And the Node host's own output: the program
 #            traced into pipes whose reader is busy for 3 s ends with exit code 0, every line read
 #   window9  tests/gfx/d3d9-window.sh: a window, the display's mode and the mouse around a full-screen Direct3D 9
 #            device and DirectInput's exclusive mouse, on fixtures/d3d9's window.c: a 32-bit program of our own,
@@ -930,7 +932,8 @@
 #   ddraw    tests/gfx/ddraw.sh: DirectDraw 4 and Direct3D 6 on a program of our own (fixtures/ddraw/ddraw.c): a flipping
 #            chain, surfaces locked and copied, a scene drawn, read back and written over. What it prints must be what it
 #            printed under Wine (fixtures/ddraw/expected.txt): strict in Node the lines that need no GPU, then in Chrome
-#            every line (DDRAW_PARTS=node,chrome chooses). Skipped without llvm-mingw
+#            every line; and Flip and WaitForVerticalBlank wait for the refreshes a display counts
+#            (DDRAW_PARTS=node,display,chrome chooses). Skipped without llvm-mingw
 #   audio    tests/audio/run.sh: the XMA2 / Opus decoders (builds FFmpeg's the first time)
 #   wasapi   tests/audio/wasapi.sh: fixtures/wasapi (WASAPI's shared mode, polled and event-driven) in Node, strict:
 #            what it prints Wine's (fixtures/wasapi/expected.txt) on the virtual and the host's clock, its two tones

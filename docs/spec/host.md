@@ -182,7 +182,9 @@ changed once for all the lists whose records are in the ring when it begins, up 
 A present that waits for the display may go by the host's refreshes: `GPU_H_REFRESHES` is 0 until the host counts them, then
 grows by one, never to 0, and wakes who waits on it, each time the display shows a frame: about 60 times a second at most,
 as the runtime tells an app of a display of 60 Hz. A host that does not know the word leaves it 0, and one that stops (a
-page that is not seen) is waited for once, 50 ms past the refresh; the runtime then goes by its clock.
+page that is not seen) is waited for once, 50 ms past the refresh; the runtime then goes by its clock. Direct3D 9,
+DirectDraw, DXGI's `WaitForVBlank` and a .NET app's swap interval go by the count only while it grows by 57 to 61 a second
+([windows.md](platforms/windows.md#a-present-and-the-display)).
 
 A 64-bit Windows app's Vulkan buffer that copies only write, in memory the app maps, has `GPU_RESOURCE_READ_LATE` as
 Direct3D 12's read back heaps do (since 2026-12-29), by the same rule.
@@ -393,7 +395,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_MONO_LOG` | debug | a .NET app: the level of Mono's own log (`error`, `warning`, `info`, `debug`), which goes to the run's |
 | `SW_NO_CARGO` | tool | pisco: do not build the lifter first |
 | `SW_OPL_LOG` | debug | a DOS app: the OPL3's register writes from the first note on (rt/dos/opl.c) |
-| `SW_PACE` | run | `off`: a present does not wait for the next 60 Hz frame (DXGI with an interval, the PS5) or the display's refresh (Direct3D 9 with an interval, a recipe's `[quirks] vsync = "forced"`) |
+| `SW_PACE` | run | `off`: a present does not wait for the next 60 Hz frame (DXGI with an interval, the PS5) or the display's refresh (Direct3D 9 with an interval, DirectDraw, .NET's swap interval, a recipe's `[quirks] vsync = "forced"`) |
 | `SW_RANDOM` | run | the values the app's random source answers first (a session's `random`) |
 | `SW_REGISTRY` | config | the registry the app sees, from the config's `registry`: one value a line, `<key>\t<name>\tdword\|sz\t<value>` |
 | `SW_ROOT` | run | without an image: a folder of this machine as a Linux app's root (Node), or as the root folder of a Windows app whose exe lies below it (Node, `tools/run-chrome.mjs`; the page's `&root=`), which is then `C:\Game`; for pisco, the repository |

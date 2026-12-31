@@ -14,6 +14,11 @@
 # off      SW_PACE=off: none; the frames of 18 ms are their own time
 # virtual  on a virtual clock (SW_CLOCK=16667) a frame is its time already and nothing waits: one for all, two for
 #          the frames it sleeps in
+# display  a display that counts its refreshes, as a page does (tests/display.mjs), and the program's longer runs (`paced`),
+#          by the time they take. At 58 Hz a present waits for the refreshes (240 frames in 4.14 s, not the clock's
+#          4.00; at FOUR four each). At 120 and 144 Hz the frames are about 60 a second, not twice as many. At 30 Hz, and
+#          where the refreshes stop after 2 s, the clock goes on. An app whose display is one of 75 Hz (forced's recipe)
+#          goes by the clock, and SW_PACE=off waits for nothing
 # pipe     not about the display: the Node host's own output. The program run with every call traced (SW_TRACE=2,
 #          a thousand lines) into pipes whose reader is busy for 3 s (tests/busy-reader.mjs): it ends with exit
 #          code 0 and the reader gets every byte a file gets. (A write to a full pipe failed: a run under
@@ -50,6 +55,20 @@ part asked interval "0 1 1 2 3 4 1" "IMMEDIATE does not wait; DEFAULT and ONE wa
 part forced interval-forced "1 1 1 1 1 1 1" "with [quirks] vsync = \"forced\" every present waits for one blank, whatever was asked"
 part off interval "0 0 0 0 0 0 1" "SW_PACE=off: nothing waits" SW_PACE=off
 part virtual interval "1 1 1 1 1 1 2" "on a virtual clock a frame is its time and nothing waits" SW_CLOCK=16667
+# paced <hz> <app folder> <one: least-most ms> <four> <again> [VAR=value ...]: one line of what is wrong, or none
+paced() {
+  local hz=$1 app=$2 want=("$3" "$4" "$5") names=(one four again) o=$d/interval.display$1$2${6:-}.txt i ms; shift 5
+  env "$@" DISPLAY_HZ=$hz SW_STRICT=1 timeout 60 node --import ./tests/display.mjs web/run-node.mjs $d/$app/app.wasm $exe paced > $o 2>&1 || { echo "at $hz Hz, exit $?: $o"; return; }
+  for i in 0 1 2; do
+    ms=$(sed -n "s/^d3d9interval: paced: ${names[$i]} [0-9]* frames \([0-9]*\) ms.*/\1/p" $o)
+    [ -n "$ms" ] && [ $ms -ge ${want[$i]%-*} ] && [ $ms -le ${want[$i]#*-} ] || { echo "at $hz Hz${*:+, $*}, $app: ${names[$i]} took ${ms:-no} ms, not ${want[$i]}: $o"; return; }
+  done
+}
+why=$(paced 58 interval 4090-4500 2050-2400 1020-1300; paced 120 interval 3950-4400 1950-2300 980-1300; paced 144 interval 3800-4400 1900-2300 950-1300
+  paced 30 interval 4700-5600 1950-2300 980-1300; paced 58 interval 3950-4500 1950-2300 980-1300 DISPLAY_STOPS=2000
+  paced 58 interval-forced 3150-3600 380-560 780-1000; paced 58 interval 0-1500 0-300 0-500 SW_PACE=off)
+if [ -z "$why" ]; then result display PASS "at 58 Hz a present waits for the display's refreshes, at 120 and 144 Hz for about 60 a second; at 30 Hz, where they stop, and for a display of 75 Hz, for the clock"
+else result display FAIL "$why"; fi
 # pipe: the bytes and lines a file gets (the times in the trace's lines aside: counted, not compared), then through busy pipes
 SW_TRACE=2 SW_CLOCK=16667 timeout 60 node web/run-node.mjs $d/interval/app.wasm $exe > $d/interval.file.txt 2>&1
 want="exit 0; $(wc -c < $d/interval.file.txt | tr -d ' ') bytes, $(wc -l < $d/interval.file.txt | tr -d ' ') lines"

@@ -159,10 +159,24 @@ static void memory(void) {
   say("cpu: memory: a texture takes its 128 KiB or more %d, all back after it %d", before - with >= 0x20000 && before > with, available() == before);
 }
 static LRESULT CALLBACK window_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) { return DefWindowProcA(w, m, wp, lp); }
+// `paced` as an argument (ddraw.sh's part with a display): what 120 turns take that flip, that wait for the display's
+// blank, that do the one after the other, and that flip at once
+static int has(const char *s, const char *what) { for (; *s; s++) { int i = 0; while (what[i] && s[i] == what[i]) i++; if (!what[i]) return 1; } return 0; }
+static void turns(const char *name, int wait, int flip, DWORD flags) {
+  LARGE_INTEGER t0, t, f; QueryPerformanceFrequency(&f); t0.QuadPart = 0;
+  for (int i = 0; i <= 120; i++) {
+    if (wait) DO(IDirectDraw4_WaitForVerticalBlank(dd, DDWAITVB_BLOCKBEGIN, 0));
+    if (flip) DO(IDirectDrawSurface4_Flip(front, 0, flags));
+    if (!i) QueryPerformanceCounter(&t0);
+  }
+  QueryPerformanceCounter(&t); say("paced: %s %d ms", name, (int)((t.QuadPart - t0.QuadPart) * 1000 / f.QuadPart));
+}
 void start(void) {   // (the entry point: build.sh)
   WNDCLASSA wc = {0}; wc.lpfnWndProc = window_proc; wc.hInstance = GetModuleHandleA(0); wc.lpszClassName = "ddraw"; RegisterClassA(&wc);
   HWND hwnd = CreateWindowExA(0, "ddraw", "ddraw", WS_POPUP | WS_VISIBLE, 0, 0, 320, 240, 0, 0, wc.hInstance, 0); if (!hwnd) ExitProcess(1);
-  display(hwnd); chain(); blits(); scene(); memory();
+  display(hwnd); chain();
+  if (has(GetCommandLineA(), " paced")) { turns("flip", 0, 1, DDFLIP_WAIT); turns("wait", 1, 0, 0); turns("both", 1, 1, DDFLIP_WAIT); turns("at-once", 0, 1, DDFLIP_WAIT | DDFLIP_NOVSYNC); ExitProcess(0); }
+  blits(); scene(); memory();
   DO(IDirectDrawSurface4_DeleteAttachedSurface(back, 0, depth)); IDirectDrawSurface4_Release(depth); IDirectDrawSurface4_Release(back); say("cpu: end: the chain's references left %lu", IDirectDrawSurface4_Release(front));
   DO(IDirectDraw4_RestoreDisplayMode(dd)); say("done"); ExitProcess(0);
 }

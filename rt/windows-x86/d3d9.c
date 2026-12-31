@@ -371,7 +371,7 @@ static u32 present_blanks(const Device9 *d) {
 void d3d9_present(Device9 *d, Surface9 *s, u32 blanks) {
   d->frames++;
   d3d9_gpu_present(d, s);
-  rt_clock_vblank_wait(rt_display_hz, blanks);
+  static VBlank shown; rt_clock_vblank_wait(&shown, (u32)rt_display_hz, blanks);
   if (frame_log) frame_stats(d->frames);
   rt_clock_advance_frame();
   session_frame(d->frames);

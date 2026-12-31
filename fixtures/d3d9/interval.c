@@ -24,6 +24,8 @@ static LRESULT CALLBACK window_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
 }
 static LONGLONG now_us(void) { LARGE_INTEGER t, f; QueryPerformanceCounter(&t); QueryPerformanceFrequency(&f); return t.QuadPart * 1000000 / f.QuadPart; }
 static IDirect3DDevice9 *dev;
+// `paced` as an argument (d3d9-interval.sh's parts with a display): these runs only, longer, and their times
+static void paced(void); static int has(const char *s, const char *what) { for (; *s; s++) { int i = 0; while (what[i] && s[i] == what[i]) i++; if (!what[i]) return 1; } return 0; }
 static D3DPRESENT_PARAMETERS pp;
 // `frames` frames after one that sets the time to count from; each sleeps `sleep` ms first
 static void run(const char *name, UINT interval, int frames, DWORD sleep) {
@@ -44,6 +46,16 @@ static void run(const char *name, UINT interval, int frames, DWORD sleep) {
   sprintf(line, "d3d9interval: %s: a frame every %d of the display's blanks\n", name, blanks); out(line);
 }
 
+static void time_of(const char *name, UINT interval, int frames) {
+  D3DPRESENT_PARAMETERS p = pp; p.PresentationInterval = interval; check(IDirect3DDevice9_Reset(dev, &p), "Reset"); LONGLONG t0 = 0;
+  for (int f = 0; f <= frames; f++) {
+    check(IDirect3DDevice9_Clear(dev, 0, 0, D3DCLEAR_TARGET, 0xFF101820 + (DWORD)f, 1.0f, 0), "Clear"); check(IDirect3DDevice9_Present(dev, 0, 0, 0, 0), "Present");
+    if (!f) t0 = now_us();
+  }
+  sprintf(line, "d3d9interval: paced: %s %d frames %d ms\n", name, frames, (int)((now_us() - t0) / 1000)); out(line);
+}
+static void paced(void) { time_of("one", D3DPRESENT_INTERVAL_ONE, 240); time_of("four", D3DPRESENT_INTERVAL_FOUR, 30); time_of("again", D3DPRESENT_INTERVAL_ONE, 60); }
+
 void start(void) {   // (the entry point: build.sh)
   WNDCLASSA wc = {0}; wc.lpfnWndProc = window_proc; wc.hInstance = GetModuleHandleA(0); wc.lpszClassName = "d3d9fixture";
   RegisterClassA(&wc);
@@ -56,6 +68,7 @@ void start(void) {   // (the entry point: build.sh)
   // (the display's mode is the one the full-screen device set: the back buffer's size)
   D3DDISPLAYMODE mode = {0}, adapter = {0}; check(IDirect3DDevice9_GetDisplayMode(dev, 0, &mode), "GetDisplayMode"); check(IDirect3D9_GetAdapterDisplayMode(d3d, D3DADAPTER_DEFAULT, &adapter), "GetAdapterDisplayMode");
   sprintf(line, "d3d9interval: the display's mode %ux%u (the adapter's %ux%u), the back buffer %dx%d\n", mode.Width, mode.Height, adapter.Width, adapter.Height, W, H); out(line);
+  if (has(GetCommandLineA(), " paced")) { paced(); ExitProcess(0); }
   run("D3DPRESENT_INTERVAL_IMMEDIATE", D3DPRESENT_INTERVAL_IMMEDIATE, 60, 0);
   run("D3DPRESENT_INTERVAL_DEFAULT", D3DPRESENT_INTERVAL_DEFAULT, 30, 0);
   run("D3DPRESENT_INTERVAL_ONE", D3DPRESENT_INTERVAL_ONE, 30, 0);

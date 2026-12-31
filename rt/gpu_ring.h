@@ -35,3 +35,4 @@ typedef struct { u32 n; double since; } GpuAsks;
 int rt_gpu_asked_again(GpuAsks *a, u32 at); // not there yet, `at` as above; 1: the thread slept for it, look again
 void rt_gpu_wait_read(u32 at);              // returns once the back end has read the records up to `at` (GPU_H_TAIL)
 int rt_gpu_refresh(u32 n);                  // waits for the display to have shown n frames more (GPU_H_REFRESHES); 0: the host does not say
+int rt_gpu_refresh_paced(u32 *seen, u32 n); // the same since *seen, and 0 too while the count is not about 60 a second (rt_clock_vblank_wait)

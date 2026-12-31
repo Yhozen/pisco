@@ -29,6 +29,12 @@ fixture() {
   grep -q '; 0 of the records were inconsistent' $d/node.log || { echo "the GPU records are not consistent ($d/node.log)"; return 1; }
   hashes=$(cd $d/saves && find . -type f | sort | paste -sd' ')
   [ "$hashes" = "./@game/kept/c.txt ./@game/kept/deep/a.txt ./@game/kept/open.txt" ] || { echo "kept: ${hashes:-nothing}"; return 1; }
+  # a swap interval waits for the display's refreshes where the host counts them: 120 of 58 a second are 2.07 s, by the clock 2.00
+  DISPLAY_HZ=58 timeout 60 node --import ./tests/display.mjs web/run-node.mjs out/images/dotnet-hello paced > $d/paced.log 2>&1 || { echo "paced: exit status $? ($d/paced.log)"; return 1; }
+  for every in 1 4; do
+    ms=$(sed -n "s/^paced: interval $every \([0-9]*\) ms.*/\1/p" $d/paced.log)
+    [ -n "$ms" ] && [ $ms -ge 2035 ] && [ $ms -le 2400 ] || { echo "at 58 Hz, 120 refreshes at a swap interval of $every took ${ms:-no} ms, not 2,035 to 2,400 ($d/paced.log)"; return 1; }
+  done
   # with a file out of an archive that is an input of its own: the image says which bytes that was (source.inputs)
   rm -rf $d/second; mkdir -p $d/second; echo "a note" > $d/second/note.txt; touch -t 202601020304 $d/second/note.txt; (cd $d/second && python3 -I -m zipfile -c more.zip note.txt) || return 1
   { sed 's|^file = .*|file = "../root"|' fixtures/dotnet-hello/recipe.toml; cat <<'EOF'; } > $d/second/recipe.toml

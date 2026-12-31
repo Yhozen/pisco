@@ -35,7 +35,7 @@ const SW = {
   SW_SHADERS: ['run', 'Node, without an image: the folder of the shaders translated ahead (tools/shader-prep.mjs), when it is not `shaders/` beside the app'],
   SW_STATE: ['run', 'Node: the app\'s state file, an AgentFS database (web/state-node.mjs): what the app writes is kept there, in `/saves/<app>/`'],
   SW_STRICT: ['run', 'stop at the first call the runtime does not answer, instead of going on (one to Steam\'s API always stops)'],
-  SW_PACE: ['run', '`off`: a present does not wait for the next 60 Hz frame (DXGI with an interval, the PS5) or the display\'s refresh (Direct3D 9 with an interval, a recipe\'s `[quirks] vsync = "forced"`)'],
+  SW_PACE: ['run', '`off`: a present does not wait for the next 60 Hz frame (DXGI with an interval, the PS5) or the display\'s refresh (Direct3D 9 with an interval, DirectDraw, .NET\'s swap interval, a recipe\'s `[quirks] vsync = "forced"`)'],
   SW_EXIT_FRAMES: ['run', 'end the run after this many presents'],
   SW_MAX_FRAMES: ['run', 'PS5 and DOS: end the run after this many frames'],
   SW_GPU: ['run', 'Node: `native` draws on this machine\'s GPU ([native-host.md](../native-host.md)); without it nothing is drawn'],
@@ -296,7 +296,9 @@ changed once for all the lists whose records are in the ring when it begins, up 
 A present that waits for the display may go by the host's refreshes: \`GPU_H_REFRESHES\` is 0 until the host counts them, then
 grows by one, never to 0, and wakes who waits on it, each time the display shows a frame: about 60 times a second at most,
 as the runtime tells an app of a display of 60 Hz. A host that does not know the word leaves it 0, and one that stops (a
-page that is not seen) is waited for once, 50 ms past the refresh; the runtime then goes by its clock.
+page that is not seen) is waited for once, 50 ms past the refresh; the runtime then goes by its clock. Direct3D 9,
+DirectDraw, DXGI's \`WaitForVBlank\` and a .NET app's swap interval go by the count only while it grows by 57 to 61 a second
+([windows.md](platforms/windows.md#a-present-and-the-display)).
 
 A 64-bit Windows app's Vulkan buffer that copies only write, in memory the app maps, has \`GPU_RESOURCE_READ_LATE\` as
 Direct3D 12's read back heaps do (since 2026-12-29), by the same rule.
