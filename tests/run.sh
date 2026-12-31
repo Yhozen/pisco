@@ -67,11 +67,13 @@
 #   debugrun tests/debug-run.mjs: a debug run's files (SW_DEBUG_RUN, docs/debug-runs.md): each frame's time once and right, a sample
 #            that ends early, a run cut short, a full disk, nobody's name in them, and what tools/debug-run.mjs reads. A second
 #   debugsend  tests/debug-send.mjs: a debug run on its way (docs/debug-runs.md): the names and addresses; the collector
-#            (tools/debug.mjs collect) answers tests/debug-addresses.json as the Worker does (cloud/apps/debug/test/addresses.test.ts
+#            (tools/debug.mjs collect) answers tests/debug-addresses.json as the Worker does (cloud/apps/debug/test/debug.test.ts
 #            sends it the same table), keeps a file once and leaves nothing of a sender that went away; a run's files go to their
 #            places in order and once, what a place puts off is asked again and what it refuses is not; the launcher with a program
-#            made up there: its log with each line's time, its marks, its end, a file added, nobody's name; the computer's power as
-#            its own tools say it. Two seconds
+#            made up there and with the host: its log with each line's time, its marks, its end, a file added, nobody's name;
+#            tools/debug.mjs and tools/debug-run.mjs as a person types them (a run sent, the places a run was started for, send,
+#            collect passing on, what is wrong said in a line), a signal passed on, a reader of its output that goes away; the
+#            computer's power as its own tools say it. Ten seconds
 #   node     tests/regress.sh: every app in Node (XCL's app and Stockfish too when their files are there)
 #   bench    the benchmark app's checksums against the same work built natively; its five times said with the load
 #            average, and kept in out/bench.txt
@@ -1821,7 +1823,7 @@ for s in ${*:-$default}; do case $s in
   gdi)    LINES_SHOWN=5 step gdi gdi ;;
   d3dreflect) step d3dreflect d3dreflect ;;
   debugrun) step debugrun node tests/debug-run.mjs ;;
-  debugsend) step debugsend node tests/debug-send.mjs ;;
+  debugsend) step debugsend timeout 180 node tests/debug-send.mjs ;;
   changelog) step changelog node tools/changelog.mjs ;;
   proofs) if [ -d "${PROOFS_TOOLS:-$HOME/tools/proofs}" ]; then LINES_SHOWN=8 step proofs tools/proofs/run.sh; else echo "skip  proofs: no provers in ${PROOFS_TOOLS:-$HOME/tools/proofs} (tools/proofs/setup.sh)"; fi ;;
   spirv)  LINES_SHOWN=2 step spirv node tests/spirv.mjs ;;

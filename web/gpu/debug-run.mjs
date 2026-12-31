@@ -20,8 +20,19 @@ export function tagsOf(text = '') {
     return [m[1], m[2]];
   }));
 }
-// Text without who the person is: a home folder's name, on any system
-export const masked = (text) => text.replace(/([\\/](?:Users|home)[\\/]+)[^\\/\s"';:,\x1e]+/gi, '$1~');
+// Text without who the person is, where that can be told: the names of this computer (its user, the user's home folder, the
+// computer itself) wherever they are written as a word, and of anybody else the folder below Users or home on any system, as
+// far as its name's first space. A name that is also a word ("max", "ray") is masked where it is the word too
+const HOMES = /([\\/](?:Users|home|Documents and Settings)[\\/]+)[^\\/\s"';:,\x1e]+/gi;
+const ANYONE = new Set(['root', 'admin', 'administrator', 'user', 'users', 'guest', 'home', 'runner', 'ubuntu', 'build', 'test', 'node', 'docker', 'vagrant', 'localhost']);   // (accounts that name nobody)
+export function maskFor({ home = '', user = '', host = '' } = {}) {
+  const names = [...new Set([home.split(/[\\/]/).filter(Boolean).at(-1) ?? '', user, host, host.split('.')[0]])].filter((n) => n.length >= 3 && !ANYONE.has(n.toLowerCase())).sort((a, b) => b.length - a.length);
+  // (a whole word, in any case; after an escaped slash too: %2Fname)
+  const own = names.length ? new RegExp(`(?:(?<=%[0-9A-Fa-f]{2})|(?<![A-Za-z0-9]))(?:${names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![A-Za-z0-9])`, 'gi') : null;
+  return (text) => (own ? text.replace(own, '~') : text).replace(HOMES, '$1~');
+}
+const mine = () => { try { return { home: os.homedir(), user: os.userInfo().username, host: os.hostname() }; } catch { return {}; } };
+export const masked = maskFor(mine());
 export const maskedAll = (x) => (typeof x === 'string' ? masked(x) : Array.isArray(x) ? x.map(maskedAll) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [masked(k), maskedAll(v)])) : x);
 
 // Moments (ms), each kept as how long after the one before it. `from` is the moment the first is counted from: the last of the

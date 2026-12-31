@@ -5,6 +5,7 @@
 //   node tools/debug.mjs run --outside [options] <program> [arguments]     a program of this computer (the real game, to compare with)
 //   node tools/debug.mjs send [options] [<run's folder>...]                runs made by hand, or not sent yet (without a folder: all of --runs)
 //   node tools/debug.mjs collect [--port <n>] [--runs <folder>] [options]  this computer takes runs, and passes them on to its places
+//                               (--host <name:port>: one more name it is asked by, beside this computer's and a tailnet's)
 // Options:
 //   --to <url> [--key <file>]   a place that takes runs, and the file with its key if it asks for one; more than once
 //   --places <file>             the places as a file, { "to": [{ "url", "key" }] } (default: debug.json in PISCO's home folder)
@@ -15,19 +16,25 @@
 //   --add <name>=<path>         after the app ended, that file (of a folder, its newest) is kept in the run as files/<name>
 // The app's own settings are the environment's, as for web/run-node.mjs (SW_WINDOW=full, SW_ENVIRON, ...). Without a place the run
 // is kept and nothing is sent.
+// It ends as its work did. run: with the app's own code (1 when a signal ended it, 127 when it did not start); a run that could
+// not be sent does not change that. send: 0 when nothing is left to send, 1 when a file was refused or is left. 2: what was asked
+// for cannot be done as it was written.
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
-import { runName } from '../web/debug/names.js'; import { said } from './debug-run.mjs';
-import { collector } from './debug/collect.mjs'; import { added, launch, marked } from './debug/launch.mjs'; import { placeAt, placesOf, runsIn, sendRun } from './debug/send.mjs';
+import { FIRST, LAST, runName } from '../web/debug/names.js'; import { tagsOf } from '../web/gpu/debug-run.mjs'; import { said } from './debug-run.mjs';
+import { collector } from './debug/collect.mjs'; import { added, launch, marked } from './debug/launch.mjs'; import { answered, meantOf, placeAt, placesOf, runsIn, sendRun } from './debug/send.mjs';
 
+for (const o of [process.stdout, process.stderr]) o.on('error', () => {});   // (whoever reads this may go away: the work goes on)
 const say = (s) => process.stderr.write(`${s}\n`), stop = (line, code = 2) => { say(line); process.exit(code); };
-const home = process.env.PISCO_HOME || path.join(os.homedir(), '.pisco');
-const [verb, ...argv] = process.argv.slice(2), o = { to: [], tag: [], mark: [], add: [], rest: [] };
-const takes = { '--to': 1, '--key': 1, '--places': 1, '--runs': 1, '--tag': 1, '--note': 1, '--mark': 1, '--add': 1, '--port': 1, '--outside': 0 };
+const home = process.env.PISCO_HOME || path.join(os.homedir(), '.pisco'), mine = (p) => p.replace(/^~(?=$|[\\/])/, os.homedir());
+const [verb, ...argv] = process.argv.slice(2), o = { to: [], tag: [], mark: [], add: [], host: [], rest: [] };
+const takes = { '--to': 1, '--key': 1, '--places': 1, '--runs': 1, '--tag': 1, '--note': 1, '--mark': 1, '--add': 1, '--port': 1, '--host': 1, '--outside': 0 };
+const usage = 'node tools/debug.mjs run [options] <image> [arguments] | run --outside [options] <program> [arguments] | send [options] [<folder>...] | collect [--port <n>] [options]\n(the options: the head of tools/debug.mjs)';
+if (!['run', 'send', 'collect'].includes(verb)) stop(usage);
 // (options come before the app: what follows it is the app's)
 while (argv.length) {
-  const a = argv.shift(); if (!(a in takes)) { if (a.startsWith('--')) stop(`debug: no option ${a} (the options: the head of tools/debug.mjs)`); o.rest = [a, ...argv]; break; }
+  const a = argv.shift(); if (!Object.hasOwn(takes, a)) { if (a.startsWith('--')) stop(`debug: no option ${a} (the options: the head of tools/debug.mjs)`); o.rest = [a, ...argv]; break; }
   const v = takes[a] ? argv.shift() ?? stop(`${a} needs a value`) : true, k = a.slice(2);
-  if (k === 'to') o.to.push({ url: v, key: null }); else if (k === 'key') (o.to.at(-1) ?? stop('--key comes after its --to')).key = v; else if (Array.isArray(o[k])) o[k].push(v); else o[k] = v;
+  if (k === 'to') o.to.push({ url: v, key: null }); else if (k === 'key') (o.to.at(-1) ?? stop('--key comes after its --to')).key = mine(v); else if (Array.isArray(o[k])) o[k].push(v); else o[k] = v;
 }
 let places = [];
 try {
@@ -35,32 +42,66 @@ try {
   places = o.to.length ? o.to.map(({ url, key }) => placeAt(url, key)) : o.places || fs.existsSync(file) ? placesOf(file) : [];
 } catch (e) { stop(`debug: ${e.message}`); }
 const sentLine = (s) => `debug: ${s.place}: ${s.kept} files kept${s.refused ? `, ${s.refused} refused` : ''}${s.left ? `, ${s.left} not sent${s.why ? ` (${s.why})` : ''}` : ''}`;
+// Each run to its places, a run after the other. A place that gave no answer, or does not know the key, is not asked for the
+// runs after it: `each(folder, tally)` is told of every run and place that was asked
+async function sendAll(folders, placesOf1, options, each) {
+  const dead = new Set();
+  for (const folder of folders) {
+    const to = placesOf1(folder).filter((p) => !dead.has(p.name)); if (!to.length) continue;
+    try { for (const s of await sendRun({ folder, places: to, say, ...options })) { if (s.left && !answered(s.why)) dead.add(s.place); each(folder, s); } } catch (e) { each(folder, null, e); }
+  }
+}
 
 if (verb === 'run' && o.rest.length) {
   const runs = path.resolve(o.runs ?? path.join(home, 'debug-runs')), folder = path.join(runs, runName()); let marks, add;
-  try { marks = o.mark.map(marked); add = o.add.map(added); } catch (e) { stop(`debug: ${e.message}`); }
-  // what earlier runs could not send goes now, behind the app's start
-  const earlier = runsIn(runs); if (places.length && earlier.length) (async () => { for (const d of earlier) await sendRun({ folder: d, places }).catch(() => {}); })();
+  try { marks = o.mark.map(marked); add = o.add.map((a) => added(a.replace(/=~(?=$|[\\/])/, `=${os.homedir()}`))); } catch (e) { stop(`debug: ${e.message}`); }
+  try { tagsOf(o.tag.join(',')); } catch (e) { stop(`debug: ${e.message.replace('SW_DEBUG_TAGS', '--tag')}`); }
+  // what earlier runs could not send goes now, behind the app's start: each to the places it was started for, and to no other
+  if (places.length) sendAll(runsIn(runs), (d) => meantOf(d, places) ?? [], {}, (d, s) => { if (s && (s.kept || s.refused)) say(`${sentLine(s)}  ${path.basename(d)}, an earlier run`); }).catch(() => {});
   if (!places.length) say(`debug: no place to send to (--to, or ${path.join(home, 'debug.json')}): the run is kept in ${folder}`);
   let r; try { r = await launch({ command: o.rest, folder, outside: !!o.outside, tags: o.tag.join(','), note: o.note ?? null, marks, add, places, say }); } catch (e) { stop(`debug: ${e.message}`); }
   try { for (const line of said(folder)) say(line); } catch (e) { say(`debug: ${e.message}`); }
   say(`debug: the run is in ${folder}`); process.exit(r.signal ? 1 : r.code ?? 1);
 } else if (verb === 'send') {
   if (!places.length) stop(`debug: no place to send to (--to, or ${path.join(home, 'debug.json')})`);
-  const folders = o.rest.length ? o.rest : runsIn(path.resolve(o.runs ?? path.join(home, 'debug-runs'))); let left = 0;
-  for (const folder of folders) { try { for (const s of await sendRun({ folder, places, patience: 60_000, say })) { if (s.kept || s.refused || s.left) say(`${sentLine(s)}  ${folder}`); left += s.left; } } catch (e) { say(`debug: ${folder}: ${e.message}`); left++; } }
-  process.exit(left ? 1 : 0);
+  const option = o.rest.find((f) => f.startsWith('--')); if (option) stop(`debug: ${option} comes before the folders`);
+  for (const f of o.rest) if (!fs.existsSync(path.join(f, 'files', FIRST))) stop(`debug: ${f}: no debug run (files/${FIRST})`);
+  // (a folder named here goes to every place; without one, each run not sent yet goes to the places it was started for. A place
+  // that counts the files of a minute is waited out; one that does not answer is given ten seconds)
+  const folders = o.rest.length ? o.rest : runsIn(path.resolve(o.runs ?? path.join(home, 'debug-runs'))); let wrong = 0, kept = 0;
+  await sendAll(folders, (d) => (o.rest.length ? places : meantOf(d, places) ?? []), { patience: 150_000, reach: 10_000 }, (d, s, e) => {
+    if (e) { say(`debug: ${d}: ${e.message}`); wrong++; return; }
+    if (s.kept || s.refused || s.left) say(`${sentLine(s)}  ${d}`); wrong += s.left + s.refused; kept += s.kept;
+  });
+  say(wrong ? 'debug: not all of it is sent' : kept ? 'debug: all of it is sent' : `debug: nothing to send (${folders.length} runs, each sent to its places already)`); process.exit(wrong ? 1 : 0);
 } else if (verb === 'collect' && !o.rest.length) {
-  const runs = path.resolve(o.runs ?? 'out/debug-collected'), port = Number(o.port ?? 8460);
-  const server = collector({ runs, say, others: (req, res, pathname) => { if (pathname !== '/' || req.method !== 'GET') return false; res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }); res.end('pisco debug collector: ready\n'); return true; } });
+  const runs = path.resolve(o.runs ?? 'out/debug-collected'), port = Number(o.port ?? 8460); if (!(Number.isInteger(port) && port >= 0 && port < 65536)) stop(`debug: --port ${o.port}: a number below 65536`);
+  // (a run's end is the last of it to come: what it says is shown then)
+  const kept = ({ run, kind, name }) => { if (kind !== 'files' || name !== LAST) return; try { say(''); for (const line of said(path.join(runs, run))) say(line); } catch (e) { say(`debug: ${run}: ${e.message}`); } };
+  let server; try { server = collector({ runs, say, kept, hosts: o.host, others: (req, res, pathname) => { if (pathname !== '/' || req.method !== 'GET') return false; res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }); res.end('pisco debug collector: ready\n'); return true; } }); } catch (e) { stop(`debug: ${runs}: ${e.message}`, 1); }
   server.on('error', (e) => stop(`debug: port ${port}: ${e.message}`, 1));
   server.listen(port, '127.0.0.1', () => {
-    say(`debug: collecting runs into ${runs}, at http://127.0.0.1:${server.address().port}`);
-    say(`debug: for the computers of your tailnet: tailscale serve --bg --https=${server.address().port} http://127.0.0.1:${server.address().port}`);
-    if (places.length) say(`debug: what comes is passed on to ${places.map((p) => p.name).join(', ')}`);
+    const at = server.address().port, own = (p) => { const u = new URL(p.url); return ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname) && Number(u.port || 80) === at; };
+    say(`debug: collecting runs into ${runs}, at http://127.0.0.1:${at}`);
+    say(`debug: for the computers of your tailnet: tailscale serve --bg --https=${at} http://127.0.0.1:${at}`);
+    // (the places file of a developer may name this collector too, for the runs made here: it does not send to itself)
+    const on = places.filter((p) => !own(p)); if (on.length) say(`debug: what comes is passed on to ${on.map((p) => p.name).join(', ')}`);
+    // What has come is passed on, a run after the other. A place that says later is waited for (it counts the files of a minute),
+    // for two minutes a run; a file that still could not go is tried again the next time round. A run that is whole there is
+    // not looked at again; a place that does not know the key is not asked again
+    const whole = new Set(), off = new Set(); let passing = false;
+    if (on.length) setInterval(async () => {
+      if (passing) return; passing = true;
+      try {
+        const todo = runsIn(runs).filter((d) => !whole.has(d)), tallies = new Map();
+        await sendAll(todo, () => on.filter((p) => !off.has(p.name)), { patience: 120_000, reach: 10_000 }, (d, s, e) => {
+          if (e) { say(`debug: ${path.basename(d)}: ${e.message}`); return; }
+          tallies.set(d, [...(tallies.get(d) ?? []), s]); if (s.kept || s.refused) say(`${sentLine(s)}  ${path.basename(d)}`);
+          if (s.why === '401' && !off.has(s.place)) { off.add(s.place); say(`debug: nothing more is passed on to ${s.place} until this collector is started again`); }
+        });
+        for (const [d, sent] of tallies) if (sent.length === on.length && sent.every((s) => !s.left) && fs.existsSync(path.join(d, 'files', LAST))) whole.add(d);
+      } catch (e) { say(`debug: ${e.message}`); }
+      passing = false;
+    }, Number(process.env.PISCO_DEBUG_PASS_MS) || 10_000);
   });
-  // what has come is passed on, a run after the other. A place that says later is waited for (it counts the files of a minute), for two
-  // minutes a run; a file that still could not go is tried again the next time round
-  let passing = false;
-  if (places.length) setInterval(async () => { if (passing) return; passing = true; try { for (const folder of runsIn(runs)) for (const s of await sendRun({ folder, places, patience: 120_000, say })) if (s.kept || s.refused) say(`${sentLine(s)}  ${path.basename(folder)}`); } catch (e) { say(`debug: ${e.message}`); } passing = false; }, 10_000);
-} else stop('node tools/debug.mjs run [options] <image> [arguments] | run --outside [options] <program> [arguments] | send [options] [<folder>...] | collect [--port <n>] [options]\n(the options: the head of tools/debug.mjs)');
+} else stop(usage);

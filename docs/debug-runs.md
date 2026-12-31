@@ -7,7 +7,8 @@ printed, how it ended. One thing makes it, one thing sends it, and every place t
   connection.
 - **The launcher**, `tools/debug.mjs`, starts an app with the recorder, keeps what only a program outside the app can know, and sends
   the run's files as they come.
-- **The places** are the [debug Worker](../cloud/README.md#debug-runs) and a developer's own computer, which a **collector** makes one.
+- **The places** are the [debug Worker](../cloud/README.md#debug-runs) and a developer's own computer, while the **collector** runs
+  on it.
 
 PISCO Play and `pisco` never set the variable, never start the launcher, and send nothing.
 
@@ -16,7 +17,11 @@ node tools/debug.mjs run --tag benchmark=forest --tag rays=0 <image> [arguments]
 node tools/debug.mjs collect                                                       # this computer takes runs, in out/debug-collected
 node tools/debug-run.mjs out/debug-collected/<run> <another>                       # their frames, a run beside the other
 node tools/debug-run.mjs --from 12 --to 24 <run>                                   # a part of it, in seconds since it began
+node tools/debug-run.mjs --to-mark report --last 12 <run>                          # the 12 s before a moment the launcher marked
 ```
+
+Of a part, `--from` or `--from-mark` says where it begins and `--to` or `--to-mark` where it ends; `--last <s>` is the seconds before
+its end. A part without frames says so. `(cut short)` after a run: its recorder did not end, and up to its last 10 s are not there.
 
 **Tags** tell a run from another: `<name>=<value>`. A name is small letters, digits and `-`, 32 at most; a value is up to 64
 characters without a comma. They are what the person says of the run. What the host found is beside them: whether the GPU has ray
@@ -40,7 +45,7 @@ recorder, and stays until the app has ended and the run is sent. The app's own s
 | `--tag <name>=<value>` | a tag; more than once |
 | `--note <text>` | kept with the run's end |
 | `--mark <name>=<pattern>` | each line the app prints that the pattern (a regular expression) finds is a moment of that name. `tools/debug-run.mjs --from-mark <name> --to-mark <name>` then reads the frames between two: a benchmark's flight, without the loading before it |
-| `--add <name>=<path>` | after the app ended, the file at the path is kept in the run as `files/<name>`: the app's own report, a picture. Of a folder, its newest file |
+| `--add <name>=<path>` | after the app ended, the file at the path is kept in the run as `files/<name>`: the app's own report, a picture. Of a folder, the newest file this run wrote there: an older one is not this run's, and a link in the folder is not followed. 8 MiB at most |
 | `--to <url>`, `--key <file>` | a place, and the file with its key if it asks for one; more than once. Without `--to`: `--places <file>`, else `debug.json` in PISCO's home folder |
 | `--runs <folder>` | where runs are kept |
 
@@ -49,10 +54,20 @@ last lines the app printed, how it ended, and sends what the recorder had writte
 app's process or its environment.
 
 **A program of this computer** (`--outside`) is not recorded, since no host of pisco's runs it: its run has what it printed, its
-marks, its end and the files added. The frames of the real game are in its own report, which `--add` keeps.
+marks, its end and the files added. The frames of the real game are in its own report, which `--add` keeps. Its arguments are kept as
+they were given: a line that holds a password or a token is no line for a debug run.
 
-A run that could not be sent stays in its folder, and goes with the next run or with `send`. A run made by hand
-(`SW_DEBUG_RUN=<folder> node web/run-node.mjs ...`) is sent by `send <folder>`, under a name made from when it began.
+**How it ends.** `run` ends with the app's own code: 1 when a signal ended the app, 127 when it did not start, 2 when the line was
+wrong and nothing was started. A run that could not be sent does not change the code. A signal is the app's: Ctrl-C and a closed
+terminal reach the app on their own, one sent to the launcher alone is passed on, and the launcher stays to write the run's end.
+Once the app has ended, a helper it left behind is not waited for. `send` ends with 0 when nothing is left to send, with 1 when a
+file was refused or is left.
+
+A run that could not be sent stays in its folder, and goes with the next run or with `send`: to the places it was started for
+(`sent/places.txt` beside it), and to no other. A run started for a developer's computer is not sent to the Worker because a later
+run is. `send <folder>` is the way to send a run somewhere else: it sends that run to every place named now. A run made by hand
+(`SW_GPU=native SW_DEBUG_RUN=<folder> SW_DEBUG_TAGS=rays=1 node web/run-node.mjs ...`) is sent by `send <folder>` too, under a name
+made from when it began.
 
 ## The places
 
@@ -61,15 +76,21 @@ the [Worker's page](../cloud/README.md#debug-runs) says: kept, there already, la
 and some chance: `20261230-141502-a1b2c3`. A sample is 256 KiB at most, a file 8 MiB. A file that is there is never replaced.
 
 ```json
-{ "to": [{ "url": "https://<your computer>.<tailnet>.ts.net:8460" },
-         { "url": "https://pisco-debug.rccpr.tech", "key": "debug-key" }] }
+{ "to": [{ "url": "https://pisco-debug.rccpr.tech", "key": "debug-key" }] }
 ```
 
-That is `debug.json`: the places, each with the file its key is in (beside `debug.json`, or a whole path). A key goes over https only.
+That is `debug.json` on the developer's computer: the places, each with the file its key is in (beside `debug.json`, or a whole
+path; never the key itself). A test computer names the developer's computer and has no key:
+`{ "to": [{ "url": "https://<your computer>.<tailnet>.ts.net:8460" }] }`, or `--to` with that address. A key goes over https, or to
+this computer itself, and nowhere else.
+
 The sender asks each place for each file once it is whole, `start.json` first and `end.json` last, and writes down what the place
-answered beside the run (`sent/`). What a place puts off (too many at once, no answer) is asked again, later each time; what it
-refuses is said and not asked again; a file larger than a place takes is never sent. Two minutes after the app's end the launcher
-leaves, and what is left goes the next time.
+answered beside the run (`sent/`). What a place puts off is asked again: after the time the place says (a minute at most at a time),
+else later each time. What it refuses is said and not asked again; a file larger than a place takes is never sent. A place that
+sends elsewhere (a redirect, a network that wants a sign-in first) is asked again later, and nothing goes where it points. The
+launcher stays for a place that still takes files, for two minutes after the app's end or after the last file the place took; then
+it leaves, and what is left goes the next time. `send` waits out a place that counts the files of a minute, and gives one that does
+not answer ten seconds.
 
 **The collector** makes a developer's computer a place:
 
@@ -78,13 +99,23 @@ node tools/debug.mjs collect [--port 8460] [--runs out/debug-collected]
 tailscale serve --bg --https=8460 http://127.0.0.1:8460    # for the other computers of your tailnet
 ```
 
-It listens on this computer alone, asks for no key and counts no rate: who else reaches it is the tailnet's to say. It keeps a run as
-its sender has it, `<run>/files/` and `<run>/samples/`, which `tools/debug-run.mjs` reads. With places of its own (`--to`, `--places`
-or `debug.json`) it passes what comes on to them: the test computers then need no key, and the developer's computer has the only one.
-With less than 1 GiB free it keeps nothing more, and says later.
+It listens on this computer alone, asks for no key and counts no rate: who else reaches it is the tailnet's to say, and whoever
+reaches it can add runs. It keeps a run as its sender has it, `<run>/files/` and `<run>/samples/`, which `tools/debug-run.mjs` reads,
+and when a run's `end.json` comes it prints what the run says. With less than 1 GiB free it keeps nothing more, and says later.
+
+With places of its own (`--to`, `--places` or `debug.json`) it passes what comes on to them, a run after the other: the test
+computers then need no key, and the developer's computer has the only one. It does not send to itself, and a place that does not
+know the key is not asked again until the collector is started again. The developer's own runs go where `debug.json` says, as any
+run does.
 
 The collector and the Worker answer the same requests alike: `tests/debug-addresses.json` is sent to both
-(`tests/run.sh debugsend`, and the Worker's tests in `cloud/`).
+(`tests/run.sh debugsend`, and the Worker's tests in `cloud/`). Three answers are the collector's own:
+
+| Answer | To |
+|---|---|
+| 200 `pisco debug collector: ready` | `GET /`: a way to see that it is reached |
+| 421 | a request that asks for it by a name that is not this computer's (`127.0.0.1`, `localhost`) or a tailnet's (`*.ts.net`). `--host <name:port>` adds a name. A page in a browser cannot reach it under a name of its own |
+| 403 | a request a page of another address made (its `Origin`) |
 
 ## The files
 
@@ -95,10 +126,10 @@ They are named as the Worker names them. A file has its name once it is whole.
 | `files/start.json` | at the start | the tags, the app (name, version, its image's digest), its arguments, the settings below, the computer: system, processor, threads, memory, load, Node's version |
 | `files/gpu.json` | when the app opens its GPU | its name, driver and back end, whether it has ray queries, the window's screen |
 | `samples/<number>.json.gz` | every 10 s, and at the end | below |
-| `files/machine.json` | the launcher, at the start | `power`: whether the computer is on its charger (`ac`) or its battery, and how full that is; `nvidia`: an NVIDIA card's name, driver, watts and degrees, as `nvidia-smi` says them. Each is null where the system's own tool does not say |
+| `files/machine.json` | the launcher, at the start | `power`: whether the computer is on its charger (`ac`) or its battery, and how full that is; `nvidia`: an NVIDIA card's name, driver, watts and degrees, as `nvidia-smi` says them, and only where there is one. `power` is null where the system's own tool does not say |
 | `files/log.txt.gz` | the launcher, at the end | what the app and its host printed, a line each: `<ms since the run began>`, a tab, `1` (its output) or `2` (its errors), a tab, the line. Of more than 16 MiB, the first 4 and the last 12 |
 | `files/<name>` | the launcher, at the end | a file `--add` named, as it is |
-| `files/end.json` | the launcher, last | `code` and `signal`: how the app ended; `seconds`; `marks`: `{ name, at }`, the moments `--mark` found, in ms since the run began; `log`: its lines, and how many were left out; `added`; `power` again; `note`; `last`: its last 20 lines when it did not end with 0; `failed`: why it did not start |
+| `files/end.json` | the launcher, last | `code` and `signal`: how the app ended; `seconds`; `marks`: `{ name, at }`, the moments `--mark` found, in ms since the run began; `log`: its lines, and how many were left out; `added`; `power` again; `note`; `last`: its last 20 lines when it did not end with 0, each cut at 2,000 characters; `failed`: why it did not start. `ended` and `seconds` are of the moment the app ended |
 
 The first three are the recorder's: a run made by hand has only them. A run without `gpu.json` never drew. A run whose last sample
 has no `"last": true` was cut short, and up to 10 s of it are lost: `end.json` then says how the app ended. A run without `end.json`
@@ -124,12 +155,16 @@ Every frame's time is kept, not percentiles: those of 10 s cannot be put togethe
 ## What is in them of the person
 
 The settings kept are `SW_GPU_BACKEND`, `SW_GPU_NAME`, `SW_GPU_RAYS`, `SW_GPU_HITCHES`, `SW_WINDOW`, `SW_DISPLAY`, `SW_CLOCK`,
-`SW_PACE` and `SW_ENVIRON` (what the app is given as its environment: no secret belongs there). The name of a home folder is written as `~`. The
-computer's name, the app's files, its saves and its shaders are not in them.
+`SW_PACE` and `SW_ENVIRON` (what the app is given as its environment: no secret belongs there). The app's files, its saves and its
+shaders are not in them.
 
-The launcher adds what the app printed, which is the app's to say: a game may print a player's name, or a path. A home folder's name
-is `~` there too. A file `--add` names is sent as it is: add only what may be read by whoever reads the place. A picture of a game is
-the game's: it goes to a place, never into this repository.
+Who the person is, is written as `~` where that can be told: this computer's own names (its user, the user's folder, the computer)
+wherever they stand as a word, and of anybody else the folder below `Users` or `home`, as far as its name's first space. A name
+that is also a word is masked as the word too: a user called `ray` has `~ tracing` in their logs. A name written another way stays.
+
+The launcher adds what the app printed, which is the app's to say: a game may print a player's name, or a path. It is masked in the
+same way and no further. A file `--add` names is sent as it is: add only what may be read by whoever reads the place. A picture of a
+game is the game's: it goes to a place, never into this repository.
 
 ## What it costs
 
@@ -146,6 +181,10 @@ say nothing of Horizon's speed.)
 
 By itself, noting a frame takes 0.07 µs, and a sample of 3,500 frames is made in 0.03 ms (the longest of 40: 0.43 ms). It is packed and written
 on other threads. A sample was 3 to 6 KB.
+
+The launcher beside the app costs nothing that could be measured either. Six flights each, in turns, the same day: with the
+launcher sending to a collector on the same computer, Horizon's own report gave 344 to 368 frames a second (mean 359); started
+directly, 349 to 378 (mean 362). The difference is within what one flight differs from the next.
 
 It says what the app says: of the 4,122 frames of one flight Horizon gives a middle of 2.23 ms and 99 % within 10.82 ms, the recording
 2.19 and 10.67. (Horizon counts from its own side of the queue, and its longest frame was 76 ms where the recording has 58.)

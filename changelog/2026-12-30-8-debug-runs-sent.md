@@ -13,3 +13,8 @@ come. PISCO Play and `pisco` never start it, and send nothing.
   One table of requests is sent to both in the tests. Behind `tailscale serve` the other computers of a tailnet send to it without a
   key, and it passes their runs on to the Worker.
 - **The real game** is a run too (`--outside`): its log, its end and its own report, to compare with.
+- **A run goes to the places it was started for**, and to no other: one sent to a developer's computer is not sent to the Worker
+  because a later run is.
+- **This computer's own names** (its user, the user's folder, the computer) are written as `~` in a run, wherever they stand as a
+  word; before, only the folder below `Users` or `home` was.
+- The debug Worker answers an address of two slashes (`PUT //`) with 404, as any address that is none. It answered 500.

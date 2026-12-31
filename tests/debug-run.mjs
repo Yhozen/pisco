@@ -2,7 +2,7 @@
 // tests/debug-run.mjs: a debug run's files (web/gpu/debug-run.mjs, docs/debug-runs.md) and what tools/debug-run.mjs reads of them,
 // with a clock, a back end and a window made up here. No GPU, no app.
 import assert from 'node:assert/strict'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
-import { masked, openRun, tagsOf } from '../web/gpu/debug-run.mjs';
+import { masked, maskFor, openRun, tagsOf } from '../web/gpu/debug-run.mjs';
 import { figures, framesOf, readRun, within } from '../tools/debug-run.mjs';
 
 const top = fs.mkdtempSync(path.join(os.tmpdir(), 'pisco-debug-run-')); let made = 0;
@@ -20,6 +20,13 @@ try {
   for (const bad of ['forest', '=1', 'Rays=1', 'rays=', 'rays=1,', 'a=\n', `a=${'x'.repeat(65)}`]) assert.throws(() => tagsOf(bad), /SW_DEBUG_TAGS/, bad);
   // who the person is
   for (const [was, is] of [['/Users/somebody/a/b', '/Users/~/a/b'], ['C:\\Users\\somebody\\x', 'C:\\Users\\~\\x'], ['at /home/somebody: no', 'at /home/~: no'], ['A=/home/a\x1eB=/home/b/c', 'A=/home/~\x1eB=/home/~/c'], ['C:\\Game\\data', 'C:\\Game\\data']]) assert.equal(masked(was), is);
+  { // and this computer's own names, wherever they are written as a word: its user, the user's folder, the computer (all made up here)
+    const m = maskFor({ home: 'C:\\Users\\somebody else', user: 'sbody', host: 'Somebodys-Laptop.local' });
+    for (const [was, is] of [['C:\\Users\\somebody else\\AppData', 'C:\\Users\\~\\AppData'], ['USER=sbody HOME=/Users/somebody else', 'USER=~ HOME=/Users/~'], ['/media/sbody/disk and /run/media/sbody/x', '/media/~/disk and /run/media/~/x'], ['sbody@somebodys-laptop', '~@~'],
+      ['%2FUsers%2Fsbody%2Fx', '%2FUsers%2F~%2Fx'], ['Computer: SOMEBODYS-LAPTOP', 'Computer: ~'], ['C:\\Documents and Settings\\player\\x', 'C:\\Documents and Settings\\~\\x'], ['prosbody sbodys', 'prosbody sbodys'], ['HOME=/home/b PATH=/usr/bin', 'HOME=/home/~ PATH=/usr/bin']]) assert.equal(m(was), is);
+    // a name that names nobody is left; one that is also a word is masked as the word too
+    assert.equal(maskFor({ home: '/root', user: 'root', host: 'localhost' })('root at /root on localhost'), 'root at /root on localhost'); assert.equal(maskFor({ user: 'max' })('the maximum is max'), 'the maximum is ~'); assert.equal(maskFor({})('/Users/somebody/x'), '/Users/~/x');
+  }
 
   { // a run: what was started, then what draws it, then its samples, the last at its end
     const m = make({ env: { SW_DEBUG_TAGS: 'rays=1', SW_GPU_RAYS: '0', SW_ENVIRON: 'HOME=/home/somebody', SW_SAVES: '/Users/somebody/saves' } }), times = [[], [5, 15.004, 25.008]], window = { times: () => times.shift() ?? [], shown: 3, sound: () => ({ given: 100, silent: 1 }) };
