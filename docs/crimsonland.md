@@ -76,7 +76,8 @@ loaded again, quest 1 has its star and quest 2 is open. Exit ends the program. N
 - **Its sound** plays: the title's music, the menu's, shots. It was not checked against Wine's: Wine's recording on this
   machine has gaps for two thirds of its time, so the two cannot be set side by side. The title's music is 2,269,096 bytes of
   44,100 Hz stereo, 12.9 seconds, and ours lasts about 13. Nobody listened to ours.
-- **Speed:** about 5 frames a second at 1920x1080 on 4 cores with no graphics card. It was not run on one.
+- **Speed:** about 5 frames a second at 1920x1080 on 4 cores with no graphics card. On an RTX 5080 Laptop (Windows 11,
+  Chrome, 2026-12-31) about 65, its first quest played by scripted keys until the player died; no WebGPU error, no draw left out.
 
 `CRIMSONLAND_DIR=<the installed game> tests/run.sh crimsonland` builds the code and plays the session in Node, strict, on the
 host's clock. On the virtual clock (`SW_CLOCK`) the frames take no time, and the thread that loads the game's pictures is
@@ -84,7 +85,6 @@ outrun: after 45 seconds of the game's time, a few of the computer's, the menu w
 
 ## Not known
 
-- How it runs on a real graphics card.
 - Anything past the first quest: survival, perks, the other chapters.
 - Options, and more than one player ("Press fire to join"). The engine asks XInput for gamepads; none was tried.
 - The other languages.

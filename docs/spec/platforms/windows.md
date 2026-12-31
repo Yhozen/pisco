@@ -98,7 +98,22 @@ either for the first of two.
 when the program asks for one, and what follows it stays. In a 64-bit base every other page, also one named by its number,
 is what the A functions read and write: UTF-8, where a byte that is none is a Latin-1 letter by itself. Windows gives a named
 page's own bytes there. In `base/windows-x86` every other page is Latin-1, one byte a letter; one it lacks is `?` or the
-caller's own, never a similar one (Windows puts `A` for U+0100).
+caller's own, never a similar one (Windows puts `A` for U+0100). In a 64-bit base a surrogate pair written as two halves of three
+bytes each, as the A functions' text has them, is read as the pair, also as 65001 and with `MB_ERR_INVALID_CHARS`: Windows gives
+U+FFFD there, or the error. `WideCharToMultiByte` tells the caller whether a letter was replaced, in every page.
+
+`wsprintfW` and `wsprintfA` are user32's formatter, not the C runtime's, with its rules: at most 1,024 characters, and converted text
+(`%S`, `%C`) that does not fit in what is left, its width counted, ends the whole text. `%C` of `wsprintfA` writes one byte, as Windows
+does: 1252's, and `?` for a letter 1252 lacks, never a similar one. **Known limit:** a number cut at the 1,024 loses its last digits;
+Windows loses its first.
+
+**Known limit: a file's name with an accent, in a 32-bit program that makes the name's bytes itself.** The A functions of
+files pass a name's bytes on as they are, and names are kept as UTF-8. Measured in `base/windows-x86` with a file
+`CreateFileW` made as `café.dat`: `WideCharToMultiByte(CP_ACP)` gives `63 61 66 e9`, and `CreateFileA` does not find that
+(error 2); `FindFirstFileA`'s own name for it, `63 61 66 c3 a9`, opens. Windows opens the first. No app is known to need it.
+A way to mend it, not tried: in `rt/vfs.c`, where the names of all these functions arrive (a W function's always as UTF-8), look
+again for a name that is not found and is no UTF-8, with each byte as a Latin-1 letter. Until then `wsprintfA` writes wide text (`%S`, `%ls`) as UTF-8 in every
+base, where Windows writes the ANSI code page, so that a name made with it is found.
 
 `base/windows-x64` has one locale, US English, for the user and the system (`GetUserPreferredUILanguages`,
 `LCIDToLocaleName`, `LocaleNameToLCID`), and the invariant one. Any other name or id is one it does not know
@@ -680,6 +695,43 @@ or a call, the count of an MMX shift, of `shld` and of `shrd`. A store through a
 `base/windows-x86` gives an app the regions it asks for (`VirtualAlloc`) below 2 GiB. An exe whose header is marked
 `IMAGE_FILE_LARGE_ADDRESS_AWARE` is given them up to 4 GiB, as on 64-bit Windows. The exe's flag decides, not a
 DLL's.
+
+## OpenGL
+
+The library `opengl32` of `base/windows-x86` draws with the page's WebGPU. What an app is told, and what is there:
+
+| | without a quirk | `[quirks] opengl = "2.1"` |
+|---|---|---|
+| `GL_VERSION`, `GL_SHADING_LANGUAGE_VERSION` | `1.1.0`, none (`GL_INVALID_ENUM`) | `2.1.0`, `1.20` |
+| `GL_EXTENSIONS` | the extensions id Tech 3 and id Tech 4 draw with | those, `GL_EXT_framebuffer_object`, `GL_EXT_blend_func_separate`, `GL_EXT_blend_minmax`, `GL_EXT_blend_subtract`, `GL_EXT_draw_range_elements` |
+| `wglGetProcAddress` | every function of OpenGL 1.1 to 2.1 and of these extensions | the same |
+
+- **GLSL** 1.10 and 1.20: a vertex and a fragment shader. A shader with a mistake, or with what is not done, does not
+  compile, and `glGetShaderInfoLog` says the line. Of the fixed function's variables a vertex shader has its inputs
+  (`gl_Vertex`, `gl_Normal`, `gl_Color`, `gl_MultiTexCoord0` to `7`); the matrices and `gl_TexCoord` are not there. A
+  sampler is read by the fragment shader only; 8 textures, 16 attributes, 15 rows of varyings, 1,022 rows of uniforms, and at most 64
+  names of each of these kinds. A `?:` with a function that has an effect is not there: both sides would be computed.
+  What a browser would refuse does not compile either: more than 40 blocks (a loop is up to 3) or 64 parentheses inside
+  each other, 250 terms or 120 `else if`s in a row. `gl_PointSize` can be written and does nothing: a point is a pixel.
+  What else is not translated is listed in `rt/windows-x86/gl_glsl.h`.
+- **A framebuffer object** has one colour buffer (a level of a 2D texture, or a renderbuffer) and one depth and stencil
+  buffer (a renderbuffer or a depth texture, whatever its format: 24 and 8 bits). `glCheckFramebufferStatusEXT` answers
+  `GL_FRAMEBUFFER_UNSUPPORTED_EXT` for a cube map's face, a 3D texture, a second colour buffer, and a depth buffer
+  alone; a draw into one that is not complete is left out, with `GL_INVALID_FRAMEBUFFER_OPERATION_EXT`.
+  With only a depth or only a stencil buffer attached, the test of the other passes.
+- **Pixel buffers**: a texture's pixels come from a buffer object bound to `GL_PIXEL_UNPACK_BUFFER`, and what is read
+  goes into one bound to `GL_PIXEL_PACK_BUFFER` (`glReadPixels`, `glGetTexImage`), at once. One that is mapped, or whose
+  end is passed, is `GL_INVALID_OPERATION`.
+- **A depth texture** is only drawn into. It has one level and starts without pixels; a draw that reads one is said in
+  the log: a shader reads black, and the fixed function draws as if the unit had no texture.
+- **Texture levels** are made by `glGenerateMipmapEXT`, and by `GL_GENERATE_MIPMAP` each time level 0 is given or changed
+  (not of a cube map). Every level is made anew then, which is slow for an app that changes a large texture often.
+- **`glBegin`** with a GLSL program: each vertex has its position, colour and the coordinates of units 0 and 1. What else
+  the program reads (`gl_Normal`, other units, its own attributes) is what it was at the first vertex, for every
+  vertex; one that changed since is said in the log.
+- An occlusion query's counter has 0 bits (`GL_QUERY_COUNTER_BITS_ARB`), OpenGL's way to say there is none.
+- **Not done** (each said once in the log; `SW_STRICT` stops there): 3D textures, sRGB textures, fog coordinates and secondary colours from arrays,
+  `glStencilFuncSeparate` and its kin, the attribute forms no app here has used (`glVertexAttrib4sv`...), and what `rt/windows-x86/opengl32.c`'s header lists.
 
 ## Direct3D 11 and DXGI
 

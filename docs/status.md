@@ -14,7 +14,7 @@ apps, its own next steps and its own goal:
 | [Atari 2600](montezumas-revenge.md) (experimental) | Montezuma's Revenge, playable in the page: its RAM and picture Stella's at every frame through two games to their end | its sound against Stella's | 2600 cartridges of the bank-switching schemes |
 | [Atari 800XL](montezumas-revenge.md) (experimental) | Montezuma's Revenge's cartridge starts, draws and plays in the page, with no OS ROM; its recipe's session against atari800: 19 of 595 pictures equal | ANTIC's DMA, then pictures equal to atari800's | 8-bit cartridges |
 | [React Native](react-native.md) (experimental) | the Expo counter, in Node and headless Chrome: its frames recorded, a touch to a frame in about 9 ms | images, `ScrollView`, `TextInput` | React Native apps without native code of their own |
-| [.NET Framework](dotnet.md) (experimental) | Hammerwatch: its menus and first floor, in Node and headless Chrome, on Mono's interpreter | Mono's ahead-of-time compiler; Hammerwatch on a real GPU | .NET Framework games of the early 2010s |
+| [.NET Framework](dotnet.md) (experimental) | Hammerwatch: its menus and first floor, in Node and headless Chrome, on Mono's interpreter | Mono's ahead-of-time compiler | .NET Framework games of the early 2010s |
 
 ## Levels
 
@@ -33,12 +33,12 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | vvvvvv | windows-x86 | plays (its first start, the intro, two rooms, a save and back into it; not played by hand yet) | Wine | `vvvvvv` |
 | gta-san-andreas | windows-x86 | builds (played by hand on a real GPU, through its menu into the first streets; a session of scripted keys, `recipes/gta-san-andreas/sessions/start.json`, run by hand: no step runs it, and nothing is compared with Wine's yet) | none yet | none yet |
 | thief-gold | windows-x86 | builds (its menus and first mission run in Node and Chrome by a session of scripted keys, `recipes/thief-gold/sessions/start.json`, run by hand: no step runs it; its pictures beside Wine's in [thief-gold.md](thief-gold.md#against-wine)) | Wine | none yet |
-| super-hexagon | windows-x86 | builds (from an installed folder; it asks the person's Steam client at its start, and has not run past that yet: [super-hexagon.md](super-hexagon.md#steam)) | Wine | `fna3d` (its libraries, in a program of our own) |
+| super-hexagon | windows-x86 | plays, by script, in Chrome on a graphics card (from the owner's Steam copy, after their Steam's yes: [super-hexagon.md](super-hexagon.md)) | Wine | `fna3d` (its libraries, in a program of our own) |
 | postal | windows-x86 | starts (its menus, its first level and a saved game, each checkpoint at its frame; the pictures beside Wine's by eye) | Wine | `postal` |
 | bioshock-remastered | windows-x86 | builds (its code, from an installed folder; its image not yet made by `pisco build`; played in Chrome on a real GPU from a new game into its second level, its beginning by hand; nothing compared with Windows) | none yet | `bioshock` |
 | strife | windows-x86 | starts (its practice match against bots; the first view beside Wine's, the hero walked by scripted mouse in headless Chrome, by eye only) | Wine | `strife` |
-| shadow-warrior-classic-redux | windows-x86 | builds (its image; its menu and the first levels of both episodes run in headless Chrome on its owner's computer, past its question to Steam; not played by hand, nothing compared with Windows) | none yet | `win32sdl`, `steam` (programs of our own) |
-| duke-nukem-3d-megaton | windows-x86 | builds (locked; from the owner's Steam copy; without Steam it says so and ends, as the original; after Steam's yes not run) | none yet | none yet |
+| shadow-warrior-classic-redux | windows-x86 | builds (its image; its menu and the first levels of both episodes run in headless Chrome on its owner's computer, past its question to Steam; its first level played by scripted keys in Chrome on an RTX 5080 Laptop; not played by hand, nothing compared with Windows) | none yet | `win32sdl`, `steam` (programs of our own) |
+| duke-nukem-3d-megaton | windows-x86 | plays, by script, in Chrome on a graphics card: its first level, a game saved and loaded (locked; from the owner's Steam copy, after their Steam's yes) | none yet | none yet |
 | hello64 | windows-x64 | starts | Wine | `images` |
 | simple-triangle-desktop | windows-x64 | starts | Wine | `st` |
 | simple-pbr | windows-x64 | starts | Wine | `pbr` |
@@ -64,7 +64,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | montezumas-revenge-2600 | atari-2600 (experimental) | plays (its session and two games, RAM and picture at every frame) | Stella (ale-py) | `montezuma2600` |
 | montezumas-revenge-800xl | atari-800xl (experimental) | starts (its session to its end; 19 of its 595 pictures atari800's) | atari800 (libatari800, AltirraOS) | `montezuma800xl` |
 | expo-counter | react-native (experimental) | plays (0, then 1 and 2 after two taps; the same frames in Node and Chrome) | none yet (its frames as first recorded, not against Android's) | `expocounter` |
-| hammerwatch | dotnet (experimental) | builds (locked; a session through its menus and the first floor, the draws at its checkpoints as first recorded; seen in Chrome by eye) | none yet | `hammerwatch`; the runtime alone, `dotnet` |
+| hammerwatch | dotnet (experimental) | builds (locked; a session through its menus and the first floor, the draws at its checkpoints as first recorded; the first floor in Chrome on an RTX 5080 Laptop, by scripted keys) | none yet | `hammerwatch`; the runtime alone, `dotnet` |
 
 duke-nukem-3d-megaton, hammerwatch, montezumas-revenge-2600, montezumas-revenge-800xl, narbacular-drop, prey, prey-demo,
 ps5-raymarch, stockfish, tag, vkquake and vvvvvv are locked (narbacular-drop and tag from DigiPen's own download, ps5-raymarch
@@ -420,6 +420,11 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
   textures read back (`glGetTexImage`), a window that changes its size. `tests/gfx/opengl.sh` draws with each in a program of our own and
   reads the pixels back in Chrome: the ones OpenGL's rules give. Not yet: lighting, display lists; vertices kept on
   the GPU ([prey-demo.md](prey-demo.md#not-done)).
+- **OpenGL 2.1**, for an app whose recipe asks for it (`[quirks] opengl = "2.1"`):
+  GLSL 1.10 and 1.20 as WGSL (`gl_glsl.c`, every stage validated by naga in `tests/gfx/gl-glsl-x86.sh`), programs with
+  their uniforms and attributes (`opengl21.c`), framebuffer objects, blend equations, generated levels, texels packed
+  in 16 and 32 bits. `tests/gfx/opengl.sh` reads their pixels too. What is not done is on
+  [the platform's page](spec/platforms/windows.md#opengl).
 - **DirectSound** (`[libraries.dsound]`): software buffers on the runtime's mixer (no hardware buffers). For a 32-bit
   program its 3D sound is mixed too (`DSBCAPS_CTRL3D`, `IDirectSound3DBuffer`, the primary buffer's
   `IDirectSound3DListener`): distance, the cone, the side as stereo panning, the Doppler shift, deferred settings.

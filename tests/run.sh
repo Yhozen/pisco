@@ -334,8 +334,8 @@
 #            fixtures/dotnet-hello, compiled for .NET Framework 4, built by `pisco build` and run in Node and headless
 #            Chrome: its checks (files, XML, hashes, numbers, delegates, SDL2, OpenGL) are ok, what it wrote is
 #            what is kept, and its 30 frames in Chrome are the picture first recorded
-#   hammerwatch  tests/dotnet.sh game: Hammerwatch from its recipe (docs/hammerwatch.md), when the user's zip is there
-#            (HAMMERWATCH_ZIP, default ~/games/hammerwatch.zip): its session in Node, from the first start through the
+#   hammerwatch  tests/dotnet.sh game: Hammerwatch from its recipe (docs/hammerwatch.md), when the user's copy is there
+#            (HAMMERWATCH_DIR, default the one Steam installed): its session in Node, from the first start through the
 #            menus and the first floor of the castle to the pause menu, on the virtual clock: 1,046 frames, the draws
 #            at its 8 checkpoints those of recipes/hammerwatch/traces/first-floor.txt (HAMMERWATCH_RECORD=1 records
 #            them again). About a minute
@@ -570,11 +570,14 @@
 #   glffp    tests/gfx/gl-ffp.sh: OpenGL's fixed-function shader generator, every key validated by naga
 #   glarb    tests/gfx/gl-arb.sh: ARB vertex and fragment programs translated to WGSL, every stage validated by naga,
 #            and texts that are no program refused at the right place
+#   glglsl32 tests/gfx/gl-glsl-x86.sh: GLSL 1.10 and 1.20 shaders of our own translated to WGSL, every stage validated by
+#            naga, and what is no shader refused with its line
 #   opengl   tests/gfx/opengl.sh: rt/windows-x86/opengl32.c on fixtures/opengl's scene, an OpenGL program of our own
 #            (no game files): the combine environment, cube maps, texture coordinate generation, S3TC, ARB programs
 #            with buffer objects, the stencil test, textures given in parts and levels, and copies of the window into
-#            a texture. Strict in Node, every record consistent; in Chrome, plain, with scale=2 and without
-#            texture-compression-bc, every pixel it reads back is the one OpenGL's rules give
+#            a texture; GLSL programs, framebuffer objects and blend equations. Strict in Node, every record
+#            consistent; in Chrome, plain, with scale=2 and without texture-compression-bc, every pixel it reads back
+#            is the one OpenGL's rules give
 #            (fixtures/opengl/expected.txt). About a minute once built. Skipped without llvm-mingw
 #   glglsl64 tests/gfx/gl-glsl64.sh: GLSL 1.10 and 1.20 shaders translated to WGSL (rt/windows-x64/gl_glsl.c), every stage
 #            validated by naga, and texts that are not GLSL, or not done, refused at the right line, the preprocessor with it
@@ -743,6 +746,9 @@
 #            later, copied into twice, without waiting, written by the CPU or let go meanwhile
 #   d3d11queriesgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host), with its read backs held so that
 #            a batch's parts answer one after the other, and with the device lost
+#   devicelostgfx  tests/gfx/device-lost.sh: the GPU's device lost while a texture is read back, in headless Chrome, on
+#            fixtures/device-lost (four programs of our own): Direct3D 11 in a Map, a query's poll and a wait for all
+#            that was sent, Direct3D 9 and OpenGL in a read; and with Chrome's GPU process ended: each is told, and ends
 #   d3d11times  tests/gfx/d3d11-times.sh: Direct3D 11's timestamp queries, on fixtures/d3d11-times (a program of our own that
 #            measures its draws with them), for both widths: strict in Node, where a timestamp is the CPU's time:
 #            fixtures/d3d11-times/expected.txt; on a virtual clock the same records twice
@@ -1032,7 +1038,7 @@
 #   without `build` first makes what `build` makes (its unit tests aside). tests/run.sh parts: each part's steps, a line each
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps gates build layout gen pagebuild spec store steam steam64 bigapp bigfile servecache pagereads stops debugrun node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 pointer win32sdl win64 clockreads win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi sdl64 xaudio2 winaudio dsound3d ring soundreturn rawinput smallcalls codepages steer chromeends clockthreads threadsend waits apcs slots heaps loopback streams regions ioport polls dos atari2600 atari800xl linux dotnet avx ffp glffp glarb opengl glglsl64 opengl64 fna3d sm dxbcdiff gdi d3dreflect changelog spirv spirvinline copied dxil shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws viewformats refresh uploads badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx uploadsgfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps gates build layout gen pagebuild spec store steam steam64 bigapp bigfile servecache pagereads stops debugrun node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 pointer win32sdl win64 clockreads win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi sdl64 xaudio2 winaudio dsound3d ring soundreturn rawinput smallcalls codepages steer chromeends clockthreads threadsend waits apcs slots heaps loopback streams regions ioport polls dos atari2600 atari800xl linux dotnet avx ffp glffp glarb glglsl32 opengl glglsl64 opengl64 fna3d sm dxbcdiff gdi d3dreflect changelog spirv spirvinline copied dxil shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws viewformats refresh uploads badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx devicelostgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx uploadsgfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
 # where CI's parts 2, 3 and 4 begin: 14 to 18 minutes each, by the steps' medians of eight runs (2026-12-27). A step may stand behind a cut from
 # the one that made its fixture, or from a `...gfx` step's twin in Node: each makes what is missing
 cuts="insnseq waits d3d11queries"
@@ -1817,7 +1823,7 @@ for s in ${*:-$default}; do case $s in
           elif [ ! -f "${PISCO_HERMES:-${TOOLS:-$HOME/tools}/hermes-$(awk '$0 == "[hermes]" {on = 1} on && $1 == "version" {gsub(/"/, "", $3); print $3; exit}' packaging/toolchain.lock)}/lib/libhermesvmlean_a.a" ]; then echo "skip  expocounter: Hermes is not built (tools/setup-toolchain.sh hermes)"
           else LINES_SHOWN=4 step expocounter expocounter; fi ;;
   dotnet) if can dotnet tests/dotnet.sh; then step dotnet tests/dotnet.sh fixture; fi ;;
-  hammerwatch) if [ -f "${HAMMERWATCH_ZIP:=$HOME/games/hammerwatch.zip}" ]; then export HAMMERWATCH_ZIP; step hammerwatch tests/dotnet.sh game; else echo "skip  hammerwatch: no zip of the game at HAMMERWATCH_ZIP=$HAMMERWATCH_ZIP"; fi ;;
+  hammerwatch) if [ -f "${HAMMERWATCH_DIR:=${PISCO_STEAM:-$HOME/.steam/steam}/steamapps/common/Hammerwatch}/Hammerwatch.exe" ]; then export HAMMERWATCH_DIR; step hammerwatch tests/dotnet.sh game; else echo "skip  hammerwatch: the game is not at HAMMERWATCH_DIR=$HAMMERWATCH_DIR"; fi ;;
   fastfetch) if [ -x out/fastfetch/fastfetch ]; then step fastfetch fastfetch; else echo "skip  fastfetch: out/fastfetch/fastfetch is not built (tools/build-fastfetch.sh)"; fi ;;
   saves)  if [ ! -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ]; then echo "skip  saves: no AgentFS SDK in out/npm (tools/setup-agentfs.sh)"
           elif [ -d "${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}" ]; then LINES_SHOWN=2 step saves tests/saves.sh; else echo "skip  saves: no llvm-mingw for fixtures/saves (tools/setup-toolchain.sh mingw)"; fi ;;
@@ -1896,6 +1902,7 @@ for s in ${*:-$default}; do case $s in
   mohaagfx) if [ -f out/img-mohaa/index.json ]; then LINES_SHOWN=5 step mohaagfx tests/gfx/mohaa-chrome.sh; else echo "skip  mohaagfx: out/img-mohaa is not built (the mohaa step builds it)"; fi ;;
   glffp)  if command -v naga > /dev/null; then step glffp tests/gfx/gl-ffp.sh; else echo "skip  glffp: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;
   glarb)  if command -v naga > /dev/null; then step glarb tests/gfx/gl-arb.sh; else echo "skip  glarb: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;
+  glglsl32) if command -v naga > /dev/null; then step glglsl32 tests/gfx/gl-glsl-x86.sh; else echo "skip  glglsl32: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;
   glglsl64) if command -v naga > /dev/null; then step glglsl64 tests/gfx/gl-glsl64.sh; else echo "skip  glglsl64: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;
   opengl64) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  opengl64: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW LINES_SHOWN=5 step opengl64 tests/gfx/opengl64.sh; fi ;;
@@ -1987,6 +1994,8 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW D3D11QUERIES_PARTS=node LINES_SHOWN=8 step d3d11queries tests/gfx/d3d11-queries.sh; fi ;;
   d3d11queriesgfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11queriesgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW D3D11QUERIES_PARTS=chrome LINES_SHOWN=6 step d3d11queriesgfx tests/gfx/d3d11-queries.sh; fi ;;
+  devicelostgfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  devicelostgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW LINES_SHOWN=5 step devicelostgfx tests/gfx/device-lost.sh; fi ;;
   d3d11times) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11times: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW D3D11TIMES_PARTS=node LINES_SHOWN=8 step d3d11times tests/gfx/d3d11-times.sh; fi ;;
   d3d11timesgfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11timesgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
