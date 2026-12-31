@@ -67,6 +67,7 @@ W32(void *) BeginPaint(void *, void *); W32(int) EndPaint(void *, const void *);
 W32(void *) CreateDialogParamA(void *, const char *, void *, void *, s32);
 W32(void) InitCommonControls(void); W32(int) _TrackMouseEvent(void *);
 W32(void *) GetMenu(void *); W32(int) SetMenu(void *, void *);
+W32(int) EnumDisplaySettingsA(const char *, u32, void *); W32(void *) CreateWindowStationA(const char *, u32, u32, void *); W32(int) CloseWindowStation(void *);
 // gdi32
 W32(void *) CreateDIBitmap(void *, const void *, u32, const void *, const void *, u32); W32(int) GetObjectA(void *, int, void *); W32(int) DeleteObject(void *);
 W32(void *) CreateFontW(int, int, int, int, int, u32, u32, u32, u32, u32, u32, u32, u32, const u16 *);
@@ -91,12 +92,21 @@ W32(void *) GlobalAlloc(u32, u32); W32(void *) GlobalReAlloc(void *, u32, u32); 
 W32(int) GlobalMemoryStatusEx(void *);
 W32(void *) VirtualAlloc(void *, u32, u32, u32); W32(int) VirtualFree(void *, u32, u32);
 W32(void *) CreateThread(void *, u32, u32 (__stdcall *)(void *), void *, u32, u32 *); W32(u32) WaitForSingleObject(void *, u32);
-W32(void *) OpenThread(u32, int, u32); W32(u32) GetCurrentThreadId(void); W32(u32) GetThreadId(void *); W32(int) CloseHandle(void *);
+W32(void *) OpenThread(u32, int, u32); W32(u32) GetCurrentThreadId(void); W32(u32) GetThreadId(void *); W32(int) CloseHandle(void *); W32(void) Sleep(u32);
 // files (a 64-bit offset is two places among a 32-bit program's arguments)
 W32(void *) CreateFileA(const char *, u32, u32, void *, u32, u32, void *); W32(int) ReadFile(void *, void *, u32, u32 *, void *); W32(int) DeleteFileA(const char *);
 W32(int) SetFilePointerEx(void *, long long, long long *, u32); W32(int) GetFileSizeEx(void *, long long *);
 // winmm
 W32(u32) waveOutGetNumDevs(void); W32(u32) waveInGetNumDevs(void);
+// registered waits, timer queues, event tracing's classic providers, a window station, two of msvcrt's (what Microsoft's
+// concurrency runtime and libcurl ask for at a program's start: docs/super-meat-boy.md)
+typedef void (__stdcall *WaitFn)(void *, u8);
+W32(int) RegisterWaitForSingleObject(void **, void *, WaitFn, void *, u32, u32); W32(int) UnregisterWait(void *); W32(int) UnregisterWaitEx(void *, void *);
+W32(void *) CreateTimerQueue(void); W32(int) CreateTimerQueueTimer(void **, void *, WaitFn, void *, u32, u32, u32); W32(int) ChangeTimerQueueTimer(void *, void *, u32, u32); W32(int) DeleteTimerQueue(void *); W32(int) DeleteTimerQueueEx(void *, void *); W32(int) DeleteTimerQueueTimer(void *, void *, void *);
+W32(void *) CreateEventA(void *, int, int, const char *); W32(int) SetEvent(void *); W32(u32) SignalObjectAndWait(void *, void *, u32, int); W32(int) GetNumaHighestNodeNumber(u32 *);
+W32(void *) CreateSemaphoreA(void *, s32, s32, const char *); W32(void *) CreateMutexA(void *, int, const char *);
+W32(u32) RegisterTraceGuidsW(void *, void *, const void *, u32, void *, const u16 *, const u16 *, u64 *); W32(u32) UnregisterTraceGuids(u64); W32(u32) TraceEvent(u64, void *);
+W32(void *) CreateWindowStationA(const char *, u32, u32, void *); W32(int) CloseWindowStation(void *);
 // the Universal C runtime's start-up tables (cdecl)
 typedef int (*InitE)(void); typedef void (*Fn)(void);
 __declspec(dllimport) int _initterm_e(InitE *, InitE *); __declspec(dllimport) void _initterm(Fn *, Fn *);
@@ -355,6 +365,18 @@ static void video_memory(void) {
   SysFreeString(ns); SysFreeString(cls); SysFreeString(no); CoUninitialize();
 }
 
+// EnumDevices (slot 4 of every DirectInput interface): type, callback, context, flags. DIDEVICEINSTANCEA/W: size, the
+// instance's GUID, the product's, type, the two names
+static u32 listed, stop_after; static char names9[128];
+static s32 __stdcall each_device(const u8 *d, void *wide) {
+  char n[16]; u32 i = 0; for (; i < 15 && d[40 + i * (wide ? 2 : 1)]; i++) n[i] = (char)d[40 + i * (wide ? 2 : 1)];
+  n[i] = 0; u32 type = *(const u32 *)(d + 36); listed++;
+  sprintf(names9 + lstrlenA(names9), " %s %x,", n, type & 0xFF); return listed != stop_after;
+}
+static void devices(const char *what, void *di, u32 type, int wide, u32 flags, u32 stop) {
+  typedef s32 (__stdcall *Enum)(void *, u32, void *, void *, u32); listed = 0; stop_after = stop; names9[0] = 0;
+  s32 hr = ((Enum)(*(void ***)di)[4])(di, type, each_device, wide ? (void *)1 : 0, flags); P("EnumDevices, %s: 0x%08x,%s %u in all\n", what, (u32)hr, names9, listed);
+}
 static void input(void) {
   u8 state[16]; u16 vib[2] = {0, 0};
   P("XInputGetState: pad 0 %u, pad 3 %u, pad 4 %u; XInputSetState pad 0 %u\n", XInputGetState(0, state), XInputGetState(3, state), XInputGetState(4, state), XInputSetState(0, vib));
@@ -370,6 +392,8 @@ static void input(void) {
   void *dev = 0; hr = ((Create)vt[3])(di, mouse, &dev, 0); P("CreateDevice (the mouse): 0x%08x, an object %d\n", (u32)hr, dev != 0);
   if (dev) { void **dv = *(void ***)dev; o = 0; qw = ((QI)dv[0])(dev, dev_w, &o); if (o) ((Rel)dv[2])(o);
     P("its QueryInterface for IDirectInputDevice8W: 0x%08x, itself %d; Release %u\n", (u32)qw, o == dev, ((Rel)dv[2])(dev)); }
+  devices("all of them", di, 0, 1, 0, 0); devices("the pointers", di, 2, 1, 0, 0); devices("the game controllers", di, 4, 1, 1, 0);
+  devices("all, stopped at the first", di, 0, 1, 0, 1); devices("those with force feedback", di, 0, 1, 0x100, 0); devices("type 5, which there is not", di, 5, 1, 0, 0);
   P("Release %u\n", ((Rel)vt[2])(di));
   // DirectInput 7 (Prey's demo): the same devices through the older interfaces
   static const u8 iid7[16] = {0x84, 0xB6, 0x4C, 0x9A, 0x6D, 0x23, 0xD3, 0x11, 0x8E, 0x9D, 0x00, 0xC0, 0x4F, 0x68, 0x44, 0xAE};
@@ -384,7 +408,17 @@ static void input(void) {
   if (dev) { void **dv = *(void ***)dev; o = 0; qw = ((QI)dv[0])(dev, dev7, &o); if (o) ((Rel)dv[2])(o);
     u32 caps[11] = {44}; s32 gc = ((s32 (__stdcall *)(void *, u32 *))dv[3])(dev, caps); P("its GetCapabilities: 0x%08x, type 0x%x, attached %u, axes %u\n", (u32)gc, caps[2], caps[1] & 1, caps[3]);
     P("its QueryInterface for IDirectInputDevice7A: 0x%08x, itself %d; Release %u\n", (u32)qw, o == dev, ((Rel)dv[2])(dev)); }
+  devices("all of them, DirectInput 7", di, 0, 0, 0, 0); devices("the keyboards", di, 3, 0, 1, 0); devices("the joysticks", di, 4, 0, 1, 0);
   P("Release %u\n", ((Rel)vt[2])(di));
+}
+
+// ---- the display's modes, by number until there is no more; a window station of the program's own ----
+static void display(void) {
+  static u32 dm[39]; ((u16 *)dm)[18] = 156; u32 n = 0, w = 0, h = 0, less = 0;   // DEVMODEA: dmSize at 36, dmBitsPerPel at 104, then the width and the height
+  while (EnumDisplaySettingsA(0, n, dm)) { if (dm[26] != 32) less++; if (dm[27] >= w) { w = dm[27]; h = dm[28]; } n++; }
+  P("EnumDisplaySettingsA: the widest mode %ux%u, of other than 32 bits %u; the one after the last %d\n", w, h, less, EnumDisplaySettingsA(0, n, dm));
+  void *a = CreateWindowStationA("one", 0, 0x37F, 0), *b = CreateWindowStationA(0, 0, 0x37F, 0); int closed = CloseWindowStation(a); SetLastError(0);
+  P("CreateWindowStationA: two, not the same %d; CloseWindowStation %d %d", a && b && a != b, closed, CloseWindowStation(b)); P(", again %d", CloseWindowStation(a)); P(" error %u\n", GetLastError());
 }
 
 // ---- the local and global heaps: a block grown with ReAlloc keeps its bytes, and the new ones are zero when asked
@@ -434,6 +468,78 @@ static void threads(void) {
   void *first = OpenThread(0x1F03FF, 0, id[0]), *last = OpenThread(0x1F03FF, 0, id[69]);
   P("70 threads: made %d, ended %d; OpenThread finds the first %d and the last %d\n", made, waited, first && GetThreadId(first) == id[0], last && GetThreadId(last) == id[69]);
   CloseHandle(first); CloseHandle(last); for (int i = 0; i < 70; i++) CloseHandle(t[i]);
+}
+
+// ---- functions called on another thread when an object is signalled or a time comes ----
+typedef struct { void *done; volatile s32 calls, timeouts, other_thread; u32 maker; } Told;
+static void __stdcall told(void *p, u8 timeout) { Told *t = p; t->calls++; t->timeouts += timeout != 0; t->other_thread = GetCurrentThreadId() != t->maker; SetEvent(t->done); }
+// one that ends its own watch, with an event for its end: the call is under way still, so the event comes after it
+typedef struct { void *watch, *queue, *ended, *done; int result; u32 error, early; } Own;
+static void __stdcall ends_itself(void *p, u8 timeout) {
+  Own *o = p; (void)timeout; SetLastError(0);
+  o->result = o->queue ? DeleteTimerQueueTimer(o->queue, o->watch, o->ended) : UnregisterWaitEx(o->watch, o->ended);
+  o->error = GetLastError(); o->early = WaitForSingleObject(o->ended, 20); SetEvent(o->done);
+}
+static void registered(void) {
+  void *w = 0, *e = CreateEventA(0, 0, 0, 0), *all = (void *)-1;
+  Told t = {CreateEventA(0, 0, 0, 0), 0, 0, 0, GetCurrentThreadId()};
+  int ok = RegisterWaitForSingleObject(&w, e, told, &t, 0xFFFFFFFF, 0); u32 quiet = WaitForSingleObject(t.done, 30);
+  SetEvent(e); u32 r1 = WaitForSingleObject(t.done, 10000); SetEvent(e); u32 r2 = WaitForSingleObject(t.done, 10000);
+  P("RegisterWaitForSingleObject: %d, before the event %u, after it %u, again %u: %d calls, %d for a time-out, on another thread %d\n", ok, quiet, r1, r2, t.calls, t.timeouts, t.other_thread);
+  ok = UnregisterWaitEx(w, all); SetEvent(e); quiet = WaitForSingleObject(t.done, 30);
+  P("UnregisterWaitEx, waiting for a call under way: %d; the event is then nobody's: %u, %d calls\n", ok, quiet, t.calls);
+  t.calls = t.timeouts = 0; WaitForSingleObject(e, 0);
+  RegisterWaitForSingleObject(&w, e, told, &t, 20, 8); r1 = WaitForSingleObject(t.done, 10000); SetEvent(e); quiet = WaitForSingleObject(t.done, 60);
+  P("once, after 20 ms: %u, %d for a time-out; not again: %u, %d calls\n", r1, t.timeouts, quiet, t.calls); UnregisterWaitEx(w, all); WaitForSingleObject(e, 0);
+  void *th = CreateThread(0, 0, thread_body, 0, 0, 0); t.calls = 0; RegisterWaitForSingleObject(&w, th, told, &t, 0xFFFFFFFF, 8); r1 = WaitForSingleObject(t.done, 10000);
+  P("a thread's end: %u, %d calls\n", r1, t.calls); UnregisterWaitEx(w, all); CloseHandle(th);
+  SetLastError(0); ok = RegisterWaitForSingleObject(&w, 0, told, &t, 0, 0); P("a wait for no object: %d error %u\n", ok, GetLastError());
+  // timers
+  void *q = CreateTimerQueue(), *tm = 0; t.calls = t.timeouts = 0;
+  ok = CreateTimerQueueTimer(&tm, q, told, &t, 10, 10, 0); for (int i = 0; i < 3; i++) WaitForSingleObject(t.done, 10000);
+  int made = ok, three = t.calls >= 3; ok = ChangeTimerQueueTimer(q, tm, 0xFFFFFFF0, 0); int gone = DeleteTimerQueueTimer(q, tm, all);
+  P("a timer each 10 ms: %d, three calls or more %d, each for a time %d\n", made, three, t.calls == t.timeouts);   // (counted when none runs)
+  WaitForSingleObject(t.done, 0); s32 had = t.calls; quiet = WaitForSingleObject(t.done, 40);
+  P("changed %d, deleted %d; then no call: %u, %d\n", ok, gone, quiet, t.calls == had);
+  Own own = {0, 0, CreateEventA(0, 0, 0, 0), CreateEventA(0, 0, 0, 0)}; void *go = CreateEventA(0, 0, 0, 0);
+  RegisterWaitForSingleObject(&own.watch, go, ends_itself, &own, 0xFFFFFFFF, 0); SetEvent(go); r1 = WaitForSingleObject(own.done, 10000); r2 = WaitForSingleObject(own.ended, 10000);
+  P("UnregisterWaitEx from its own function: %u, %d error %u, its event in the call %u, after it %u\n", r1, own.result, own.error, own.early, r2);
+  own.queue = CreateTimerQueue(); CreateTimerQueueTimer(&own.watch, own.queue, ends_itself, &own, 20, 20, 0); r1 = WaitForSingleObject(own.done, 10000); r2 = WaitForSingleObject(own.ended, 10000);
+  P("DeleteTimerQueueTimer from its own function: %u, %d error %u, its event in the call %u, after it %u\n", r1, own.result, own.error, own.early, r2);
+  void *tm2 = 0; CreateTimerQueueTimer(&tm, own.queue, told, &t, 10, 10, 0); CreateTimerQueueTimer(&tm2, own.queue, told, &t, 15, 15, 0); r1 = WaitForSingleObject(t.done, 10000);
+  ok = DeleteTimerQueueEx(own.queue, all); WaitForSingleObject(t.done, 0); had = t.calls; quiet = WaitForSingleObject(t.done, 60);
+  P("DeleteTimerQueueEx with two timers: a call before it %u, %d; then none: %u, %d", r1, ok, quiet, t.calls == had);
+  SetLastError(0); ok = DeleteTimerQueueEx(0, 0); r1 = GetLastError(); gone = DeleteTimerQueue(CreateTimerQueue()); P("; no queue: %d error %u; an empty one: %d\n", ok, r1, gone);
+  void *place = CreateEventA(0, 0, 0, 0), *next; CloseHandle(place);   // (a new handle takes the first free place: the same one when all are given back)
+  for (int i = 0; i < 20; i++) { RegisterWaitForSingleObject(&w, go, told, &t, 0xFFFFFFFF, 0); UnregisterWaitEx(w, all); }
+  for (int i = 0; i < 500; i++) { next = CreateEventA(0, 0, 0, 0); CloseHandle(next); if (next == place) break; Sleep(10); }
+  P("20 waits registered and unregistered: their handles are given back %d\n", next == place);
+  // one object signalled and another waited for
+  void *sem = CreateSemaphoreA(0, 0, 1, 0), *mine = CreateMutexA(0, 1, 0);
+  r1 = SignalObjectAndWait(e, e, 0, 0); r2 = SignalObjectAndWait(sem, sem, 0, 0); quiet = SignalObjectAndWait(mine, e, 0, 0);
+  P("SignalObjectAndWait: an event %u, a semaphore %u, a mutex and an event nobody set %u", r1, r2, quiet);
+  SetLastError(0); r1 = SignalObjectAndWait(mine, e, 0, 0); P("; a mutex that is not held %d error %u\n", (s32)r1, GetLastError());
+  u32 node = 9; ok = GetNumaHighestNodeNumber(&node); P("GetNumaHighestNodeNumber: %d, %u\n", ok, node);
+}
+
+// ---- a provider of events nobody records, the security packages' interface, a window station ----
+static u32 __stdcall enabled(u32 code, void *context, u32 *size, void *buffer) { (void)code; (void)context; (void)size; (void)buffer; return 0; }
+static int (*vsnw)(u16 *, u32, const u16 *, __builtin_va_list); static u32 (*mblen_)(const char *);   // msvcrt.dll's own, by name: ucrtbase.dll has them too
+static int wide_format(u16 *b, u32 n, const u16 *f, ...) { __builtin_va_list v; __builtin_va_start(v, f); int r = vsnw(b, n, f, v); __builtin_va_end(v); return r; }
+static void providers(void) {
+  static const u8 control[16] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}; struct { const void *guid; void *handle; } events = {control, 0}; u64 h = 0;
+  u32 r = RegisterTraceGuidsW(enabled, 0, control, 1, &events, 0, 0, &h); P("RegisterTraceGuidsW: %u, a handle %d", r, h != 0);
+  r = RegisterTraceGuidsW(0, 0, control, 1, &events, 0, 0, &h); P("; with no callback %u; UnregisterTraceGuids %u\n", r, UnregisterTraceGuids(h));
+  // SecurityFunctionTableA: the version, then EnumerateSecurityPackagesA, ..., AcquireCredentialsHandleA the third
+  void *dll = LoadLibraryA("secur32.dll"); u32 *(__stdcall *init)(void) = (void *)GetProcAddress(dll, "InitSecurityInterfaceA"); u32 *t = init();
+  u32 creds[2], expiry[2]; s32 (__stdcall *acquire)(const char *, const char *, u32, void *, void *, void *, void *, u32 *, u32 *) = (void *)t[3];
+  P("InitSecurityInterfaceA: a table of version 1 or later %d, the same one again %d; a package there is not: %08x\n", t[0] >= 1, init() == t, (u32)acquire(0, "NoSuchPackage", 2, 0, 0, 0, 0, creds, expiry));
+  void *station = CreateWindowStationA(0, 0, 0x37F, 0); int ok = CloseWindowStation(station); SetLastError(0); int again = CloseWindowStation((void *)0x7F000000);
+  P("CreateWindowStationA: %d, closed %d; a handle that is none: %d error %u\n", station != 0, ok, again, GetLastError());
+  void *crt = LoadLibraryA("msvcrt.dll"); vsnw = (void *)GetProcAddress(crt, "_vsnwprintf"); mblen_ = (void *)GetProcAddress(crt, "_mbstrlen");
+  u16 w[8]; ok = wide_format(w, 8, L"%d-%s", 42, L"ab"); P("msvcrt's _vsnwprintf: %d \"%s\"", ok, narrow(w)); ok = wide_format(w, 4, L"%d", 1234567); P(", too long for 4: %d, starts '%c%c%c'", ok, w[0], w[1], w[2]);
+  w[5] = '!'; ok = wide_format(w, 5, L"%d-%s", 42, L"ab"); P(", into just 5: %d, '%c%c', no zero %d", ok, w[0], w[4], w[5] == '!');
+  P("; _mbstrlen %u\n", mblen_("meat"));
 }
 
 // ---- the Universal C runtime's tables: 4-byte entries in a 32-bit program ----
@@ -564,6 +670,6 @@ static void own_code(void) {
 }
 
 void start(void) {
-  version(); strings(); times_and_names(); paths(); resource(); windows(); bitmaps(); screen(); station(); video_memory(); input(); heaps(); files(); regions(); threads(); ucrt(); galaxy(); own_code();
+  version(); strings(); times_and_names(); paths(); resource(); windows(); bitmaps(); screen(); station(); video_memory(); display(); input(); heaps(); files(); regions(); threads(); registered(); providers(); ucrt(); galaxy(); own_code();
   ExitProcess(0);
 }

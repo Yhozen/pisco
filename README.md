@@ -30,6 +30,8 @@ Games, the big ones first, as far as they were seen to run. The speeds are frame
 | [Desire](docs/desire.md) (2026) | Direct3D 12 | from its logo to its ending, by hand | about 38 |
 | [Tag: The Power of Paint](docs/tag.md) (2008) | Direct3D 9 | through level 3, by hand | 60, the game's own limit |
 | [Prey](docs/prey.md) (2006) | OpenGL, ARB programs | from its first level into the Sphere, by hand | not measured |
+| [LUFTRAUSERS](docs/luftrausers.md) (2014) | SDL 2, OpenGL 2.1 | its fights, missions and hangar, by scripts; the save is kept | 30, the game's own rate (on a PC, RTX 5080 Laptop) |
+| [SteamWorld Dig](docs/steamworld-dig.md) (2013) | SDL 2, OpenGL 2.1 | its first mine and up to the town, by scripts; a saved game goes on | 240, its display's rate, 1280x960 (on a PC, RTX 5080 Laptop) |
 | [Narbacular Drop](docs/narbacular-drop.md) (2005) | Direct3D 9 | playable, by hand | 103 to 355 |
 | [Grand Theft Auto: San Andreas](docs/gta-san-andreas.md) (2004) | Direct3D 9 | its first streets, by hand | 26, the game's own limit (on a newer Mac) |
 | [Horizon](docs/horizon.md) (2026), Minecraft: Java Edition in Rust | Vulkan (wgpu) | a new world, looked at; not played by hand yet | 172 to 192, its display's limit off, 2560x1440 |
@@ -44,6 +46,7 @@ These have run by scripts only, most of them without a graphics card, so their s
 | [Crimsonland](docs/crimsonland.md) (2014) | Direct3D 11 | its first quest, to the end |
 | [Shadow Warrior Classic Redux](docs/shadow-warrior.md) (2013) | OpenGL | the first levels of both episodes, with its owner's Steam |
 | [Hammerwatch](docs/hammerwatch.md) (2013) | .NET Framework, OpenGL | its menus and first floor |
+| [Super Meat Boy](docs/super-meat-boy.md) (2010) | Direct3D 9, shader model 3 | its first level, to the end, by a script; the save is kept |
 | [VVVVVV](docs/vvvvvv.md) (2010) | SDL 2, Direct3D 9 | the intro and its first rooms, a save and a load |
 | [Medal of Honor: Allied Assault's demo](docs/mohaa.md) (2001) | OpenGL | its menus and its level |
 | [Thief Gold](docs/thief-gold.md) (1999) | Direct3D 6 | into its first mission |
@@ -62,7 +65,7 @@ are is [the specification](docs/spec/README.md).
 
 | Runtime (base) | Imitates | Runs, beside the games above |
 |---|---|---|
-| **Windows x64** (`base/windows-x64`) | 64-bit Windows: Direct3D 11 and 12, DXGI, Vulkan, WASAPI, the C and C++ runtimes | Stockfish 19; Microsoft's SimpleTriangleDesktop and SimplePBR; [ezEngine](docs/ezengine.md)'s samples |
+| **Windows x64** (`base/windows-x64`) | 64-bit Windows: Direct3D 11 and 12, DXGI, Vulkan, OpenGL 2.1 with GLSL shaders, WASAPI, the C and C++ runtimes | Stockfish 19; Microsoft's SimpleTriangleDesktop and SimplePBR; [ezEngine](docs/ezengine.md)'s samples |
 | **Windows x86** (`base/windows-x86`) | 32-bit Windows: Win32, GDI, Direct3D 6, 9 and 11, OpenGL, DirectInput, DirectSound, FMOD | |
 | **Xbox Series** (`base/xbox-series`) | the GDK's console build: kernelx, XMem, XGameRuntime, D3D12.X, DirectStorage, XAudio2 | Doom as a console app; XCL's console test app, 50 of its 50 checks |
 | **Linux x64** (`base/linux-x64`) | Linux at its system calls, for statically linked programs: files, memory, fork, exec, pipes | [fastfetch](docs/fastfetch.md), [neofetch](docs/neofetch.md) on bash and busybox, [cowsay](docs/cowsay.md) on perl |

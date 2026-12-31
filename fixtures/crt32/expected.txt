@@ -25,6 +25,26 @@ slist pop 12 depth 2
 slist flush 2 entries sum 21 depth 0 empty 1
 setjmp again 7, seen 1, depth 2
 longjmp 0 gives 1
+time: the same twice 1, the word after it 5a5a5a5a
+gmtime(0) 70-0-1 0:0:0, day 4 of the week, 0 of the year, dst 0
+gmtime(951782400) 100-1-29 0:0:0, day 2 of the week, 59 of the year, dst 0
+gmtime(1234567890) 109-1-13 23:31:30, day 5 of the week, 43 of the year, dst 0
+gmtime(2147483647) 138-0-19 3:14:7, day 2 of the week, 18 of the year, dst 0
+gmtime(-1) 0
+_stat of no file -1
+_fstat 0: mode 100666, 1 links, 7 bytes, written just now 1, after it 5a5a5a5a
+_fstat of no descriptor (0) -1
+_fstat of no descriptor (1) -1
+_fstat of no descriptor (2) -1
+_fstat of no descriptor (3) -1
+_stat 0: drive 2 2, mode 100666, 1 links, 7 bytes, written just now 1, after it 5a5a5a5a
+_stat of a folder 0: mode 40777, 0 bytes
+_stat of "" -1, errno 2, mode 0
+_stat of "C:\crt32-a.exe\" -1, errno 2, mode 0
+_stat of "C:\crt32-a.exe" 0, errno 0, mode 100777
+_stat of "C:\crt32-a.bat" 0, errno 0, mode 100777
+_stat of "C:\crt32-a.dll" 0, errno 0, mode 100666
+a character is at most 1 byte, code page 0, _winmajor is set 1
 _CI sin 0.479425538604203 pow 1.73205080756888 atan2 0.165148677414627 fmod 0 sqrt 1.73205080756888
 behind a table: pick 10 20 -1 -1, then 7
 behind the table of one that is called: pick 10 20 -1 -1, then 9

@@ -6,7 +6,7 @@ sound and gamepad.
 
 **Where it is:** it starts, plays from its first screen through the intro into the game, saves and loads, in Node and in
 headless Chrome, and its pictures are Wine's at 14 checkpoints. Nobody has played it by hand yet: every run was by a
-script, without a real GPU or gamepad.
+script, without a gamepad.
 
 ## Build
 
@@ -45,9 +45,10 @@ Gold's brought about 40 of the same at the same time, and one copy of each is ke
 `fixtures/desktop32` asks the same things in 27 of its lines, and the runtime answers as Wine 11.22 does, but for two answers
 that are Microsoft's documented ones. In Chrome it is also given a gamepad that comes and goes (`tests/run.sh desktop32`).
 
-Two imports have no answer: `CombineRgn` and `CreateRectRgn`. SDL uses them for shaped windows. (Three more had none
-until the ports of POSTAL and Super Hexagon: `SetLayeredWindowAttributes`, `DrawTextW`, `GetTextExtentPoint32A`.) No
-run has reached one: the `play` session passes with `SW_STRICT=1`, which stops at the first.
+Every import has an answer now. Five had none until later ports: `SetLayeredWindowAttributes`, `DrawTextW` and
+`GetTextExtentPoint32A` (POSTAL, Super Hexagon), `CombineRgn` and `CreateRectRgn`, which SDL uses for shaped windows
+([SteamWorld Dig](steamworld-dig.md)). No run had reached one: the `play` session passes with `SW_STRICT=1`, which stops
+at the first.
 
 ## Against Wine
 
@@ -87,7 +88,8 @@ So a recorded run of a game on SDL 2's DirectSound needs a step under 10 ms ([se
 ## Speed
 
 With the host's clock the game runs at its 60 frames a second in Node, with no GPU. In headless Chrome, on 4 cores
-drawing in software, it runs at 52 to 58. A frame is about 170 draws in 5 passes. Not measured on a real GPU.
+drawing in software, it runs at 52 to 58. A frame is about 170 draws in 5 passes. On an RTX 5080 Laptop (Windows 11, Chrome,
+2026-12-31), from the title into its first rooms: 60 frames a second, no WebGPU error, no draw left out.
 
 ## Not done
 

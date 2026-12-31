@@ -616,6 +616,44 @@ pixels in Chrome are Wine's.
   written from what we thought Windows does. A review doubted them, Wine was asked, and it answers otherwise.
 - **A clean merge is not a right one.** Two ports had written `DrawTextW` at the same time. Git put both in without a word.
 
+### 3.49 LUFTRAUSERS, and a test that no key had to pass (2026-12-27)
+
+A game with GLSL shaders of its own ([luftrausers.md](luftrausers.md)) stopped at "no lifted function" when its first
+flight began: a function that ends in a `throw` has its jump table right after it, and the lifter read the table as code.
+Its hangar looked broken as well, as no key opened it. It was locked: the game opens it with the first new part, and a
+pilot of random keys won one. The test of the port passed at once, and a reviewer showed why that said little: with every
+key taken out of its session it passed too. The shots are taken by the clock, and two of the game's three files are
+written before any key. The next version passed with a plane that never took off. The game's own log settled it: it says
+when the plane first hits something.
+
+### 3.50 SteamWorld Dig, and OpenGL 2.1 (2026-12-27)
+
+SteamWorld Dig (2013) is a small game in its files and asks for a lot: SDL 2, OpenAL Soft, and OpenGL 2.1 with GLSL
+into framebuffer objects ([steamworld-dig.md](steamworld-dig.md)). The runtime told every app OpenGL 1.1, and an app
+that is told more takes another path, so 2.1 is a recipe's option and the earlier games are told what they were.
+
+Its first mine stopped at a function the lifter had turned down: it ends in a call that does not return, and the bytes
+behind the call are a table. The log of what was turned down, read against the disassembly, gave three more like it
+before the game met them. The recipe named the four until the lifter ended such a function where its table starts.
+
+The test program of our own found what the game did not show. A uniform that a shader declares and never reads was
+said to be there; by OpenGL's rules it is not. The expected line had been written by hand from the rules, before the
+first run.
+
+### 3.51 Super Meat Boy, and a check that heard nothing wrong (2026-12-25)
+
+Super Meat Boy ([super-meat-boy.md](super-meat-boy.md)) asked for shader model 3 and for XAudio2 2.7. Its music played
+at the right loudness and was noise: its ADPCM blocks run over the ends of its buffers, and each buffer was read from
+its start. A check of the loudness passed it; the spectrum showed it. The lines of `tests/audio/xaudio27.sh` that
+would have caught it were written after.
+
+Three runs of 27 also stopped for good, only on the virtual clock. It looked like a deadlock of the game's threads. It was
+our clock: with one thread computing and the rest waiting for ever, it jumped 24 days.
+
+In Chrome it stopped too, at its title: not in the first session tried, then in 3 runs of 3. The first guess was the clock again. It was the page: it had 32 workers
+ready, the game wanted some 45 at once, and those over were refused. A fixture that asked again until it got its threads had
+passed over the same refusals since it was written.
+
 ## 4. Roadblocks
 
 ### Resolved

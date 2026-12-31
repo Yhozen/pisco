@@ -94,6 +94,12 @@ Latin-1, though Windows changes those. The C runtime's `_mbspbrk` goes byte by b
 code page is 1252 in `base/windows-x86` and 65001 (UTF-8) in the 64-bit bases, and the C runtime takes no byte of
 either for the first of two.
 
+`MultiByteToWideChar` and `WideCharToMultiByte` read UTF-8 (65001) as Windows does: what is broken is U+FFFD, or an error
+when the program asks for one, and what follows it stays. In a 64-bit base every other page, also one named by its number,
+is what the A functions read and write: UTF-8, where a byte that is none is a Latin-1 letter by itself. Windows gives a named
+page's own bytes there. In `base/windows-x86` every other page is Latin-1, one byte a letter; one it lacks is `?` or the
+caller's own, never a similar one (Windows puts `A` for U+0100).
+
 `base/windows-x64` has one locale, US English, for the user and the system (`GetUserPreferredUILanguages`,
 `LCIDToLocaleName`, `LocaleNameToLCID`), and the invariant one. Any other name or id is one it does not know
 (`ERROR_INVALID_PARAMETER`), though Windows knows it.
@@ -223,7 +229,8 @@ connection: an app may take one that fails for "connected".
   other: it is said in the log, `SW_STRICT` stops there, and else its 0 can read as a success.
 - `base/windows-x86` is Windows XP, which has no Network List Manager: the class is not registered.
 
-A COM class a base does not have is `REGDB_E_CLASSNOTREG`. `base/windows-x64` says it in the log once for each class,
+`base/windows-x86` has the classes of DirectSound (with its library `dsound`), DirectInput 8 (with `dinput8`) and WMI's
+locator. A COM class a base does not have is `REGDB_E_CLASSNOTREG`. `base/windows-x64` says it in the log once for each class,
 by its whole id; `SW_TRACE` shows each later time with the count.
 
 ## Services
@@ -388,7 +395,8 @@ prints the same on Windows (`.github/workflows/waits-windows.yml`).
   has its low bit set. After `SetFileCompletionNotificationModes` with `FILE_SKIP_COMPLETION_PORT_ON_SUCCESS` a file
   posts none at all, since every call that succeeds has ended when it returns.
 - **What can be given to a port:** a file or a named pipe opened with `FILE_FLAG_OVERLAPPED`, once, and a socket. Pipes
-  and sockets post nothing: no one is at the other end.
+  and sockets post nothing: no one is at the other end. A 32-bit app gets no pipe: `CreateNamedPipeA` fails with
+  `ERROR_NOT_SUPPORTED`.
 - **Cancelling.** `CancelIoEx` finds nothing to cancel of a file (`ERROR_NOT_FOUND`): it has ended. A pipe's pending
   `ConnectNamedPipe` ends when its `OVERLAPPED` is named: its event is set, and `GetOverlappedResult` says
   `ERROR_OPERATION_ABORTED`.
@@ -536,11 +544,28 @@ only what a program asks about the graphics card.
 
 What `base/windows-x64` answers of user32, gdi32 and the DLLs beside them, besides the window itself:
 
-- **What GDI draws is shown nowhere.** The window shows the frames of Direct3D and Vulkan. Drawing on the screen or in a
+- **What GDI draws is shown nowhere.** The window shows the frames of Direct3D, Vulkan and OpenGL. Drawing on the screen or in a
   window succeeds. A bitmap has pixels: `FillRect`, `Rectangle`, `LineTo` and `BitBlt` between bitmaps are done, and a
   DIB section's are the app's to read. Regions are real.
 - **There is no font.** `TextOutW`, `DrawTextW` and `GetTextExtentPoint32W` fail, and the log says so once.
-- **No menus, dialogs, touch screen, input method or OpenGL**: what makes one fails with Windows' error for it.
+- **No menus, dialogs, touch screen, input method or window timers** (`SetTimer`): what makes one fails with Windows' error for it.
+- **OpenGL is a library** (`libraries = ["opengl32"]`). Without it `LoadLibrary("opengl32.dll")` finds nothing and there is no pixel
+  format to choose. With it there are two (32 bits of colour, 24 of depth, with 8 of stencil and without), double-buffered, and
+  OpenGL 2.1 as a program with GLSL shaders uses it: programs of one vertex and one fragment shader in GLSL 1.10 or 1.20, vertices from
+  memory or buffer objects, 2D textures of 8-bit formats with mipmaps, framebuffer objects with a texture's first level and a depth
+  buffer. The one extension it names is `GL_ARB_framebuffer_object`. A window's picture is the window's, whichever context draws there. The first use of something here that is not
+  done is said in the log, and stops a strict run; a function that is not there at all has no address (`wglGetProcAddress` gives 0; `SW_GL_STATS` logs each):
+  - **OpenGL's**: a draw without a program (the fixed-function pipeline), the stencil test, `glBlitFramebuffer`, renderbuffers with
+    samples, textures that are not 2D or whose first level is not 0, `GL_CLAMP_TO_BORDER` (`GL_CLAMP` repeats the edge), buffers that pixels are read from
+    or written to. Not there: copies from the screen into a texture, `glGetTexImage`, a constant blend colour, `glDrawBuffers`, `glUniform2i` to `4i`, compressed textures, `glPolygonMode`, and
+    much of what only asks for state. A framebuffer whose texture is of a luminance or an alpha format is
+    not supported (`GL_FRAMEBUFFER_UNSUPPORTED`). Lines and points are a pixel wide, whatever is asked: the only width `glGet` names.
+  - **One draw** brings at most 256 MiB of vertices (16 bytes for each attribute of each) and as much of indices. A larger one is left out, with `GL_OUT_OF_MEMORY`.
+  - **GLSL's**: functions other than `main`, arrays, structures, `ivec` and `bvec` types, samplers but `sampler2D`, `do` loops, `++`, `--` and `=` within
+    an expression, a uniform's own value, `texture2D` in a vertex shader, the fixed-function pipeline's variables, `gl_FragCoord`,
+    `gl_FragData`, derivatives, macros with arguments. Such a shader does not compile: its log has the line and the reason.
+  - Contexts share no objects (`wglShareLists` fails).
+- A window has a DC of its own, the same at every `GetDC` until `DestroyWindow`; the screen's is another. A window past the 64th that asks while 64 have one gets the screen's.
 - A hook (`SetWindowsHookExW`) is accepted and never called; the log says so.
 - **A program makes no input** (in a 32-bit app too): `SendInput` inserts none and fails with `ERROR_ACCESS_DENIED`; the log
   says so once. There is no caret: `SetCaretPos` fails the same way.
@@ -600,6 +625,16 @@ no device. When the message queue is full, the notice waits until there is room;
 
 `hid.dll` and `setupapi.dll` are in both bases: there are no HID devices, and every list of devices is empty.
 
+In `base/windows-x86`, `xinput9_1_0.dll` answers for the first gamepad as `xinput1_3.dll` does, for a program that imports it:
+`XInputGetState`, `XInputSetState`, `XInputGetCapabilities`, `XInputGetDSoundAudioDeviceGuids`. DirectInput lists the mouse and
+the keyboard, and no controller.
+
+XAudio2 2.7 is a COM class and no DLL an app imports: in `base/windows-x86`, `CoCreateInstance` makes it when the recipe
+names the library `xaudio2`, and otherwise says the class is not registered. It plays PCM, 32-bit float and Microsoft's ADPCM,
+through submix voices and output matrices, and calls the engine's and the voices' callbacks. ADPCM's buffers are one stream of
+bytes: a block cut by a buffer's end goes on in the next buffer, and `FlushSourceBuffers` begins a new stream. It has no effects and no filters
+(each is said once; `SW_STRICT=1` stops), and refuses xWMA and XMA.
+
 ## Local time
 
 An app's local time is that of the computer it runs on. A host says the zone in `SW_TZ`, as the TZ rule of POSIX:
@@ -654,6 +689,24 @@ or a call, the count of an MMX shift, of `shld` and of `shrd`. A store through a
 `base/windows-x86` gives an app the regions it asks for (`VirtualAlloc`) below 2 GiB. An exe whose header is marked
 `IMAGE_FILE_LARGE_ADDRESS_AWARE` is given them up to 4 GiB, as on 64-bit Windows. The exe's flag decides, not a
 DLL's.
+
+## Direct3D 9
+
+`base/windows-x86`'s, as the library `d3d9`. An app sees one adapter with vertex and pixel shaders to model 3.0.
+
+- **Shader model 3.0**: the vertex and the pixel shader meet by the semantics they declare: `COLOR0` and `COLOR1`, `FOG0`,
+  `TEXCOORD0` to `TEXCOORD9`, `NORMAL0`, `TANGENT0`, `BINORMAL0`. `vPos`, `vFace`, `texldl` and pixel constants to
+  `c223` work. The fixed fog is not put after a pixel shader of this model.
+- **Refused, with the reason in the log** (`SW_STRICT=1` stops): a texture read in a vertex shader, inputs and outputs
+  indexed by `aL`, a pixel shader that reads another semantic or one its vertex shader does not write.
+- **A sampler with no texture** reads black, opaque, whatever kind the shader declares.
+- **A depth buffer smaller than the target**: what is drawn with the two is drawn without depth, and the log says so once.
+  A clear of that buffer asked meanwhile is done when it is next drawn with. Windows' answer was not measured.
+- **The display's modes** (`EnumDisplaySettingsA`): those of a list of 32-bit modes that fit `run.display`, and its own
+  size when the list has it not. A recipe with no `display` has the whole list, to 1600x1200.
+
+`fixtures/d3d9/pixels.c` draws model 3's rules a square each (`tests/run.sh d3d9pixels`); `tests/run.sh sm` has the
+translator's refusals.
 
 ## OpenGL
 

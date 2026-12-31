@@ -78,7 +78,7 @@ const SW = {
   SW_MONO_LOG: ['debug', 'a .NET app: the level of Mono\'s own log (`error`, `warning`, `info`, `debug`), which goes to the run\'s'],
   SW_FILES: ['debug', 'every file the app opens'],
   SW_FMOD_TRACE: ['debug', 'every FMOD call, to set against Wine\'s +snoop'],
-  SW_GL_STATS: ['debug', 'OpenGL\'s calls between checkpoints, and each frame that took longer than 100 ms with what it did'],
+  SW_GL_STATS: ['debug', 'OpenGL\'s calls between checkpoints, and each frame that took longer than 100 ms with what it did (a 64-bit app: its draws, vertices and pipelines every 100 frames, and the functions it looked up that are not there)'],
   SW_GPU_COUNTS: ['debug', 'the null GPU back end answers occlusion queries, with one sample a draw inside them, this many milliseconds after their list ran (every third answer three times as many; a `GPU_EXECUTE_LATE` list is answered in parts, where its targets change after 200 draws, each part that long after the part before), and writes what a `GPU_EXECUTE_LATE` list copies into a `GPU_RESOURCE_READ_LATE` buffer then too (another list\'s, Direct3D 12\'s into a read back heap, at once); without it they answer 0'],
   SW_GPU_DRAWS: ['debug', '`before`: Direct3D 9\'s and OpenGL\'s draws and the GPU ring\'s reader as they were before their rework, in the page and in Node ([rendering.md](../rendering.md#the-switch))'],
   SW_GPU_CAPTURE: ['debug', 'a folder under `out/`: the GPU ring\'s records of some frames and the guest bytes they read are written there, for `tools/gpu-replay.mjs` (`web/gpu/capture.js`), in Node and in the page (`tools/run-chrome.mjs`). It holds the app\'s data: never committed'],
@@ -298,6 +298,15 @@ page that is not seen) is waited for once, 50 ms past the refresh; the runtime t
 
 A 64-bit Windows app's Vulkan buffer that copies only write, in memory the app maps, has \`GPU_RESOURCE_READ_LATE\` as
 Direct3D 12's read back heaps do (since 2026-12-29), by the same rule.
+
+When its device is lost, the host sets \`GPU_H_LOST\` to 1 and reads the ring on: what the records after that ask of guest
+memory is not written, the words, the presents and the fences move all the same, and the flag is set before they pass the first record of which that
+is so. The runtime then answers: Direct3D 11's Map to read a texture or a staging buffer, and \`GetDeviceRemovedReason\`,
+with \`DXGI_ERROR_DEVICE_REMOVED\` (its queries still get an answer, its Present still succeeds), and no new device is made;
+Direct3D 12's \`GetDeviceRemovedReason\` and \`D3D12CreateDevice\` the same (its Present still succeeds too, and its fences count on:
+Windows answers \`DXGI_ERROR_DEVICE_REMOVED\` in both APIs, and \`UINT64_MAX\` for a fence's value); Direct3D 9's \`GetRenderTargetData\`, \`Reset\` and \`CreateDevice\` with
+\`D3DERR_DEVICELOST\` and \`TestCooperativeLevel\` with \`D3DERR_DRIVERINTERNALERROR\`, as the device does not come back; OpenGL's \`glReadPixels\` and \`glGetTexImage\` write nothing, and
+\`glGetError\` says \`GL_CONTEXT_LOST\` once after each. A Vulkan program is not told yet, nor one of DirectDraw or Direct3D 6: a surface it locks or copies from then has old bytes. A host that does not know the word leaves it 0 (since 2026-12-25).
 
 The host also says in the header what its device can do: \`GPU_H_FEATURES\`, set before it reads the first record.
 \`GPU_FEATURE_BC\` says that textures of the block-compressed formats can be made; OpenGL's S3TC textures are sent as

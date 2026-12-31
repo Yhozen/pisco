@@ -1,0 +1,12 @@
+{
+ "schema": 1,
+ "app": "steamworld-dig",
+ "about": "The title screen with its menu, a few seconds after the start.",
+ "steps": [
+  {"wait": 9000},
+  {"focus": true},
+  {"wait": 1000},
+  {"shot": "menu"},
+  {"wait": 1000}
+ ]
+}

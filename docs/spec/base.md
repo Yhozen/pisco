@@ -26,7 +26,7 @@ features = ["fpu", "tsc", "..."]
 dirs = ['WINDOWS\Temp', 'WINDOWS\system32', 'Documents and Settings\player']
 
 [libraries.d3d9]
-description = "Direct3D 9 on WebGPU: the fixed-function pipeline and shader models 1.1 to 2.x"
+description = "Direct3D 9 on WebGPU: the fixed-function pipeline and shader models 1.1 to 3.0"
 provides = ["d3d9.dll"]
 
 [impl]
@@ -81,8 +81,8 @@ When a base gets a new version, the old one stays (its folder in `bases/`) until
 
 | Base | Platform | Stability | Imitates |
 |---|---|---|---|
-| `base/windows-x86:1` | `windows-x86` | stable | 32-bit Windows XP SP3 desktop: Win32, GDI, Direct3D 9, OpenGL 1.1 with the extensions id Tech 3 and id Tech 4 draw with (ARB vertex and fragment programs among them), and 2.1 with GLSL and framebuffer objects for a recipe that asks (`[quirks] opengl`), DirectInput, DirectSound 8, winmm's wave output, FMOD; Direct3D 11 with DXGI as a library (`d3d11`: later than XP, for a 32-bit program of the 2010s) |
-| `base/windows-x64:1` | `windows-x64` | stable | 64-bit Windows 10 desktop: DXGI, Direct3D 11 and 12, the PC GDK, the MSVC runtimes, WASAPI |
+| `base/windows-x86:1` | `windows-x86` | stable | 32-bit Windows XP SP3 desktop: Win32, GDI, Direct3D 9, OpenGL 1.1 with the extensions id Tech 3 and id Tech 4 draw with (ARB vertex and fragment programs among them), and 2.1 with GLSL and framebuffer objects for a recipe that asks (`[quirks] opengl`), DirectInput, DirectSound 8, XAudio2 2.7, winmm's wave output, FMOD; Direct3D 11 with DXGI as a library (`d3d11`: later than XP, for a 32-bit program of the 2010s) |
+| `base/windows-x64:1` | `windows-x64` | stable | 64-bit Windows 10 desktop: DXGI, Direct3D 11 and 12, the PC GDK, the MSVC runtimes, WASAPI; OpenGL 2.1 with GLSL shaders as a library (`opengl32`) |
 | `base/xbox-series:1` | `xbox-series` | stable | the GDK's console build: kernelx, XMem, D3D12.X, DirectStorage, XAudio2 |
 | `base/linux-x64:1` | `linux-x64` | stable | Linux at its system calls, for statically linked x86-64 programs |
 | `base/linux-a64:1` | `linux-a64` | experimental | Linux at its system calls, for statically linked AArch64 programs (lifted by the AArch64 front end) |

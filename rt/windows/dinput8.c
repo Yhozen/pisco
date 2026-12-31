@@ -114,13 +114,25 @@ static void create_device(Cpu *c, u64 guid, u64 out) {
   PUT(out, (uptr)d); RET(DI_OK);
 }
 IMP(dinput8, IDirectInput8A_CreateDevice) { create_device(c, ARG(1), ARG(2)); }
-// EnumDevices(type, callback, context, flags): there are no game controllers (DI8DEVCLASS_GAMECTRL 4, or the
-// joystick types 0x14..0x1C), and no device with force feedback (DIEDFL_FORCEFEEDBACK 0x100, of any type: SDL 2 asks for
-// those), so nothing is reported for them. Listing the mouse and the keyboard is not implemented.
+// EnumDevices(type, callback, context, flags): the mouse, then the keyboard, each when the type asked for is all (0), its
+// class (2, 3; DirectInput 7's types are the same numbers) or its type (0x12, 0x13), until the callback says to stop. There
+// are no game controllers (DI8DEVCLASS_GAMECTRL 4, or the joystick types 0x14..0x1C) and no other devices. Neither has force
+// feedback (DIEDFL_FORCEFEEDBACK).
+// DIDEVICEINSTANCE: size, the instance's GUID, the product's, type and subtype, two names of 260 characters, the force
+// feedback driver's GUID, the usage page and usage
+static u32 enum_device(Cpu *c, int kind) {
+  static const char *const name[2] = {"Mouse", "Keyboard"}; static const u32 type8[2] = {0x212, 0x413}, type7[2] = {0x202, 0x403};
+  u8 guid[16] = {0x60, 0x2B, 0x1D, 0x6F, 0xA0, 0xD5, 0xCF, 0x11, 0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0, 0}; if (kind) guid[0]++;   // GUID_SysMouse, GUID_SysKeyboard
+  int wide = (DI->as & WIDE) != 0; u32 text = wide ? 520 : 260; _Alignas(8) u8 d[1100]; memset(d, 0, sizeof d);
+  u64 p = (uptr)d; M32(p) = 40 + 2 * text + 20; memcpy(d + 4, guid, 16); memcpy(d + 20, guid, 16); M32(p + 36) = (DI->as & OLD ? type7 : type8)[kind];
+  for (u32 i = 0; name[kind][i]; i++) if (wide) M16(p + 40 + 2 * i) = M16(p + 40 + text + 2 * i) = (u8)name[kind][i]; else d[40 + i] = d[40 + text + i] = (u8)name[kind][i];
+  return (u32)rt_guest_call(c, (u32)ARG(2), p, (u32)ARG(3), 0, 0);
+}
 IMP(dinput8, IDirectInput8A_EnumDevices) {
   u32 type = (u32)ARG(1);
-  if (type == 4 || (type >= 0x14 && type <= 0x1C) || ARG(4) & 0x100) { RET(DI_OK); return; }
-  com_unsure("DirectInput: EnumDevices of device type %u is not implemented: reporting no device", type); RET(DI_OK);
+  if (!ARG(2) || (type > 4 && (type < 0x11 || type > 0x1C))) { RET(DIERR_INVALIDPARAM); return; }
+  for (int k = 0; k < 2; k++) if ((type == 0 || type == 2u + (u32)k || type == 0x12u + (u32)k) && !((u32)ARG(4) & 0x100)) if (!enum_device(c, k)) break;
+  RET(DI_OK);
 }
 IMP(dinput8, IDirectInput8A_GetDeviceStatus) { RET(com_is_iid(ARG(1), GUID_SysMouse_text) || com_is_iid(ARG(1), GUID_SysKeyboard_text) ? DI_OK : S_FALSE); } // attached, or DI_NOTATTACHED
 
