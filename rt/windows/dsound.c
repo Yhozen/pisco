@@ -57,7 +57,6 @@ typedef struct Buffer {
   s32 held;                               // those to every interface of the buffer (below): it is freed with the last
   int primary;
   u32 flags, bytes; u8 *data;             // a secondary buffer's bytes (guest memory: Lock hands out pointers into them)
-  s32 *sharers;                           // how many buffers have those bytes: this one and its duplicates (mixer_lock)
   u16 channels, bits; u32 rate, block;    // its format (WAVEFORMATEX); block: bytes a frame
   int is_float;
   s32 volume, pan; u32 freq;              // hundredths of a decibel, -10000 left .. 10000 right, frames a second
@@ -342,7 +341,7 @@ IMP(dsound, IDirectSound_CreateSoundBuffer) {
   b->flags = (flags & ~(u32)DSBCAPS_LOCHARDWARE) | DSBCAPS_LOCSOFTWARE;   // (a hardware buffer asked for is a software one)
   b->channels = channels; b->bits = bits; b->rate = rate; b->block = channels * bits / 8; b->freq = rate; b->is_float = is_float;
   b->bytes = bytes; size_t whole = (size_t)frames_of(b) * b->block;   // (the mixer reads whole frames)
-  b->data = calloc(1, whole); b->sharers = malloc(sizeof *b->sharers); *b->sharers = 1;
+  b->data = calloc(1, whole);
   if (bits == 8) memset(b->data, 128, whole);   // silence
   b->space = b->space_set = space_default;
   pthread_mutex_lock(&mixer_lock); b->next = buffers; buffers = b; pthread_mutex_unlock(&mixer_lock);
@@ -359,7 +358,7 @@ IMP(dsound, IDirectSound_DuplicateSoundBuffer) {
   if (o->primary) { RET(DSERR_INVALIDCALL); return; }
   Buffer *b = new_buffer();
   pthread_mutex_lock(&mixer_lock);
-  b->flags = o->flags; b->bytes = o->bytes; b->data = o->data; b->sharers = o->sharers; ++*b->sharers;
+  b->flags = o->flags; b->bytes = o->bytes; b->data = o->data;
   b->channels = o->channels; b->bits = o->bits; b->rate = o->rate; b->block = o->block; b->is_float = o->is_float;
   b->volume = o->volume; b->pan = o->pan; b->freq = o->freq; b->space = o->space; b->space_set = o->space_set;
   b->next = buffers; buffers = b;
@@ -405,12 +404,13 @@ static u32 release(Buffer *b, s32 *refs) {
   if (--b->held == 0) {
     pthread_mutex_lock(&mixer_lock);
     for (Buffer **p = &buffers; *p; p = &(*p)->next) if (*p == b) { *p = b->next; break; }
-    int last = !b->sharers || --*b->sharers == 0;   // (the primary buffer has no bytes)
+    int last = 1;   // (a duplicate has the same bytes: they go with the last. No count beside them: a block more, or a longer one, moves an app's own)
+    for (Buffer *o = buffers; o; o = o->next) if (o->data == b->data) last = 0;
     pthread_mutex_unlock(&mixer_lock);
     notify_free(b);
     if (b->space_obj) { NotifyObj *o = (NotifyObj *)GP(b->space_obj); o->vtable = 0; free(o); }
     if (b->notify_obj) { NotifyObj *o = (NotifyObj *)GP(b->notify_obj); o->vtable = 0; free(o); }
-    if (last) { free(b->data); free(b->sharers); }
+    if (last) free(b->data);   // (the primary buffer has none)
     b->vtable = 0; free(b);
   }
   return n;
