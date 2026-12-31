@@ -18,6 +18,8 @@
 //           and a texture read back): said so in its line, each with its time; without the option no line
 // compute   12 new compute shaders in one list, each pipeline 400 ms in the making: asked for together (the ring waits for
 //           one, not for 12), one pipeline a shader, the textures right, also with &pipelines=skip
+// ahead     the same 12 with their shaders' files and a record of an earlier run beside them, of that only its compute
+//           pipelines: the warm-up makes all 12 while the first frames are held up, and no dispatch waits for one
 // given     swSavePipelines(): the file is the page's record, and tools/pipelines-record.mjs takes it
 //   node tests/page-stops.mjs <app.wasm's folder> <the program's folder> [part ...]
 // Environment: CHROME, GPU, WEB=<folder>: the page's sources to serve (this tree's web/), to see a part fail without a change
@@ -25,7 +27,7 @@ import http from 'node:http'; import net from 'node:net'; import fs from 'node:f
 import { leave } from '../web/leave.mjs';
 import { merge, lacking } from '../tools/pipelines-record.mjs';
 const [wasm, stage, ...asked] = process.argv.slice(2).map((p, i) => (i < 2 ? path.resolve(p) : p)), root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
-const PARTS = ['alone', 'stale', 'apart', 'gone', 'refused', 'recorded', 'named', 'compute', 'given'], parts = asked.length ? asked : PARTS;
+const PARTS = ['alone', 'stale', 'apart', 'gone', 'refused', 'recorded', 'named', 'compute', 'ahead', 'given'], parts = asked.length ? asked : PARTS;
 for (const p of parts) if (!PARTS.includes(p)) { console.log(`no part ${p} (${PARTS.join(', ')})`); process.exit(1); }
 const expected = fs.readFileSync(path.join(root, 'fixtures/d3d11-pipes/expected.txt'), 'utf8').trimEnd().split('\n'), LATE = 600, shadersDir = path.join(stage, 'shaders');
 let failed = 0; const result = (part, wrong, good) => { const bad = wrong.filter(([ok]) => !ok); if (bad.length) failed = 1; console.log(`${part.padEnd(9)} ${bad.length ? `FAIL ${bad.map(([, what]) => what).join('; ')}` : `PASS ${good}`}`); };
@@ -123,6 +125,17 @@ try {
       wrong.push(ran(r), [!!r.said(/^pipes: gpu 12 of 12 compute/), `${page}: ${r.said(/compute shaders' textures.*/)?.input ?? 'no textures'}`], [r.count('compute') === 12, `${page}: ${r.count('compute')} compute pipelines`], [most >= 350 && most < 2400, `${page}: a frame waited ${most} ms for them`], [/ 12 pipelines \(11 ahead of their dispatches\)/.test(c), `${page}: ${c}`]);
     }
     result('compute', wrong, `12 of 12 textures right, waiting and skipping: ${line}`);
+  }
+  if (parts.includes('ahead')) {
+    const args = ['--pipelines', '80', '--new', '4', '--compute', '12'], file = path.join(tmp, 'compute.txt'), first = await run(args, { script: keep, record: file });
+    const lines = fs.readFileSync(file, 'utf8').split('\n'), comp = lines.filter((l) => /^\d+ \d+ \{"layout":"auto","compute":\{"module":"[0-9a-f]{32}(\|[^"]*)?"/.test(l)), was = record;
+    const wrong = [ran(first), [comp.length === 12 && lines.length === 94, `${comp.length} compute pipelines in a record of ${lines.length - 2}`]];
+    record = [lines[0], ...comp, ''].join('\n'); beside(undefined, true, undefined, keptOf(first)); record = was; slow = false;
+    // (a draw's pipeline takes 1.5 s, a compute one 400 ms, six at a time: made while the first two frames wait for their draws')
+    const r = await run(args, { page: '&hitches=300', script: hold('GPUDevice', 'createRenderPipelineAsync', later(1500)) + hold('GPUDevice', 'createComputePipelineAsync', later(400)) }), c = r.said(/^gpu compute: (.*)/)?.[1], w = r.said(/warm-up: \d+ of \d+ recorded made[^;]*/)?.[0], most = +(/the longest (\d+) ms/.exec(c)?.[1] ?? NaN); slow = true;
+    fs.rmSync(shadersDir, { recursive: true, force: true });
+    wrong.push(ran(r), [!!r.said(/^pipes: gpu 12 of 12 compute/), r.said(/compute shaders' textures.*/)?.input ?? 'no textures'], [r.count('compute') === 12, `${r.count('compute')} compute pipelines`], [/^warm-up: 12 of 12 recorded made \(12 then used by a draw\), 0 drawn with before/.test(w), w], [most < 200, `a dispatch waited ${most} ms`]);
+    result('ahead', wrong, `12 of 12 textures right, every pipeline from the record: a dispatch waited ${most} ms at most`);
   }
   if (parts.includes('given')) {
     const file = path.join(tmp, 'given.txt'), r = await run(plain, { record: file, script: "{ URL.createObjectURL = (b) => { b.text().then((t) => console.log(`saved ${JSON.stringify(t)}`)); return 'blob:none'; }; const click = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (this.download) console.log(`download ${this.download}`); else click.call(this); }; addEventListener('pisco', (e) => { if (e.detail.type === 'exit') console.log(`given ${swSavePipelines()}`); }); }" });

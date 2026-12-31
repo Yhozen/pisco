@@ -124,13 +124,21 @@ extern unsigned char rt_gm_base[] __attribute__((weak));
 #else
 #define GM(a) ((unsigned char *)GP(a))
 #endif
-#define M8(a)  (*(u8a *)GM(a))
-#define M16(a) (*(u16a *)GM(a))
-#define M32(a) (*(u32a *)GM(a))
-#define M64(a) (*(u64a *)GM(a))
-#define MF32(a) (*(f32a *)GM(a))
-#define MF64(a) (*(f64a *)GM(a))
-#define MV(a)  (*(Va *)GM(a))
+// ORDERED_CODE (the lifter's --ordered, a recipe's cpu.ordered): the compiler does each load and store of lifted code, in
+// the order the code has them. On an x86 host that is the order other threads see, which an x86 program counts on; an
+// ARM host may still move them. (Metro Exodus, told of 12 processors, read a render command before it was written.)
+#if defined(ORDERED_CODE) && defined(LIFTED_CODE)
+#define GMQ volatile
+#else
+#define GMQ
+#endif
+#define M8(a)  (*(GMQ u8a *)GM(a))
+#define M16(a) (*(GMQ u16a *)GM(a))
+#define M32(a) (*(GMQ u32a *)GM(a))
+#define M64(a) (*(GMQ u64a *)GM(a))
+#define MF32(a) (*(GMQ f32a *)GM(a))
+#define MF64(a) (*(GMQ f64a *)GM(a))
+#define MV(a)  (*(GMQ Va *)GM(a))
 // ---- a load and a store in the order other threads rely on (the lifter's Image::ordered) ----
 // An x86 CPU's loads are never seen before earlier loads, nor its stores before earlier loads and stores; an ARM CPU and
 // a compiler move plain ones. MA is a load nothing after it moves before, MR a store nothing before it moves after. A

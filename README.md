@@ -21,15 +21,18 @@ Games, the big ones first, as far as they were seen to run. The speeds are frame
 
 | Game | Draws with | How far | Speed |
 |---|---|---|---|
-| [Gothic 1 Remake: Nyras Prologue](docs/gothic.md) (2025), the demo | Unreal Engine 5.4, Direct3D 11 | the first conversation and the first quest; it saves and goes on; played by hand into the mine | about 16 in the first conversation, 1280x720, medium settings |
+| [Gothic 1 Remake: Nyras Prologue](docs/gothic.md) (2025), the demo | Unreal Engine 5.4, Direct3D 11; Direct3D 12 on the native host | the first conversation and the first quest; it saves and goes on; played by hand into the mine | about 16 in the first conversation, 1280x720, medium settings |
 | [Shadow of the Tomb Raider](docs/shadow-of-the-tomb-raider.md) (2018) | Direct3D 11; its Direct3D 12 renderer draws the benchmark and a piece of the story | from its start to the flood after the first temple | 30 to 35 in open views, 1280x720 |
 | [Rise of the Tomb Raider](docs/rise-of-the-tomb-raider.md) (2016) | Direct3D 11 | played by hand from the first mountain to London | about 35 on the first mountain, 1280x720 |
 | [BioShock Remastered](docs/bioshock.md) (2016) | Direct3D 11, 32 bits | from a new game into its second level, its beginning by hand | about 79 at the dock, 118 and more in the lighthouse |
+| [Metro Exodus](docs/metro-exodus.md) (2019) | Direct3D 11 and 12 | its menu, the opening of its first level and its first tunnel; not played further yet | about 60 in the opening with Direct3D 12, at its highest quality, 1920x1080 (on a PC, RTX 5080 Laptop) |
+| [Metro Exodus Enhanced Edition](docs/metro-exodus-enhanced.md) (2021) | Direct3D 12 with ray tracing, on the [native host](docs/native-host.md) | its menu and the opening of its first level to the first tunnel, by scripts | 49.5 in the tunnel, 1920x1200 (on a PC, RTX 5080 Laptop) |
 | [Desire](docs/desire.md) (2026) | Direct3D 12 | from its logo to its ending, by hand | about 38 |
 | [Tag: The Power of Paint](docs/tag.md) (2008) | Direct3D 9 | through level 3, by hand | 60, the game's own limit |
 | [Prey](docs/prey.md) (2006) | OpenGL, ARB programs | from its first level into the Sphere, by hand | not measured |
 | [Narbacular Drop](docs/narbacular-drop.md) (2005) | Direct3D 9 | playable, by hand | 103 to 355 |
 | [Grand Theft Auto: San Andreas](docs/gta-san-andreas.md) (2004) | Direct3D 9 | its first streets, by hand | 26, the game's own limit (on a newer Mac) |
+| [Horizon](docs/horizon.md) (2026), Minecraft: Java Edition in Rust | Vulkan (wgpu) | a new world, looked at; not played by hand yet | 172 to 192, its display's limit off, 2560x1440 |
 | [vkQuake](docs/vkquake.md) 1.37 | Vulkan | its three demos, over and over | 805 to 838 |
 | [Montezuma's Revenge](docs/montezumas-revenge.md) (1984) | the Atari 2600's cartridge | playable, by hand | not measured |
 
@@ -47,7 +50,7 @@ These have run by scripts only, most of them without a graphics card, so their s
 | [POSTAL](docs/postal.md) (1997) | SDL 2, Direct3D 9 | its menus and first level, a save and a load |
 | [Daggerfall](docs/daggerfall.md) (1996) | DOS, VGA | a new character, into the first dungeon |
 
-**What this does not say.** None of these games was played to its end but Desire. The pictures of Gothic, both Tomb
+**What this does not say.** None of these games was played to its end but Desire. The pictures of Gothic on Direct3D 11, both Tomb
 Raiders and BioShock were not compared with those of a Windows PC. [Super Hexagon](docs/super-hexagon.md) and
 [Duke Nukem 3D: Megaton Edition](docs/duke-nukem-3d-megaton.md) build, and were not seen past their question to Steam.
 How far each recipe is checked, and by which test: [the levels](docs/status.md#levels).
@@ -112,8 +115,9 @@ target/release/pisco build recipes/narbacular-drop --source <the installer>
 target/release/pisco open out/images/narbacular-drop
 ```
 
-`pisco build` has not made the images of Gothic, the Tomb Raiders and BioShock yet: their code builds from the
-installed game, and their pages say how. They want a real graphics card and 16 GB of memory. More:
+`pisco build` makes the image of Gothic's demo from the installed game too, and needs about 14 GB of free disk for it.
+It has not made those of the Tomb Raiders and BioShock yet: their code builds from the installed game, and their pages
+say how. They all want a real graphics card and 16 GB of memory. More:
 [building and running](docs/how-it-works.md#building-and-running), and each app's page.
 
 ## Docs
@@ -122,7 +126,7 @@ installed game, and their pages say how. They want a real graphics card and 16 G
 - [Status and next steps](docs/status.md), by runtime. [The journey so far](docs/journey.md): what was built,
   measured and learned.
 - [How it works](docs/how-it-works.md) · [app images and `pisco`](docs/images.md) ·
-  [wasm32 or wasm64](docs/memory.md) · [hosts: the browser, its limits and a native host](docs/hosts.md)
+  [wasm32 or wasm64](docs/memory.md) · [hosts: the browser, its limits and a native host](docs/hosts.md) · [hardware ray tracing](docs/native-host.md)
 - [What slows a port down](docs/what-slows-a-port.md) · [the speed of lifted code](docs/speed.md) ·
   [the picture and the graphics card](docs/rendering.md) · [the player's page](docs/player.md)
 - [How a change is merged](docs/merging.md) · [the imports and Direct3D 12 methods answered for twelve early

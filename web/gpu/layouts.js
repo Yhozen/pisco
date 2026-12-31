@@ -11,8 +11,9 @@ import { GPU } from './cmd.gen.js';
 const DIM = { '1d': '1d', '2d': '2d', '2d_array': '2d-array', '3d': '3d', cube: 'cube', cube_array: 'cube-array' };
 const VERTEX = 1, FRAGMENT = 2, COMPUTE = 4;   // (GPUShaderStage)
 
-// Whose pipelines get one: those with DXBC shaders, Direct3D 11's and 12's. A DXIL shader's constants are a structure,
-// which entryOf does not read, and Vulkan's pipelines are not asked: both keep 'auto'.
+// Whose pipelines get one: those of Direct3D 11's and 12's shaders, DXBC and DXIL. Vulkan's are not asked: they keep 'auto'.
+// (a constant buffer is an array of vec4<u32> in the first, of vec4<f32> in the second: dxil-spirv)
+const CONSTANTS = /^array<vec4<[uf]32>, (\d+)>$/;
 // (Direct3D 11's front end, told by the pipeline state's id: rt/d3d12_cmd.h)
 export const ofDirect3D11 = (id) => id >= GPU.ID_D3D11 && id < GPU.ID_VULKAN;
 
@@ -57,7 +58,7 @@ export function nearestIn(stages) {
 // shader reads as a storage buffer (storedOf)
 export function entryOf(b, type, sampled, stored = false) {
   const binding = b.binding;
-  if (b.kind === 'cbv') { const m = /^array<vec4<u32>, (\d+)>$/.exec(type); return m && { binding, buffer: { type: stored ? 'read-only-storage' : 'uniform', hasDynamicOffset: true, minBindingSize: 16 * m[1] } }; }
+  if (b.kind === 'cbv') { const m = CONSTANTS.exec(type); return m && { binding, buffer: { type: stored ? 'read-only-storage' : 'uniform', hasDynamicOffset: true, minBindingSize: 16 * m[1] } }; }
   if (b.kind === 'sampler') return type === 'sampler' ? { binding, sampler: { type: 'filtering' } } : type === 'sampler_comparison' ? { binding, sampler: { type: 'comparison' } } : null;
   if (b.kind === 'vertices' || b.kind === 'indices') return { binding, buffer: { type: 'read-only-storage' } };   // (dxbc2wgsl.js readingVertices)
   if (b.kind === 'srvfirst' || b.kind === 'uavfirst') return { binding, buffer: { type: 'uniform', minBindingSize: 16 } };   // (where a view starts: dxbc2wgsl.js viewsAnywhere)
@@ -65,10 +66,11 @@ export function entryOf(b, type, sampled, stored = false) {
   if (b.kind === 'uav' || b.kind === 'uavsize') {
     if (type === 'vec4<u32>') return { binding, buffer: { type: 'uniform', minBindingSize: 16 } };   // (a texture's size: dxbc2wgsl.js texelWords)
     if (type.startsWith('array<')) return { binding, buffer: { type: 'storage' } };
-    const t = /^texture_storage_(1d|2d_array|2d|3d)<(\w+), (read|write|read_write)>$/.exec(type);
-    return t && { binding, storageTexture: { access: { read: 'read-only', write: 'write-only', read_write: 'read-write' }[t[3]], format: t[2], viewDimension: DIM[t[1]] } };
+    const t = /^texture_storage_(1d|2d_array|2d|3d)<(\w+), (read|write|read_write|atomic)>$/.exec(type);
+    return t && { binding, storageTexture: { access: { read: 'read-only', write: 'write-only', read_write: 'read-write', atomic: 'atomic' }[t[3]], format: t[2], viewDimension: DIM[t[1]] } };
   }
-  if (b.kind !== 'srv') return null;
+  if (b.kind !== 'srv' && b.kind !== 'depth') return null;   // (depth: the pass's own, backend.js earlyDepth)
+  if (type === 'acceleration_structure') return { binding, accelerationStructure: {} };   // (the native host's)
   const u = /^array<vec4<u32>, (\d+)>$/.exec(type); if (u) return { binding, buffer: { type: 'uniform', minBindingSize: 16 * u[1] } };   // (dxbc2wgsl.js MAX_STORAGE)
   if (type.startsWith('array<')) return { binding, buffer: { type: 'read-only-storage' } };
   const m = /^texture_(depth_)?(multisampled_)?(1d|2d_array|2d|3d|cube_array|cube)(?:<(\w+)>)?$/.exec(type); if (!m) return null;
@@ -84,7 +86,7 @@ export function entryOf(b, type, sampled, stored = false) {
 export function storedOf(stages, apart, max, maxStored, perStage) {
   const all = new Map(), room = stages.map((st) => perStage - st.info.resources.filter((b) => b.kind !== 'cbv' && b.kind !== 'places' && /^array</.test(st.types?.[`${b.group}/${b.binding}`] ?? '')).length);
   stages.forEach((st, s) => { for (const b of st.info.resources) if (b.kind === 'cbv') {
-    const key = apart ? `${s}/${b.binding}` : `${b.binding}`, n = +/^array<vec4<u32>, (\d+)>$/.exec(st.types?.[`${b.group}/${b.binding}`] ?? '')?.[1]; if (!n) return;
+    const key = apart ? `${s}/${b.binding}` : `${b.binding}`, n = +CONSTANTS.exec(st.types?.[`${b.group}/${b.binding}`] ?? '')?.[1]; if (!n) return;
     const e = all.get(key); if (e) { e.n = Math.max(e.n, n); e.at.push(s); } else all.set(key, { n, at: [s], binding: b.binding, order: all.size });
   } });
   let over = all.size - max; if (over <= 0 || over > maxStored) return null;
@@ -98,12 +100,12 @@ export function storedOf(stages, apart, max, maxStored, perStage) {
 
 // The groups of a pipeline of these stages (vertex, then pixel; or a compute shader alone), each a list of entries;
 // null: 'auto' is taken, as the shaders read no constant buffer, more than the device allows at dynamic offsets (max
-// uniform and maxStored storage ones), or something else than constant buffers, textures, buffers and samplers (what a
-// pixel shader writes too)
+// uniform and maxStored storage ones), or something else than constant buffers, textures, buffers and samplers (or its
+// vertex shader writes)
 export function groupsOf(stages, max, maxStored = 0, compute = false) {
   const groups = [], nearest = nearestIn(stages); let constants = 0, stored = 0;
   for (let s = 0; s < stages.length; s++) for (const b of stages[s].info.resources) {
-    if (!compute && b.kind.startsWith('uav')) return null;
+    if (!compute && !s && b.kind.startsWith('uav')) return null;   // (WebGPU lets a vertex shader write nothing)
     const key = `${b.group}/${b.binding}`, asStored = b.kind === 'cbv' && !!stages[s].stored?.has(b.binding), e = entryOf(b, stages[s].types?.[key] ?? '', !!stages[s].through?.has(key), asStored); if (!e) return null;
     e.visibility = compute ? COMPUTE : s ? FRAGMENT : VERTEX; if (e.sampler?.type === 'filtering' && nearest.has(key)) e.sampler.type = 'non-filtering';
     const list = groups[b.group] ??= [], had = list.find((x) => x.binding === e.binding);

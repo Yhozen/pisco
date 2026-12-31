@@ -109,6 +109,8 @@ s#^url = .*#url = ["https://example.org/x", 3]#|a string, or a list of strings
 s#^sha256 = .*#unpinned = "any"#|url is for a file input pinned
 s#^size = .*#size = "58 MB"#|its size in bytes
 s/^\[registry\]/[quirks]\nheap_fil = 1\n[registry]/|heap_fil: not a quirk
+s/^\[registry\]/[code]\nload = ["D:\\\\x.dll"]\n[registry]/|code.load: D:
+s/^\[registry\]/[code]\nload = ["C:\\\\x\\\\..\\\\y.dll"]\n[registry]/|a file's whole path
 s/^\[registry\]/[quirks]\nvsync = "on"\n[registry]/|quirks.vsync: "forced"
 s/^\[registry\]/[quirks]\nlongest_frame = 0\n[registry]/|quirks.longest_frame: milliseconds, 1 to 1000
 s/^\[registry\]/[quirks]\npool_work_first = 1001\n[registry]/|quirks.pool_work_first: milliseconds, 1 to 1000

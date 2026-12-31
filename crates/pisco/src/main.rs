@@ -9,7 +9,8 @@
 //   pisco push <image | name> <ref>; pisco pull <ref> [--as <name>]: a registry (ghcr.io/<owner>/<name>:<tag>), for
 //     apps made only from this repository's sources (docs/spec/distribution.md#registries)
 //   pisco list; pisco remove <name>; pisco search [words]; pisco source add <@ns> <git url> | remove <@ns> | list
-//   pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome] [-- app arguments]
+//   pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome | --window] [-- app arguments]: --window is the native
+//     host, in a window of its own (docs/native-host.md)
 //   pisco open <image | name> [--port <n>] [--browser <name> | --no-browser] [-- app arguments]: the app in a browser's page (WebGPU, sound,
 //     keyboard and mouse): serves the player and the app on this machine itself (no Node) and opens the page. `pisco run` is Node: no screen
 //   pisco steam [--json]: Steam's libraries on this computer, and the apps whose input Steam ships that Steam has here
@@ -20,7 +21,7 @@
 //   pisco inspect <image> [--files]
 //   pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]: the runtime files an app of that base links
 //   pisco toolchain [fetch <tool>...]: the tools a build runs (packaging/toolchain.lock), where they are, fetched now
-//   pisco kit <folder> [--bin <folder>] [--host <file>] [--launcher <folder>] [--store <folder>]: a kit (packaging/kit.toml) made from this checkout; pisco --version
+//   pisco kit <folder> [--bin <folder>] [--host <file>] [--native <folder>] [--launcher <folder>] [--store <folder>]: a kit (packaging/kit.toml) made from this checkout; pisco --version
 //   pisco gen imports|recipe|lifter-options ...: the C a module is built with besides the runtime (crates/pisco/src/gen.rs)
 //   (pisco page <phase> <request.json>: one phase of a build, its jobs written for a page to run: crates/pisco/src/page.rs)
 // Its files (bases/, rt/, web/, tools) are a checkout's, found from this program's own place (target/release/pisco) or
@@ -53,7 +54,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn usage() -> ! {
-    eprintln!("usage:\n  pisco --version\n  pisco build <recipe dir> [--input <id>=<path>]... [--yes] [--json] [--files-only] [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]\n  pisco recipe <recipe dir> [--json | --keys]\n  pisco base <base> [--check]\n  pisco install <app | owner/repo/app | @ns/app | <git url>#app | recipe dir> [--rev <commit>] [--input <id>=<path>]... [--pull] [--yes] [--json]\n  pisco push <image | name> <registry>/<repository>:<tag>\n  pisco pull <registry>/<repository>[:<tag> | @sha256:<digest>] [--as <name>]\n  pisco list\n  pisco remove <name>\n  pisco search [words]\n  pisco source add <@ns> <git url> | remove <@ns> | list\n  pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome] [-- app arguments]\n  pisco open <image | name> [--port <n>] [--browser <name> | --no-browser] [-- app arguments]\n  pisco serve\n  pisco launcher [--port <n>] [--browser <name> | --no-browser]\n  pisco steam [--json]\n  pisco census <image | title.exe> [--recipe <recipe dir> | --from <base> --libraries a,b] [--all]\n  pisco inspect <image> [--files]\n  pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]\n  pisco toolchain [fetch <tool>...]\n  pisco kit <folder> [--bin <folder>] [--host <file>] [--launcher <folder>] [--store <folder>]\n  pisco gen imports <guest bits> <lifted dir> <out.c> <runtime sources...> | gen recipe [recipe.json] | gen lifter-options <recipe.json>");
+    eprintln!("usage:\n  pisco --version\n  pisco build <recipe dir> [--input <id>=<path>]... [--yes] [--json] [--files-only] [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]\n  pisco recipe <recipe dir> [--json | --keys]\n  pisco base <base> [--check]\n  pisco install <app | owner/repo/app | @ns/app | <git url>#app | recipe dir | image dir> [--rev <commit>] [--input <id>=<path>]... [--pull] [--yes] [--json]\n  pisco push <image | name> <registry>/<repository>:<tag>\n  pisco pull <registry>/<repository>[:<tag> | @sha256:<digest>] [--as <name>]\n  pisco list\n  pisco remove <name>\n  pisco search [words]\n  pisco source add <@ns> <git url> | remove <@ns> | list\n  pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome | --window] [-- app arguments]\n  pisco open <image | name> [--port <n>] [--browser <name> | --no-browser] [-- app arguments]\n  pisco serve\n  pisco launcher [--port <n>] [--browser <name> | --no-browser]\n  pisco steam [--json]\n  pisco census <image | title.exe> [--recipe <recipe dir> | --from <base> --libraries a,b] [--all]\n  pisco inspect <image> [--files]\n  pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]\n  pisco toolchain [fetch <tool>...]\n  pisco kit <folder> [--bin <folder>] [--host <file>] [--native <folder>] [--launcher <folder>] [--store <folder>]\n  pisco gen imports <guest bits> <lifted dir> <out.c> <runtime sources...> | gen recipe [recipe.json] | gen lifter-options <recipe.json>");
     std::process::exit(2);
 }
 struct Args { pos: Vec<String>, opts: Vec<(String, Option<String>)>, rest: Vec<String> }
@@ -91,7 +92,7 @@ fn main() {
         "toolchain" => toolchain::cmd(&root, &args[1..]),
         "gen" => gen::cmd(&root, &args[1..], &|dll| native::api_table(&root, dll)),
         "page" => page::cmd(&root, &args[1..]),
-        "kit" => { let a = parse(&args[1..], &["bin", "host", "launcher", "store"]); let Some(out) = a.pos.first() else { usage() }; kit::make(&root, Path::new(out), a.get("bin").as_deref(), a.get("host").as_deref(), a.get("launcher").as_deref(), a.get("store").as_deref()) }
+        "kit" => { let a = parse(&args[1..], &["bin", "host", "native", "launcher", "store"]); let Some(out) = a.pos.first() else { usage() }; kit::make(&root, Path::new(out), a.get("bin").as_deref(), a.get("host").as_deref(), a.get("native").as_deref(), a.get("launcher").as_deref(), a.get("store").as_deref()) }
         "build" => { let a = parse(&args[1..], &["source", "out", "cache", "compare", "with", "input"]); let Some(p) = a.pos.first() else { usage() };
             build::build(&root, &build::Opts { recipe: p.into(), lock: a.flag("lock"), files_only: a.flag("files-only"), keep_inputs: false, yes: a.flag("yes"), source: a.get("source"), out: a.get("out"), cache: a.get("cache"), compare: a.get("compare"),
                 with: a.opts.iter().filter(|(n, _)| n == "with" || n == "input").filter_map(|(_, v)| v.as_ref()?.split_once('=').map(|(k, p)| (k.to_string(), PathBuf::from(p)))).collect() }) }
@@ -149,17 +150,27 @@ fn run(root: &Path, a: &Args) -> R<()> {
     let img = oci::open(&image)?;
     // an installed app keeps what it writes in the store (saves/<name>), unless --saves says where
     let saves = a.get("saves").or_else(|| image.starts_with(store::home().join("apps")).then(|| store::home().join("saves").join(img.config["name"].as_str().unwrap_or("app"))));
+    // --window: the native host (docs/native-host.md), in a window of its own
+    let window = a.flag("window");
+    if window {
+        if a.flag("chrome") { return Err("--window and --chrome: one of them".into()); }
+        if !has_screen(&img.config) { return Err(format!("{what}: it draws nothing: it has no use for a window")); }
+        if kit::native(root).is_none() { return Err(format!("--window: {}", kit::NO_NATIVE)); }
+    }
     // Node has no screen: an app that draws runs unseen there. Said to a person (a terminal), not into a test's log
-    if !a.flag("chrome") && a.get("session").is_none() && has_screen(&img.config) && std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+    if !a.flag("chrome") && !window && a.get("session").is_none() && has_screen(&img.config) && std::io::IsTerminal::is_terminal(&std::io::stderr()) {
         build::say(&format!("{0} draws to a screen, and pisco run has none: it runs unseen, with no keyboard. To see and play it: pisco open {what}", img.config["name"].as_str().unwrap_or("it")));
     }
     let script = if a.flag("chrome") { "tools/run-chrome.mjs" } else { "web/run-node.mjs" };
     let asks = kit::asks_steam(&img.config);
     if asks { kit::only_own(root)?; }
-    let (mut cmd, host) = kit::host(root, script)?;
+    let (mut cmd, host) = if window { kit::node(root, script) } else { kit::host(root, script)? };
     // (a page of the headless Chrome's never asks Steam: tools/run-chrome.mjs keeps its options)
     if asks && !a.flag("chrome") { kit::plain(&mut cmd); }
-    cmd.arg(&image).args(&a.rest);
+    // (on the native host an app has the arguments its recipe gives for it, unless some are given here)
+    let own: Vec<String> = img.config["run"]["native"].as_array().filter(|_| window && a.rest.is_empty()).into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
+    cmd.arg(&image).args(&a.rest).args(&own);
+    if window { cmd.env("SW_GPU", "native"); if std::env::var_os("SW_WINDOW").is_none() { cmd.env("SW_WINDOW", "full"); } }
     if let Some(s) = a.get("session") { cmd.env("SW_SESSION", s); }
     if let Some(s) = saves { std::fs::create_dir_all(&s).map_err(|e| format!("{}: {e}", s.display()))?; cmd.env("SW_SAVES", s); }
     let st = cmd.status().map_err(|e| format!("{host}: {e}{}", if host == "node" { " (pisco run needs Node 24: docs/images.md#installing-pisco)" } else { "" }))?;
@@ -234,15 +245,23 @@ fn open(root: &Path, a: &Args) -> R<()> {
 /// Chrome's app mode (a window of its own, no address bar), for the launcher
 fn browse(a: &Args, url: &str, app: bool) -> bool {
     let quiet = |c: &mut Command| c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
-    let system = || quiet(Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }).arg(url));
+    let system = || quiet(&mut if cfg!(windows) { let mut c = Command::new("rundll32"); c.arg("url.dll,FileProtocolHandler").arg(url); c } else { let mut c = Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }); c.arg(url); c });
     let chrome_args: Vec<String> = if app { vec![format!("--app={url}")] } else { vec![url.to_string()] };
     let with = |b: &str| if cfg!(target_os = "macos") { quiet(Command::new("open").args(if app { vec!["-na", b, "--args"] } else { vec!["-a", b] }).args(&chrome_args)) }
         else { Command::new(b).args(&chrome_args).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().is_ok() };
     match a.get("browser").map(|b| b.to_string_lossy().into_owned()) {
         Some(b) if b == "default" => system(),
         Some(b) => with(&b) || { println!("{b} could not be started"); false },
+        None if cfg!(windows) => windows_browsers().iter().any(|b| with(b)) || system(),
         None => (if cfg!(target_os = "macos") { vec!["Google Chrome"] } else { vec!["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"] }).into_iter().any(with) || system(),
     }
+}
+
+/// Chrome and Edge where their installers put them on Windows (neither is on the PATH there)
+fn windows_browsers() -> Vec<String> {
+    ["Google\\Chrome\\Application\\chrome.exe", "Microsoft\\Edge\\Application\\msedge.exe"].iter()
+        .flat_map(|b| ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"].iter().filter_map(move |d| Some(PathBuf::from(std::env::var_os(d)?).join(b))))
+        .filter(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned()).collect()
 }
 
 /// `pisco launcher [--port <n>] [--browser <name> | --no-browser]`: the launcher (launcher/README.md), a page of PISCO
@@ -312,7 +331,7 @@ fn recipe_cmd(a: &Args) -> R<()> {
         "inputs": r.inputs.iter().map(|i| json!({ "id": i.id, "kind": if i.folder { "folder" } else { "file" }, "file": i.file, "files": i.files, "pin": pin(&i.pin), "url": i.urls, "size": i.size, "where": i.where_, "steam": i.steam.as_ref().map(|x| json!({ "app": x.app, "depot": x.depot, "manifest": x.manifest, "path": x.path })),
             "beside": i.beside.iter().map(|b| json!({ "file": b.file, "size": b.size, "sha256": b.sha256 })).collect::<Vec<_>>() })).collect::<Vec<_>>(),
         "run": { "exe": r.exe, "display": r.display, "args": r.args, "pipeline_wait": r.pipeline_wait },
-        "cpu": { "features": r.cpu, "processors": r.processors }, "dll": r.dll, "files": r.files, "quirks": r.quirks_json(), "permissions": { "network": r.network },
+        "cpu": { "features": r.cpu, "processors": r.processors, "ordered": r.ordered.then_some(true) }, "dll": r.dll, "files": r.files, "quirks": r.quirks_json(), "permissions": { "network": r.network },
         "registry": r.registry.iter().map(|v| match &v.data {
             recipe::RegData::Dword(n) => json!({ "key": v.key, "name": v.name, "type": "dword", "value": n }),
             recipe::RegData::Sz(s) => json!({ "key": v.key, "name": v.name, "type": "sz", "value": s }) }).collect::<Vec<_>>(),
@@ -322,6 +341,7 @@ fn recipe_cmd(a: &Args) -> R<()> {
     });
     if let Some(d) = &r.cwd { j["run"]["cwd"] = json!(d); }
     if let Some(a) = r.steam_app { j["run"]["steam_app"] = json!(a); }
+    if let Some(n) = &r.native { j["run"]["native"] = json!(n); }
     println!("{}", serde_json::to_string_pretty(&j).map_err(|e| e.to_string())?);
     Ok(())
 }
@@ -332,6 +352,7 @@ fn recipe_cmd(a: &Args) -> R<()> {
 fn install(root: &Path, a: &Args) -> R<()> {
     let Some(what) = a.pos.first() else { usage() };
     let rev = a.get("rev").map(|p| p.to_string_lossy().into_owned());
+    if oci::is_image(Path::new(what)) { return install_image(Path::new(what)); }
     let found = sources::resolve(root, what, rev.as_deref())?;
     let r = recipe::load_recipe(&found.dir)?;
     let official = !found.third_party && !found.source.starts_with("dir:");
@@ -353,6 +374,18 @@ fn install(root: &Path, a: &Args) -> R<()> {
     let app = store::adopt(&staging, &r.name, &[("org.pisco.source", found.source)])?;
     if r.network { tell(&format!("{}: may be given a network ([permissions] network): no host of this pisco gives one", r.name)); }
     installed(&r.name, &app, &source, &format!("{}: installed in {} (pisco run {})", r.name, app.display(), r.name));
+    Ok(())
+}
+/// An image folder (pisco build --out, here or on another computer of the person's: Windows builds none) copied into the store
+fn install_image(dir: &Path) -> R<()> {
+    let at = dir.canonicalize().map_err(|e| format!("{}: {e}", dir.display()))?;
+    let name = oci::open(&at)?.config["name"].as_str().ok_or(format!("{}: its config has no name", dir.display()))?.to_string();
+    let staging = store::staging(&name)?;
+    let source = format!("image:{}", dir.display());
+    let app = kit::copy_tree(&at, &staging).and_then(|_| store::adopt(&staging, &name, &[("org.pisco.source", source.clone())]));
+    if app.is_err() { let _ = std::fs::remove_dir_all(&staging); }
+    let app = app?;
+    installed(&name, &app, &source, &format!("{name}: installed in {} from the image {} (pisco run {name})", app.display(), dir.display()));
     Ok(())
 }
 /// An official image pulled into the store: <images>/<name>:<version>, the one this pisco's release published
@@ -446,13 +479,15 @@ fn census(root: &Path, a: &Args) -> R<()> {
         let dll_dir = a.get("dll-dir").map(|d| format!("{}=c:/WINDOWS/system32", d.canonicalize().unwrap_or(d.clone()).display()));
         // the recipe's [code] load: DLLs the app loads itself (plugins), lifted with it, so their imports are counted too
         let exe_dir = target.parent().unwrap_or(Path::new(".")).to_path_buf();
-        let loads: Vec<String> = rec.as_ref().map(|r| r.load.iter().map(|l| { let rel = l.replace('\\', "/"); format!("{}={rel}", exe_dir.join(&rel).canonicalize().unwrap_or(exe_dir.join(&rel)).display()) }).collect()).unwrap_or_default();
+        let loads: Vec<String> = rec.as_ref().map(|r| r.load.iter().map(|l| { let (file, name) = recipe::loaded(&r.exe, l)?; let p = exe_dir.join(recipe::from_exe(&r.exe, &file)?); Ok(format!("{}={name}", p.canonicalize().unwrap_or(p).display())) }).collect::<Result<_, String>>()).transpose()?.unwrap_or_default();
         let o = Command::new(&t.lifter).arg(target.canonicalize().map_err(|e| format!("{}: {e}", target.display()))?).arg("app.c").args(builtin.iter().flat_map(|d| ["--builtin", d.as_str()])).args(loads.iter().flat_map(|l| ["--load", l.as_str()]))
             .args(dll_dir.iter().flat_map(|d| ["--dll-dir", d.as_str()])).current_dir(&tmp).output().map_err(|e| e.to_string())?;
         std::fs::write(tmp.join("lifter.log"), [&o.stdout[..], &o.stderr[..]].concat()).map_err(|e| e.to_string())?;
         if !o.status.success() { return Err(format!("the lifter failed: {}", tmp.join("lifter.log").display())); }
         let dir = target.parent().unwrap_or(Path::new("."));
-        let shipped = std::fs::read_dir(dir).map(|d| d.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_ascii_lowercase()).filter(|n| n.ends_with(".dll") && !builtin.contains(n)).collect()).unwrap_or_default();
+        // (the DLLs lifted with it: those beside the exe, and the list's, which may be elsewhere)
+        let listed = loads.iter().filter_map(|l| l.rsplit(['/', '=']).next()).map(str::to_ascii_lowercase);
+        let shipped = std::fs::read_dir(dir).map(|d| d.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_ascii_lowercase()).filter(|n| n.ends_with(".dll") && !builtin.contains(n)).chain(listed).collect()).unwrap_or_default();
         let libs = if let Some(r) = &rec { r.libraries.clone() } else { a.get("libraries").map(|l| l.to_string_lossy().split(',').filter(|s| !s.is_empty()).map(String::from).collect()).unwrap_or_default() };
         let from = rec.as_ref().map(|r| r.from.clone()).or(a.get("from").map(|p| p.to_string_lossy().into_owned())).unwrap_or("base/windows-x86:1".into());
         (build::lifted_imports(&tmp.join("app.c"))?, from, libs, shipped)

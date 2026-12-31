@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The native host's WebGPU (web/gpu/native.mjs): wgpu as a Node add-on. A workspace of its own: nothing else of the
+# repository needs wgpu, and its 200 crates are built only by tools/build-native-gpu.sh.
+[package]
+name = "pisco-native-gpu"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+publish = false
+
+[lib]
+name = "pisco_native_gpu"
+crate-type = ["cdylib"]
+
+[dependencies]
+napi = { version = "3", default-features = false, features = ["napi8", "dyn-symbols", "serde-json"] }
+napi-derive = "3"
+ash = { version = "0.38", default-features = false }
+libloading = "0.8"
+# (wgpu makes and drops lists as long as all the buffers and textures there are for each pass: a fifth of the encoding was Windows' heap)
+mimalloc = { version = "0.1", default-features = false }
+# (wgpu's own, with what makes WGSL of SPIR-V: translate.rs)
+naga = { version = "31", features = ["spv-in", "wgsl-in", "wgsl-out"] }
+pollster = "0.4"
+serde = "1"
+serde_json = "1"
+wgpu = { version = "31", features = ["serde", "naga-ir"] }
+# the window (window.rs): on Linux on X11 (and so XWayland)
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11"] }
+
+# the sound (sound.rs). On Linux cpal is built against ALSA's headers, which a build here does not ask for: none there yet
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+cpal = "0.18.2"
+# a Mac told that a game is played (window.rs)
+[target.'cfg(target_os = "macos")'.dependencies]
+# (nothing of it is used here: wgpu-hal-metal.patch needs its fences, a feature wgpu does not ask for)
+objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLFence"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString", "NSObject"] }
+
+[profile.release]
+opt-level = 3
+panic = "unwind"
+strip = "debuginfo"
+
+[workspace]

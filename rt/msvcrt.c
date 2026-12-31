@@ -715,6 +715,13 @@ IMP(msvcrt, _open) { RET(fd_open(c, GSTR(ARG(0)), (u32)ARG(1))); }   // (name, f
 // (int *descriptor, name, flags, sharing, permission): errno's value, 0 when it opened. Files are never shared out
 IMP(msvcrt, _sopen_s) { if (!ARG(0)) { set_errno(c, 22); RET(22); return; } s64 fd = fd_open(c, GSTR(ARG(1)), (u32)ARG(2)); M32(ARG(0)) = (u32)fd; RET(fd < 0 ? M32(THREAD(c)->teb + TEB_ERRNO) : 0); }
 IMP(msvcrt, _wopen) { char *n = rt_narrow(GWSTR(ARG(0))); RET(fd_open(c, n, (u32)ARG(1))); free(n); }
+// (name, flags, sharing, mode, int *fd, secure): what the UCRT's _wsopen and _wsopen_s call; 0 or the error, which is errno too
+IMP(ucrtbase, _wsopen_dispatch) {
+  if (!ARG(4)) { set_errno(c, 22); RET(22); return; }
+  M32(ARG(4)) = 0xFFFFFFFFu; if (!ARG(0)) { set_errno(c, 22); RET(22); return; }
+  char *n = rt_narrow(GWSTR(ARG(0))); s64 fd = fd_open(c, n, (u32)ARG(1)); free(n);
+  M32(ARG(4)) = (u32)fd; RET(fd < 0 ? M32(THREAD(c)->teb + TEB_ERRNO) : 0);
+}
 IMP(msvcrt, _creat) { RET(fd_open(c, GSTR(ARG(0)), 0x302)); }        // (name, permission): _O_CREAT | _O_TRUNC | _O_RDWR
 // (descriptor): another one for its file, with the same position. As for _dup2, a host's standard descriptor is not
 // duplicated: -1 and EBADF
@@ -847,6 +854,7 @@ IMP(msvcrt, _lseek) {
   *vfs_pos(f) = (u64)(base + off); RET(base + off);
 }
 IMP(msvcrt, _filelength) { VFile *f = fd_file((s32)ARG(0)); if (!f) { set_errno(c, 9); RET(-1); return; } RET(vfs_size(f)); }
+IMP(ucrtbase, _tell) { VFile *f = fd_file((s32)ARG(0)); if (!f) { set_errno(c, 9); RET(-1); return; } RET((u32)*vfs_pos(f)); }
 IMP(msvcrt, _write) {
   s32 fd = (s32)ARG(0);
   if (!fd_file(fd) && (fd < 0 || fd > 2)) { set_errno(c, 9); RET(-1); return; }   // EBADF
