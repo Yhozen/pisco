@@ -252,6 +252,7 @@ void rt_dispatch(Cpu *c, u64 t) {
   if (i >= 0) { if (!(t >> 32)) __atomic_store_n(RT_CALL_ENTRY(t), (u64)(uptr)fn_ptrs[i] << 32 | (u32)t, __ATOMIC_RELAXED); fn_ptrs[i](c); return; }
 #ifdef GUEST_DOS
   if (dos_call_copy(c, t)) return;
+  if (dos_call_made(c, (u32)t)) return;
 #endif
 #if GUEST_BITS == 32 && defined(__wasm__)
   // what is there (code the program made or loaded, or a pointer gone wrong) and the registers, to tell which
@@ -313,7 +314,6 @@ void rt_pc(Cpu *c, u32 pc) {
 // ---- the virtual CPU: what CPUID reports decides which code paths an app takes ----
 void rt_cpuid(Cpu *c) {
   u32 leaf = (u32)R[RAX], sub = (u32)R[RCX], a = 0, b = 0, d = 0, cx = 0;
-  (void)sub;
   switch (leaf) {
   case 0: a = 0xD; b = 0x756E6547; d = 0x49656E69; cx = 0x6C65746E; break; // GenuineIntel
   case 1:
@@ -324,12 +324,22 @@ void rt_cpuid(Cpu *c) {
       d = (f & CPU_FPU ? 1u << 0 : 0) | (f & CPU_TSC ? 1u << 4 : 0) | (f & CPU_CX8 ? 1u << 8 : 0) | (f & CPU_CMOV ? 1u << 15 : 0)
         | (f & CPU_MMX ? 1u << 23 : 0) | (f & CPU_FXSR ? 1u << 24 : 0) | (f & CPU_SSE ? 1u << 25 : 0) | (f & CPU_SSE2 ? 1u << 26 : 0); }
     break;
+  // The caches, those Windows' bases tell of too (rt/kernel32.c proc_caches): 32 KiB of data and of instructions, 256 KiB,
+  // 12 MiB, each in lines of 64 bytes. A size of 0 is no answer a processor gives: the memcpy of Intel's compiler takes
+  // every copy of 64 bytes and more for one larger than the cache then, and jumps by a table past its end
+  case 2: a = 0x76036301; b = 0x00F0B5FF; d = 0x00C30000; break;   // (0xFF: leaf 4 says it)
+  case 4: {
+    static const struct { u32 type, level, ways, sets, how; } k[4] = {{1, 1, 8, 64, 0}, {2, 1, 8, 64, 0}, {3, 2, 4, 1024, 0}, {3, 3, 16, 12288, 6}};   // (type 3: both; how: the third holds the others', and hashes its sets)
+    if (sub < 4) { a = k[sub].type | k[sub].level << 5 | 1u << 8; b = 63 | (k[sub].ways - 1) << 22; cx = k[sub].sets - 1; d = k[sub].how; }
+    break;
+  }
   case 0x80000000: a = 0x80000007; break;
   case 0x80000001: cx = 1u << 0; d = (1u << 11) | (1u << 20) | (1u << 29); break; // LAHF; SYSCALL NX LM
   case 0x80000002: case 0x80000003: case 0x80000004: {
     static const char brand[48] = "pisco virtual CPU (lifted x86-64)";
     const u32 *w = (const u32 *)(brand + 16 * (leaf - 0x80000002)); a = w[0]; b = w[1]; cx = w[2]; d = w[3]; break;
   }
+  case 0x80000006: cx = 256u << 16 | 4u << 12 | 64; break;   // (the second level's KiB, ways and line)
   // the time stamp counter runs at one rate whatever the CPU does (rt_rdtsc: a 3 GHz count of a steady clock):
   // invariant, as Tracy (ezEngine's profiler) checks before it times anything
   case 0x80000007: d = 1u << 8; break;

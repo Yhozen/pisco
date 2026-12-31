@@ -385,8 +385,8 @@ IMP(d3d9, IDirect3DDevice9_GetRenderTargetData) {
   if (!a || !b || a->o.kind != K_SURFACE || b->o.kind != K_SURFACE || !(a->desc.usage & USAGE_RENDERTARGET) || b->desc.pool != POOL_SYSTEMMEM
       || a->desc.width != b->desc.width || a->desc.height != b->desc.height || a->desc.format != b->desc.format || a->desc.multisample) { RET(D3DERR_INVALIDCALL); return; }
   memcpy(b->bits, a->bits, a->size < b->size ? a->size : b->size);   // what a back end without pixels leaves
-  d3d9_gpu_read(a, b->bits, b->pitch); b->dirty++;
-  RET(D3D_OK);
+  int asked = d3d9_gpu_read(a, b->bits, b->pitch); b->dirty++;
+  RET(asked && rt_gpu_lost() ? D3DERR_DEVICELOST : D3D_OK);
 }
 // StretchRect(source, RECT * or null, destination, RECT * or null, filter: none 0, point 1, linear 2): between surfaces
 // of the default pool, onto a render target, or from one off-screen plain surface to another without stretching.
@@ -568,9 +568,9 @@ static u32 create_shader(Cpu *c, u32 kind) {
   if (!ARG(1) || !out) return D3DERR_INVALIDCALL;
   M32(out) = 0;
   u32 v = t[0], major = (v >> 8) & 0xFF;
-  if ((v >> 16) != (kind == K_VERTEXSHADER ? 0xFFFEu : 0xFFFFu) || major < 1 || major > 2) {
+  if ((v >> 16) != (kind == K_VERTEXSHADER ? 0xFFFEu : 0xFFFFu) || major < 1 || major > 3) {
     char name[16]; sm_version_name(v, name, sizeof name);
-    com_unsure("Direct3D 9: Create%sShader of %s: shader model 3 and others are not translated", kind == K_VERTEXSHADER ? "Vertex" : "Pixel", name);
+    com_unsure("Direct3D 9: Create%sShader of %s: no shader model of Direct3D 9", kind == K_VERTEXSHADER ? "Vertex" : "Pixel", name);
     return D3DERR_INVALIDCALL;
   }
   size_t n = sm_length(t, 1u << 16);

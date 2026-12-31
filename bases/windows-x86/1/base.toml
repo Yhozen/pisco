@@ -9,7 +9,7 @@ stability = "stable"
 architecture = "386"     # as OCI names it: 32-bit x86
 os = "windows"
 # the DLLs this base answers for without a library (docs/spec/base.md): tests/run.sh layout checks the list
-provides = ["advapi32.dll", "comctl32.dll", "ddraw.dll", "gdi32.dll", "hid.dll", "imm32.dll", "iphlpapi.dll", "kernel32.dll", "msacm32.dll", "msvcrt.dll", "ntdll.dll", "ole32.dll", "oleaut32.dll", "rpcrt4.dll", "setupapi.dll", "shell32.dll", "ucrtbase.dll", "user32.dll", "userenv.dll", "version.dll", "winmm.dll", "ws2_32.dll", "xinput1_3.dll"]
+provides = ["advapi32.dll", "comctl32.dll", "ddraw.dll", "gdi32.dll", "hid.dll", "imm32.dll", "iphlpapi.dll", "kernel32.dll", "msacm32.dll", "msvcrt.dll", "ntdll.dll", "ole32.dll", "oleaut32.dll", "rpcrt4.dll", "secur32.dll", "setupapi.dll", "shell32.dll", "ucrtbase.dll", "user32.dll", "userenv.dll", "version.dll", "winmm.dll", "ws2_32.dll", "xinput1_3.dll", "xinput9_1_0.dll"]
 
 [cpu]
 # what a recipe without [cpu] gets: every feature the lifter supports
@@ -38,7 +38,7 @@ system32 = 'WINDOWS\system32'
 # ---- libraries: a recipe names the ones its app needs (`libraries = [...]`); the build checks the choice against
 # the app's imports. `sources` leave the core; the DLLs a library answers for are the IMP(dll, ...) in them.
 [libraries.d3d9]
-description = "Direct3D 9 on the GPU ring's explicit records (WebGPU): the fixed-function pipeline; d3d9_sm.c translates vs/ps 1.1 to 2.x to WGSL, not yet drawn with"
+description = "Direct3D 9 on the GPU ring's explicit records (WebGPU): the fixed-function pipeline; d3d9_sm.c translates vs/ps 1.1 to 3.0 to WGSL"
 provides = ["d3d9.dll"]
 
 [libraries.ddraw]
@@ -58,7 +58,7 @@ description = "FMOD Ex (fmodex.dll's System, Sound and Channel methods) on the r
 provides = ["fmodex.dll"]
 
 [libraries.opengl32]
-description = "OpenGL 1.1 and the extensions id Tech 3 and id Tech 4 draw with (multitexture, the combine environment, cube maps, S3TC, buffer objects, ARB vertex and fragment programs, the two-sided stencil test) on the GPU ring's explicit records (WebGPU): the fixed-function stages as WGSL from gl_ffp.c, the programs from gl_arb.c"
+description = "OpenGL 1.1 and the extensions id Tech 3 and id Tech 4 draw with (multitexture, the combine environment, cube maps, S3TC, buffer objects, ARB vertex and fragment programs, the two-sided stencil test), and OpenGL 2.1 with GLSL programs and framebuffer objects, on the GPU ring's explicit records (WebGPU): the fixed-function stages as WGSL from gl_ffp.c, the programs from gl_arb.c and gl_glsl.c"
 provides = ["opengl32.dll"]
 
 [libraries.d3d11]
@@ -68,6 +68,10 @@ provides = ["d3d11.dll", "dxgi.dll"]
 [libraries.dsound]
 description = "DirectSound 8: buffers in guest memory mixed in software into the runtime's mixer, with position notifications (no hardware buffers, no 3D, no capture)"
 provides = ["dsound.dll"]
+
+[libraries.xaudio2]
+description = "XAudio2 2.7 (a COM class: no DLL is imported) on the runtime's mixer: PCM, float and Microsoft's ADPCM, submix voices, the callbacks (no effects, no filters, no xWMA)"
+provides = ["xaudio2_7.dll"]
 
 [libraries.galaxy]
 description = "GOG Galaxy's SDK (Galaxy.dll) as it answers where the GOG Galaxy client is not installed: nobody is signed in, and a sign-in fails"
@@ -89,11 +93,13 @@ sources = ["rt/windows-x86/fmod3.c", "rt/windows-x86/audio_decode.c"]
 [impl.libraries.fmodex]
 sources = ["rt/windows-x86/fmodex.c", "rt/windows-x86/audio_decode.c"]
 [impl.libraries.opengl32]
-sources = ["rt/windows-x86/opengl32.c", "rt/windows-x86/gl_ffp.c", "rt/windows-x86/gl_arb.c"]
+sources = ["rt/windows-x86/opengl32.c", "rt/windows-x86/gl_ffp.c", "rt/windows-x86/gl_arb.c", "rt/windows-x86/opengl21.c", "rt/windows-x86/gl_glsl.c"]
 [impl.libraries.d3d11]
 sources = ["rt/dxgi.c", "rt/private_data.c", "rt/windows/d3d11.c", "rt/windows/dxgi_swapchain.c"]
 [impl.libraries.dsound]
 sources = ["rt/windows/dsound.c"]
+[impl.libraries.xaudio2]
+sources = ["rt/windows-x86/xaudio2_7.c"]
 [impl.libraries.galaxy]
 sources = ["rt/windows-x86/galaxy.c"]
 [impl.libraries.steam]

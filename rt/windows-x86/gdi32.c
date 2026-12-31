@@ -8,7 +8,7 @@
 #include "win32.h"
 #include "font.h"
 
-enum { T_DC = 1, T_BITMAP, T_FONT, T_BRUSH, T_PEN, T_PALETTE };
+enum { T_DC = 1, T_BITMAP, T_FONT, T_BRUSH, T_PEN, T_PALETTE, T_REGION };
 typedef struct {
   u8 type, stock; u32 handle;
   // a bitmap: a DIB section's pixels, or the 1x1 one a new memory DC holds
@@ -18,6 +18,8 @@ typedef struct {
   u8 logfont[60]; FontSize fs;
   // a brush or a pen
   u32 color, style;
+  // a region: rectangles, none over another (left, top, right, bottom)
+  s32 (*boxes)[4]; u32 box_count;
   // a device context
   u32 bitmap, font, brush, pen, text_color, bk_color, bk_mode, text_align, map_mode; s32 x, y;
 } Gdi;
@@ -31,7 +33,12 @@ static Gdi *get(u64 h, int type) {
   return o && (!type || o->type == type) ? o : 0;
 }
 static Gdi *make(int type) {
-  for (unsigned i = 1; i < OBJECTS; i++) if (!objects[i]) { Gdi *o = objects[i] = calloc(1, sizeof *o); o->type = (u8)type; o->handle = FIRST + 4 * i; return o; }
+  // the handles in turn, not the first free one: an app that deletes an object twice, or a region its window took, must not hit a new one
+  static unsigned last;
+  for (unsigned n = 1; n < OBJECTS; n++) {
+    unsigned i = 1 + (last + n - 1) % (OBJECTS - 1); if (objects[i]) continue;
+    Gdi *o = objects[i] = calloc(1, sizeof *o); o->type = (u8)type; o->handle = FIRST + 4 * i; last = i; return o;
+  }
   rt_fatal("gdi32: out of object handles");
 }
 // The face and size a LOGFONT gets: its height (the cell's if positive, the characters' if negative, the default
@@ -56,12 +63,14 @@ u32 gdi_system_brush(u32 color) {
   return o->handle;
 }
 IMP(gdi32, CreateSolidBrush) { Gdi *o = make(T_BRUSH); o->color = (u32)ARG(0) & 0xFFFFFF; RET(o->handle); }
+static void drop(Gdi *o) { free(o->boxes); free(o->bits); objects[(o->handle - FIRST) / 4] = 0; free(o); }
 IMP(gdi32, DeleteObject) {
   Gdi *o = get(ARG(0), 0);
   if (!o || o->type == T_DC) { RET(0); return; }
   if (o->stock) { RET(1); return; }
-  free(o->bits); objects[(o->handle - FIRST) / 4] = 0; free(o); RET(1);
+  drop(o); RET(1);
 }
+int rt_region_taken(u64 h) { Gdi *g = get(h, T_REGION); if (g) drop(g); return g != 0; }   // SetWindowRgn: the region is the system's from then on (user32.c)
 
 // ---- device contexts: only memory ones (there is no screen to draw on with GDI) ----
 IMP(gdi32, CreateCompatibleDC) {
@@ -535,6 +544,37 @@ IMP(gdi32, SetDeviceGammaRamp) { RET(0); }
 IMP(gdi32, CreateDCA) { RET(0x01000000u); }   // the screen's DC ("DISPLAY")
 IMP(gdi32, CreateDCW) { RET(0x01000000u); }
 IMP(gdi32, GetICMProfileW) { RET(0); }        // the screen has no colour profile of its own
+// ---- regions: a window's shape, which the page does not show. One rectangle, and what combining gives ----
+static void region_box(Gdi *g, s32 l, s32 t, s32 r, s32 b) { if (l >= r || t >= b) return; g->boxes = realloc(g->boxes, (g->box_count + 1) * sizeof *g->boxes); s32 v[4] = {l, t, r, b}; memcpy(g->boxes[g->box_count++], v, 16); }
+IMP(gdi32, CreateRectRgn) { Gdi *g = make(T_REGION); s32 l = (s32)ARG(0), t = (s32)ARG(1), r = (s32)ARG(2), b = (s32)ARG(3); region_box(g, l < r ? l : r, t < b ? t : b, l < r ? r : l, t < b ? b : t); RET(g->handle); }
+// what is left of a region when this rectangle is taken away
+static void region_less(Gdi *g, const s32 *k) {
+  Gdi out = {0};
+  for (u32 i = 0; i < g->box_count; i++) {
+    s32 b[4]; memcpy(b, g->boxes[i], 16);
+    if (b[0] >= k[2] || b[2] <= k[0] || b[1] >= k[3] || b[3] <= k[1]) { region_box(&out, b[0], b[1], b[2], b[3]); continue; }
+    s32 t = b[1] > k[1] ? b[1] : k[1], d = b[3] < k[3] ? b[3] : k[3];
+    region_box(&out, b[0], b[1], b[2], t); region_box(&out, b[0], t, k[0], d); region_box(&out, k[2], t, b[2], d); region_box(&out, b[0], d, b[2], b[3]);
+  }
+  free(g->boxes); g->boxes = out.boxes; g->box_count = out.box_count;
+}
+IMP(gdi32, CombineRgn) { // (result, a, b, RGN_AND 1 / OR 2 / XOR 3 / DIFF 4 / COPY 5): the result's kind (NULLREGION 1, SIMPLEREGION 2, COMPLEXREGION 3), or ERROR (0)
+  Gdi *to = get(ARG(0), T_REGION), *a = get(ARG(1), T_REGION), *b = get(ARG(2), T_REGION), out = {0}; u32 mode = (u32)ARG(3);
+  if (!to || !a || mode < 1 || mode > 5 || (mode != 5 && !b)) { SET_LAST_ERROR(6); RET(0); return; }
+  if (mode == 1) { for (u32 i = 0; i < a->box_count; i++) for (u32 k = 0; k < b->box_count; k++) { const s32 *p = a->boxes[i], *q = b->boxes[k]; region_box(&out, p[0] > q[0] ? p[0] : q[0], p[1] > q[1] ? p[1] : q[1], p[2] < q[2] ? p[2] : q[2], p[3] < q[3] ? p[3] : q[3]); } }
+  else {
+    for (u32 i = 0; i < a->box_count; i++) region_box(&out, a->boxes[i][0], a->boxes[i][1], a->boxes[i][2], a->boxes[i][3]);
+    if (mode != 5) for (u32 k = 0; k < b->box_count; k++) region_less(&out, b->boxes[k]);   // a without b
+    if (mode == 2) for (u32 k = 0; k < b->box_count; k++) region_box(&out, b->boxes[k][0], b->boxes[k][1], b->boxes[k][2], b->boxes[k][3]);
+    if (mode == 3) { Gdi rest = {0}; for (u32 k = 0; k < b->box_count; k++) region_box(&rest, b->boxes[k][0], b->boxes[k][1], b->boxes[k][2], b->boxes[k][3]);
+                     for (u32 i = 0; i < a->box_count; i++) region_less(&rest, a->boxes[i]);
+                     for (u32 i = 0; i < rest.box_count; i++) region_box(&out, rest.boxes[i][0], rest.boxes[i][1], rest.boxes[i][2], rest.boxes[i][3]); free(rest.boxes); }
+  }
+  free(to->boxes); to->boxes = out.boxes; to->box_count = out.box_count;
+  // (several that fill one rectangle are one: Windows says SIMPLEREGION)
+  s32 all[4] = {0}; s64 filled = 0; for (u32 i = 0; i < out.box_count; i++) { const s32 *p = out.boxes[i]; filled += (s64)(p[2] - p[0]) * (p[3] - p[1]); for (int k = 0; k < 4; k++) if (!i || (k < 2 ? p[k] < all[k] : p[k] > all[k])) all[k] = p[k]; }
+  RET(!out.box_count ? 1 : filled == (s64)(all[2] - all[0]) * (all[3] - all[1]) ? 2 : 3);
+}
 IMP(gdi32, StretchBlt) { RET(1); }            // a DC that is not a memory DC's bitmap: nothing kept to stretch
 IMP(gdi32, Rectangle) { RET(1); }
 IMP(gdi32, SetROP2) { RET(13); }              // the old mix mode: R2_COPYPEN

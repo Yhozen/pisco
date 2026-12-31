@@ -112,11 +112,14 @@ s/^\[registry\]/[quirks]\nheap_fil = 1\n[registry]/|heap_fil: not a quirk
 s/^\[registry\]/[code]\nload = ["D:\\\\x.dll"]\n[registry]/|code.load: D:
 s/^\[registry\]/[code]\nload = ["C:\\\\x\\\\..\\\\y.dll"]\n[registry]/|a file's whole path
 s/^\[registry\]/[quirks]\nvsync = "on"\n[registry]/|quirks.vsync: "forced"
+s/^\[registry\]/[quirks]\nopengl = "3.0"\n[registry]/|quirks.opengl: "2.1"
+s/^\[registry\]/[quirks]\nopengl = "2.1"\n[registry]/; s#"base/windows-x86:1"#"base/linux-x64:1"#; /^display = /d|\[quirks\] opengl: for base/windows-x86
 s/^\[registry\]/[quirks]\nlongest_frame = 0\n[registry]/|quirks.longest_frame: milliseconds, 1 to 1000
 s/^\[registry\]/[quirks]\npool_work_first = 1001\n[registry]/|quirks.pool_work_first: milliseconds, 1 to 1000
 s/^\[registry\]/[quirks]\npool_work_first = 100\n[registry]/; s#"base/windows-x86:1"#"base/linux-x64:1"#; /^display = /d|pool_work_first: for the Windows bases
 s/^\[registry\]/[quirks]\none_processor = 1\n[registry]/|quirks.one_processor: true
 s/^\[registry\]/[quirks]\none_processor = true\n[registry]/; s#"base/windows-x86:1"#"base/linux-x64:1"#; /^display = /d|one_processor: for base/windows-x86
+s/^\[registry\]/[quirks]\nticks_at_once = 5\n[registry]/|ticks_at_once: for base/dos
 s/^\[registry\]/[quirks]\nlongest_frame = 100\n[registry]/; s#"base/windows-x86:1"#"base/linux-x64:1"#; /^display = /d|longest_frame: for the Windows bases
 s/^display = "1024x768"/display = "1024x768@0"/|a refresh of 1 to 1000 Hz
 s/^display = "1024x768"/display = "1024x768 60Hz"/|<width>x<height>@<hz>
