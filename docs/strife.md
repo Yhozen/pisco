@@ -126,7 +126,8 @@ end: the picture stood still, 348 s after the page was opened, and so in Node wi
 - **The threads.** The engine asks for S2's servers, whose names are not found, and asks again at once: some 15 times a second in the
   match. Each look-up is a thread, and a 32-bit app's ended threads kept their stacks of 1 MiB: 262 more stacks for 265
   look-ups between two reports. They are used again now ([memory.md](memory.md#who-may-grow-the-memory-2026-12-21)). After 6,765 look-ups the memory was
-  what it had been after a minute of the match, but for the game's own blocks, which grow by about 2 MiB in 1,000 frames.
+  what it had been after a minute of the match, but for the game's own blocks, which grow by about 2 MiB in 1,000 frames. A longer run, with the hero
+  fighting and other work on the computer, held 1,377 MiB after 22 minutes and 12,589 look-ups.
 
 ## Not known
 
