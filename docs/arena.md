@@ -77,8 +77,8 @@ runtime's Sound Blaster does too (at about 16 Hz).
 
 Daggerfall gets some of these changes: the sound card's, the clock's interrupt, a file search that asks for volume
 labels among others (it finds files now), a file made with a name that ends in `\` (an error now), and a wait for a
-key, which turns interrupts on. It was not run again with
-them.
+key, which turns interrupts on. It was run again with
+them ([daggerfall.md](daggerfall.md)).
 
 ## Checks
 
