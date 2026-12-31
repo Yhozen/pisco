@@ -1,5 +1,6 @@
 ---
 title: Daggerfall's inventory opens, and its player walks backwards and sideways
+video: daggerfall-video-2026-12-31
 ---
 
 Two things that stopped a player of [Daggerfall](docs/daggerfall.md) work now.

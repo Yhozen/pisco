@@ -1,5 +1,6 @@
 ---
 title: Hammerwatch is taken from Steam's own folder
+video: hammerwatch-video-2026-12-31
 ---
 
 Hammerwatch's recipe asked for a zip that only one person had. It now takes the game where Steam installed it, like the
