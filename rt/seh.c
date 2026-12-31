@@ -110,11 +110,14 @@ static u64 virtual_unwind(u32 type, u64 pc, u64 fe, u64 ctx, u64 *handler_data, 
   }
   if (flags & UNW_FLAG_CHAININFO) {
     u64 chained = info + 4 + 2ull * ((count + 1) & ~1u);
-    u64 dummy;
-    return virtual_unwind(type, ib + M32(chained), chained, ctx, handler_data, &dummy) , 0;
+    // the function's own record goes on from here: the address is past its prologue, so all of its codes are undone, and its
+    // handler is this part's too. The frame is this part's, unless the function has a frame register
+    u64 whole; u64 h = virtual_unwind(type, pc, chained, ctx, handler_data, &whole);
+    if (M8(ib + M32(chained + 8) + 3) & 15) *establisher = whole;
+    return h;
   }
   if (!machframe) { u64 *rsp = gpr(ctx, 4); M64(ctx + CX_RIP) = M64(*rsp); *rsp += 8; }
-  if ((flags & type) && !(flags & UNW_FLAG_CHAININFO)) {
+  if (flags & type) {
     u64 h = info + 4 + 2ull * ((count + 1) & ~1u);
     if (handler_data) *handler_data = h + 4;
     return ib + M32(h);
@@ -297,6 +300,13 @@ static void unwind_to(Cpu *c, u64 target, u64 target_ip, u64 rec, u64 retval, u6
     if (est == target) {
       // stop at the target frame: its own context, as it was before unwinding it
       M64(frame + CX_RAX) = retval; M64(frame + CX_RIP) = target_ip;
+      // STATUS_LONGJUMP (the longjmp of a C runtime inside the exe): the registers are those setjmp saved, in the _JUMP_BUFFER
+      // that ExceptionInformation[0] points to (rt/msvcrt.c rt_save_jmp has its places)
+      if (M32(rec + ER_CODE) == 0x80000026u && M32(rec + ER_NPARAMS) >= 1) {
+        static const u8 kept[] = {3, 4, 5, 6, 7, 12, 13, 14, 15};   // rbx, rsp, rbp, rsi, rdi, r12 to r15: in the buffer from +8 in this order
+        u64 b = M64(rec + ER_INFO); for (int i = 0; i < 9; i++) *gpr(frame, kept[i]) = M64(b + 8 + 8 * (u64)i);
+        memcpy((void *)GP(frame + CX_XMM0 + 96), (void *)GP(b + 96), 160); M32(frame + CX_MXCSR) = M32(b + 88); c->fcw = M16(b + 92);
+      }
       M32(rec + ER_FLAGS) &= ~(EH_UNWINDING | EH_TARGET_UNWIND);
       // STATUS_UNWIND_CONSOLIDATE (MSVC's C++ catch: vcruntime's __CxxCallCatchBlock): once the frames are
       // unwound, the callback in ExceptionInformation[0] runs the catch block and returns where to resume

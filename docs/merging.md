@@ -168,6 +168,7 @@ What tests/gates.json says (`node tools/gate.mjs --table`; `tests/run.sh gates` 
 | `fixtures/opengl64/**`, `tests/gfx/opengl64.sh` | fast | `opengl64` |
 | `tests/gfx/gl-glsl64.sh`, `tests/gfx/gl-glsl64.c` | fast | `glglsl64` |
 | `fixtures/sdl64/**`, `tests/sdl64.sh` | fast | `sdl64` |
+| `fixtures/longjmp64/**`, `tests/longjmp64.sh` | fast | `longjmp64` |
 | `fixtures/dxbc/**`, `tests/dxbcdiff.sh`, `tests/dxbccompare.mjs` | fast | `dxbcdiff` |
 | `tests/gdi/**` | fast | `gdi` |
 | `tests/d3dreflect.c` | fast | `d3dreflect` |
