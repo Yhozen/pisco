@@ -142,6 +142,7 @@ What tests/gates.json says (`node tools/gate.mjs --table`; `tests/run.sh gates` 
 | `tests/rawinput.sh` | fast | `rawinput` |
 | `fixtures/rawinput/**` | fast | `rawinput`, `steer` |
 | `fixtures/smallcalls/**`, `tests/smallcalls.sh` | fast | `smallcalls` |
+| `fixtures/codepages/**`, `tests/codepages.sh` | fast | `codepages` |
 | `tests/steer.sh` | fast | `steer` |
 | `tests/chrome-ends.sh` | fast | `chromeends` |
 | `fixtures/clockthreads/**`, `tests/clockthreads.sh` | fast | `clockthreads` |

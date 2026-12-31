@@ -75,6 +75,7 @@
     { "gate": "fast", "paths": ["tests/rawinput.sh"], "steps": "rawinput" },
     { "gate": "fast", "paths": ["fixtures/rawinput/**"], "steps": "rawinput steer" },
     { "gate": "fast", "paths": ["fixtures/smallcalls/**", "tests/smallcalls.sh"], "steps": "smallcalls" },
+    { "gate": "fast", "paths": ["fixtures/codepages/**", "tests/codepages.sh"], "steps": "codepages" },
     { "gate": "fast", "paths": ["tests/steer.sh"], "steps": "steer" },
     { "gate": "fast", "paths": ["tests/chrome-ends.sh"], "steps": "chromeends" },
     { "gate": "fast", "paths": ["fixtures/clockthreads/**", "tests/clockthreads.sh"], "steps": "clockthreads" },
