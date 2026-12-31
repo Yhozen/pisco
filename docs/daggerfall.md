@@ -86,7 +86,7 @@ province, race, gender, class, name, face, stats, skills, reflexes, then the int
 | Main menu, keyboard, in Chrome | yes (headless Chrome, WebGPU page): S starts a new game |
 | Character creation | yes, all of it, in Node and in Chrome (the same session, the same frames) |
 | The first dungeon | Privateer's Hold: lit and textured walls, floor, the HUD and compass; walking and turning. Node and Chrome match the DOSBox oracle |
-| Playing on | in headless Chrome (2026-12-31): doors, torches and lit walls through several rooms and corridors, stairs, the automap, a fight with a giant bat (hits given and taken, and a death with its film). No picture was wrong and nothing stopped |
+| Playing on | in headless Chrome (2026-12-31): doors, torches and lit walls through several rooms and corridors, stairs, the automap, a fight with a giant bat (hits given and taken, and a death with its film). No fault was seen in the pictures, and nothing stopped |
 | Saving and loading | yes, in Chrome: a game saved in the dungeon loads after the page is loaded again, and from the game's own menu |
 | Sound | digital effects through the lifted HMI Sound Blaster driver (the intro's, the dungeon's), and the dungeon's FM music through the lifted HMI MIDI driver into an OPL3, in Node and in Chrome (the same spectrogram). The intro and main menu play no music, as on DOSBox |
 
@@ -98,10 +98,10 @@ Chrome, at 60 frames a second on the virtual clock (`SW_CLOCK=16667`).
 - **The inventory** (F6) stops the app. The game writes a routine that scales a picture, as code of its own making in
   memory it allocated, and calls it. No lifted code matches it, and the log says "indirect call or jump to ..., which
   is no lifted function".
-- **Walking backwards and sideways, and blows with the mouse.** The game draws as many frames as it can and works out
-  each step from the frame's time. When frames are short, a step forward is 1 unit, and one backwards is 1 * 255 / 256,
-  rounded down to 0. A blow is a mouse movement within one frame, so a slow stroke does nothing and a fast one strikes.
-  Nothing caps the game's frame rate yet.
+- **Walking backwards and sideways, and blows with the mouse.** The keys for backwards and sideways move nothing, and
+  a slow stroke of the mouse does nothing, while one within a frame strikes. The likely cause, from the game's code: it
+  draws as many frames as it can and works out each step from the frame's time. A step of 1 unit backwards is
+  1 * 255 / 256, rounded down to 0; forward it stays 1. Nothing caps the frame rate yet, and a lower one was not tried.
 
 ## Sound
 
