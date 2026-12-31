@@ -528,7 +528,8 @@ export const GamePageNoDeps = Html.component({
                   );
               }),
             ),
-          given.some(({ row }) => row !== undefined) &&
+          // (with a file of theirs still to give, Steam alone is not enough: the terminal's line below says the rest)
+          given.every(({ row }) => row !== undefined) &&
             h.p
               .class("m-0 text-sm text-ink-2")
               .children(

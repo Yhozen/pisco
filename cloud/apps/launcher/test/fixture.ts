@@ -131,6 +131,18 @@ export const abbey: CatalogueApp = {
   ],
 };
 
+// The same, with a file of the person's that Steam does not ship: Strife's and Super Hexagon's kind.
+export const chapel: CatalogueApp = {
+  ...temple,
+  name: "chapel",
+  title: "Chapel",
+  install: "pisco install chapel",
+  inputs: [
+    ...temple.inputs,
+    { id: "redist", kind: "folder", file: "redist", how: "yours", sha256: ["34".repeat(32)], size: null },
+  ],
+};
+
 // A row of GET /v1/steam: Steam has the input here, or not. `without`: it has the game here, but not this part of it.
 export const inSteam = (app: string, input: string, has: "found" | "none" | "without"): SteamApp => ({
   app,
