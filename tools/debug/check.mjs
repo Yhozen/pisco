@@ -2,20 +2,21 @@
 // tools/debug/check.mjs: a program run many times, right each time it prints the expected lines and ends with 0 (a kit's check,
 // docs/debug-runs.md#a-kit).
 //   node tools/debug/check.mjs --expect <file> [--times <n>] [--lines <pattern>] [--most <seconds>] <program> [arguments]
-// Of what the program prints (its output and its errors), the lines the pattern finds are compared with the file's; without a
-// pattern, every line. What it prints goes on as it is. After each time a line says right or wrong, and the last line how many
+// Of what the program prints, the lines the pattern finds are compared with the file's; without a pattern, every line: those of
+// its output first, then those of its errors, each in the order they came (the two come through two pipes, and are in no order
+// with each other). What it prints goes on as it is. After each time a line says right or wrong, and the last line how many
 // were right. --most: a time that takes longer is ended, and is wrong. Ends with 0 when all were right, with 1 when not, with 127
 // when the program did not start.
 import { spawn } from 'node:child_process'; import fs from 'node:fs'; import { fileURLToPath } from 'node:url';
 
-export const linesOf = (text, pattern = null) => text.split(/\r?\n/).filter((l) => l && (!pattern || pattern.test(l))).join('\n');
+export const linesOf = (text, pattern = null) => text.replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l && (!pattern || pattern.test(l))).join('\n');
 // One time: { code, signal, text }, { failed } when it did not start, late: true when it was ended
 export function once(command, { most = 0, out = process.stdout, err = process.stderr, env = process.env } = {}) {
   return new Promise((done) => {
-    let text = '', late = false; const c = spawn(command[0], command.slice(1), { stdio: ['ignore', 'pipe', 'pipe'], env });
+    let late = false; const text = { 1: '', 2: '' }, c = spawn(command[0], command.slice(1), { stdio: ['ignore', 'pipe', 'pipe'], env });
     const t = most ? setTimeout(() => { late = true; c.kill('SIGKILL'); }, most * 1000) : null;
-    c.stdout.setEncoding('utf8').on('data', (s) => { text += s; out.write(s); }); c.stderr.setEncoding('utf8').on('data', (s) => { text += s; err.write(s); });
-    c.on('error', (e) => { clearTimeout(t); done({ failed: e.message }); }); c.on('close', (code, signal) => { clearTimeout(t); done({ code, signal, text, late }); });
+    c.stdout.setEncoding('utf8').on('data', (s) => { text[1] += s; out.write(s); }); c.stderr.setEncoding('utf8').on('data', (s) => { text[2] += s; err.write(s); });
+    c.on('error', (e) => { clearTimeout(t); done({ failed: e.message }); }); c.on('close', (code, signal) => { clearTimeout(t); done({ code, signal, text: `${text[1]}\n${text[2]}`, late }); });
   });
 }
 export async function check({ times = 1, expected, pattern = null, most = 0, command, say = (s) => console.log(s), run = once }) {

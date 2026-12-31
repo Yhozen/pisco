@@ -4,7 +4,7 @@
 // listens on this computer alone, and who else reaches it is the tailnet's to say (`tailscale serve`). It only adds: a file that is
 // there stays as it was. A run is kept as its sender has it, <runs>/<run>/files/ and <run>/samples/, which tools/debug-run.mjs reads.
 // Two answers are its own: 421 to a name that is not this computer's or a tailnet's, 403 to a page of another address.
-import fs from 'node:fs'; import http from 'node:http'; import path from 'node:path'; import crypto from 'node:crypto';
+import fs from 'node:fs'; import http from 'node:http'; import path from 'node:path'; import crypto from 'node:crypto'; import { pipeline } from 'node:stream';
 import { MOST, placeOf } from '../../web/debug/names.js';
 
 const text = (res, status, line, headers = {}) => { res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', ...headers }); res.end(`${line}\n`); };
@@ -24,7 +24,7 @@ export const beside = ({ kits, say = () => {} }) => (req, res, pathname) => {
   if (pathname === '/') { text(res, 200, 'pisco debug collector: ready'); return true; }
   const kit = /^\/kits\/([a-z0-9][a-z0-9.-]{0,95}\.tgz)$/.exec(pathname)?.[1]; let size = null; try { if (kit) size = fs.statSync(path.join(kits, kit)).size; } catch {} if (size === null) return false;
   res.writeHead(200, { 'content-type': 'application/gzip', 'content-length': size, 'cache-control': 'no-store' });
-  if (req.method === 'HEAD') res.end(); else { say(`debug: ${kit} is fetched`); fs.createReadStream(path.join(kits, kit)).on('error', () => res.destroy()).pipe(res); }
+  if (req.method === 'HEAD') res.end(); else { say(`debug: ${kit} is fetched`); pipeline(fs.createReadStream(path.join(kits, kit)), res, () => {}); }   // (whoever fetches it may go away: the file is closed then)
   return true;
 };
 

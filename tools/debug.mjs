@@ -22,13 +22,17 @@
 // collect:  --kits <folder>     the kits it hands out at /kits/<archive> (default: out/debug-kits)
 // kit:      --for <system>-<arch>   the computer it is for (default: this one's; win32-x64, darwin-arm64, linux-x64, ...)
 //           --out <folder>      where it is made (default: out/debug-kits)
-//           --node none | <program>   without a Node of its own (that computer's runs it), or with that one; --addon <file>: the add-on
+//           --node none | <program>   without a Node of its own (that computer's runs it), or with that one
+//           --addon <file>      the native host's add-on for that computer (default: target/native-gpu's)
+// Each takes its own options and says so of another's.
 // The app's own settings are the environment's, as for web/run-node.mjs (SW_WINDOW=full, SW_ENVIRON, ...). Without a place the run
 // is kept and nothing is sent.
 // It ends as its work did. run: with the app's own code (1 when a signal ended it, 127 when it did not start); a run that could
 // not be sent does not change that. A signal is the app's: at a terminal a Ctrl-C reaches the app on its own, elsewhere it is passed
-// on; the launcher stays for the run's end. It also stays while a program the app left behind has the app's output open. send: 0 when nothing is left to send, 1 when a file was refused or is left. 2: what was asked
-// for cannot be done as it was written.
+// on; the launcher stays for the run's end. It also stays while a program the app left behind has the app's output open.
+// send: 0 when nothing is left to send, 1 when a file was refused or is left. steps: 0 when every step was as it should be, 1 when
+// one was not, or a signal stopped them. kit: 0 when it is made, 1 when it could not be (a download, the disk, an add-on that is
+// not built). 2, for each: what was asked for cannot be done as it was written.
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import { FIRST, LAST, runName } from '../web/debug/names.js'; import { tagsOf } from '../web/gpu/debug-run.mjs'; import { plain, said } from './debug-run.mjs';
 import { beside, collector } from './debug/collect.mjs'; import { added, launch, marked } from './debug/launch.mjs'; import { answered, away, meantOf, placeAt, placesOf, runsIn, sendRun } from './debug/send.mjs';
@@ -40,12 +44,16 @@ const say = (s) => process.stderr.write(`${String(s).split('\n').map(plain).join
 const home = process.env.PISCO_HOME || path.join(os.homedir(), '.pisco'), mine = (p) => p.replace(/^~(?=$|[\\/])/, os.homedir());
 const [verb, ...argv] = process.argv.slice(2), o = { to: [], tag: [], mark: [], add: [], host: [], rest: [] };
 const takes = { '--to': 1, '--key': 1, '--places': 1, '--runs': 1, '--tag': 1, '--note': 1, '--mark': 1, '--add': 1, '--most': 1, '--from-mark': 1, '--to-mark': 1, '--last': 1, '--port': 1, '--host': 1, '--kits': 1, '--for': 1, '--out': 1, '--node': 1, '--addon': 1, '--outside': 0 };
+// (what each takes: an option of another is said, not passed over)
+const FOR = { run: ['to', 'key', 'places', 'runs', 'tag', 'note', 'mark', 'add', 'most', 'from-mark', 'to-mark', 'last', 'outside'], send: ['to', 'key', 'places', 'runs'], collect: ['to', 'key', 'places', 'runs', 'port', 'host', 'kits'], steps: ['to', 'key', 'places', 'runs'], kit: ['to', 'for', 'out', 'node', 'addon'] };
 const usage = 'node tools/debug.mjs run [options] <image> [arguments] | run --outside [options] <program> [arguments] | send [options] [<folder>...] | collect [--port <n>] [options]\n  | steps [options] <steps.json> [a step\'s name...] | kit [--for <system>-<arch>] [--to <url>] <steps.json>\n(the options: the head of tools/debug.mjs)';
 if (!['run', 'send', 'collect', 'steps', 'kit'].includes(verb)) stop(usage);
 // (options come before the app: what follows it is the app's)
 while (argv.length) {
   const a = argv.shift(); if (!Object.hasOwn(takes, a)) { if (a.startsWith('--')) stop(`debug: no option ${a} (the options: the head of tools/debug.mjs)`); o.rest = [a, ...argv]; break; }
   const v = takes[a] ? argv.shift() ?? stop(`${a} needs a value`) : true, k = a.slice(2);
+  if (verb === 'kit' && ['key', 'places'].includes(k)) stop('debug: a kit carries no key: --to <url> alone, the address of a collector');
+  if (!FOR[verb].includes(k)) stop(`debug: ${verb} has no option ${a} (it has ${FOR[verb].map((x) => `--${x}`).join(', ')})`);
   if (k === 'to') o.to.push({ url: v, key: null }); else if (k === 'key') (o.to.at(-1) ?? stop('--key comes after its --to')).key = mine(v); else if (Array.isArray(o[k])) o[k].push(v); else o[k] = v;
 }
 let places = [];
@@ -128,13 +136,18 @@ if (verb === 'run' && o.rest.length) {
   });
 } else if (verb === 'steps' && o.rest.length) {
   const runs = path.resolve(o.runs ?? path.join(home, 'debug-runs')); let r;
+  const option = o.rest.slice(1).find((x) => x.startsWith('--')); if (option) stop(`debug: ${option} comes before the steps file`);
   try { r = await runSteps({ plan: planOf(o.rest[0]), runs, places, only: o.rest.slice(1), say }); } catch (e) { stop(`debug: ${e.message}`); }
   say(`debug: the runs are in ${runs}; read them where they were sent with: node tools/debug-run.mjs --tag session=${r.session} <the collector's folder>`);
-  process.exit(r.results.every((x) => x.ok) ? 0 : 1);
-} else if (verb === 'kit' && o.rest.length === 1) {
-  if (o.to.some((t) => t.key) || o.places) stop('debug: a kit carries no key: --to <url> alone, the address of a collector');
-  const { makeKit } = await import('./debug/kit.mjs'); let k;
-  try { k = await makeKit({ plan: planOf(o.rest[0]), ...(o.for ? { target: o.for } : {}), out: path.resolve(o.out ?? 'out/debug-kits'), node: o.node ?? 'own', addon: o.addon ?? null, to: o.to.map((t) => t.url), say }); } catch (e) { stop(`debug: ${e.message}`, 1); }
+  // (programs the steps left behind still print into this one: it stays for them, as `run` does)
+  if (r.lingering.length && !r.stopped) { say('debug: a program a step started still has its output open: this stays until that one ends (the runs are whole; a Ctrl-C leaves)'); await Promise.all(r.lingering); }
+  process.exit(r.results.every((x) => x.ok) && !r.stopped ? 0 : 1);
+} else if (verb === 'kit' && o.rest.length) {
+  if (o.rest.length > 1) stop(o.rest.slice(1).some((x) => x.startsWith('--')) ? `debug: ${o.rest.slice(1).find((x) => x.startsWith('--'))} comes before the steps file` : 'debug: a kit is made of one steps file');
+  const { makeKit, TARGETS } = await import('./debug/kit.mjs'); let k, plan;
+  if (o.for && !Object.hasOwn(TARGETS, o.for)) stop(`debug: --for ${o.for}: ${Object.keys(TARGETS).join(', ')}`);
+  try { plan = planOf(o.rest[0]); for (const t of o.to) placeAt(t.url); } catch (e) { stop(`debug: ${e.message}`); }
+  try { k = await makeKit({ plan, ...(o.for ? { target: o.for } : {}), out: path.resolve(o.out ?? 'out/debug-kits'), node: o.node ?? 'own', addon: o.addon ?? null, to: o.to.map((t) => t.url), say }); } catch (e) { stop(`debug: ${e.message}`, 1); }
   const mb = (n) => `${(n / 2 ** 20).toFixed(1)} MiB`; say(`debug: the kit is ${k.archive} (${mb(k.bytes)}; ${mb(k.whole)} unpacked, in ${k.dir})`);
   if (k.lines.length) { say('debug: with a collector running here (node tools/debug.mjs collect), on the other computer:'); for (const l of k.lines) console.log(l); } else say('debug: without --to it sends nowhere: its runs stay in its folder');
 } else stop(usage);

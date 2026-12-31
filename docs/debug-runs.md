@@ -140,8 +140,9 @@ When a run's end has come, the collector prints what the run says, as `tools/deb
 
 ## A kit
 
-A test for another computer, as one archive: a Mac with other hardware, a PC with another GPU. Nothing is installed there, and
-everything stays in the kit's folder.
+A test for another computer, as one archive: a Mac with other hardware, a PC with another GPU. Nothing is installed there: its
+runs, and what a step writes in `{temp}`, stay in the kit's folder (`runs/`). Node keeps what it compiled of the hosts in the
+system's temporary folder, as for any program it runs.
 
 ```sh
 node tools/debug.mjs collect                                                          # this computer takes the runs, and hands the kit out
@@ -158,17 +159,21 @@ curl.exe -fo horizon-win32-x64.tgz https://.../kits/horizon-win32-x64.tgz; tar -
 `curl` and `tar` leave no mark of a download on the files, so macOS asks nothing. No Docker: a container has no Metal.
 
 **What it carries:** the Node that runs it (`packaging/toolchain.lock` names it by its sha256; fetched once into `~/tools/node`),
-the hosts (`web/`), the native host's add-on for that computer with the libraries beside it (`tools/build-native-gpu.sh [windows]`
-builds it), the launcher, the steps of that system, and what they name of what the steps file holds. `--node none`: the other
-computer's own Node runs it (24 or later). A kit carries no key: it sends to the collector whose address `--to` gives, which
-passes the runs on.
+the hosts (`web/`), the native host's add-on for that computer with the libraries it loads from beside it
+(`tools/build-native-gpu.sh [windows]` builds it; `--addon <file>` names another, of any name), the launcher, the steps of that
+system, and what they name of what the steps file holds. `--node none`: the other computer's own Node runs it (24 or later);
+`--node <program>`: that one, without Node's notice, which goes only with the lock's. A kit carries no key: it sends to the
+collector whose address `--to` gives, which passes the runs on.
+
+A folder is carried with the links in it, as long as they point inside it (a Mac's app is full of those). A link that points out
+of the folder, or at nothing, is refused when the kit is made: a kit carries files. The archive does not name who made it.
 
 **The steps file** says what to run, in order. Each step is a debug run of its own, tagged `kit`, `session` and `step`:
 
 ```json
 { "name": "horizon",
   "holds": { "image": "out/images/horizon", "check": "out/vulkan/wasm-vkrays/app.wasm", "check-exe": "out/vulkan/game/vkrays.exe",
-             "expected": "fixtures/vulkan/rays-expected.txt" },
+             "expected": "fixtures/vulkan/rays-expected.txt", "game": "../horizon/build/windows" },
   "steps": [
     { "name": "rays test", "check": ["{check}", "{check-exe}"], "expect": "{expected}", "lines": "^vkrays: ", "times": 20, "most": 60 },
     { "name": "forest", "run": ["{image}", "--benchmark", "forest"], "each": { "rays": ["1", "0", "0", "1"] },
@@ -185,19 +190,23 @@ passes the runs on.
 | `"outside": [...]` | a program of that computer: the real game, to compare with. `"cwd"`: the folder it runs in |
 | `"each": { "<word>": [...] }` | the step once for each value, in that order: `{<word>}` is the value, and a tag of the run |
 | `"on"` | only on those systems: `darwin`, `win32`, `linux` |
-| `"tags"`, `"marks"`, `"add"` | as `--tag`, `--mark` and `--add` |
+| `"tags"`, `"marks"`, `"add"` | as `--tag`, `--mark` and `--add`. A path of `"add"` may begin with `~`, the person's own folder. What `"copies"` put there keeps its age: of a folder a step adds, only a file the step itself wrote is taken |
 | `"env"`, `"environ"` | the environment of the host or the program; the app's own (`SW_ENVIRON`) |
-| `"most"` | seconds: it is ended when it takes longer (of a check, each time) |
+| `"most"` | seconds: it is ended when it takes longer (of a check, each time), with every program it started |
 | `"part": { "to-mark": "report", "last": 12 }` | the part of a run its figures are read of, as `--from-mark`, `--to-mark` and `--last` |
 | `"copies": { "<a place in {temp}>": "<from>" }` | put there before it starts: a game's settings, in a home of its own |
 
 `"holds"` names the files and folders the steps need, from the steps file's folder: `{<word>}` in a step is where the kit has it.
-`{temp}` is a folder made for one run and removed after it. What is wrong in a steps file is said when the kit is made, not on the
-other computer. `node tools/debug.mjs steps <steps.json> [a step's name...]` runs the steps here, without a kit.
+`{temp}` is a folder made for one run (in `runs/.temp/`) and removed after it. What is wrong in a steps file is said when the kit
+is made, not on the other computer: also an app, an `"expect"` or a `"copies"` that is a path of this computer and no `{word}` of
+`"holds"`, which the other computer would not have. A program of the other computer (`"outside"`) is named as it is there.
+`node tools/debug.mjs steps <steps.json> [a step's name...]` runs the steps here, without a kit.
 
 On the other computer `run` goes through the steps and says of each whether it was as it should be: an app that ended with 0 in
-its time and left every file the step adds, a check with every time right. `run "<a step's name>"` runs that step alone. `send` sends what could not be sent. Where
-the runs came, a session is read by its tag:
+its time and left every file the step adds, a check with every time right. It ends with 0 when all were. `run "<a step's name>"`
+runs that step alone. A Ctrl-C ends the step that runs, and the steps after it do not run. A collector that gives no answer is
+waited for once, ten seconds: the steps after that one keep their runs in the kit, and `send` sends them when it answers again.
+Where the runs came, a session is read by its tag:
 
 ```sh
 node tools/debug-run.mjs --tag session=20261231-051234 out/debug-collected

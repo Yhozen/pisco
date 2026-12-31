@@ -50,7 +50,11 @@ function marksOf(marks) {
 // that have each of them
 export function runsOf(folders, tags = {}) {
   const began = (d) => { try { const s = JSON.parse(fs.readFileSync(path.join(d, 'files', 'start.json'), 'utf8')); return s.format === 'pisco-debug-run' ? s : null; } catch { return null; } };
-  const all = folders.flatMap((d) => (began(d) ? [d] : fs.readdirSync(d).map((n) => path.join(d, n)).filter(began).sort((a, b) => String(began(a).began).localeCompare(String(began(b).began)))));
+  const all = folders.flatMap((d) => {
+    if (began(d)) return [d]; let names; try { names = fs.readdirSync(d); } catch (e) { throw new Error(`${d}: ${e.code === 'ENOENT' ? 'it is not there' : e.code === 'ENOTDIR' ? 'no folder' : e.message}`); }
+    const inside = names.map((n) => path.join(d, n)).filter(began).sort((a, b) => String(began(a).began).localeCompare(String(began(b).began))); if (!inside.length) throw new Error(`${d}: no debug run (files/start.json), and none in it`);
+    return inside;
+  });
   return all.filter((d) => Object.entries(tags).every(([k, v]) => began(d).tags?.[k] === v));
 }
 // What a run says, in lines. Without a range, of the part its launcher was told the figures are of (tools/debug.mjs run --to-mark)
@@ -85,5 +89,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   for (const [x, y] of [['from', 'fromMark'], ['to', 'toMark'], ['last', 'from'], ['last', 'fromMark']]) if (range[x] !== undefined && range[y] !== undefined) { console.error(`--${x} and --${y.replace('Mark', '-mark')}: one of the two`); process.exit(2); }
   if (['from', 'to', 'last'].some((k) => range[k] !== undefined && !Number.isFinite(range[k]))) usage();
   if (!folders.length || ['from', 'to', 'last'].some((k) => k in range && !(range[k] >= 0))) usage();
-  try { const runs = runsOf(folders, tags); if (!runs.length) throw new Error('no debug run there'); for (const folder of runs) for (const line of said(folder, range)) console.log(line); } catch (e) { console.error(plain(e.message)); process.exit(1); }
+  try { const runs = runsOf(folders, tags); if (!runs.length) throw new Error('no run there has those tags'); for (const folder of runs) for (const line of said(folder, range)) console.log(line); } catch (e) { console.error(plain(e.message)); process.exit(1); }
 }
