@@ -56,6 +56,7 @@ These have run by scripts only, most of them without a graphics card, so their s
 | [Thief Gold](docs/thief-gold.md) (1999) | Direct3D 6 | into its first mission |
 | [NAM](docs/nam.md) (1998) | DOS, VESA | its first level, a save and a load |
 | [POSTAL](docs/postal.md) (1997) | SDL 2, Direct3D 9 | its menus and first level, a save and a load |
+| [Duke Nukem 3D: Atomic Edition](docs/duke-nukem-3d.md) (1996), the DOS game in Megaton Edition | DOS, VESA | its first level, a save and a load |
 | [Daggerfall](docs/daggerfall.md) (1996) | DOS, VGA | a new character, into the first dungeon |
 | [The Elder Scrolls: Arena](docs/arena.md) (1994) | DOS in real mode, VGA | a new character, into the first dungeon; a save and a load |
 

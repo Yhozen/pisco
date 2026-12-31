@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "Duke Nukem 3D: Atomic Edition"
+year = 1996
+maker = "3D Realms"
+publisher = "3D Realms"
+blurb = "The 1996 shooter's DOS program, from your own copy of the Megaton Edition on Steam."
+about = """
+A first-person shooter of 1996, in its Atomic Edition: four episodes.
+
+This is the original DOS game that Duke Nukem 3D: Megaton Edition ships beside its own newer engine, which needs
+Steam's client and does not run here. Its program is compiled ahead of time to run in a browser.
+"""
+devices = ["keyboard", "mouse"]
+
+[get.folder]
+how = "gameroot/classic in the folder of Duke Nukem 3D: Megaton Edition from Steam (app 225140), your own copy"
+page = "https://store.steampowered.com/app/225140/"
+
+# How the launcher draws its title card (docs/spec/catalogue.md#card): a gradient, the title's ink and type, a motif.
+[card]
+colours = ["#5a1408", "#140504"]
+ink = "#ffb02e"
+motif = "stripes"
+face = "wide"
