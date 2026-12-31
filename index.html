@@ -427,6 +427,17 @@ call with two comparisons, <code>g(a &lt; b, c &gt; d)</code>, are written corre
 message. Hammerwatch's shaders use none of them.</p>
 <p>When there is no Chrome, <code>tools/run-chrome.mjs</code> says so in one line and removes the profile it had made.</p>
 
+<h3>Windows text that is no UTF-8 keeps its letters <span class="d">2026-12-27</span><span class="tag">PR #689</span></h3>
+<p>Faults in how a Windows program's text becomes UTF-16, and back:</p>
+<ul>
+<li>A letter that is no UTF-8 took the one to three letters after it with it. In text that is said to be UTF-8 each break is now one replacement character (U+FFFD), as on Windows, and what follows stays. Text that is right reads as before.</li>
+<li>A 64-bit program's old text, one byte a letter, keeps its accents and what follows them.</li>
+<li>A program that asks whether a text is UTF-8 is now told when it is not. It was always told yes.</li>
+<li>Half of a surrogate pair took the letter after it with it on the way to UTF-8. It is now one replacement character.</li>
+<li>In a 32-bit program, for a letter an old code page lacks the program gets the character it asked for in its place, and is told that one was lost. A buffer that is too short is filled before the call fails.</li>
+</ul>
+<p>A test program's lines are checked on Windows itself, as a 32-bit and as a 64-bit program.</p>
+
 <h3>The mouse pointer of a 32-bit Windows game is drawn <span class="d">2026-12-27</span><span class="tag">PR #611</span></h3>
 <p>A browser hides its own pointer while a page has the mouse. For 64-bit Windows games the page draws one in its place.
 A 32-bit game that shows Windows' pointer had none, and you could not see where you point. The page now draws an arrow
