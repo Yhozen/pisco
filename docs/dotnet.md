@@ -91,6 +91,11 @@ tools/setup-toolchain.sh dotnet     # the C# compiler, for the test only (Linux 
 tests/run.sh dotnet                 # fixtures/dotnet-hello, compiled for .NET Framework 4: in Node and Chrome
 ```
 
+CI runs this step in every full gate and in a fast one whose files it covers ([merging.md](merging.md)), and on `main`
+after a merge; it installs the SDK for it. The SDK and Mono are checked by the sha256 in `packaging/toolchain.lock`,
+.NET Framework 4's reference assemblies (NuGet) by `fixtures/dotnet-hello/packages.lock.json`. Hammerwatch's own step needs
+the game, so it runs on a developer's machine only.
+
 `tests/dotnet-glsl.c` runs the shader translator alone. `fixtures/dotnet-hello` checks files, XML, hashes (the RFCs' vectors), numbers and delegates, then draws 30
 frames. The picture was checked by eye against what the program asks for, and its hash is what the test compares from then on.
 There is no oracle yet: nothing was compared with Windows' own .NET Framework or with Wine.

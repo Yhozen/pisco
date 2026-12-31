@@ -45,6 +45,7 @@
 #   clang-wasm  clang and lld for WebAssembly (wasm32-wasip1), one module built from wasi-sdk 34's LLVM by
 #          tools/build-clang-wasm.sh, in ~/tools/clang-wasm-<sha>     the page's builder (docs/building-in-the-page.md),
 #                                                          tools/clang-wasm/check.sh
+#   wasi-archive  wasi-sdk's archive itself, kept in ~/tools/archives          tests/store.sh, which serves it to pisco
 #   bun-all  Bun 1.4.5 for each of the four machines a release is for   tools/build-host.sh, cross-compiling them on one
 #          (needs unzip)
 # Environment: TOOLS (default ~/tools), DEPS (default ~/scratch/deps)
@@ -65,6 +66,15 @@ fetch() { local url sum mirror; url=$(lock "$1" "$2" url); sum=$(lock "$1" "$2" 
     url=$mirror; echo "fetching $url"; curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o "$3" "$url"; fi
   local got; got=$( (command -v sha256sum > /dev/null && sha256sum "$3" || shasum -a 256 "$3") | cut -d' ' -f1)
   [ "$got" = "$sum" ] || { echo "$url: sha256 $got, packaging/toolchain.lock says $sum: refused" >&2; rm -f "$3"; exit 1; }; }
+# keep <tool> <key> <file>: the file, kept as it is fetched. One that is there (a cache's, say) is checked again, and
+# fetched again when it is not the lock's
+keep() { local got
+  if [ -f "$3" ]; then
+    got=$( (command -v sha256sum > /dev/null && sha256sum "$3" || shasum -a 256 "$3") | cut -d' ' -f1)
+    [ "$got" = "$(lock "$1" "$2" sha256)" ] && { echo "have $3"; return; }
+    echo "$3: sha256 $got is not packaging/toolchain.lock's: fetched again"
+  fi
+  mkdir -p "$(dirname "$3")"; fetch "$1" "$2" "$3.part"; mv -f "$3.part" "$3"; }
 # untar <tool> <key> [folder under $T]: the archive unpacked, its folder (the lock's dir) put there
 untar() { local dir; dir=$(lock "$1" "$2" dir); local to=${3:-$dir}
   [ -d "$T/$to" ] && { echo "have $T/$to"; return; }
@@ -122,12 +132,12 @@ for step in ${*:-wasi mingw rust naga spirv dxil wine dxc upx reuse stella atari
   atari800) A800_DIR=$T/atari800 "$root/tools/oracle-atari800/setup.sh" ;;
   stella) "$T/ale-venv/bin/python" -c 'import ale_py' 2> /dev/null && echo "have ale-py" || { python3 -m venv "$T/ale-venv"; "$T/ale-venv/bin/pip" install -q ale-py==0.12.1; } ;;
   wasi)  untar wasi-sdk "$HOST" ;;
+  wasi-archive) url=$(lock wasi-sdk "$HOST" url); keep wasi-sdk "$HOST" "$T/archives/${url##*/}" ;;
   clang-wasm)
     # (one file for every machine, kept as it is, and its licences beside it)
     dir=$(lock clang-wasm wasm32-wasip1 dir); url=$(lock clang-wasm wasm32-wasip1 url); f=$T/$dir/${url##*/}
     lic=$(lock clang-wasm license url); l=$T/$dir/${lic##*/}
-    if [ -f "$f" ]; then echo "have $f"; else mkdir -p "$T/$dir"; fetch clang-wasm wasm32-wasip1 "$f.part"; mv "$f.part" "$f"; fi
-    [ -f "$l" ] || { fetch clang-wasm license "$l.part"; mv "$l.part" "$l"; } ;;
+    keep clang-wasm wasm32-wasip1 "$f"; keep clang-wasm license "$l" ;;
   mingw) untar llvm-mingw x86_64-linux ;;
   dxc-linux) [ -x "$T/dxc-linux/bin/dxc" ] && echo "have $T/dxc-linux" || untar dxc x86_64-linux dxc-linux ;;
   rust)  rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc wasm32-wasip1 ;;
