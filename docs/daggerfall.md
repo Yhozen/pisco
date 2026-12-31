@@ -93,15 +93,44 @@ province, race, gender, class, name, face, stats, skills, reflexes, then the int
 A full run from the main menu to walking in the dungeon takes about 6 minutes in Node and about 8 in headless
 Chrome, at 60 frames a second on the virtual clock (`SW_CLOCK=16667`).
 
-### What does not work yet
+### Code the game makes: the inventory
 
-- **The inventory** (F6) stops the app. The game writes a routine that scales a picture, as code of its own making in
-  memory it allocated, and calls it. No lifted code matches it, and the log says "indirect call or jump to ..., which
-  is no lifted function".
-- **Walking backwards and sideways, and blows with the mouse.** The keys for backwards and sideways move nothing, and
-  a slow stroke of the mouse does nothing, while one within a frame strikes. In the game's code a step backwards is `step * 255 / 256`, rounded down, and one forwards
-  `step * 255 / 220`: a step of 1 unit becomes 0 backwards and stays 1 forwards. Why the step is so small here is not
-  known. The virtual clock (`SW_CLOCK=16667`) does not change it.
+The inventory (F6) draws each item's picture scaled to its place. For that the game writes a routine, in memory it
+allocated, that draws one row: for each column a `mov al,[esi+n]`, a test for 0 (nothing is drawn) and for 255, a
+look-up in a table, and stores of as many bytes as the column is wide, with a `ret` at the end. It then calls the
+routine once a row. No lifted code can match it: how many columns there are and how wide they are depend on the picture.
+
+`dos_call_made` (`rt/dos/blob.c`) carries out such a routine itself. It knows the forms Daggerfall's generator writes
+and no others. It is tried where the program calls an address that has no lifted code, and only if the first bytes are
+that `mov`, or a `ret` alone: the generator leaves out a column of no width, so a row can be empty. An instruction it
+does not know stops the app, and the log says where. `tests/run.sh dos` has both cases.
+
+### The speed of the game
+
+The game sets the timer to 140 Hz, draws a picture as soon as a tick has come, and moves everything by the ticks since
+the last picture, in whole units. A PC of 1996 needed many ticks for a picture. Here one takes less than a tick, so the
+game drew 140 pictures a second and moved by 0 or 1 unit in each. That made it slow: forwards 0 or 1 unit, and
+backwards nothing at all, because a step backwards is `step * 255 / 256`, rounded down.
+
+The recipe's quirk `ticks_at_once = 3` ([dos.md](spec/platforms/dos.md#the-timer)) has the ticks come three together: 47
+pictures a second, 21 ms each. Measured in headless Chrome from one saved game, in the game's own units: the arrow held
+0.7 s for forwards and backwards, 0.3 s for sideways (Ctrl with Left or Right), each twice or more, with the character's
+SPEED at 59 and set to 20.
+
+| ticks at once | pictures a second | forwards, SPEED 59 / 20 | backwards, 59 / 20 | sideways, 59 / 20 |
+|---|---|---|---|---|
+| 1 (no quirk) | 140 | 92 / 92 | 0 / 0 | 0 / 0 |
+| 2 | 70 | 95 / 95 | 49 / 50 | 21 / 21 |
+| **3** | 47 | 126 / 97 | 99 / 64 | 42 / 29 |
+| 4 | 35 | 123 / 98 | 100 / 73 | 42 / 31 |
+| 5 | 28 | 154 / 93 | 118 / 78 | 53 / 33 |
+
+With 2 he walks every way, but a step is still one unit: a fast character is no faster than a slow one, and backwards is
+half of forwards. 3 is the smallest number with which SPEED counts. More makes him a little faster and the picture less
+smooth.
+
+The quirk does nothing for a blow. A stroke of the mouse strikes if it is fast: 200 pixels in 80 ms struck 3 times of 3
+with each of the five numbers, in 160 ms and slower never, in 120 ms once of 3 (with 5, never).
 
 ## Sound
 

@@ -13,6 +13,7 @@
 #include "dos.h"
 #include "input.h"
 
+extern const int rt_ticks_at_once;   // recipe.gen.c: 1 without the quirk
 FarPtr dos_pm_vec[256];
 u32 dos_real_vec[256];
 int dos_if = 1;
@@ -165,8 +166,10 @@ void dos_poll(Cpu *c) {
   dos_vga_frame_due();
   if (!dos_if || in_irq) return;
   double per = tick_us();
-  if (now - last_tick_us > 200000) last_tick_us = now - (u64)(per * 2);   // far behind (a load, a breakpoint): do not catch up for ever
-  if (!(pic_mask & 1) && now >= last_tick_us + (u64)per) {
+  if (now - last_tick_us > 200000 + (u64)(per * (rt_ticks_at_once - 1))) last_tick_us = now - (u64)(per * 2);   // far behind (a load, a breakpoint): do not catch up for ever
+  // (a recipe's quirk ticks_at_once: so many come together, when the last of them is due. A program that draws a picture
+  // for each tick it sees draws so many fewer, and its clock stays right)
+  if (now >= last_tick_us + (u64)(per * rt_ticks_at_once)) for (int k = 0; k < rt_ticks_at_once && !(pic_mask & 1) && dos_if && !in_irq; k++) {
     last_tick_us += (u64)per; dos_ticks++;
     dos_call_vector(c, 8);
   }
@@ -193,7 +196,7 @@ void dos_poll(Cpu *c) {
 }
 void rt_hlt(Cpu *c) {
   // waits for the next interrupt: the next tick
-  if (!rt_clock_virtual()) { u64 next = last_tick_us + (u64)tick_us(), now = rt_uptime_us(); if (rtc_on() && rtc_last_us && rtc_last_us + (u64)rtc_us() < next) next = rtc_last_us + (u64)rtc_us(); if (next > now && next - now < 100000) { struct timespec t = {0, (long)(next - now) * 1000}; nanosleep(&t, 0); } }
+  if (!rt_clock_virtual()) { u64 next = last_tick_us + (u64)(tick_us() * rt_ticks_at_once), now = rt_uptime_us(); if (rtc_on() && rtc_last_us && rtc_last_us + (u64)rtc_us() < next) next = rtc_last_us + (u64)rtc_us(); if (next > now) { struct timespec t = {0, (long)(next - now < 100000 ? next - now : 100000) * 1000}; nanosleep(&t, 0); } }
   dos_poll(c);
 }
 
