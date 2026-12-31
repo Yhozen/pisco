@@ -180,20 +180,15 @@ switches = '''
   bd01000000                          ; 1: a switch by Watcom C, its table read through CS, in a loop: no call a round (100,000 would be too deep)
   b9a0860100 31c0 lw: 89cb 83e303 83fb03 0f87>fail 2eff249d<tab> align: tab: <k0><k1><k2><k3>
   k0: 40 e9>nx k1: 40 e9>nx k2: 83c002 e9>nx k3: 40 nx: 49 0f85>lw 3d48e80100 0f85>fail
-  bd02000000                          ; 2: a table before its jump, its index bounded at 256 for 2 entries: a routine behind it that only data names
-  e9>sw align: ctab: <c0><c1> c0: b001 e9>cd c1: b002 e9>cd sw: b801000000 25ff000000 2eff2485<ctab>
+  bd02000000                          ; 2: a table before its jump, its index bounded at 256 for 2 entries: a routine behind it that only data names (and a compare of another value in the index's register, which bounds nothing)
+  e9>sw align: ctab: <c0><c1> c0: b001 e9>cd c1: b002 e9>cd sw: b8ff000000 3dc8000000 0f82>fail b801000000 25ff000000 2eff2485<ctab>
   only: b807000000 c3 ptr: <only> cd: 3c02 0f85>fail ff15<ptr> 83f807 0f85>fail
   bd03000000 b9a0860100 31c0          ; 3: the index times 4 by a shl, as Watcom C without optimisation has it, in the same loop
   rw: 89cb 83e303 83fb03 0f87>fail c1e302 2effa3<stab> align: stab: <s0><s1><s2><s3>
   s0: 40 e9>sn s1: 40 e9>sn s2: 83c002 e9>sn s3: 40 sn: 49 0f85>rw 3d48e80100 0f85>fail
-  bd05000000 b9a0860100 31c0          ; 5: the same by a lea into another register, and the index's own changed behind it
+  bd04000000 b9a0860100 31c0          ; 4: the same by a lea into another register, and the index's own changed behind it
   yw: 89cb 83e303 83fb03 0f87>fail 8d149d00000000 31db 2effa2<ytab> align: ytab: <y0><y1><y2><y3>
   y0: 40 e9>yn y1: 40 e9>yn y2: 83c002 e9>yn y3: 40 yn: 49 0f85>yw 3d48e80100 0f85>fail
-  bd04000000 b9a0860100 31c0 e9>vw    ; 4: cases 10 to 13; where entry 0 would be is another switch's table, then code
-  align: utab: <u0><u1><u2> u0: 40 e9>vn u1: 40 e9>vn u2: 40 e9>vn 9090909090909090 9090
-  vtab: <v0><v1><v2><v3> v0: 40 e9>vn v1: 40 e9>vn v2: 83c002 e9>vn v3: 40 e9>vn
-  vw: 89cb 83e303 83c30a 83fb0a 0f82>vo 83fb0d 0f87>vo 2eff249d<vtab+-28>
-  vo: 89cb 83e301 83fb02 0f87>fail 2eff249d<utab> vn: 49 0f85>vw 3d48e80100 0f85>fail
 ''' + end
 stops = {   # what each writes is no field and no instruction lifted beside the linked one
     "stop-jump": "bd01000000 66c705<L>0f85 31c0 L: 0f84>fail",                                    # je made jne

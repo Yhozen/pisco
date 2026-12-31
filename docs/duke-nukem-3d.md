@@ -58,7 +58,7 @@ Most of this came with NAM. Only the first point is this game's own.
   round of a loop went one call deeper, and the scene before the fourth episode ended with "Maximum call stack size
   exceeded" in Chrome. The 4 may also come from a `shl` or a `lea` before the jump. The table is read like any other now,
   and ends where the program's fixups end (`crates/lifter/src/main.rs`, `table_index`, `jump_tables32`). Where the lifter does
-  not find an indirect jump's targets it stays a call by address, and a long loop through it can still end so: none in this
+  not find a `switch`'s targets it stays a call by address, and a long loop through it can still end so: none in this
   game, 1 in NAM, 15 in Daggerfall (4 of them in HMI's sound drivers).
 - **A stack of its own** in the sound interrupt's handler: `mov ss`, `mov esp`, on a selector with a base.
 - **VESA.** VBE 2.0 with a linear frame buffer, 640x400 to 1280x1024 at 256 colours (`rt/dos/vbe.c`).

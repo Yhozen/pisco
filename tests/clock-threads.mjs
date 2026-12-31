@@ -16,6 +16,11 @@ if (isMainThread) {
   const said = [a(), b(), appClock(1000, null, at(0))(), ahead(), a(), b(), behind()]; t += 0.02; said.push(a(), b(), ahead(), behind(), b());
   const want = [7005, 7005, 7000, 2007000, 7005, 7005, 2000, 7025, 7025, 2007020, 2020, 7025];
   if (String(said) !== String(want)) fail(`clocks apart said ${said}, not ${want}`);
+  // a thread put to sleep for 2 ms as it reads its clock, while another tells a later time: it is not astray, and stays at
+  // the word (web/clock.mjs reads the word before the clock; the other way round it would leave)
+  { let t = 1, nap = 0; const words = clockWords(), a = appClock(0, words, { timeOrigin: 0, now: () => t + 0.005 });
+    const b = appClock(0, words, { timeOrigin: 0, now: () => { const x = t; if (nap) { t += nap; nap = 0; a(); } return x; } });
+    a(); b(); nap = 2; b(); const one = a(), two = b(); if (two !== one) fail(`a thread that slept as it read its clock left the others: told ${two} after ${one}`); }
   let origins = 0; const counted = appClock(0, null, { get timeOrigin() { origins++; return 0; }, now: () => 1 }); counted(); counted();
   if (origins !== 1) fail(`timeOrigin was read ${origins} times`);
   let refused = false; try { pageClock(0, undefined); } catch { refused = true; } if (!refused) fail('a thread of the page without the shared words was not refused');
