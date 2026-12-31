@@ -13,12 +13,12 @@ import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath }
 // it is bin/pisco-host, and the program lies beside it
 function helper() {
   const here = path.dirname(fileURLToPath(import.meta.url)), own = path.basename(process.execPath).startsWith('pisco-host') ? [path.dirname(process.execPath)] : [];
-  return [...own, path.join(here, '../bin'), path.join(here, '../target/release')].map((d) => path.join(d, 'pisco-steam')).find((p) => fs.existsSync(p)) || null;
+  return [...own, path.join(here, '../bin'), path.join(here, '../target/release')].map((d) => path.join(d, `pisco-steam${process.platform === 'win32' ? '.exe' : ''}`)).find((p) => fs.existsSync(p)) || null;
 }
 // { accepted, why }: asked anew at each call
 export function askSteam(app) {
   const p = helper(); if (!p) return { accepted: false, why: 'no pisco-steam here (cargo build --release -p pisco makes it)' };
-  const r = spawnSync(p, [String(app)], { env: {}, stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8', timeout: 20000, killSignal: 'SIGKILL' });
+  const r = spawnSync(p, [String(app)], { env: {}, stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8', timeout: 20000, windowsHide: true, killSignal: 'SIGKILL' });
   const last = (r.stdout || '').replace(/\n+$/, '').split('\n').pop(), no = `pisco-steam: no ${app}: `;
   if (r.status === 0 && !r.error && last === `pisco-steam: accepted ${app}`) return { accepted: true, why: null };
   return { accepted: false, why: r.status !== 0 && last.startsWith(no) ? last.slice(no.length) : r.error?.code === 'ETIMEDOUT' ? 'Steam did not answer in time' : 'no answer from Steam' };
