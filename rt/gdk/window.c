@@ -168,9 +168,8 @@ IMP(user32, DispatchMessageW) { u64 m = ARG(0); RET(M32(m + 8) == 0x12 ? 0 : sen
 IMP(user32, DispatchMessageA) { u64 m = ARG(0); RET(M32(m + 8) == 0x12 ? 0 : send(c, M64(m), M32(m + 8), M64(m + 16), M64(m + 24))); }
 IMP(user32, PostQuitMessage) { post(THREAD(c)->id, 0, 0x12, (u32)ARG(0), 0, 0); } // WM_QUIT
 // (thread id, message, wParam, lParam): a message with no window. ERROR_INVALID_THREAD_ID for no thread
-Object *rt_thread_object(u32 id);   // rt/process.c
 static u64 post_thread(Cpu *c) {
-  if (!rt_thread_object((u32)ARG(0))) { SET_LAST_ERROR(1444); return 0; }
+  if (!rt_thread_known((u32)ARG(0))) { SET_LAST_ERROR(1444); return 0; }
   post((u32)ARG(0), 0, (u32)ARG(1), ARG(2), ARG(3), 0); return 1;
 }
 IMP(user32, PostThreadMessageW) { RET(post_thread(c)); }

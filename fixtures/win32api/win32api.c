@@ -79,7 +79,7 @@ W32(u32) GetMessagePos(void); W32(int) GetCursorPos(s32 *); W32(u32) GetDoubleCl
 W32(void *) CreateBitmap(int, int, u32, u32, const void *); W32(void *) CreateIconIndirect(void *); W32(int) K32GetProcessMemoryInfo(void *, void *, u32);
 // whole path names, a version resource, modules by name
 W32(u32) GetFullPathNameA(const char *, u32, char *, char **); W32(u32) GetFullPathNameW(const u16 *, u32, u16 *, u16 **);
-W32(void *) CreateFileMappingA(void *, void *, u32, u32, u32, const char *); W32(void *) MapViewOfFile(void *, u32, u32, u32, u32); W32(int) UnmapViewOfFile(const void *); W32(int) GetExitCodeThread(void *, u32 *);
+W32(void *) CreateFileMappingA(void *, void *, u32, u32, u32, const char *); W32(void *) MapViewOfFile(void *, u32, u32, u32, u32); W32(int) MoveFileA(const char *, const char *); W32(int) UnmapViewOfFile(const void *); W32(int) GetExitCodeThread(void *, u32 *);
 W32(void *) CreateFileA(const char *, u32, u32, void *, u32, u32, void *); W32(int) DeleteFileA(const char *);
 W32(u32) GetFileVersionInfoSizeA(const char *, u32 *); W32(int) GetFileVersionInfoA(const char *, u32, u32, void *); W32(int) VerQueryValueA(const void *, const char *, void **, u32 *);
 W32(u32) GetModuleFileNameA(void *, char *, u32); W32(void *) LoadLibraryA(const char *); W32(void *) GetProcAddress(void *, const char *);
@@ -691,7 +691,13 @@ static void large_mapping(void) {
   f = CreateFileA("large.bin", 0x80000000, 1, 0, 3, 0, 0); m = CreateFileMappingA(f, 0, 8, 0, 0, 0);   // PAGE_WRITECOPY: what is written is the view's own
   char *w = MapViewOfFile(m, 1, 0, 0, 4096), *r = MapViewOfFile(m, 4, 0, 0, 4096); w[0] = 'M'; P("written in a view's own copy: '%c' there, '%c' in another view\n", w[0], r[0]); UnmapViewOfFile(w); UnmapViewOfFile(r);
   SetLastError(0); void *no = MapViewOfFile(m, 4, 0, 4096, 4096); u32 e = GetLastError(); SetLastError(0); void *past = MapViewOfFile(m, 4, 0, 80 * MB, 65536);
-  P("a view from 4096 on: %d error %u; one that goes past the end: %d error %u\n", no != 0, e, past != 0, GetLastError()); CloseHandle(m); CloseHandle(f); DeleteFileA("large.bin");
+  P("a view from 4096 on: %d error %u; one that goes past the end: %d error %u\n", no != 0, e, past != 0, GetLastError()); CloseHandle(m);
+  long long pos; char eight[9] = "--------"; SetFilePointerEx(f, 0, 0, 0); ReadFile(f, eight, 8, &n, 0); m = CreateFileMappingA(f, 0, 2, 0, 0, 0); a = MapViewOfFile(m, 4, 0, 5 * MB, 65536); b = MapViewOfFile(m, 4, 0, 5 * MB, 65536); SetFilePointerEx(f, 0, &pos, 1);
+  P("a view is made between two reads of the file: read \"%s\", the file stands at %lld\n", eight, pos); UnmapViewOfFile(a); P("of two views alike one is unmapped, the other is there %d\n", b[100] == 'm' && b[105] == '1'); UnmapViewOfFile(b); CloseHandle(f);
+  SetLastError(0); int removed = DeleteFileA("large.bin"); e = GetLastError(); SetLastError(0); void *empty = CreateFileA("large.bin", 0x40000000, 0, 0, 2, 0, 0);
+  P("a mapped file deleted by its name: %d error %u; made empty: %d error %u\n", removed, e, empty != (void *)-1, GetLastError());
+  int moved = MoveFileA("large.bin", "moved.bin"); c = MapViewOfFile(m, 4, 0, 64 * MB, 0); P("renamed: %d; a view made after it is right %d\n", moved, c && c[0] == 'm' && c[5] == '2'); UnmapViewOfFile(c); CloseHandle(m);
+  P("with no view and no handle left it is deleted: %d\n", DeleteFileA("moved.bin"));
 }
 
 // Code that writes over its own instructions: a displacement, an immediate and a shift's count are placeholders until

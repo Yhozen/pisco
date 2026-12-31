@@ -553,8 +553,11 @@ u32 rt_handle_count(void) { u32 n = 0; pthread_mutex_lock(&rt_wait_lock); for (u
 __attribute__((weak)) void rt_port_closed(Object *port);
 __attribute__((weak)) void rt_port_file_closed(Object *file);
 __attribute__((weak)) void rt_port_held(Object *port, int held);
+static void thread_unheld(Thread *t);
 void rt_object_drop(Object *o) {   // (rt_wait_lock held)
-  if (--o->refs == 0 && o->type != OBJ_THREAD) { if (o->type == OBJ_FILE) { extern void rt_file_closed(Object *); rt_file_closed(o); if (rt_port_file_closed && o->fd != -2) rt_port_file_closed(o); }   // (-2: a folder's search, files.c)
+  if (--o->refs) return;
+  if (o->type == OBJ_THREAD) thread_unheld(o->thread);
+  else { if (o->type == OBJ_FILE) { extern void rt_file_closed(Object *); rt_file_closed(o); if (rt_port_file_closed && o->fd != -2) rt_port_file_closed(o); }   // (-2: a folder's search, files.c)
     if (o->type == OBJ_MAPPING) rt_mapping_free(o); else if (o->type == OBJ_PORT) rt_port_closed(o); else free(o); }
 }
 void rt_handle_close(u64 h) {
@@ -807,10 +810,13 @@ Thread *rt_thread_next(unsigned *i) {
   while (*i < all_thread_count) { Thread *t = thread_at((*i)++); if (!t->handle->signaled) return t; }
   return 0;
 }
-Object *rt_thread_object(u32 id) {
-  Object *o = 0;
+static Object *thread_object(u32 id) { for (unsigned i = 0; i < all_thread_count; i++) if (thread_at(i)->id == id) return thread_at(i)->handle; return 0; }   // (rt_wait_lock held)
+// whether there is, or was, such a thread; whether it runs; a hold on one that runs or still has a handle (rt_object_release), or 0
+int rt_thread_known(u32 id) { pthread_mutex_lock(&rt_wait_lock); int is = thread_object(id) != 0; pthread_mutex_unlock(&rt_wait_lock); return is; }
+int rt_thread_runs(u32 id) { pthread_mutex_lock(&rt_wait_lock); Object *o = thread_object(id); int is = o && !o->signaled; pthread_mutex_unlock(&rt_wait_lock); return is; }
+Object *rt_thread_hold(u32 id) {
   pthread_mutex_lock(&rt_wait_lock);
-  for (unsigned i = 0; i < all_thread_count; i++) if (thread_at(i)->id == id) { o = thread_at(i)->handle; break; }
+  Object *o = thread_object(id); if (o && o->signaled && !o->refs) o = 0; if (o) o->refs++;
   pthread_mutex_unlock(&rt_wait_lock);
   return o;
 }
@@ -840,13 +846,21 @@ static u64 stack_again(u64 size) {   // an ended thread's stack of that size, ze
     ended_count--; t->exit_jmp = 0; at = t->stack_lo;
     if (t->stack_hi - at != size) { rt_vfree(at); at = 0; }
     t->stack_lo = t->stack_hi = 0;
-    if (!t->handle->refs && !owns_mutex(t)) thread_free(t);
+    if (!t->handle->refs && !owns_mutex(t)) thread_free(t);   // (else with its last handle: thread_unheld)
   }
   pthread_mutex_unlock(&rt_wait_lock);
   if (at) rt_zero_pages(at, (size + 4095) & ~4095ull);
   return at;
 }
 #endif
+// the last handle of a thread is closed: what is left of one whose stack was taken goes too
+static void thread_unheld(Thread *t) {
+#if GUEST_BITS == 32
+  if (t->handle->signaled && !t->stack_lo && !owns_mutex(t)) thread_free(t);
+#else
+  (void)t;
+#endif
+}
 Thread *rt_thread_new(u64 stack_size) {
   Thread *t = aligned_alloc(64, sizeof(Thread));
   memset(t, 0, sizeof *t);

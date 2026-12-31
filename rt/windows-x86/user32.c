@@ -313,8 +313,7 @@ enum { QUEUE = 256 };
 typedef struct Queue { struct Queue *next; u32 thread; Msg q[QUEUE]; unsigned head, tail; int quit; u32 quit_code; } Queue;   // head: the next to take
 static Queue *queues;
 static pthread_mutex_t q_lock = PTHREAD_MUTEX_INITIALIZER;
-Object *rt_thread_object(u32 id);   // process.c
-static int thread_runs(u32 id) { if (id == rt_main_thread->id) return 1; Object *o = rt_thread_object(id); return o && !o->signaled; }
+static int thread_runs(u32 id) { return id == rt_main_thread->id || rt_thread_runs(id); }
 static Queue *queue_of(u32 thread, int make) {   // (q_lock is held)
   Queue *q = queues, *old = 0;
   for (; q; q = q->next) if (q->thread == thread) return q;

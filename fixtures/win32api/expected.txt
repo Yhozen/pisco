@@ -232,3 +232,8 @@ a file of 80 MiB mapped, both handles closed: views of its parts right 4, the la
 the views unmapped 4, their memory back 1
 written in a view's own copy: 'M' there, 'm' in another view
 a view from 4096 on: 0 error 1132; one that goes past the end: 0 error 5
+a view is made between two reads of the file: read "mark-0.", the file stands at 8
+of two views alike one is unmapped, the other is there 1
+a mapped file deleted by its name: 0 error 5; made empty: 0 error 1224
+renamed: 1; a view made after it is right 1
+with no view and no handle left it is deleted: 1

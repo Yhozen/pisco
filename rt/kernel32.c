@@ -835,7 +835,7 @@ static void create_mapping(Cpu *c, const char *name) {
   }
   int ex; Object *o = named(OBJ_MAPPING, name, &ex); u32 how = (u32)ARG(2);
   // (PAGE_READONLY, _WRITECOPY and the two that may be run as well; SEC_IMAGE is no plain copy of the file)
-  if (!ex && vf && size >= MAPPED_IN_PARTS && size <= vfs_size(vf) && (how & 0xAA) && !(how & 0x1000000)) { o->size = size; o->file = file; file = 0; }
+  if (!ex && vf && size >= MAPPED_IN_PARTS && size <= vfs_size(vf) && (how & 0xAA) && !(how & 0x1000000)) { o->size = size; o->vf = vfs_map(vf); o->manual = (how & 0x22) != 0; o->file = file; file = 0; }
   else if (!ex) {
     o->size = size; o->view = rt_valloc(o->size, 65536);
     if (o->view) { pthread_mutex_lock(&rt_wait_lock); mapped_now += size; mappings_now++; pthread_mutex_unlock(&rt_wait_lock); }
@@ -857,9 +857,11 @@ IMP(kernel32, OpenFileMappingW) { char *n = rt_narrow(GWSTR(ARG(2))); open_mappi
 // A mapping lives while a handle or a view holds it: a view stays valid after the mapping's handle is closed, until
 // UnmapViewOfFile. Then its bytes go too. (Tag maps every texture file it loads, dozens of times a second; when the
 // bytes were never freed, it grew by about 100 KB a frame and failed at 2 GiB after five minutes of play.)
-typedef struct View { u64 at; Object *o; struct View *next; u64 own; } View;   // own: the bytes of a view that read its part of a large file, else 0
+// pages, from: of a view that read its part of a large file, how many pages, and from which 64 KiB on; else 0. (No larger: the
+// block's class would be another)
+typedef struct View { u64 at; Object *o; struct View *next; u32 pages, from; } View;
 static View *views;   // under rt_wait_lock
-void rt_mapping_free(Object *o) { if (o->view) { rt_vfree(o->view); mapped_now -= o->size; mappings_now--; } if (o->file) rt_object_drop(o->file); free(o); }
+void rt_mapping_free(Object *o) { if (o->view) { rt_vfree(o->view); mapped_now -= o->size; mappings_now--; } if (o->file) { vfs_unmap(o->vf); rt_object_drop(o->file); } free(o); }
 void rt_memory_census(RtMemCensus *m) {
   memset(m, 0, sizeof *m);
   m->heap = __atomic_load_n(&asked_now, __ATOMIC_RELAXED); m->heap_most = __atomic_load_n(&asked_most, __ATOMIC_RELAXED); m->heap_blocks = __atomic_load_n(&asked_blocks, __ATOMIC_RELAXED);
@@ -939,17 +941,26 @@ static void map_view(Cpu *c) {
   Object *o = rt_handle_hold(ARG(0));   // (the view's hold)
   if (!o || o->type != OBJ_MAPPING) { if (o) rt_object_release(o); RET(0); return; }
   u64 from = (ARG(2) << 32) | (u32)ARG(3), at = o->view + from, n = 0;
-  if (o->file) {   // a part of a large file: the pages that hold it, zeros after the file's end
+  if (o->file) {   // a part of a large file: the pages that hold it, zeros after the file's end. Two views alike that nobody writes in are one
     u32 e = from & 0xFFFF ? 1132 : from >= o->size || ARG(4) > o->size - from ? 5 : 0;   // ERROR_MAPPED_ALIGNMENT, ERROR_ACCESS_DENIED
     n = ((ARG(4) ? ARG(4) : o->size - from) + 4095) & ~4095ull;
+    if (!e && o->manual) {
+      View *v = malloc(sizeof *v), *w; *v = (View){.o = o, .pages = (u32)(n >> 12), .from = (u32)(from >> 16)};
+      pthread_mutex_lock(&rt_wait_lock);
+      for (w = views; w && !(w->o == o && w->pages == v->pages && w->from == v->from); w = w->next) {}
+      if (w) { v->at = w->at; v->next = views; views = v; }
+      pthread_mutex_unlock(&rt_wait_lock);
+      if (w) { RET(v->at); return; }
+      free(v);
+    }
     if (!e && !(at = rt_valloc(n, 65536))) { e = 8; rt_log("MapViewOfFile: %llu bytes refused, with %llu MiB of memory", (unsigned long long)n, (unsigned long long)(rt_memory_end() >> 20)); }   // ERROR_NOT_ENOUGH_MEMORY
     if (!e) {
-      u64 there = vfs_size(o->file->vf), want = from >= there ? 0 : n < there - from ? n : there - from;
-      if (want && vfs_read_at(o->file->vf, from, (void *)GP(at), want) != (s64)want) { rt_vfree(at); e = 1117; }   // ERROR_IO_DEVICE
+      u64 there = vfs_size(o->vf), want = from >= there ? 0 : n < there - from ? n : there - from;
+      if (want && vfs_read_at(o->vf, from, (void *)GP(at), want) != (s64)want) { rt_vfree(at); e = 1117; }   // ERROR_IO_DEVICE
     }
     if (e) { rt_object_release(o); SET_LAST_ERROR(e); RET(0); return; }
   }
-  View *v = malloc(sizeof *v); v->at = at; v->o = o; v->own = n;
+  View *v = malloc(sizeof *v); *v = (View){.at = at, .o = o, .pages = (u32)(n >> 12), .from = (u32)(from >> 16)};
   pthread_mutex_lock(&rt_wait_lock); v->next = views; views = v; if (n) { mapped_now += n; mappings_now++; } pthread_mutex_unlock(&rt_wait_lock);
   RET(at);
 }
@@ -959,7 +970,10 @@ IMP(kernel32, MapViewOfFileEx) { if (ARG(5)) { SET_LAST_ERROR(487); RET(0); retu
 IMP(kernel32, UnmapViewOfFile) {
   pthread_mutex_lock(&rt_wait_lock);
   for (View **pv = &views; *pv; pv = &(*pv)->next) if ((*pv)->at == ARG(0)) {
-    View *v = *pv; Object *o = v->o; *pv = v->next; if (v->own) { rt_vfree(v->at); mapped_now -= v->own; mappings_now--; } free(v);
+    View *v = *pv; Object *o = v->o; *pv = v->next;
+    View *w = v->pages ? views : 0; while (w && w->at != v->at) w = w->next;   // (another view of the same bytes)
+    if (v->pages && !w) { rt_vfree(v->at); mapped_now -= 4096ull * v->pages; mappings_now--; }
+    free(v);
     if (--o->refs == 0) rt_mapping_free(o);
     break;
   }
