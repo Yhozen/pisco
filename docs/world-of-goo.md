@@ -13,7 +13,8 @@ The game's files, shaders and disassembly stay outside the repository: this page
 
 ## Try it
 
-These commands were run on Windows 11's Linux (WSL), with the game installed by Steam on Windows. In a clone on a computer without Steam, both the
+These commands were run on Windows 11's Linux (WSL), with the game installed by Steam on Windows and a `pisco-steam.exe` beside `pisco`
+([why](research/steam.md)). In a clone on a computer without Steam, both the
 run and the page end with Steam's no.
 
 **The files.** The recipe takes the Windows version. On a Mac or on Linux Steam installs the game's own version for that system, in a folder
