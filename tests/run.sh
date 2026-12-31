@@ -476,7 +476,7 @@
 #   ffp      tests/gfx/d3d9-ffp.sh: Direct3D 9's fixed-function pipeline as WGSL (rt/windows-x86/d3d9_ffp.c), built
 #            natively: the shaders of a representative set of state keys, validated with naga
 #   sm       tests/gfx/d3d9-sm.sh: Direct3D 9's shader translator (rt/windows-x86/d3d9_sm.c), built natively: shaders
-#            assembled to cover shader models 1.1 to 2.x, each one's WGSL validated with naga (SM_CAPTURED: a folder of
+#            assembled to cover shader models 1.1 to 3.0, each one's WGSL validated with naga (SM_CAPTURED: a folder of
 #            an app's captured bytecode, translated too)
 #   dxbc     tests/dxbc.sh: Direct3D 11's shader bytecode (shader models 4.0 to 5.0) to WGSL (tools/dxbc-wgsl): our HLSL
 #            (fixtures/dxbc) compiled by the d3dcompiler_47.dll of ezEngine's release under Wine, and the release's
@@ -910,9 +910,9 @@
 #            the ground's texture on more pixels, and the display-pixel present leaves the frame as it was. The old
 #            draw and ring reader (SW_GPU_DRAWS=before) give the same lines in Node and the same shots, plain and at
 #            scale=2. Skipped without llvm-mingw
-#   d3d9pixels  tests/gfx/d3d9-pixels.sh: what Direct3D 9's state looks like once it is drawn: 277 squares of a program
+#   d3d9pixels  tests/gfx/d3d9-pixels.sh: what Direct3D 9's state looks like once it is drawn: 297 squares of a program
 #            of our own (fixtures/d3d9/pixels.c), each with one piece of state (fog, texture stages, lights, transforms,
-#            blending, the alpha, depth and stencil tests, shader instructions from vs_1_1 to ps_2_x, fans, strips,
+#            blending, the alpha, depth and stencil tests, shader instructions from vs_1_1 to ps_3_0, fans, strips,
 #            points, lines), a pixel of each read back. The colours (fixtures/d3d9/expected-pixels.txt) were worked
 #            out from Direct3D 9's documentation, not recorded. Strict in Node, every record consistent; then in
 #            Chrome, where every square must have its colour (PIXELS_PARTS=node,chrome chooses). Skipped without
@@ -938,6 +938,12 @@
 #            recording fixtures/winaudio/tones.txt (tests/audio/tones.py), the same samples on two runs; built for 64
 #            bits, the same lines and tones up to COM's classes; at both widths a stream on the host's clock, which a
 #            thread fills while it plays, recorded whole: 3 seconds of counted frames, none missing, none twice
+#   xaudio27 tests/audio/xaudio27.sh: fixtures/xaudio27 (XAudio2 2.7, made with CoCreateInstance: PCM, Microsoft's ADPCM,
+#            a loop inside a buffer, a stream fed from OnBufferEnd, a submix voice, an output matrix, a ratio, a voice
+#            used again, a callback that wants a lock of the app's, one that sleeps (the clock moves inside
+#            a mix: rt/mixer.c), one that waits for a lock whose owner computes, beside a wait of 24 days, two engines)
+#            as a 32-bit program in Node, strict: its lines on the virtual clock and on the host's, its tones, and the
+#            same samples on two runs
 #   dsound3d tests/audio/dsound3d.sh: fixtures/dsound3d (DirectSound's 3D sound: a 3D primary buffer and its listener,
 #            mono 3D buffers; the references of each interface, what DirectSound 8's device, DirectSoundCreate8's
 #            and COM's, does not make, the settings at once and deferred, vectors that are no numbers, what the
@@ -1053,7 +1059,7 @@
 #   without `build` first makes what `build` makes (its unit tests aside). tests/run.sh parts: each part's steps, a line each
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps gates build layout gen pagebuild spec store steam steam64 bigapp bigfile servecache pagereads stops debugrun node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 pointer win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi sdl64 xaudio2 winaudio dsound3d ring soundreturn rawinput smallcalls codepages steer chromeends clockthreads threadsend waits apcs slots heaps loopback streams regions ioport polls dos dos16 atari2600 atari800xl linux dotnet avx ffp glffp glarb glglsl32 opengl glglsl64 opengl64 fna3d sm dxbcdiff gdi d3dreflect changelog spirv spirvinline copied dxil shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws viewformats refresh uploads badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx devicelostgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx uploadsgfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps gates build layout gen pagebuild spec store steam steam64 bigapp bigfile servecache pagereads stops debugrun node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 pointer win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi sdl64 xaudio2 winaudio xaudio27 dsound3d ring soundreturn rawinput smallcalls codepages steer chromeends clockthreads threadsend waits apcs slots heaps loopback streams regions ioport polls dos dos16 atari2600 atari800xl linux dotnet avx ffp glffp glarb glglsl32 opengl glglsl64 opengl64 fna3d sm dxbcdiff gdi d3dreflect changelog spirv spirvinline copied dxil shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws viewformats refresh uploads badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx devicelostgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx uploadsgfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
 # where CI's parts 2, 3 and 4 begin: 14 to 18 minutes each, by the steps' medians of eight runs (2026-12-27). A step may stand behind a cut from
 # the one that made its fixture, or from a `...gfx` step's twin in Node: each makes what is missing
 cuts="insnseq waits d3d11queries"
@@ -1253,13 +1259,16 @@ win32api() {
   fixtures/win32api/build.sh $d > /dev/null || { echo "win32api: does not compile"; return 1; }
   RECIPE=fixtures/win32api/recipe.toml tools/build-app.sh $d/win32api.exe $d/wasm > out/win32api.build.log 2>&1 || { echo "win32api: build failed (out/win32api.build.log)"; return 1; }
   SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/win32api.exe > $d/got.txt 2>&1
-  if cmp -s $d/got.txt fixtures/win32api/expected.txt; then echo "win32api: $(wc -l < fixtures/win32api/expected.txt) lines (version, lstr*, atoms, folders, seeking, wide windows, XInput 1.3, DirectInput W and 7, Local/GlobalReAlloc, UCRT tables, Galaxy with no client) as expected"
+  if cmp -s $d/got.txt fixtures/win32api/expected.txt; then echo "win32api: $(wc -l < fixtures/win32api/expected.txt) lines (version, lstr*, atoms, folders, seeking, wide windows, XInput 1.3, DirectInput W and 7 and the devices they list, display modes, window stations, Local/GlobalReAlloc, registered waits and timers, event tracing, SSPI with no package, UCRT tables, Galaxy with no client) as expected"
   else echo "win32api: differs from fixtures/win32api/expected.txt (< ours, > expected):"; diff $d/got.txt fixtures/win32api/expected.txt | head -12; return 1; fi
   # the same program where the recipe's registry says Windows 7 SP1
   RECIPE=fixtures/win32api/windows7/recipe.toml tools/build-app.sh $d/win32api.exe $d/wasm7 > out/win32api7.build.log 2>&1 || { echo "win32api: build failed (out/win32api7.build.log)"; return 1; }
   SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm7/app.wasm $d/win32api.exe > $d/got7.txt 2>&1
   if head -16 $d/got7.txt | cmp -s - fixtures/win32api/expected-windows7.txt; then echo "win32api: with a registry that says Windows 7 SP1 and four processors, the version functions say 6.1.7601 and the system's say four"
   else echo "win32api: its version lines differ from fixtures/win32api/expected-windows7.txt (< ours, > expected):"; head -16 $d/got7.txt | diff - fixtures/win32api/expected-windows7.txt | head -12; return 1; fi
+  # and its display is 1280x720: user32 lists the modes that fit it, and its own size
+  if grep -qx 'EnumDisplaySettingsA: the widest mode 1280x720, of other than 32 bits 0; the one after the last 0' $d/got7.txt; then echo "win32api: on a display of 1280x720 no mode is wider"
+  else echo "win32api: on a display of 1280x720:"; grep 'the widest mode' $d/got7.txt; return 1; fi
   # the same program marked large-address-aware: its regions go above 2 GiB
   RECIPE=fixtures/win32api/recipe.toml tools/build-app.sh $d/win32api-laa.exe $d/wasm-laa > out/win32api-laa.build.log 2>&1 || { echo "win32api: build failed (out/win32api-laa.build.log)"; return 1; }
   SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm-laa/app.wasm $d/win32api-laa.exe > $d/got-laa.txt 2>&1
@@ -2083,6 +2092,7 @@ for s in ${*:-$default}; do case $s in
   soundreturn) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then MINGW=$MINGW step soundreturn tests/audio/after-return.sh; else echo "skip  soundreturn: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   ring)   LINES_SHOWN=2 step ring node tests/audio/ring.mjs ;;
   winaudio) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=5 MINGW=$MINGW step winaudio tests/audio/winaudio.sh; else echo "skip  winaudio: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
+  xaudio27) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then MINGW=$MINGW step xaudio27 tests/audio/xaudio27.sh; else echo "skip  xaudio27: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   dsound3d) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=2 MINGW=$MINGW step dsound3d tests/audio/dsound3d.sh; else echo "skip  dsound3d: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   fmodex) if [ ! -f "$FMODEX_DLL" ]; then echo "skip  fmodex: no fmodex.dll at FMODEX_DLL=$FMODEX_DLL (BioShock Remastered's Build/Final has one)"
           elif [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  fmodex: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"

@@ -640,6 +640,16 @@ no device. When the message queue is full, the notice waits until there is room;
 
 `hid.dll` and `setupapi.dll` are in both bases: there are no HID devices, and every list of devices is empty.
 
+In `base/windows-x86`, `xinput9_1_0.dll` answers for the first gamepad as `xinput1_3.dll` does, for a program that imports it:
+`XInputGetState`, `XInputSetState`, `XInputGetCapabilities`, `XInputGetDSoundAudioDeviceGuids`. DirectInput lists the mouse and
+the keyboard, and no controller.
+
+XAudio2 2.7 is a COM class and no DLL an app imports: in `base/windows-x86`, `CoCreateInstance` makes it when the recipe
+names the library `xaudio2`, and otherwise says the class is not registered. It plays PCM, 32-bit float and Microsoft's ADPCM,
+through submix voices and output matrices, and calls the engine's and the voices' callbacks. ADPCM's buffers are one stream of
+bytes: a block cut by a buffer's end goes on in the next buffer, and `FlushSourceBuffers` begins a new stream. It has no effects and no filters
+(each is said once; `SW_STRICT=1` stops), and refuses xWMA and XMA.
+
 ## Local time
 
 An app's local time is that of the computer it runs on. A host says the zone in `SW_TZ`, as the TZ rule of POSIX:
@@ -695,6 +705,24 @@ not seen, and of a store that reaches into the next instruction only the first f
 `base/windows-x86` gives an app the regions it asks for (`VirtualAlloc`) below 2 GiB. An exe whose header is marked
 `IMAGE_FILE_LARGE_ADDRESS_AWARE` is given them up to 4 GiB, as on 64-bit Windows. The exe's flag decides, not a
 DLL's.
+
+## Direct3D 9
+
+`base/windows-x86`'s, as the library `d3d9`. An app sees one adapter with vertex and pixel shaders to model 3.0.
+
+- **Shader model 3.0**: the vertex and the pixel shader meet by the semantics they declare: `COLOR0` and `COLOR1`, `FOG0`,
+  `TEXCOORD0` to `TEXCOORD9`, `NORMAL0`, `TANGENT0`, `BINORMAL0`. `vPos`, `vFace`, `texldl` and pixel constants to
+  `c223` work. The fixed fog is not put after a pixel shader of this model.
+- **Refused, with the reason in the log** (`SW_STRICT=1` stops): a texture read in a vertex shader, inputs and outputs
+  indexed by `aL`, a pixel shader that reads another semantic or one its vertex shader does not write.
+- **A sampler with no texture** reads black, opaque, whatever kind the shader declares.
+- **A depth buffer smaller than the target**: what is drawn with the two is drawn without depth, and the log says so once.
+  A clear of that buffer asked meanwhile is done when it is next drawn with. Windows' answer was not measured.
+- **The display's modes** (`EnumDisplaySettingsA`): those of a list of 32-bit modes that fit `run.display`, and its own
+  size when the list has it not. A recipe with no `display` has the whole list, to 1600x1200.
+
+`fixtures/d3d9/pixels.c` draws model 3's rules a square each (`tests/run.sh d3d9pixels`); `tests/run.sh sm` has the
+translator's refusals.
 
 ## OpenGL
 

@@ -239,6 +239,15 @@ static u32 texture(Texture9 *t) {
   }
   return t->gpu_id;
 }
+// what a shader reads from a sampler with no texture: black, with an alpha of 1 (Windows' drivers, and Wine)
+static u32 no_texture(u32 kind) {
+  static u32 ids[3]; static const u8 black[4] = {0, 0, 0, 255}; u32 k = kind == GPU_BIND_TEXTURE_CUBE ? 1 : kind == GPU_BIND_TEXTURE_3D ? 2 : 0;
+  if (!ids[k]) {
+    ids[k] = resource(k == 2 ? 3 : 2, texture_format(FMT_A8R8G8B8), 1, 1, k == 1 ? 6 : 1, 1, 0); stat.textures++;
+    for (u32 f = 0; f < (k == 1 ? 6u : 1u); f++) write_level(ids[k], 0, f, FMT_A8R8G8B8, 1, 1, 1, black, 4);
+  }
+  return ids[k];
+}
 static u32 bind_kind(const Texture9 *t) { return t->o.kind == K_CUBETEXTURE ? GPU_BIND_TEXTURE_CUBE : t->o.kind == K_VOLUMETEXTURE ? GPU_BIND_TEXTURE_3D : GPU_BIND_TEXTURE_2D; }
 // A surface drawn into: a texture's level, or a texture of its own (the back buffer, a depth buffer)
 static u32 target(Surface9 *s, u32 *mip) {
@@ -254,9 +263,11 @@ static u32 target(Surface9 *s, u32 *mip) {
   if (s->dirty != s->gpu_dirty && !(s->desc.usage & USAGE_DEPTHSTENCIL)) { write_texture(s->gpu_id, 0, s->desc.width, s->desc.height, 1, s->bits, s->pitch); s->gpu_dirty = s->dirty; }
   return s->gpu_id;
 }
+// a depth buffer's clear asked with a larger target, which no pass can hold both of: done when the buffer is next in one
+static struct { const Surface9 *ds; u32 flags, stencil; float z; } late;
 void d3d9_gpu_release(Object9 *o) {
   switch (o->kind) {
-  case K_SURFACE: destroy(((Surface9 *)o)->gpu_id); destroy(((Surface9 *)o)->part_id); break;
+  case K_SURFACE: if (late.ds == (Surface9 *)o) late.ds = 0; destroy(((Surface9 *)o)->gpu_id); destroy(((Surface9 *)o)->part_id); break;
   case K_TEXTURE: case K_VOLUMETEXTURE: case K_CUBETEXTURE: destroy(((Texture9 *)o)->gpu_id); break;
   case K_VERTEXBUFFER: case K_INDEXBUFFER: destroy(((Buffer9 *)o)->gpu_id); free(((Buffer9 *)o)->gpu_copy); ((Buffer9 *)o)->gpu_copy = 0; break;
   default: break;
@@ -295,7 +306,7 @@ void d3d9_gpu_write(Surface9 *s, const Rect9 *r) {
 }
 
 // ---- passes ----
-static struct { int open, stale; u32 color, mip, depth, color_format, depth_format, width, height; Surface9 *part; } pass;
+static struct { int open, stale, small; u32 color, mip, depth, color_format, depth_format, width, height; Surface9 *part; } pass;
 static struct { int sent; Viewport9 vp; Rect9 scissor; } view;
 static void end_pass(void) { pass.open = 0; view.sent = 0; }   // the next draw begins its own pass, and says its viewport again
 // The pass draws go to: the device's target and depth buffer. With `flags` (D3DCLEAR_*) it starts with a clear.
@@ -303,14 +314,17 @@ static void end_pass(void) { pass.open = 0; view.sent = 0; }   // the next draw 
 // one size, so such a pair draws with a target-sized depth texture of the buffer's own. That is the same as long as
 // what is drawn there starts from a depth clear, or does not test depth: `pass.stale` marks a pass whose depth
 // contents are not the buffer's (see the draw), in either direction.
+static void small_depth(const Surface9 *ds, const Surface9 *t) {
+  static int told; if (!told++) rt_log("Direct3D 9: a %ux%u depth buffer with a larger %ux%u target: drawn without depth", ds->desc.width, ds->desc.height, t->desc.width, t->desc.height);
+}
 static int warm_tried; static void warm_read(void);   // the record of pipelines, below
 static int set_pass(Device9 *d, u32 flags, u32 color, float z, u32 stencil) {
   if (!warm_tried) warm_read();
   Surface9 *t = d->targets[0], *ds = d->depth; u32 mip = 0, dmip = 0;
-  u32 cid = t ? target(t, &mip) : 0, did = 0; int part = 0;
+  u32 cid = t ? target(t, &mip) : 0, did = 0; int part = 0, small = 0;
   if (!cid) { UNSURE_ONCE("Direct3D 9: a render target of format %u is not drawn into", t ? t->desc.format : 0); return 0; }
   if (ds) {
-    if (ds->desc.width < t->desc.width || ds->desc.height < t->desc.height) UNSURE_ONCE("Direct3D 9: a %ux%u depth buffer with a larger %ux%u target: drawn without depth", ds->desc.width, ds->desc.height, t->desc.width, t->desc.height);
+    if (ds->desc.width < t->desc.width || ds->desc.height < t->desc.height) small = 1;
     else if (ds->desc.width != t->desc.width || ds->desc.height != t->desc.height) {
       u32 format = dxgi_of(ds->desc.format);
       if (format && (!ds->part_id || ds->part_w != t->desc.width || ds->part_h != t->desc.height)) {
@@ -319,6 +333,18 @@ static int set_pass(Device9 *d, u32 flags, u32 color, float z, u32 stencil) {
       }
       did = format ? ds->part_id : 0; part = 1;
     } else did = target(ds, &dmip);
+  }
+  // (Direct3D wants a depth buffer no smaller than the target and says nothing of a draw that uses one that is: it is drawn
+  // without depth, and said once. Super Meat Boy times its first frames so)
+  pass.small = small;
+  if (small && (flags & 6)) {
+    if (late.ds && late.ds != ds) UNSURE_ONCE("Direct3D 9: two depth buffers smaller than their targets are cleared before either is drawn with: the first is not cleared");
+    if (late.ds != ds) late.flags = 0;
+    late.ds = ds; late.flags |= flags & 6; if (flags & 2) late.z = z; if (flags & 4) late.stencil = stencil;
+  } else if (did && late.ds == ds) {
+    if (late.flags & ~flags & 2) z = late.z; if (late.flags & ~flags & 4) stencil = late.stencil;
+    flags |= late.flags; late.ds = 0;
+    if (part) UNSURE_ONCE("Direct3D 9: a depth buffer cleared with a larger target is next drawn with a smaller one: only that corner is cleared");
   }
   if (!flags && pass.open && pass.color == cid && pass.mip == mip && pass.depth == did) return 1;
   float c[4]; color_rgba(color, c);
@@ -560,7 +586,7 @@ static const u8 float_format[4] = {DXGI_R32_FLOAT, DXGI_R32G32_FLOAT, DXGI_R32G3
 static void skip(const char *why) { stat.skipped++; (void)why; }
 // ---- a draw, once its shaders, vertex layout and uniform block are known: the pass, the pipeline's own state, the
 // textures and samplers it reads, its buffers, then the record (whose uniform block `fill` writes) ----
-typedef struct { Texture9 *tex; const u32 *samp; } Bound;
+typedef struct { Texture9 *tex; const u32 *samp; } Bound;   // (tex 0: none is set, no_texture())
 typedef void (*FillUniforms)(const Device9 *d, const void *ctx, u8 *block);
 static void ffp_fill(const Device9 *d, const void *ctx, u8 *block) { uniforms(d, (const FfpVertexKey *)ctx, (FfpUniforms *)block); }
 static void draw_with(Device9 *d, PipelineKey *pkp, const u8 *streams, const Bound *bound, u32 type, s32 base, u32 first, u32 primitives, int indexed, FillUniforms fill, const void *ctx) {
@@ -569,7 +595,7 @@ static void draw_with(Device9 *d, PipelineKey *pkp, const u8 *streams, const Bou
   set_view(s);
   u32 bind_ids[2 * MAX_SAMPLERS], nbind = 0;
   for (u32 i = 0; i < MAX_SAMPLERS; i++) if (pk.sampler_mask & (1u << i)) {
-    u32 t = texture(bound[i].tex);
+    u32 t = bound[i].tex ? texture(bound[i].tex) : no_texture(pk.kinds[i]);
     if (!t) { UNSURE_ONCE("Direct3D 9: a texture of format %u is not drawn with", bound[i].tex->format); skip("texture format"); return; }
     if (t == pass.color || t == pass.depth) { UNSURE_ONCE("Direct3D 9: a draw samples the texture it draws into: left out"); skip("feedback"); return; }
     bind_ids[nbind++] = t; bind_ids[nbind++] = sampler(bound[i].samp);
@@ -595,6 +621,7 @@ static void draw_with(Device9 *d, PipelineKey *pkp, const u8 *streams, const Bou
     if (pk.src_a == 1 && pk.dst_a == 2 && (pk.op_a == 1 || pk.op_a == 3)) pk.write_mask &= 7;
   }
   if (!pk.write_mask) pk.blend = pk.src = pk.dst = pk.op = pk.src_a = pk.dst_a = pk.op_a = 0;
+  if (pass.small && ((s->rs[RS_ZENABLE] && (s->rs[RS_ZFUNC] != 8 || s->rs[RS_ZWRITEENABLE])) || s->rs[RS_STENCILENABLE])) small_depth(d->depth, d->targets[0]);
   if (pk.depth_format) {
     int z = s->rs[RS_ZENABLE] != 0;   // D3DZB_USEW (2) is drawn as a z buffer
     pk.depth_compare = (u8)(z && s->rs[RS_ZFUNC] >= 1 && s->rs[RS_ZFUNC] <= 8 ? s->rs[RS_ZFUNC] : 8); pk.depth_write = z && s->rs[RS_ZWRITEENABLE];
@@ -688,9 +715,13 @@ static const struct { u8 dxgi, type; } decl_formats[17] = {
   {38, SM_INPUT_SINT}, {14, SM_INPUT_SINT},                                               // SHORT2, SHORT4
   {28, SM_INPUT_FLOAT}, {37, SM_INPUT_FLOAT}, {13, SM_INPUT_FLOAT}, {35, SM_INPUT_FLOAT}, {11, SM_INPUT_FLOAT},   // UBYTE4N, SHORT2N, SHORT4N, USHORT2N, USHORT4N
   {0, 0}, {0, 0}, {34, SM_INPUT_FLOAT}, {10, SM_INPUT_FLOAT}};                           // UDEC3, DEC3N, FLOAT16_2, FLOAT16_4
-// the uniform block (d3d9_sm.h SmUniforms), as far as the vertex shader's constants go
+// the uniform block (d3d9_sm.h SmUniforms), as far as the vertex shader's constants go; the whole of it for a pixel shader
+// of model 3 that reads c32 or a later one (`ps`: 0 with the fixed-function fragment stage)
+typedef struct { const SmInfo *vs, *ps; } SmStages;
+static int sm_more(const SmStages *st) { return st->ps && st->ps->float_count > SM_PS_FLOATS; }
+static u32 sm_bytes(const SmStages *st) { return sm_more(st) ? (u32)sizeof(SmUniforms) : (u32)SM_UNIFORM_BYTES(st->vs->float_count); }
 static void sm_fill(const Device9 *d, const void *ctx, u8 *block) {
-  const SmInfo *vi = (const SmInfo *)ctx; const State9 *s = &d->state; const Viewport9 *vp = &s->viewport; SmUniforms *u = (SmUniforms *)block;
+  const SmStages *st = (const SmStages *)ctx; const SmInfo *vi = st->vs; const State9 *s = &d->state; const Viewport9 *vp = &s->viewport; SmUniforms *u = (SmUniforms *)block;
   float w = vp->width ? (float)vp->width : 1.0f, h = vp->height ? (float)vp->height : 1.0f;
   u->fx.half_pixel[0] = 1.0f / w; u->fx.half_pixel[1] = -1.0f / h;   // as the fixed-function vertex stage moves it (see uniforms())
   color_rgba(s->rs[RS_FOGCOLOR], u->fx.fog_color);
@@ -702,6 +733,7 @@ static void sm_fill(const Device9 *d, const void *ctx, u8 *block) {
   memcpy(u->ps_f, s->ps_float, sizeof u->ps_f);
   for (u32 i = 0; i < 16; i++) { memcpy(u->ps_i[i], s->ps_int[i], 16); u->ps_b[i][0] = s->ps_bool[i] != 0; memcpy(u->vs_i[i], s->vs_int[i], 16); u->vs_b[i][0] = s->vs_bool[i] != 0; }
   memcpy(u->vs_f, s->vs_float, 16 * (size_t)vi->float_count);
+  if (sm_more(st)) memcpy(u->ps_more, s->ps_float[SM_PS_FLOATS], 16 * (size_t)(st->ps->float_count - SM_PS_FLOATS));
 }
 // ---- the fixed-function fragment stage: the texture stages up to the first that is off, the alpha test, fog. `tex`
 // gets the texture each stage reads (null: none). 0: said why, the draw is left out ----
@@ -807,26 +839,26 @@ static void draw_shaders(Device9 *d, u32 type, s32 base, u32 first, u32 primitiv
     pk.vs = vs.id; pk.fs = fragment_shader(&fk);
     if (!pk.fs) { skip("no shader"); return; }
     bind_stages(&pk, bound, s, tex);
-    pk.uniform_bytes = (u16)SM_UNIFORM_BYTES(vs.info.float_count);
-    draw_with(d, &pk, streams, bound, type, base, first, primitives, indexed, sm_ffp_fill, &vs.info);
+    SmStages st = {&vs.info, 0}; pk.uniform_bytes = (u16)sm_bytes(&st);
+    draw_with(d, &pk, streams, bound, type, base, first, primitives, indexed, sm_ffp_fill, &st);
     return;
   }
-  // the pixel stage: fog and the alpha test after it, as Direct3D does them for shader model 2 and below
-  pl.fog = pixel_fog(s);
+  // the pixel stage: fog and the alpha test after it, as Direct3D does them. (The fog is a shader's own from model 3 on)
+  pl.fog = ((psh->tokens[0] >> 8) & 0xFF) >= 3 ? 0 : pixel_fog(s);
   if (s->rs[RS_ALPHATESTENABLE] && s->rs[RS_ALPHAFUNC] >= 1 && s->rs[RS_ALPHAFUNC] < 8) pl.alpha_test = (u8)s->rs[RS_ALPHAFUNC];
   if (((psh->tokens[0] >> 8) & 0xFF) == 1)   // ps_1_x declares no samplers: the bound textures' kinds
     for (u32 i = 0; i < 16; i++) if (s->textures[i]) pl.sampler_types[i] = s->textures[i]->o.kind == K_CUBETEXTURE ? SM_TEX_CUBE : s->textures[i]->o.kind == K_VOLUMETEXTURE ? SM_TEX_3D : SM_TEX_2D;
   if (!sm_shader(psh, &pl, &ps)) { skip("pixel shader"); return; }
+  if (ps.info.varyings & ~vs.info.varyings) { UNSURE_ONCE("Direct3D 9: a pixel shader reads what its vertex shader does not write (locations 0x%x): not drawn", ps.info.varyings & ~vs.info.varyings); skip("varyings"); return; }
   pk.vs = vs.id; pk.fs = ps.id;
   for (u32 i = 0; i < MAX_SAMPLERS; i++) if (ps.info.samplers & (1u << i)) {
     Texture9 *t = s->textures[i];
     u32 want = ps.info.sampler_types[i] == SM_TEX_CUBE ? GPU_BIND_TEXTURE_CUBE : ps.info.sampler_types[i] == SM_TEX_3D ? GPU_BIND_TEXTURE_3D : GPU_BIND_TEXTURE_2D;
-    if (!t) { UNSURE_ONCE("Direct3D 9: a pixel shader samples s%u, which has no texture: not drawn", i); skip("no texture"); return; }
-    if (bind_kind(t) != want) { UNSURE_ONCE("Direct3D 9: s%u is a texture of another kind than the shader declares: not drawn", i); skip("texture kind"); return; }
+    if (t && bind_kind(t) != want) { UNSURE_ONCE("Direct3D 9: s%u is a texture of another kind than the shader declares: not drawn", i); skip("texture kind"); return; }
     pk.sampler_mask |= (u16)(1u << i); pk.kinds[i] = (u8)want; bound[i].tex = t; bound[i].samp = s->samp[i];
   }
-  pk.uniform_bytes = (u16)SM_UNIFORM_BYTES(vs.info.float_count);
-  draw_with(d, &pk, streams, bound, type, base, first, primitives, indexed, sm_fill, &vs.info);
+  SmStages st = {&vs.info, &ps.info}; pk.uniform_bytes = (u16)sm_bytes(&st);
+  draw_with(d, &pk, streams, bound, type, base, first, primitives, indexed, sm_fill, &st);
 }
 
 // ---- the record of a run's pipelines, made at the start of another (docs/spec/shaders.md#direct3d-9s-record) ----

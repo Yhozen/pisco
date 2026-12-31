@@ -664,6 +664,20 @@ The test program of our own found what the game did not show. A uniform that a s
 said to be there; by OpenGL's rules it is not. The expected line had been written by hand from the rules, before the
 first run.
 
+### 3.51 Super Meat Boy, and a check that heard nothing wrong (2026-12-25)
+
+Super Meat Boy ([super-meat-boy.md](super-meat-boy.md)) asked for shader model 3 and for XAudio2 2.7. Its music played
+at the right loudness and was noise: its ADPCM blocks run over the ends of its buffers, and each buffer was read from
+its start. A check of the loudness passed it; the spectrum showed it. The lines of `tests/audio/xaudio27.sh` that
+would have caught it were written after.
+
+Three runs of 27 also stopped for good, only on the virtual clock. It looked like a deadlock of the game's threads. It was
+our clock: with one thread computing and the rest waiting for ever, it jumped 24 days.
+
+In Chrome it stopped too, at its title: not in the first session tried, then in 3 runs of 3. The first guess was the clock again. It was the page: it had 32 workers
+ready, the game wanted some 45 at once, and those over were refused. A fixture that asked again until it got its threads had
+passed over the same refusals since it was written.
+
 ## 4. Roadblocks
 
 ### Resolved

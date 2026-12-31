@@ -7,7 +7,7 @@ apps, its own next steps and its own goal:
 |---|---|---|---|
 | [Xbox Series](#xbox-series) | Doom as a console app, XCL's console test app (50/50) | D3D12.X shaders from RDNA2 code | Minecraft, the Xbox Series build |
 | [Windows x64](#windows-x64) | Stockfish 19, SimpleTriangleDesktop, SimplePBR; Desire, logo to ending; ezEngine's samples; vkQuake (Vulkan); Crimsonland's first quest; on Direct3D 11 Rise of the Tomb Raider, played by hand to London, Shadow of the Tomb Raider, to the flood after its first temple, and Gothic 1 Remake's demo, its first quest | the images of the two Tomb Raiders made by `pisco build`; their pictures beside Windows' | desktop D3D12 titles |
-| [Windows x86](#windows-x86) | Narbacular Drop, playable; Tag: The Power of Paint, played through level 3; Prey (2006), played by hand from its first level into the Sphere; Grand Theft Auto: San Andreas, played by hand in its first streets; [VVVVVV](vvvvvv.md), its first rooms, a save and a load as under Wine; Thief Gold (1999), into its first mission by scripted keys; POSTAL, into its first level ([postal.md](postal.md)); [SteamWorld Dig](steamworld-dig.md) (2013), its first mine by a session of keys; [LUFTRAUSERS](luftrausers.md), its fights, missions and hangar by scripted keys | Tag's later levels; MOHAA played by hand on a real GPU; Prey's later levels against Wine's; Thief Gold played by hand | 32-bit Direct3D 9 games of the 2000s |
+| [Windows x86](#windows-x86) | Narbacular Drop, playable; Tag: The Power of Paint, played through level 3; Prey (2006), played by hand from its first level into the Sphere; Grand Theft Auto: San Andreas, played by hand in its first streets; [VVVVVV](vvvvvv.md), its first rooms, a save and a load as under Wine; Thief Gold (1999), into its first mission by scripted keys; POSTAL, into its first level ([postal.md](postal.md)); [Super Meat Boy](super-meat-boy.md) (2010), its first level by scripted keys; [SteamWorld Dig](steamworld-dig.md) (2013), its first mine by a session of keys; [LUFTRAUSERS](luftrausers.md), its fights, missions and hangar by scripted keys | Tag's later levels; MOHAA played by hand on a real GPU; Prey's later levels against Wine's; Thief Gold played by hand | 32-bit Direct3D 9 games of the 2000s |
 | [Linux x64](#linux-x64) | fastfetch 2.71.0; neofetch 7.1.0 (bash, busybox); cowsay 3.8.4 (perl) | threads, signals, writes | statically linked command-line programs |
 | [PS5](ps5.md) | the raymarching tech demo (CPU-drawn, AVX2): its three scenes, pad and music in the browser | more system functions, a GPU (AGC) app | PS5 homebrew |
 | [DOS](daggerfall.md) | Daggerfall through character creation and into Privateer's Hold in Node and headless Chrome, saved and loaded in Chrome, with digital effects and FM music; [NAM](nam.md), its intro, menus and levels, saving and loading, in both; [Arena](arena.md), in real mode, from its intro into its first dungeon, saved and loaded again in the page | NAM played by hand; Arena against DOSBox, and past its first dungeon; Daggerfall's inventory, and its steps backwards and sideways | DOS games, with a 32-bit extender or in real mode |
@@ -33,6 +33,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | vvvvvv | windows-x86 | plays (its first start, the intro, two rooms, a save and back into it; not played by hand yet) | Wine | `vvvvvv` |
 | gta-san-andreas | windows-x86 | builds (played by hand on a real GPU, through its menu into the first streets; a session of scripted keys, `recipes/gta-san-andreas/sessions/start.json`, run by hand: no step runs it, and nothing is compared with Wine's yet) | none yet | none yet |
 | steamworld-dig | windows-x86 | builds (its first mine to the pickaxe, by a session of scripted keys, run by hand in headless Chrome and on a graphics card, there by keys up to the town, and its saved game goes on; a walk in it in Node; one view beside Wine's; no step runs it) | Wine | none yet |
+| super-meat-boy | windows-x86 | builds (locked; a session of scripted keys plays its first level to the end and saves, `recipes/super-meat-boy/sessions/level1.json`, run by hand in Node; the same level by keys on a graphics card, 60 frames a second: no step runs it, and nothing is compared with Wine's yet) | none yet | none yet |
 | thief-gold | windows-x86 | builds (its menus and first mission run in Node and Chrome by a session of scripted keys, `recipes/thief-gold/sessions/start.json`, run by hand: no step runs it; its pictures beside Wine's in [thief-gold.md](thief-gold.md#against-wine)) | Wine | none yet |
 | super-hexagon | windows-x86 | plays, by script, in Chrome on a graphics card (from the owner's Steam copy, after their Steam's yes: [super-hexagon.md](super-hexagon.md)) | Wine | `fna3d` (its libraries, in a program of our own) |
 | postal | windows-x86 | starts (its menus, its first level and a saved game, each checkpoint at its frame; the pictures beside Wine's by eye) | Wine | `postal` |
@@ -71,10 +72,10 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | hammerwatch | dotnet (experimental) | builds (locked; a session through its menus and the first floor, the draws at its checkpoints as first recorded; the first floor in Chrome on an RTX 5080 Laptop, by scripted keys) | none yet | `hammerwatch`; the runtime alone, `dotnet` |
 
 duke-nukem-3d-megaton, hammerwatch, montezumas-revenge-2600, montezumas-revenge-800xl, nam, narbacular-drop, prey, prey-demo,
-ps5-raymarch, stockfish, tag, vkquake and vvvvvv are locked (narbacular-drop and tag from DigiPen's own download, ps5-raymarch
+ps5-raymarch, stockfish, super-meat-boy, tag, vkquake and vvvvvv are locked (narbacular-drop and tag from DigiPen's own download, ps5-raymarch
 and stockfish from their projects' GitHub releases, which their recipes name as `url`; vkquake from its GitHub release and
 LibreQuake's data; duke-nukem-3d-megaton,
-hammerwatch, nam, prey, prey-demo and vvvvvv from a user's own copies). daggerfall's, arena's and postal's inputs, Steam's folders, are
+hammerwatch, nam, prey, prey-demo, super-meat-boy and vvvvvv from a user's own copies). daggerfall's, arena's and postal's inputs, Steam's folders, are
 not pinned: the player's saves are written into them. The two others whose inputs are pinned (mohaa, desire's download)
 are locked with `pisco build --lock` from the user's own copies; desire's C++ runtime input is not pinned.
 
@@ -473,6 +474,14 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
 | M2 | OpenGL's pixels in Chrome | **done** (2026-11-27): the menu within 0.4 of 255 of Wine's screenshot on average, the menus and the briefing within 0.1 |
 | M3 | Sound: Miles on DirectSound | **done** (2026-11-27): the level session's sound within 0.3 dB of Wine's recording on average, the same course (correlation 0.93) |
 | M4 | Played by hand | under way: how to play it is in [mohaa.md](mohaa.md#play-it); by hand on a real GPU still to do |
+
+### Super Meat Boy (2010), the first with shader model 3
+
+Built from the folder Steam installed and two of Microsoft's cabinets ([super-meat-boy.md](super-meat-boy.md)). It brought
+Direct3D 9's shader model 3, XAudio2 2.7 with ADPCM, the display's modes, and registered waits and timer queues. Scripted
+keys play level 1-1 to its end in strict mode, and its save is read back at the next start. On an RTX
+5080 Laptop it draws 60 frames a second, there too with the first level played by keys. Still to do: played by a person, a
+real gamepad, and a comparison with Wine.
 
 ### Shadow Warrior Classic Redux (2013), a game that asks Steam
 

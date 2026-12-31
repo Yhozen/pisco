@@ -32,6 +32,7 @@ Games, the big ones first, as far as they were seen to run. The speeds are frame
 | [Prey](docs/prey.md) (2006) | OpenGL, ARB programs | from its first level into the Sphere, by hand | not measured |
 | [LUFTRAUSERS](docs/luftrausers.md) (2014) | SDL 2, OpenGL 2.1 | its fights, missions and hangar, by scripts; the save is kept | 30, the game's own rate (on a PC, RTX 5080 Laptop) |
 | [SteamWorld Dig](docs/steamworld-dig.md) (2013) | SDL 2, OpenGL 2.1 | its first mine and up to the town, by scripts; a saved game goes on | 240, its display's rate, 1280x960 (on a PC, RTX 5080 Laptop) |
+| [Super Meat Boy](docs/super-meat-boy.md) (2010) | Direct3D 9, shader model 3 | its first level, to the end, by a script; the save is kept | 60, the game's own rate (on a PC, RTX 5080 Laptop) |
 | [Narbacular Drop](docs/narbacular-drop.md) (2005) | Direct3D 9 | playable, by hand | 103 to 355 |
 | [Grand Theft Auto: San Andreas](docs/gta-san-andreas.md) (2004) | Direct3D 9 | its first streets, by hand | 26, the game's own limit (on a newer Mac) |
 | [Horizon](docs/horizon.md) (2026), Minecraft: Java Edition in Rust | Vulkan (wgpu) | a new world, looked at; not played by hand yet | 172 to 192, its display's limit off, 2560x1440 |
