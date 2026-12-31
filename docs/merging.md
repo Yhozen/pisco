@@ -189,8 +189,9 @@ What tests/gates.json says (`node tools/gate.mjs --table`; `tests/run.sh gates` 
 | `tests/gfx/d3d11-many.sh` | fast | `d3d11many` |
 | `tests/gfx/d3d11-pools.sh` | fast | `d3d11pools` |
 | `tests/gfx/gpu-replay.sh`, `tests/replay.mjs` | fast | `gpureplay` |
+| `tests/drawcost/**` | fast | `drawcost` |
 | `tests/gfx/d3d11-cbs.sh` | fast | `d3d11cbs` |
-| `fixtures/d3d11-many/**` | fast | `d3d11many`, `d3d11pools`, `gpureplay`, `d3d11cbs` |
+| `fixtures/d3d11-many/**` | fast | `d3d11many`, `d3d11pools`, `gpureplay`, `drawcost`, `d3d11cbs` |
 | `fixtures/d3d11-formats/**`, `tests/gfx/d3d11-formats.sh` | fast | `d3d11formats` |
 | `fixtures/longest-frame/**`, `tests/longest-frame.sh` | fast | `longestframe` |
 | `fixtures/pool-first/**`, `tests/pool-first.sh` | fast | `poolfirst` |
