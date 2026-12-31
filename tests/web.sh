@@ -24,7 +24,7 @@ diff -r $T/a $T/b > $T/export.diff || { echo "two exports differ ($T/export.diff
 echo "exported twice, the same bytes: $(find $T/a -type f | wc -l) files, $(du -sh $T/a | cut -f1)"
 rm -rf $T/b
 # tools/serve.mjs answers a Range of a file on an image's drive (below /files/<n>/c/: a machine's disk is read so)
-port=$((20000 + RANDOM % 20000)); node tools/serve.mjs $port web "${images[0]}" > $T/serve.log 2>&1 & srv=$!
+port=$((20000 + RANDOM % 12000)); node tools/serve.mjs $port web "${images[0]}" > $T/serve.log 2>&1 & srv=$!
 f=$(node --input-type=module -e '
   import { openImageDir } from "./web/image.mjs"; import fs from "node:fs";
   const { drive } = await openImageDir(process.argv[1], { wasm: false });

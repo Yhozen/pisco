@@ -41,6 +41,7 @@
 #include <dxgi.h>
 #include <d3dcommon.h>
 #include <bcrypt.h>
+#include <intrin.h>
 __declspec(dllimport) DWORD WINAPI K32GetModuleFileNameExA(HANDLE, HMODULE, LPSTR, DWORD);
 __declspec(dllimport) DWORD WINAPI K32GetModuleBaseNameA(HANDLE, HMODULE, LPSTR, DWORD);
 
@@ -759,6 +760,17 @@ static void processors(BOOL say) {
     ok[0], (unsigned)e[0], ok[1], (unsigned)e[1], i ? "yes" : "no", ok[2], w[0], cores == told[0].n[RelationProcessorCore] * (8 + sizeof(PROCESSOR_RELATIONSHIP)) ? "yes" : "no", ok[3], (unsigned)e[2], w[1]);
   if (say) out(line);
 }
+static void processor_caches(void) {
+  // The same caches by CPUID (not for `answers`: a real PC's cores may have other caches each, and AMD's tell of theirs elsewhere): leaf 4, and the second level's in leaf 0x80000006, which programs of Intel's compiler read
+  unsigned r[4], kib[4] = {0}, l2; int lines = 1;
+  for (int k = 0; k < 8; k++) {
+    __cpuidex((int *)r, 4, k); unsigned type = r[0] & 31, level = r[0] >> 5 & 7; if (!type || level > 3) break;
+    kib[level == 1 ? type == 2 : level] = ((r[1] >> 22) + 1) * ((r[1] >> 12 & 1023) + 1) * ((r[1] & 4095) + 1) / 64 * (r[2] + 1) / 16; lines &= (r[1] & 4095) == 63;
+  }
+  __cpuid((int *)r, 0x80000006); l2 = r[2] >> 16;
+  sprintf(line, "CPUID's caches are those: %s; lines of 64 bytes: %s; the second level's in leaf 0x80000006 too: %s\n", !memcmp(kib, told[0].kib, sizeof kib) ? "yes" : "no", lines && (r[2] & 255) == 64 ? "yes" : "no", l2 && l2 == kib[2] ? "yes" : "no");
+  out(line);
+}
 static void processor_counts(void) {
   for (int k = 0; k < 2; k++) { Relations *r = &told[k];
     sprintf(line, "%s: %u processors in %u cores, %u package, %u node, %u group; %u caches: %u and %u KiB of data and instructions, %u KiB, %u KiB\n", k ? "the older form" : "the processors", (unsigned)r->logical, (unsigned)r->n[0], (unsigned)r->n[3],
@@ -825,7 +837,7 @@ void start(void) {
   engine_start();
 #endif
   processors(FALSE);
-  processor_counts();
+  processor_counts(); processor_caches();
   older_programs();
   sockets();
   proxy_and_signature();

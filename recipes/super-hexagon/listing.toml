@@ -7,14 +7,13 @@ title = "Super Hexagon"
 year = 2012
 maker = "Terry Cavanagh; music by Chipzel"
 publisher = "Terry Cavanagh"
-blurb = "A 2012 game of reflexes: turn, and get out of the way. From your own Steam copy; not tried past its start yet."
+blurb = "A 2012 game of reflexes: turn, and get out of the way. From your own Steam copy."
 about = """
 A small, fast game of 2012: a triangle turns around a hexagon, and walls close in. This is the 32-bit Windows version
 that Steam installs.
 
 PISCO builds it from your own copy, on your computer. The game asks Steam at its start whether it may run: keep Steam
-running and signed in to the account that has it. Leaderboards, achievements and Steam's cloud stay off. How it plays past
-that question is not known yet.
+running and signed in to the account that has it. Leaderboards, achievements and Steam's cloud stay off.
 
 We may not give it to you. Your files never leave your computer.
 """

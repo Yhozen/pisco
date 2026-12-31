@@ -28,6 +28,13 @@ int main(void) {
     char b[32]; int n = WideCharToMultiByte(CP_UTF8, 0, half[i], -1, b, 32, 0, 0);
     printf("half of a pair, to UTF-8: %d,", n); for (int k = 0; k < n; k++) printf(" %02x", (BYTE)b[k]); printf("\n");
   }
+  static const UINT told[] = {CP_UTF8, CP_ACP, 1252};   // was a letter lost? A program may look at it without having set it
+  for (int i = 0; i < 3; i++) {
+    char b[32]; BOOL lost = 7; WideCharToMultiByte(told[i], 0, L"a\xe9", -1, b, 32, 0, &lost); printf("page %u, a letter it has: lost %d", told[i], lost);
+    lost = 7; WideCharToMultiByte(told[i], 0, L"a\xe9", -1, 0, 0, 0, &lost); printf("; the size alone: lost %d", lost);
+    lost = 7; WideCharToMultiByte(told[i], 0, L"a\xe9", -1, b, 1, 0, &lost); printf("; into 1 byte: lost %d\n", lost);
+  }
+  { char b[32]; BOOL lost = 7; WideCharToMultiByte(CP_UTF8, 0, L"a\xd83d", -1, b, 32, 0, &lost); printf("page 65001, half of a pair: lost %d\n", lost); }
 #ifndef _WIN64   // (a 64-bit program's named pages are written as UTF-8 here, as its A functions write text)
   static const UINT pages[] = {1252, 28591};
   for (int i = 0; i < 2; i++) {
