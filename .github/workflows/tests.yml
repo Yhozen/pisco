@@ -67,6 +67,9 @@ jobs:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0, persist-credentials: false }
       - uses: ./.github/actions/tests-setup
+      - name: the .NET SDK, for the step dotnet
+        if: contains(format(' {0} ', needs.gate.outputs.steps), ' dotnet ')
+        run: tools/setup-toolchain.sh dotnet
       - name: licences
         run: ~/tools/reuse-venv/bin/reuse lint
       - name: tests/run.sh, the steps of the fast gate
@@ -88,7 +91,7 @@ jobs:
       - name: logs
         if: failure() || cancelled()
         uses: actions/upload-artifact@v4
-        with: { name: test-logs-fast, path: "out/*.log", if-no-files-found: ignore, overwrite: true }
+        with: { name: test-logs-fast, path: "out/*.log\nout/dotnet-hello/**/*.log", if-no-files-found: ignore, overwrite: true }
   tests:
     needs: [gate, parts, fast]
     if: always() && github.event_name != 'push'   # (else a job that failed would leave this one skipped, which counts as passed)

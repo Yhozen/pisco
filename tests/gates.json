@@ -33,7 +33,7 @@
 
     { "gate": "fast", "paths": ["tests/guard.mjs", "tests/layout.sh", "tests/gen.sh", "tests/spec.sh", "tests/catalogue.mjs", "tests/folded.mjs"], "why": "a step every gate runs" },
     { "gate": "fast", "paths": ["tools/gen-host-spec.mjs"], "why": "it writes docs/spec/host.md, which `spec` compares with the sources" },
-    { "gate": "fast", "paths": ["tests/dotnet.sh", "tests/dotnet-glsl.c", "tests/wgsl-chrome.mjs", "fixtures/dotnet-hello/**"], "steps": "dotnet", "why": "skipped where there is no .NET SDK, as on CI's runners" },
+    { "gate": "fast", "paths": ["tests/dotnet.sh", "tests/dotnet-glsl.c", "tests/wgsl-chrome.mjs", "fixtures/dotnet-hello/**"], "steps": "dotnet", "why": "a .NET Framework program; CI installs the .NET SDK for it" },
     { "gate": "fast", "paths": ["tests/pagebuild.mjs", "tests/pagebuild-builder.mjs"], "steps": "pagebuild" },
     { "gate": "fast", "paths": ["tests/store.sh", "tests/files.mjs", "tests/registry.mjs", "tests/open-saves.mjs"], "steps": "store" },
     { "gate": "fast", "paths": ["tests/steam.sh"], "steps": "steam" },
@@ -75,6 +75,7 @@
     { "gate": "fast", "paths": ["tests/rawinput.sh"], "steps": "rawinput" },
     { "gate": "fast", "paths": ["fixtures/rawinput/**"], "steps": "rawinput steer" },
     { "gate": "fast", "paths": ["fixtures/smallcalls/**", "tests/smallcalls.sh"], "steps": "smallcalls" },
+    { "gate": "fast", "paths": ["fixtures/codepages/**", "tests/codepages.sh"], "steps": "codepages" },
     { "gate": "fast", "paths": ["tests/steer.sh"], "steps": "steer" },
     { "gate": "fast", "paths": ["tests/chrome-ends.sh"], "steps": "chromeends" },
     { "gate": "fast", "paths": ["fixtures/clockthreads/**", "tests/clockthreads.sh"], "steps": "clockthreads" },

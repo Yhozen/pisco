@@ -588,7 +588,8 @@
 #            stands on: a 32-bit window, sound and events from SDL's Windows code, FNA3D's Direct3D 11 device looked up
 #            by name, its shaders compiled at run time by Microsoft's HLSL compiler, lifted. Strict in Node, every
 #            record consistent; in Chrome the pixels it reads back are Wine's (fixtures/fna3d/expected.txt). Skipped
-#            without llvm-mingw or D3DCOMPILER32 (Microsoft's 32-bit d3dcompiler_47.dll); fetches SDL2 and FNA3D once;
+#            without llvm-mingw or D3DCOMPILER32 (Microsoft's 32-bit d3dcompiler_47.dll: default ~/games/d3dcompiler32's,
+#            then, in WSL, Windows' own, but not one that needs msvcp_win.dll, as Windows 11's); fetches SDL2 and FNA3D once;
 #            minutes the first time
 #   desire   tests/gfx/desire.sh: Desire's sessions in headless Chrome, strict: a PNG at every checkpoint, the still
 #            screens close to the oracle's screenshots (needs out/img-desire: the desireplay step; half an hour)
@@ -943,6 +944,9 @@
 #            DestroyCursor, GetWindowInfo, OffsetRect, SendInput, SetCaretPos, wsprintfW) and what each says of a wrong
 #            argument, as a 64-bit and a 32-bit program in Node, strict; which cursors are blank; what is refused is logged once.
 #            The lines are Windows' own but for SendInput's (.github/workflows/answers-windows.yml compares them there)
+#   codepages tests/codepages.sh: fixtures/codepages, MultiByteToWideChar and WideCharToMultiByte with UTF-8, broken UTF-8 and
+#            code pages named by their number, as a 64-bit and a 32-bit program in Node, strict. The lines are Windows' own
+#            (.github/workflows/answers-windows.yml)
 #   steer    tests/steer.sh: the same program kept open in headless Chrome (tools/run-chrome.mjs with STEER=1) and
 #            steered from outside with tools/steer.mjs: a key, relative mouse motion, a click, a screenshot, an
 #            expression; tools/where.mjs samples its threads
@@ -1013,7 +1017,8 @@
 #   seh32dll the same two programs importing Microsoft's msvcr110.dll, which is lifted beside them: its
 #            _except_handler3, __CxxFrameHandler3, _CxxThrowException, _setjmp3 and longjmp run as lifted code over
 #            the runtime's RaiseException and RtlUnwind, and must print the same; and eh.exe catches what
-#            msvcp110.dll's code throws. Skipped without the two DLLs in VC110 (default ~/games/vc110)
+#            msvcp110.dll's code throws. Skipped without the two DLLs in VC110 (default ~/games/vc110,
+#            then, in WSL, Windows' own SysWOW64)
 #   launcher launcher/shell/test/smoke.mjs: PISCO Play (Electron) in a window, under Xvfb with metacity when there is no
 #            screen: the window from a pisco:// link, isolation and WebGPU, a second instance's link, Doom's first
 #            frame (the official image, pulled), the server it starts stopped on quit. Skipped without
@@ -1024,7 +1029,7 @@
 #   without `build` first makes what `build` makes (its unit tests aside). tests/run.sh parts: each part's steps, a line each
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps gates build layout gen pagebuild spec store steam steam64 bigapp bigfile servecache pagereads stops debugrun node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 pointer win32sdl win64 win64api unreal64 win64libs longjmp64 vfs seh32 seh32dll ucrt wasapi sdl64 xaudio2 winaudio dsound3d ring soundreturn rawinput smallcalls steer chromeends clockthreads threadsend waits apcs slots heaps loopback streams regions ioport polls dos atari2600 atari800xl linux dotnet avx ffp glffp glarb opengl glglsl64 opengl64 fna3d sm dxbcdiff gdi d3dreflect changelog spirv spirvinline copied dxil shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws viewformats refresh uploads badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx uploadsgfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps gates build layout gen pagebuild spec store steam steam64 bigapp bigfile servecache pagereads stops debugrun node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 pointer win32sdl win64 win64api unreal64 win64libs longjmp64 vfs seh32 seh32dll ucrt wasapi sdl64 xaudio2 winaudio dsound3d ring soundreturn rawinput smallcalls codepages steer chromeends clockthreads threadsend waits apcs slots heaps loopback streams regions ioport polls dos atari2600 atari800xl linux dotnet avx ffp glffp glarb opengl glglsl64 opengl64 fna3d sm dxbcdiff gdi d3dreflect changelog spirv spirvinline copied dxil shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws viewformats refresh uploads badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx uploadsgfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
 # where CI's parts 2, 3 and 4 begin: 14 to 18 minutes each, by the steps' medians of eight runs (2026-12-27). A step may stand behind a cut from
 # the one that made its fixture, or from a `...gfx` step's twin in Node: each makes what is missing
 cuts="insnseq waits d3d11queries"
@@ -1728,7 +1733,16 @@ SF_ZIP=${SF_ZIP:-$HOME/untrusted/stockfish19/stockfish-windows-x86-64-universal.
 PS5_ZIP=${PS5_ZIP:-out/ps5-raymarch/raymarch-techdemo-1.4.zip}
 POSTAL=${POSTAL:-$HOME/games/postal}
 DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
-VC110=${VC110:-$HOME/games/vc110}
+# (Microsoft's 32-bit DLLs, never in the repository: a folder of the tester's, else, in WSL, Windows' own: SysWOW64)
+SYSWOW64=${SYSWOW64:-/mnt/c/Windows/SysWOW64}
+VC110=${VC110:-$HOME/games/vc110}; [ -f "$VC110/msvcr110.dll" ] || [ ! -f "$SYSWOW64/msvcr110.dll" ] || VC110=$SYSWOW64
+D3DCOMPILER32=${D3DCOMPILER32:-$HOME/games/d3dcompiler32/d3dcompiler_47.dll}
+# (Windows' own is passed over where it takes functions from msvcp_win.dll, as Windows 11's does: the 32-bit runtime does not know all that such a one asks for)
+D3DCOMPILER32_WHY=
+for f in "$SYSWOW64/d3dcompiler_47.dll" "$SYSWOW64/D3DCompiler_47.dll" "$SYSWOW64/D3DCOMPILER_47.dll"; do
+  if [ -f "$D3DCOMPILER32" ] || [ ! -f "$f" ]; then continue; fi
+  if LC_ALL=C grep -qa 'msvcp_win\.dll' "$f"; then D3DCOMPILER32_WHY="; the one in $SYSWOW64 is passed over: it needs functions the 32-bit runtime does not know yet"; else D3DCOMPILER32=$f; fi
+done; export D3DCOMPILER32
 case " $p " in "  "|*" build "*) ;; *)   # a part whose steps need what `build` makes
   BUILD_ONLY=1 step made build ;; esac
 for s in ${*:-$default}; do case $s in
@@ -1993,7 +2007,7 @@ for s in ${*:-$default}; do case $s in
   opengl) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  opengl: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW LINES_SHOWN=5 step opengl tests/gfx/opengl.sh; fi ;;
   fna3d)  if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  fna3d: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
-          elif [ ! -f "${D3DCOMPILER32:-}" ]; then echo "skip  fna3d: no 32-bit d3dcompiler_47.dll at D3DCOMPILER32=${D3DCOMPILER32:-}"
+          elif [ ! -f "${D3DCOMPILER32:-}" ]; then echo "skip  fna3d: no 32-bit d3dcompiler_47.dll at D3DCOMPILER32=$D3DCOMPILER32 (Microsoft's, not ours to ship$D3DCOMPILER32_WHY)"
           else MINGW=$MINGW LINES_SHOWN=3 step fna3d tests/gfx/fna3d.sh; fi ;;
   picture) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  picture: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW LINES_SHOWN=2 step picture tests/gfx/picture.sh; fi ;;
@@ -2016,6 +2030,7 @@ for s in ${*:-$default}; do case $s in
   rawinput) step rawinput tests/rawinput.sh ;;
   dinput64) if [ -d "$MINGW" ]; then step dinput64 dinput64; else echo "skip  dinput64: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   smallcalls) step smallcalls tests/smallcalls.sh ;;
+  codepages) step codepages tests/codepages.sh ;;
   steer)  LINES_SHOWN=2 step steer tests/steer.sh ;;
   chromeends)  LINES_SHOWN=6 step chromeends tests/chrome-ends.sh ;;
   clockthreads) step clockthreads tests/clockthreads.sh ;;
