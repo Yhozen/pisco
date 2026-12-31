@@ -338,6 +338,14 @@ end of a run: <code>gpu view formats:</code>.</p>
 <p>It is a small saving. In Gothic 1 Remake's demo a question took 1.2 to 1.3 us and takes 0.5, about 0.4 ms of an ordinary
 frame (an M1). A walk there is no smoother: twelve by turns show no difference.</p>
 
+<h3>A download that fails once is tried again <span class="d">2026-12-27</span><span class="tag">PR #691</span></h3>
+<p><code>pisco</code> fetches its compiler from its publisher when it first needs it. When the connection drops, or the server says
+"not now" (403, 408, 429 or 5xx), it now waits 1, 3 and 9 seconds and tries again, and says so. A dead link (404) is
+refused at once, and says 404. The sha256 is checked as before, and a file with another one is not kept.</p>
+<p>The pull requests' tests fetched four things each time, with one try or from a server that was down: <code>clang-wasm</code>,
+wasi-sdk's archive, and the archives of CBMC and TLA+. They now come from the caches that main fills, and are checked by
+sha256 there too. What is still fetched is tried again.</p>
+
 <h3>Each test's Chrome has a port of its own <span class="d">2026-12-27</span><span class="tag">PR #622</span></h3>
 <p><code>tools/run-chrome.mjs</code> looked for a free pair of ports, one for the page's server and one for Chrome's DevTools, before
 anything held them. Two runs that started together could take the same pair. Then both talked to one Chrome, and one of
