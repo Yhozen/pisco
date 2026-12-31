@@ -56,7 +56,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn usage() -> ! {
-    eprintln!("usage:\n  pisco --version\n  pisco upgrade\n  pisco build <recipe dir> [--input <id>=<path>]... [--yes] [--json] [--files-only] [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]\n  pisco recipe <recipe dir> [--json | --keys]\n  pisco base <base> [--check]\n  pisco install <app | owner/repo/app | @ns/app | <git url>#app | recipe dir | image dir> [--rev <commit>] [--input <id>=<path>]... [--pull] [--yes] [--json]\n  pisco push <image | name> <registry>/<repository>:<tag>\n  pisco pull <registry>/<repository>[:<tag> | @sha256:<digest>] [--as <name>]\n  pisco list\n  pisco remove <name>\n  pisco search [words]\n  pisco source add <@ns> <git url> | remove <@ns> | list\n  pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome | --window] [-- app arguments]\n  pisco open <image | name> [--port <n>] [--browser <name> | --no-browser] [-- app arguments]\n  pisco serve\n  pisco launcher [--port <n>] [--browser <name> | --no-browser]\n  pisco steam [--json]\n  pisco census <image | title.exe> [--recipe <recipe dir> | --from <base> --libraries a,b] [--all]\n  pisco inspect <image> [--files]\n  pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]\n  pisco toolchain [fetch <tool>...]\n  pisco kit <folder> [--bin <folder>] [--host <file>] [--native <folder>] [--launcher <folder>] [--store <folder>]\n  pisco gen imports <guest bits> <lifted dir> <out.c> <runtime sources...> | gen recipe [recipe.json] | gen lifter-options <recipe.json>");
+    eprintln!("usage:\n  pisco --version\n  pisco upgrade\n  pisco build <recipe dir> [--input <id>=<path>]... [--yes] [--json] [--files-only] [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]\n  pisco recipe <recipe dir> [--json | --keys]\n  pisco base <base> [--check]\n  pisco install <app | owner/repo/app | @ns/app | <git url>#app | recipe dir | image dir> [--rev <commit>] [--input <id>=<path>]... [--pull] [--yes] [--json]\n  pisco push <image | name> <registry>/<repository>:<tag>\n  pisco pull <registry>/<repository>[:<tag> | @sha256:<digest>] [--as <name>]\n  pisco list\n  pisco remove <name>\n  pisco search [words]\n  pisco source add <@ns> <git url> | remove <@ns> | list\n  pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome | --window] [-- app arguments]\n  pisco open <image | name> [--port <n>] [--browser <name> | --no-browser] [-- app arguments]\n  pisco serve\n  pisco launcher [--port <n>] [--browser <name> | --no-browser] [--replace]\n  pisco steam [--json]\n  pisco census <image | title.exe> [--recipe <recipe dir> | --from <base> --libraries a,b] [--all]\n  pisco inspect <image> [--files]\n  pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]\n  pisco toolchain [fetch <tool>...]\n  pisco kit <folder> [--bin <folder>] [--host <file>] [--native <folder>] [--launcher <folder>] [--store <folder>]\n  pisco gen imports <guest bits> <lifted dir> <out.c> <runtime sources...> | gen recipe [recipe.json] | gen lifter-options <recipe.json>");
     std::process::exit(2);
 }
 struct Args { pos: Vec<String>, opts: Vec<(String, Option<String>)>, rest: Vec<String> }
@@ -267,19 +267,23 @@ fn windows_browsers() -> Vec<String> {
         .filter(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned()).collect()
 }
 
-/// `pisco launcher [--port <n>] [--browser <name> | --no-browser]`: the launcher (launcher/README.md), a page of PISCO
+/// The exit code of `pisco launcher` where another version is serving
+const OTHER_VERSION: i32 = 3;
+/// `pisco launcher [--port <n>] [--browser <name> | --no-browser] [--replace]`: the launcher (launcher/README.md), a page of PISCO
 /// on this computer at /launcher/: a pisco serve of this version already running serves it, else this one does
 /// until Ctrl-C. Opened in Chrome's app mode when Chrome is there. The launcher's own app (launcher/shell) does the
-/// same with a window of its own
+/// same with a window of its own. Another version serving there: exit code 3, or with --replace it is stopped
 fn launcher(root: &Path, a: &Args) -> R<()> {
     kit::require(root)?;
     let port: u16 = match a.get("port") {
         Some(p) => p.to_string_lossy().parse().map_err(|_| format!("--port {}: a port number", p.display()))?,
         None => serve::port(),
     };
-    let server = match serve::running(port) {
+    let mut there = serve::running(port);
+    if a.flag("replace") && there.as_ref().is_some_and(|v| v != kit::VERSION) { serve::end(port)?; there = None; }
+    let server = match there {
         Some(v) if v == kit::VERSION => None,
-        Some(v) => return Err(format!("127.0.0.1:{port}: pisco {v} is serving there, and this is pisco {}: stop it first", kit::VERSION)),
+        Some(v) => { eprintln!("pisco: 127.0.0.1:{port}: pisco {v} is serving there, and this is pisco {}: stop it first (--replace does)", kit::VERSION); std::process::exit(OTHER_VERSION); }
         None => {
             if kit::launcher(root).is_none() { return Err("the launcher's pages are not here: in a checkout, pnpm --filter @pisco-cloud/launcher build in cloud/ (or PISCO_LAUNCHER=<folder>)".into()); }
             Some(serve::start_on(root, port)?)
@@ -356,6 +360,7 @@ fn install(root: &Path, a: &Args) -> R<()> {
     let Some(what) = a.pos.first() else { usage() };
     let rev = a.get("rev").map(|p| p.to_string_lossy().into_owned());
     if oci::is_image(Path::new(what)) { return install_image(Path::new(what)); }
+    if !kit::builds(root) { return install_without_building(root, what); }
     let found = sources::resolve(root, what, rev.as_deref())?;
     let r = recipe::load_recipe(&found.dir)?;
     let official = !found.third_party && !found.source.starts_with("dir:");
@@ -379,17 +384,48 @@ fn install(root: &Path, a: &Args) -> R<()> {
     installed(&r.name, &app, &source, &format!("{}: installed in {} (pisco run {})", r.name, app.display(), r.name));
     Ok(())
 }
+/// An image's folder copied to `to` with the blobs it names, no others: an app's folder in a store has a link to the blobs of
+/// all of them. Windows does not follow that link in WSL's files, so the store's blobs are looked for beside it too. Its name
+fn copy_image(at: &Path, to: &Path) -> R<String> {
+    let has = |d: PathBuf| Some(d).filter(|d| d.is_dir());
+    let blobs = has(at.join("blobs").join("sha256")).or_else(|| has(at.parent()?.parent()?.join("blobs").join("sha256"))).ok_or(format!("{}: no blobs/sha256 there", at.display()))?;
+    let own = to.join("blobs").join("sha256");
+    for f in ["oci-layout", "index.json"] { kit::copy_tree(&at.join(f), &to.join(f))?; }
+    let take = |digest: &str| -> R<()> {
+        let hex = digest.strip_prefix("sha256:").unwrap_or(digest);
+        if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) { return Err(format!("{}: {digest}: not a blob's digest", at.display())); }
+        if !own.join(hex).is_file() { kit::copy_tree(&blobs.join(hex), &own.join(hex))?; }
+        Ok(())
+    };
+    // the manifest and the config first: an image opens with them, and then says what else it names
+    let read = |p: &Path| -> R<serde_json::Value> { serde_json::from_slice(&std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?).map_err(|e| format!("{}: {e}", p.display())) };
+    let index = read(&to.join("index.json"))?;
+    let manifest = index["manifests"][0]["digest"].as_str().ok_or(format!("{}: its index names no manifest", at.display()))?;
+    take(manifest)?;
+    let m = read(&own.join(manifest.trim_start_matches("sha256:")))?;
+    take(m["config"]["digest"].as_str().unwrap_or(""))?;
+    let img = oci::open(to)?;
+    for d in store::blobs_of(&img) { take(&d)?; }
+    img.config["name"].as_str().map(String::from).ok_or(format!("{}: its config has no name", at.display()))
+}
 /// An image folder (pisco build --out, here or on another computer of the person's: Windows builds none) copied into the store
 fn install_image(dir: &Path) -> R<()> {
     let at = dir.canonicalize().map_err(|e| format!("{}: {e}", dir.display()))?;
-    let name = oci::open(&at)?.config["name"].as_str().ok_or(format!("{}: its config has no name", dir.display()))?.to_string();
-    let staging = store::staging(&name)?;
+    let staging = store::staging("image")?;
     let source = format!("image:{}", dir.display());
-    let app = kit::copy_tree(&at, &staging).and_then(|_| store::adopt(&staging, &name, &[("org.pisco.source", source.clone())]));
+    let app = copy_image(&at, &staging).and_then(|name| Ok((store::adopt(&staging, &name, &[("org.pisco.source", source.clone())])?, name)));
     if app.is_err() { let _ = std::fs::remove_dir_all(&staging); }
-    let app = app?;
+    let (app, name) = app?;
     installed(&name, &app, &source, &format!("{name}: installed in {} from the image {} (pisco run {name})", app.display(), dir.display()));
     Ok(())
+}
+/// `pisco install <name>` where nothing is built (a kit for Windows): an official app that is pulled, as the catalogue
+/// says, so no recipe is fetched and git is not needed. Any other is refused before anything is downloaded
+fn install_without_building(root: &Path, what: &str) -> R<()> {
+    if store::check_name(what).is_err() || Path::new(what).join("recipe.toml").is_file() { return Err(kit::no_build(what.rsplit(['/', '\\', '#']).next().unwrap_or(what))); }
+    let index = sources::catalogue_index(root)?;
+    let app = index["apps"].as_array().into_iter().flatten().find(|x| x["name"] == what).ok_or(format!("{what}: no app of that name (pisco search), and not a folder"))?;
+    if app["needs"] == "pull" { install_pull(root, what) } else { Err(kit::no_build(what)) }
 }
 /// An official image pulled into the store: <images>/<name>:<version>, the one this pisco's release published
 fn install_pull(root: &Path, name: &str) -> R<()> {

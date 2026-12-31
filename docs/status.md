@@ -621,8 +621,9 @@ What it brought to the runtime so far:
   was taken as a write of CF, and a loop's carry was lost when it entered its function again (fixed).
   `tests/run.sh insnseq32` does the same for 32-bit code with the games' x87 code (compares read through `fnstsw`
   and `sahf`, the stack across branches and loops, `_ftol`, 24-bit precision compared exactly), as a PE32 and an LE:
-  `xadd` of a register with itself keeps the old value (listed, not fixed). The same
-  facts in Lean 4 and Rocq, `mulhu64` proved where the solvers give no answer, and the GPU ring model-checked in
+  the lifter now writes the sum for `xadd` of a register with itself. `rep movsd` copies backward in order as wasm,
+  even when one store overlaps the next load ([the nightly finding](research/formal-verification.md#backward-rep-movsd-with-overlapping-operands-2026-12-31)).
+  The same facts in Lean 4 and Rocq, `mulhu64` proved where the solvers give no answer, and the GPU ring model-checked in
   TLA+: it holds without its timeouts. The same process on the RV64 and AArch64 front ends (#216), with Unicorn
   (QEMU's cores) where the CPU stood: the integer forms proved but the multiplies and divides (RV64 298, AArch64
   1,155: `sbfiz`'s undefined C and 8 forms not lifted, fixed); the floating-point and SIMD forms run against the

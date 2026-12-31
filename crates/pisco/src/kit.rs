@@ -92,11 +92,40 @@ pub fn info(root: &Path) -> R<Info> {
     Ok(Info { version: s("pisco")?, lifter: s("lifter")? })
 }
 
+/// Whether this pisco builds apps, or only plays them: a kit for Windows has no lifter
+pub fn builds(root: &Path) -> bool { if is_checkout(root) { !cfg!(windows) } else { lifter_in(root).is_some() } }
+/// What a pisco that builds none says of an app that has to be built
+pub fn no_build(app: &str) -> String {
+    format!("{app}: it has to be built, and this pisco only plays apps (its kit has no lifter). Install it with pisco on Linux, in WSL or on a Mac, then give this one the folder it is in there: pisco install <that home>/.pisco/apps/{app}")
+}
+
+/// Only the active installation belongs to install.ps1: this program, in the kit that bin\pisco.cmd starts
+#[cfg(windows)]
+pub fn upgrade() -> R<()> {
+    let home = store::home();
+    let cmd = home.join("bin").join("pisco.cmd");
+    let exe = std::env::current_exe().and_then(|p| p.canonicalize()).map_err(|e| format!("this pisco: {e}"))?;
+    let active = std::fs::read_to_string(&cmd).is_ok_and(|s| s.contains(&format!("\\kit\\{VERSION}\\bin\\pisco.exe")));
+    if !active || real(&home.join("kit").join(VERSION).join("bin").join("pisco.exe")).as_ref() != Some(&exe) {
+        return Err(format!("upgrade the copy installed by install.ps1 at {}. In a checkout rebuild with Cargo.", cmd.display()));
+    }
+    // This release's installer, as a file of its own while it runs. Nothing downloaded is run to install the upgrade.
+    let tmp = home.join("tmp");
+    io(std::fs::create_dir_all(&tmp), &tmp)?;
+    let script = tmp.join(format!("upgrade-{}.ps1", std::process::id()));
+    io(std::fs::write(&script, include_str!("../../../packaging/install.ps1")), &script)?;
+    let shell = crate::winreg::windows().join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+    let st = Command::new(&shell).args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(&script).args(["-Upgrade", VERSION]).env("PISCO_HOME", home).status();
+    let _ = std::fs::remove_file(&script);
+    if !st.map_err(|e| format!("{}: {e}", shell.display()))?.success() { return Err("upgrade failed".into()); }
+    Ok(())
+}
 /// Only the active installation belongs to install.sh. A checkout, Homebrew or the launcher's own kit might
 /// share its store. Check the program itself, independent of SW_ROOT and the current folder.
+#[cfg(not(windows))]
 pub fn upgrade() -> R<()> {
     if !cfg!(any(target_os = "linux", target_os = "macos")) {
-        return Err("pisco upgrade needs a release for Linux or macOS".into());
+        return Err("pisco upgrade needs a release for Linux, macOS or Windows".into());
     }
     let home = store::home();
     let link = home.join("bin/pisco");
@@ -127,6 +156,11 @@ pub fn lifter_hash(root: &Path) -> R<String> {
 /// The lifter's hash without the lifter: a checkout's sources', or kit.json's (a page's build, pisco page)
 pub fn lifter_hash_of(root: &Path) -> R<String> { if is_checkout(root) { lifter_hash(root) } else { Ok(info(root)?.lifter) } }
 
+/// A kit's lifter, or one beside this program
+fn lifter_in(root: &Path) -> Option<PathBuf> {
+    let beside = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("lifter")));
+    [Some(root.join("bin/lifter")), beside].into_iter().flatten().find(|p| p.is_file())
+}
 /// The lifter and its hash: in a checkout built first (unless SW_NO_CARGO), so that the hash of the sources is the
 /// lifter's; in a kit, the kit's (or one beside this program) and kit.json's hash
 pub fn lifter(root: &Path) -> R<(PathBuf, String)> {
@@ -141,8 +175,7 @@ pub fn lifter(root: &Path) -> R<(PathBuf, String)> {
     }
     let i = info(root)?;
     if i.version != VERSION { return Err(format!("{}: a kit for pisco {}, and this is pisco {VERSION}", root.display(), i.version)); }
-    let beside = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("lifter")));
-    let l = [Some(root.join("bin/lifter")), beside].into_iter().flatten().find(|p| p.is_file()).ok_or(format!("{}: the kit has no bin/lifter", root.display()))?;
+    let l = lifter_in(root).ok_or(format!("{}: the kit has no bin/lifter", root.display()))?;
     Ok((l, i.lifter))
 }
 
@@ -212,6 +245,15 @@ pub fn make(root: &Path, out: &Path, bin: Option<&Path>, host: Option<&Path>, na
         if name == "lifter" && bin.join("pisco.exe").is_file() && !bin.join("lifter.exe").is_file() { plays = true; continue; }
         n += copy_tree(&bin.join(format!("{name}{exe}")), &out.join(format!("{want}{exe}")))?;
     }
+    if plays {
+        // PISCO Play in the Start menu (packaging/install.ps1): the program, and the logo as its icon (an .ico of one PNG)
+        n += copy_tree(&bin.join("pisco-play.exe"), &out.join("bin/pisco-play.exe"))?;
+        let logo = root.join("docs/img/pisco.png");
+        let png = io(std::fs::read(&logo), &logo)?;
+        let mut ico = vec![0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 32, 0];   // one picture; 0 by 0 says 256 by 256
+        ico.extend((png.len() as u32).to_le_bytes()); ico.extend(22u32.to_le_bytes()); ico.extend(&png);
+        io(std::fs::write(out.join(PLAY_ICON), ico), out)?; n += 1;
+    }
     if let Some(d) = native {
         if !l.made.iter().any(|m| m == NATIVE) { return Err(format!("packaging/kit.toml: made has no {NATIVE}")); }
         // the add-on of each system built there, and what is beside it (Direct3D 12's compiler), not the build's folders
@@ -238,11 +280,13 @@ pub fn make(root: &Path, out: &Path, bin: Option<&Path>, host: Option<&Path>, na
     let commit = Command::new("git").args(["rev-parse", "HEAD"]).current_dir(root).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
     let j = json!({ "schema": 1, "pisco": VERSION, "lifter": lifter_hash(root)?, "commit": commit, "abi": oci::ABI });
     io(std::fs::write(out.join("kit.json"), serde_json::to_string_pretty(&j).unwrap() + "\n"), out)?;
-    for m in &l.made { if !out.join(m).exists() && !out.join(format!("{m}.exe")).exists() && !(m.starts_with(HOST) && host.is_none()) && !(m == "bin/lifter" && plays) && !(m == NATIVE && native.is_none()) && !(m == LAUNCHER && launcher.is_none()) && !(m == STORE && store_pages.is_none()) { return Err(format!("packaging/kit.toml: {m} is in made, and was not made")); } }
+    for m in &l.made { if !out.join(m).exists() && !out.join(format!("{m}.exe")).exists() && !(m.starts_with(HOST) && host.is_none()) && !(m == "bin/lifter" && plays) && !(m.starts_with("bin/pisco-play") && !plays) && !(m == NATIVE && native.is_none()) && !(m == LAUNCHER && launcher.is_none()) && !(m == STORE && store_pages.is_none()) { return Err(format!("packaging/kit.toml: {m} is in made, and was not made")); } }
     println!("{}: a kit for pisco {VERSION}{}, {n} files{}", out.display(), if host.is_some() { " with the Bun host" } else { "" }, if plays { "; it has no lifter: it plays apps, and builds none" } else { "" });
     Ok(())
 }
 
+/// PISCO Play's icon in a kit for Windows
+const PLAY_ICON: &str = "bin/pisco-play.ico";
 /// The launcher's built pages in a kit (made with pisco kit --launcher), served at /launcher/ (launcher/README.md)
 pub const LAUNCHER: &str = "launcher";
 /// Where the launcher's pages are: PISCO_LAUNCHER (a folder, as the launcher's app gives its own), else a kit's

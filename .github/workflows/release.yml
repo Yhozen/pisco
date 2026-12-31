@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # A release of pisco (docs/images.md#installing-pisco): on a tag v<version>, pisco and the lifter for Linux and macOS,
-# x86-64 and arm64, each archive a kit (packaging/kit.toml), with SHA256SUMS and packaging/install.sh, in a draft
+# x86-64 and arm64, and pisco without the lifter for Windows x86-64 (it plays apps and builds none), each archive a kit
+# (packaging/kit.toml), with SHA256SUMS, packaging/install.sh and packaging/install.ps1, in a draft
 # release the owner reads and publishes by hand (publishing it starts publish.yml: the official images), and with
 # builder-<v>.tar.gz: the builder in a page's bundle (tools/builder-bundle.sh), which publish.yml puts on the site.
 # On a tag v<version>-bun.<n>, the experimental release instead (docs/images.md#the-experimental-bun-host): the same
@@ -16,7 +17,7 @@ on:
     tags: ['v*']
   workflow_dispatch:
   pull_request:
-    paths: ['packaging/**', '.github/workflows/release.yml', 'crates/pisco/src/kit.rs', 'crates/pisco/src/native.rs', 'tools/build-host.sh', 'tools/builder-bundle.sh', 'tools/in-tab.mjs']
+    paths: ['packaging/**', '.github/workflows/release.yml', 'crates/pisco/src/kit.rs', 'crates/pisco/src/native.rs', 'crates/pisco/src/bin/pisco-play.rs', 'tests/windows-kit.ps1', 'tools/build-host.sh', 'tools/build-native-gpu.sh', 'tools/native-licenses.mjs', 'tools/builder-bundle.sh', 'tools/in-tab.mjs']
 permissions:
   contents: read
 concurrency: { group: "release-${{ github.ref }}", cancel-in-progress: true }
@@ -74,6 +75,36 @@ jobs:
           if $run --version > version.txt; then cat version.txt; grep -qx "pisco $v" version.txt; else file target/${{ matrix.target }}/release/pisco; fi
       - uses: actions/upload-artifact@v4
         with: { name: "bin-${{ matrix.os }}-${{ matrix.cpu }}", path: "target/${{ matrix.target }}/release/pisco\ntarget/${{ matrix.target }}/release/lifter\ntarget/${{ matrix.target }}/release/pisco-steam", if-no-files-found: error }
+  # For Windows, made on Linux: the programs (no lifter), the native host's add-on for the games with a window of their own, and
+  # PISCO Play's pages. Without Microsoft's shader compiler, whose DLLs are not ours to give: the add-on's Vulkan needs none
+  windows:
+    needs: what
+    if: needs.what.outputs.stable == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: "llvm-mingw (main's, restored)"
+        uses: actions/cache/restore@v4
+        with: { path: ~/tools, key: "toolchain-mingw-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock') }}" }
+      - run: tools/setup-toolchain.sh mingw && rustup target add x86_64-pc-windows-gnullvm
+      - name: pisco.exe, pisco-steam.exe and pisco-play.exe
+        run: |
+          PATH=$(ls -d ~/tools/llvm-mingw-*/bin):$PATH CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER=x86_64-w64-mingw32-clang \
+            cargo build --release --locked -p pisco --target x86_64-pc-windows-gnullvm
+          mkdir -p windows/bin && cp target/x86_64-pc-windows-gnullvm/release/{pisco,pisco-steam,pisco-play}.exe windows/bin/
+      - name: the native host's add-on (and dxil-spirv, for the shaders an app makes as it runs)
+        run: |
+          tools/setup-toolchain.sh dxil
+          tools/build-native-gpu.sh windows
+          mkdir -p windows/native && find target/native-gpu -maxdepth 1 -type f -exec cp {} windows/native/ \;
+          ls -l windows/native; test -f windows/native/pisco-dxil.dll; test -s windows/native/pisco-native-gpu-win32-x64.LICENSES.txt
+      - name: PISCO Play's pages (cloud/apps/launcher/dist)
+        run: corepack enable && (cd cloud && pnpm install --frozen-lockfile && pnpm --filter @pisco-cloud/launcher build) && cp -r cloud/apps/launcher/dist windows/launcher
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: windows, if-no-files-found: error }
   installers:
     # No tool left to the person (docs/images.md#recipes): on each machine a release is made for, with nothing
     # installed by hand, Tag's files (an Inno Setup installer and the cabinet in it, read inside pisco) are its lock's,
@@ -132,8 +163,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: hosts, path: hosts, if-no-files-found: error }
   kits:
-    needs: [what, binaries, hosts]
-    if: ${{ !cancelled() && needs.binaries.result == 'success' && needs.hosts.result != 'failure' }}
+    needs: [what, binaries, hosts, windows]
+    if: ${{ !cancelled() && needs.binaries.result == 'success' && needs.hosts.result != 'failure' && needs.windows.result != 'failure' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -155,6 +186,9 @@ jobs:
       - if: needs.what.outputs.bun == 'true'
         uses: actions/download-artifact@v4
         with: { name: hosts, path: hosts }
+      - if: needs.what.outputs.stable == 'true'
+        uses: actions/download-artifact@v4
+        with: { name: windows, path: windows }
       - name: a kit for each OS and CPU, packed (and with the Bun host, in dist-bun)
         run: |
           for b in bins/bin-*; do
@@ -169,7 +203,11 @@ jobs:
               tar -czf dist-bun/pisco-$n.tar.gz -C kits-bun/$n .
             fi
           done
-          for d in dist dist-bun; do [ -d $d ] || continue; cp packaging/install.sh $d/; (cd $d && sha256sum pisco-*.tar.gz install.sh > SHA256SUMS && cat SHA256SUMS && ls -l); done
+          if [ -d windows ]; then
+            target/release/pisco kit kits/windows-x86_64 --bin windows/bin --native windows/native --launcher windows/launcher
+            tar -czf dist/pisco-windows-x86_64.tar.gz -C kits/windows-x86_64 .; cp packaging/install.ps1 dist/
+          fi
+          for d in dist dist-bun; do [ -d $d ] || continue; cp packaging/install.sh $d/; (cd $d && sha256sum pisco-*.tar.gz install.* > SHA256SUMS && cat SHA256SUMS && ls -l); done
       - name: "install.sh, from these archives, into an empty PISCO_HOME outside the checkout"
         run: |
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pisco/Cargo.toml)
@@ -189,6 +227,18 @@ jobs:
       - if: needs.what.outputs.bun == 'true'
         uses: actions/upload-artifact@v4
         with: { name: release-bun, path: dist-bun, if-no-files-found: error }
+  try-windows:
+    needs: [what, kits]
+    if: ${{ !cancelled() && needs.what.outputs.stable == 'true' && needs.kits.result == 'success' }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: release, path: dist }
+      - name: "install.ps1, pisco upgrade and PISCO Play, on Windows itself"
+        shell: powershell
+        run: .\tests\windows-kit.ps1 dist
   # The builder in a page (docs/building-in-the-page.md, docs/spec/image.md#the-builder-in-a-page): its bundle
   # (tools/builder-bundle.sh: pisco and the lifter for WebAssembly, the kit with the recipes the page builds as they
   # are at this tag, wasi-sdk's sysroot, the compiler), as the site lays it out (play/<v>/builder.json and
@@ -221,9 +271,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: builder, path: dist-builder, if-no-files-found: error }
   release:
-    needs: [what, kits, builder]
-    # (a stable release waits for its builder's bundle; the Bun host's has none)
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' && needs.kits.result == 'success' && (needs.what.outputs.stable != 'true' || needs.builder.result == 'success') }}
+    needs: [what, kits, builder, try-windows]
+    # (a stable release waits for its builder's bundle and for its kit tried on Windows; the Bun host's has neither)
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' && needs.kits.result == 'success' && (needs.what.outputs.stable != 'true' || (needs.builder.result == 'success' && needs.try-windows.result == 'success')) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -243,7 +293,7 @@ jobs:
             notes="pisco ${v%-bun.*} with the experimental Bun host: pisco run needs no Node (docs/images.md#the-experimental-bun-host). Linux and macOS, x86-64 and arm64. Install: curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/install.sh | sh -s $v; back to the stable release: the same with releases/latest/download/install.sh"
             gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --prerelease --verify-tag --title "pisco $v (experimental: the Bun host)" --notes "$notes"
           else
-            notes="pisco $v for Linux and macOS, x86-64 and arm64. Install: curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/latest/download/install.sh | sh (docs/images.md#installing-pisco)"
+            notes="pisco $v for Linux and macOS, x86-64 and arm64. Install: curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/latest/download/install.sh | sh. For Windows x86-64, to play apps (it builds none), in PowerShell: irm https://github.com/$GITHUB_REPOSITORY/releases/latest/download/install.ps1 | iex (docs/images.md#installing-pisco)"
             gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "pisco $v" --notes "$notes"
           fi
         env: { GH_TOKEN: "${{ github.token }}" }

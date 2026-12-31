@@ -49,6 +49,11 @@ export const firstStep = (game: Game): FirstStep => {
     return FirstStep.Start({ play: game.installed.play });
   }
 
+  // The page says how to get it; there is nothing to start.
+  if (game.elsewhere === true) {
+    return FirstStep.Tell({ play: Play.Idle() });
+  }
+
   const steps: Record<Game["app"]["needs"], () => FirstStep> = {
     pull: () => FirstStep.Install({ fetch: false, build: expect([]) }),
     publisher: () => FirstStep.Ask(),

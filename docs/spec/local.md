@@ -69,7 +69,7 @@ the status. A path or field may be added in version 1; none is removed or change
 <!-- routes -->
 | Route | Token | Answers |
 |---|---|---|
-| `GET /v1/version` | no | `{ pisco, abi, api, port }`: the version of `pisco`, the host interface its images are for (`pisco.host/0`), the API's version (1) |
+| `GET /v1/version` | no | `{ pisco, abi, api, port, builds }`: the version of `pisco`, the host interface its images are for (`pisco.host/0`), the API's version (1), and whether this `pisco` builds apps. `builds` is false where it only plays them (a kit with no lifter, as the one for Windows): an install of an app that has to be built then fails before anything is fetched. A server that does not say it builds |
 | `GET /v1/token` | no | `{ token }` (see above) |
 | `GET /v1/apps` | no | `{ apps: [...] }`: the installed apps, each with its `name`, `display_name`, `version`, `platform`, `base`, `display`, `abi`, `manifest` (its digest), `source` (where it came from), `bytes` (what its blobs take) and `own_bytes` (what no other app shares), `saves` (whether it has saved anything on this computer), `window` (whether this computer plays it [in a window of its own](#a-window-of-its-own)), and `catalogue`: the catalogue's entry of that name, as it is (or null) |
 | `GET /v1/apps/<name>` | no | one of those |

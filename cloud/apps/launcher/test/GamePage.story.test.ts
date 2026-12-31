@@ -19,7 +19,7 @@ import {
   OpenWindow,
 } from "../src/pages/GamePage.ts";
 import { Play } from "../src/play/chain.ts";
-import { abbey, inSteam, shelf, temple, windowed } from "./fixture.ts";
+import { abbey, castle, inSteam, paint, shelf, temple, windowed } from "./fixture.ts";
 
 // hello32's real install (packages/local/test/fixtures), as the server sends it.
 const recorded = readEvents(
@@ -327,6 +327,18 @@ describe("the chain", () => {
       // Read again (the shelf is read on each showing): it does not start twice.
       s.send(GamePageMessage.ExitedPlayer({ code: 0, ms: 5 })).loaded("shelf", shelf);
       assert.strictEqual(tag(s.model.play), "Ended");
+    }),
+  );
+
+  it.effect("a PISCO that builds nothing: Play, or a link that asks to play, installs nothing", () =>
+    Effect.gen(function* () {
+      for (const app of [paint, castle]) {
+        const s = yield* Story.make(GamePageNoDeps, { name: app.name });
+        s.loaded("shelf", [{ app, installed: null, steam: [inSteam("castle", "rom", "found")], elsewhere: true }]);
+        s.send(GamePageMessage.ClickedPlay());
+        assert.strictEqual(tag(s.model.play), "Idle");
+        assert.deepStrictEqual(s.pending, []);
+      }
     }),
   );
 

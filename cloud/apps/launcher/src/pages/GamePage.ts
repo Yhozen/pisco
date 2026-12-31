@@ -549,16 +549,40 @@ export const GamePageNoDeps = Html.component({
         );
     };
 
+    // A PISCO that builds nothing plays what another one built: an app's folder there is all it needs.
+    const Elsewhere = ({ app }: Game) =>
+      h.div
+        .class(box)
+        .attrs({ role: "group", "aria-label": "It is built on another computer" })
+        .children(
+          h.h2.class("m-0 text-xl font-bold tracking-tight").children(`${app.title} is built on another computer`),
+          h.p
+            .class("m-0 text-sm leading-relaxed text-ink-2")
+            .children(
+              "PISCO for Windows plays games and builds none. Install this one with PISCO in WSL, on Linux or on a Mac:",
+            ),
+          app.install !== null && CommandLine(h, app.install),
+          h.p
+            .class("m-0 text-sm leading-relaxed text-ink-2")
+            .children(
+              "Then give this computer the folder it is in there. From WSL, with your distribution’s name and yours:",
+            ),
+          CommandLine(h, `pisco install \\\\wsl.localhost\\<distribution>\\home\\<you>\\.pisco\\apps\\${app.name}`),
+          h.div.class("flex gap-3").children(button(GamePageMessage.ClickedDone(), "Look again")),
+        );
+
     const Chain = (game: Game) =>
       Play.match(model.play, {
         Idle: () =>
-          h.div
-            .class("grid justify-items-start gap-3")
-            .children(
-              PlayButton(game.app, "Play"),
-              h.p.class("m-0 text-sm text-ink-2").children(whatPlayDoes(game)),
-              model.notice !== null && h.p.class("m-0 text-sm").attr("role", "status").children(model.notice),
-            ),
+          game.elsewhere === true
+            ? Elsewhere(game)
+            : h.div
+                .class("grid justify-items-start gap-3")
+                .children(
+                  PlayButton(game.app, "Play"),
+                  h.p.class("m-0 text-sm text-ink-2").children(whatPlayDoes(game)),
+                  model.notice !== null && h.p.class("m-0 text-sm").attr("role", "status").children(model.notice),
+                ),
         Consent: () => Consent(game),
         NeedsFile: () => NeedsFile(game),
         Installing: ({ build, stopping }) =>

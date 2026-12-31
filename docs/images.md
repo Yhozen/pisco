@@ -180,13 +180,28 @@ pisco --version
 `packaging/install.sh` checks the archive for this machine against the release's `SHA256SUMS`, unpacks it into
 `$PISCO_HOME/kit/<version>` and links `$PISCO_HOME/bin/pisco` to its program. `PISCO_HOME` defaults to `~/.pisco`.
 
+**On Windows** (x86-64, from the first release after 0.5.0), in PowerShell:
+
+```powershell
+irm https://github.com/Yhozen/pisco/releases/latest/download/install.ps1 | iex   # or: powershell -ExecutionPolicy Bypass -File install.ps1 [version]
+```
+
+`packaging/install.ps1` does the same there, with Windows' own `curl.exe` and `tar.exe` and no administrator:
+`$PISCO_HOME\bin\pisco.cmd` starts the installed version, and PISCO Play is put in the Start menu (`pisco-play.exe`:
+`pisco launcher` with no console; what it says is in `$PISCO_HOME\logs\launcher.log`). The programs are not signed, so
+Windows may ask before it starts them. To remove it, remove the folder and the shortcut. This `pisco` plays apps and builds none:
+
+- `pisco install doom`: an app we publish is pulled. The catalogue says which, and git is not needed.
+- Any other is refused before anything is fetched. Install it with `pisco` in WSL, on Linux or on a Mac, then give Windows
+  the folder it is in there: `pisco install \\wsl.localhost\<distribution>\home\<you>\.pisco\apps\<app>`.
+
 Run **`pisco upgrade`** to get the latest stable release. If your copy predates this command, run the install line
 above again. The command uses the copy of `install.sh` built into `pisco`. When the checksum matches the one kept at
 installation, it skips the archive download. Otherwise it checks and unpacks the archive. It switches the link only
 for a newer version. The previous kit, installed apps and saves stay in place. To get the new version's image of an
 app, install it again with `pisco install <app>`.
 
-The command works on the active installation made by `install.sh`. For Homebrew use `brew upgrade pisco`. In a
+The command works on the active installation made by `install.sh`, or on Windows by `install.ps1`, whose copy it has there. For Homebrew use `brew upgrade pisco`. In a
 checkout, pull the changes and rebuild with Cargo.
 
 These commands use other tools on the machine.
@@ -306,8 +321,9 @@ release, and is on `main`:
 
 1. `git tag v<version> && git push origin v<version>`. `release.yml` builds the four archives and the builder in a
    page (`builder-<version>.tar.gz`, [building-in-the-page.md](building-in-the-page.md)) and makes a **draft** release
-   with them, `SHA256SUMS` and `install.sh`. It refuses a tag that is not `v` and the crate's version.
-2. Read the draft (`gh release view v<version>`: the four archives, `builder-<version>.tar.gz`, each in `SHA256SUMS`),
+   with them, the kit for Windows (tried on Windows by `tests/windows-kit.ps1`), `SHA256SUMS`, `install.sh` and
+   `install.ps1`. It refuses a tag that is not `v` and the crate's version.
+2. Read the draft (`gh release view v<version>`: the five archives, `builder-<version>.tar.gz`, each in `SHA256SUMS`),
    try `install.sh` from it, then publish it. Publishing starts `publish.yml`, which builds and pushes the official
    images to ghcr.io and puts each on the site, one job per app, and puts the builder (its job `builder`). When it
    ends, `catalogue.yml` writes the catalogue and the store's pages for the new version. Until the release is
@@ -348,9 +364,10 @@ key holds). A release's archive is one kit. `pisco` uses, in order: `SW_ROOT`; t
 the kit's, its cache is `$PISCO_HOME/cache`, and `pisco build` writes `out/images/<name>` in the current folder. A
 build from a kit makes the image a checkout of the same commit makes, to the byte (`tests/store.sh`).
 
-A kit for Windows is made on Linux: `pisco kit <folder> --bin <the folder of pisco.exe and pisco-steam.exe>`, the two
-built with `cargo build --release -p pisco --target x86_64-pc-windows-gnullvm` and llvm-mingw. It has no lifter, so it plays
-apps and builds none. An image built elsewhere is installed from its folder: `pisco install <image folder>`. `--native
+A kit for Windows is made on Linux: `pisco kit <folder> --bin <the folder of pisco.exe, pisco-steam.exe and pisco-play.exe>`, all
+built with `cargo build --release -p pisco --target x86_64-pc-windows-gnullvm` and llvm-mingw. It has no
+lifter, so it plays apps and builds none. A release's has PISCO Play's pages and the native host's add-on, without Microsoft's
+shader compiler (Vulkan needs none; Direct3D 12 has no ray queries without it). An image built elsewhere is installed from its folder: `pisco install <image folder>`. `--native
 <folder>` puts the native host's add-on in a kit, `--launcher <folder>` PISCO Play's pages.
 
 ### The experimental Bun host

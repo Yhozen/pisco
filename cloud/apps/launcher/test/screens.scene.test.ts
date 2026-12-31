@@ -146,6 +146,19 @@ describe("a game", () => {
     }),
   );
 
+  it.effect("a PISCO that builds nothing: no Play, but what to run there and then here", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(GamePageNoDeps, { name: "pyramid" });
+      s.loaded("shelf", [{ app: pyramid, installed: null, steam: [], elsewhere: true }])
+        .expect(button("Play Pyramid"))
+        .toBeAbsent()
+        .expect(HtmlLocator.role("group", { name: "It is built on another computer" }))
+        .toHaveText(
+          /pisco install pyramid --input rom=<pyramid\.bin>.*pisco install \\\\wsl\.localhost\\<distribution>\\home\\<you>\\\.pisco\\apps\\pyramid/,
+        );
+    }),
+  );
+
   it.effect("one of two parts in Steam: the page says so before Play, and then names the missing part only", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(GamePageNoDeps, { name: "temple" });

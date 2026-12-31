@@ -493,6 +493,12 @@ FI void eflags_set(Cpu *c, Flags *f, u32 v) {
   c->eflags = v & 0x244000u;
 }
 // rep movs / rep stos: ECX elements of `size` bytes, upwards or (DF set) downwards from ESI / EDI
+// In wasm, LLVM can vectorize a backward copy even when a store overlaps the next load (nightly seed 20261231).
+#if defined(__clang__) && defined(__wasm__)
+#define REP_MOVS_SCALAR _Pragma("clang loop vectorize(disable)")
+#else
+#define REP_MOVS_SCALAR
+#endif
 static inline void rep_movs(Cpu *c, u8 df, u32 size) {
   u32 n = (u32)R[RCX], di = (u32)R[RDI], si = (u32)R[RSI], bytes = n * size;
   if (!df) {
@@ -502,13 +508,21 @@ static inline void rep_movs(Cpu *c, u8 df, u32 size) {
     else for (u32 k = 0; k < n; k++) MW32(di + 4 * k, M32(si + 4 * k));
     di += bytes; si += bytes;
   } else {
-    if (size == 1) for (u32 k = 0; k < n; k++) MW8(di - k, M8(si - k));
-    else if (size == 2) for (u32 k = 0; k < n; k++) MW16(di - 2 * k, M16(si - 2 * k));
-    else for (u32 k = 0; k < n; k++) MW32(di - 4 * k, M32(si - 4 * k));
+    if (size == 1) {
+      REP_MOVS_SCALAR
+      for (u32 k = 0; k < n; k++) MW8(di - k, M8(si - k));
+    } else if (size == 2) {
+      REP_MOVS_SCALAR
+      for (u32 k = 0; k < n; k++) MW16(di - 2 * k, M16(si - 2 * k));
+    } else {
+      REP_MOVS_SCALAR
+      for (u32 k = 0; k < n; k++) MW32(di - 4 * k, M32(si - 4 * k));
+    }
     di -= bytes; si -= bytes;
   }
   R[RCX] = 0; R[RDI] = di; R[RSI] = si;
 }
+#undef REP_MOVS_SCALAR
 static inline void rep_stos(Cpu *c, u8 df, u32 size) {
   u32 n = (u32)R[RCX], di = (u32)R[RDI], bytes = n * size;
   if (!df) {
