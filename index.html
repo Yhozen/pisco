@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>pisco 0.6.0 <span class="d">2026-12-31</span><span class="tag">PR #718</span></h3>
+<p><a href="https://github.com/Yhozen/pisco/releases/tag/v0.6.0">pisco 0.6.0</a> is released, for Linux and macOS, on x86-64 and arm64, and for
+Windows on x86-64, where it plays apps and builds none.</p>
+<ul>
+<li><b>New since 0.5.0:</b> recipes for Metro Exodus and its Enhanced Edition, Super Meat Boy, SteamWorld Dig, LUFTRAUSERS, Volgarr the Viking, World of Goo, Horizon, NAM, Duke Nukem 3D: Atomic Edition and The Elder Scrolls: Arena. Most were played by scripts only; each game's page in the store says how far it runs.</li>
+<li><b>Games that ask Steam</b> play with your own Steam running and signed in, on Windows and on Linux.</li>
+<li><b><code>pisco upgrade</code></b> gets the next release. With 0.5.0, run the install line once more.</li>
+<li><b>Homebrew:</b> the formula in the repository is for 0.6.0. It is still not in a tap.</li>
+</ul>
+
 <h3>Backward x86 string copies preserve the order of overlapping writes <span class="d">2026-12-31</span><span class="tag">PR #715</span></h3>
 <p>In the December 31 nightly, a 32-bit <code>rep movsd</code> copied two dwords backward with overlapping source and
 destination. LLVM moved both loads ahead of the stores. The backward Wasm copy now runs in order, so the
