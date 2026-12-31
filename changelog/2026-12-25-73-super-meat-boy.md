@@ -1,5 +1,6 @@
 ---
 title: Super Meat Boy, from your own copy, through its first level
+video: super-meat-boy-video-2026-12-31
 ---
 
 A recipe for Super Meat Boy (2010, the 32-bit Windows version), which builds from the folder Steam installed and two cabinets

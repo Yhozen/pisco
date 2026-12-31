@@ -1,5 +1,6 @@
 ---
 title: SteamWorld Dig, from your own Steam copy
+video: steamworld-dig-video-2026-12-31
 ---
 
 SteamWorld Dig (Image & Form, 2013), the Windows version from Steam, starts and plays its first mine: the menu, the

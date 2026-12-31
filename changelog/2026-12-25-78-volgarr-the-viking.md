@@ -1,5 +1,6 @@
 ---
 title: "Volgarr the Viking, with your Steam"
+video: volgarr-video-2026-12-31
 ---
 
 A recipe for Volgarr the Viking (2013), from your own installed copy (Steam's build), unmodified. At its start the game asks

@@ -1,5 +1,6 @@
 ---
 title: LUFTRAUSERS plays
+video: luftrausers-video-2026-12-31
 ---
 
 Vlambeer's LUFTRAUSERS (2014) builds from the copy Steam installed on your computer and plays in the browser: the
