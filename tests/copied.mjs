@@ -16,7 +16,7 @@ for (let i = 0; i < 20000; i++) {
   if (what < 9) { const b = Uint8Array.from({ length: n }, () => any(256)); model.set(b, off); copy(r, off, b); } else if (what === 9) { model.fill(any(256), off, off + n); wrote(r); } else if (what === 10) { model.fill(any(256), off, off + n); wrote(r); cameFrom(r, off, n, () => null); }
   else { asked++; const w = askedFor(r, off, n); if (w) { known++; assert.deepEqual(new Uint8Array(w.buffer), model.slice(off, off + n)); } }
 }
-assert(known > asked / 20, `known ${known} of ${asked}`); assert(r.copies.list.length < 64);
+assert(known > asked / 20, `known ${known} of ${asked}`); assert(r.fromApp.list.length < 64);
 { // bytes owed to two buffers, one of them twice: a place in neither waits for nothing, and what has landed is owed no more
   const c = new Counts({ g: { refresh() {} }, owe() {} }, () => null, () => {}), a = { backing: 1000, size: 100 }, b = { backing: 5000, va: 90000, size: 16 }, go = []; const owe = (l) => c.later([], new Promise((r) => { go.push(r); }), [l, () => {}]);
   assert.equal(c.owes([[1000, 100]]), false); owe([a]); owe([a, b]);

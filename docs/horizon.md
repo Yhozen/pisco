@@ -182,7 +182,20 @@ The forest's flight, 2560x1440, 8 chunks, no window, an M1 on power, frames a se
 | Now | 50 | 446 |
 | Native Horizon | 63 | 762 |
 
-An M1 has no hardware for rays. One that has it was not tried yet, nor Windows. A mob's shadow was not looked at.
+An M1 has no hardware for rays. An M5 Pro has (macOS 26.7.3, on power, the same day; two runs each, their mean):
+
+| | Rays on | Rays off |
+|---|---|---|
+| Pisco | 281 | 1097 |
+| Native Horizon | 316 | 2617 |
+| Pisco, the slowest 1 % | 65 | 124 |
+| Native, the slowest 1 % | 187 | 526 |
+
+`vkrays` was right in 20 of 20 runs there. 1.1 % of the pixels compared differ from native Horizon's with rays on, 0.1 % with them off. It was also played for
+50 s in full screen at 120 Hz: once the land was there, half of the frames came within 8.33 ms and 95 % within 8.54. Why Pisco's slowest frames are so
+much slower than native's was not looked into.
+
+Windows was not tried. A mob's shadow was not looked at.
 
 ## What is not done
 

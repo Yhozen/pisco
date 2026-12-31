@@ -9,4 +9,4 @@ picture is that of its own macOS build: 0.2 % of the pixels compared differ.
   frames a second without rays, and from 42 to 50 with them.
 - **Rays on a Mac miss nothing any more:** wgpu did not put the builds of structures in order there. PISCO builds it with a small patch.
 
-No GPU with hardware for rays was tried with it yet.
+On an M5 Pro, which has hardware for rays, the same flight runs at 281 frames a second with them; native Horizon at 316.

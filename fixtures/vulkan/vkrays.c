@@ -9,6 +9,7 @@
 // others, with rays that miss the masked instance, and the instances given by their addresses; and a scene of nothing.
 // Then the square and the strip compacted, as wgpu does it: their sizes asked for as they are built, read from the query and from
 // a buffer, a copy of that size made, the first ones destroyed, and the third moved back: the first picture again.
+// The instances of the first and the last picture are copied into the GPU's memory first, and that buffer is destroyed at the end.
 // Then what single rays say. Every edge is far from every ray: the answers are the same on every device.
 // A device without ray queries: one line says so, and the program ends with exit 0.
 #define FIXTURE_RAYS
@@ -52,7 +53,7 @@ int main(int argc, char **argv) {
   // bytes into the buffer for the shader); its indices from byte 8
   const VkBufferUsageFlags in = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
   Buf square = make_buffer(28 * 5, in, 1), index = make_buffer(64, in, 1), strip = make_buffer(12 * 24, in, 1), turn = make_buffer(96, in, 1);
-  Buf moved = make_buffer(256 + 48, in, 0), instances = make_buffer(1024, in, 1);
+  Buf moved = make_buffer(256 + 48, in, 0), instances = make_buffer(1024, in | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 1), far_ = make_buffer(1024, in | VK_BUFFER_USAGE_TRANSFER_DST_BIT, 0);   // (far_: the same in the GPU's memory, copied there as wgpu does)
   float *f = (float *)square.map; for (int i = 0; i < 35; i++) f[i] = 1000;
   const float corner[4][3] = {{0, 0, 0}, {8, 0, 0}, {8, 8, 0}, {0, 8, 0}}; for (int i = 0; i < 4; i++) memcpy(f + 7 * (i + 1), corner[i], 12);
   const uint32_t two[6] = {0, 1, 2, 0, 2, 3}; memcpy(index.map + 8, two, 24);
@@ -134,6 +135,8 @@ int main(int argc, char **argv) {
         vkCmdCopyQueryPoolResults(cb, sizes, 1, 2, told.buf, 8, 8, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
       }
     }
+    const int copied = round == 0 || round == 3; g[SCENE].geometry.instances.data.deviceAddress = address_of(copied ? far_.buf : instances.buf);
+    if (copied) { VkBufferCopy c = {128, 128, sizeof *in5 * 5}; vkCmdCopyBuffer(cb, instances.buf, far_.buf, 1, &c); memory_barrier(cb, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, build); }
     VkAccelerationStructureBuildRangeInfoKHR scene_at = {round != 2 ? 5 : 0, round == 1 ? 0 : 128, 0, 0}; const VkAccelerationStructureBuildRangeInfoKHR *at = &scene_at; g[SCENE].geometry.instances.arrayOfPointers = round == 1;
     vkCmdBuildAccelerationStructuresKHR(cb, 1, &bi[SCENE], &at);
     memory_barrier(cb, made, read, build, compute);
@@ -164,6 +167,8 @@ int main(int argc, char **argv) {
            c->what >> 24 & 1 ? "front" : "back", c->triangle & 0xFFFF, c->triangle >> 16, (int32_t)c->t / 256.0, (int32_t)c->place / 256.0, (int32_t)c->u / 256.0, (int32_t)c->v / 256.0, (int32_t)c->origin / 256.0);
   }
   check(vkDeviceWaitIdle(vk.dev), "vkDeviceWaitIdle"); vkDestroyQueryPool(vk.dev, sizes, 0);
+  // (what the instances were copied to goes, and work is sent after it)
+  vkDestroyBuffer(vk.dev, far_.buf, 0); vkFreeMemory(vk.dev, far_.mem, 0); for (int k = 0; k < 2; k++) { VkCommandBuffer cb = cmd_once(); vkCmdFillBuffer(cb, out.buf, 0, VK_WHOLE_SIZE, 0); cmd_run(cb); }
   for (int k = 0; k < N; k++) { vkDestroyAccelerationStructureKHR(vk.dev, as[k], 0); vkDestroyBuffer(vk.dev, store[k].buf, 0); vkFreeMemory(vk.dev, store[k].mem, 0); }
   printf("vkrays: done\n");
   return 0;
