@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Duke Nukem 3D: Megaton Edition and Super Hexagon play <span class="d">2026-12-31</span><span class="tag">PR #695</span></h3>
+<p>Both ask Steam at their start, and had never been seen past that question. On a Windows PC whose signed-in Steam has them they
+now play in Chrome, so far by scripted keys: Duke's first level, with a game saved and loaded, and rounds of Super Hexagon.
+Shadow Warrior Classic Redux ran on a graphics card for the first time, at 871 frames a second.</p>
+<ul>
+<li><b>The virtual processor tells its caches.</b> It said nothing of them, and a program of Intel's compiler took every copy of a text for one larger than the cache, and crashed. Megaton did, right after it had its window.</li>
+<li><b>Megaton comes in Steam's two parts</b>, so on Linux and a Mac, <code>pisco</code> can say which one is missing.</li>
+<li><code>tools/record.mjs</code> films an app while it is played, with its sound.</li>
+</ul>
+
 <h3>Steam says yes on Windows <span class="d">2026-12-30</span><span class="tag">PR #692</span></h3>
 <p>A game that asks Steam whether it may start can now be answered on Windows. <code>pisco-steam</code> puts the question to the Steam
 the person is signed in to there, with the same calls and the same rules as on Linux: only its yes is a yes. Before, the
@@ -631,6 +641,13 @@ its first level.</p>
 <p>For it, the 32-bit runtime measures a wide text (<code>DrawTextW</code>), tells a time as text (<code>_ctime64</code>), and takes Winsock 1's
 blocking hook, which the game's multiplayer menu sets. What <code>GetDIBits</code> and <code>GetObject</code> tell of a bitmap is now what
 Wine tells.</p>
+
+<h3>OpenGL for 64-bit programs <span class="d">2026-12-25</span><span class="tag">PR #690</span></h3>
+<p>The 64-bit Windows runtime has an OpenGL of its own, 2.1 as a program with GLSL shaders uses it: shaders are translated to
+WGSL when a program is linked, and textures with their mipmaps, framebuffer objects and buffer objects draw through WebGPU. An OpenGL
+program of our own reads back every pixel OpenGL's rules give, in Chrome.</p>
+<p>It was made for a game on SDL2, and what SDL2 asks of 64-bit Windows at its start is there too: a window has a device context of
+its own with a pixel format, and WASAPI takes a stream at 44.1 kHz.</p>
 
 <h3>Duke Nukem 3D's Megaton Edition builds, and asks your Steam <span class="d">2026-12-25</span><span class="tag">PR #610</span></h3>
 <p>The 2013 engine of Duke Nukem 3D: Megaton Edition has a recipe. It asks Steam before anything else, so the
