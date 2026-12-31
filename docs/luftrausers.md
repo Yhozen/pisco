@@ -35,11 +35,11 @@ nowhere that Steam is there or that the game is owned.
 
 | | |
 |---|---|
-| functions | 48,920 in 7 images, 1,441,351 instructions |
+| functions | 48,909 in 7 images, 1,441,334 instructions |
 | imports | 1,211, of which 430 are between the images |
 | jump tables | 664 recovered |
 | instructions not lifted | 281, in bytes that are most likely no code |
-| the module | 27.8 MB of wasm, wasm32 |
+| the module | 27.9 MB of wasm, wasm32 |
 
 ## What it asked of PISCO
 
@@ -102,7 +102,7 @@ frames a second: there the picture is drawn by the processor. On a graphics card
 (`LUFTRAUSERS_DIR`) and Microsoft's setup program (`VC2010`), and is skipped without them. It asks that the keys have done
 their work: the title draws with more pipelines than the notices, the save is there, and the game's log has the letters
 of its combo counter, which it loads when the plane first hits something. A session without the keys of the flight fails.
-The number of draws is another in each run (10,894 to 11,612 at `fire`), as clouds and enemies are placed at random.
+The number of draws is another in each run (about 11,000 to 12,000 at `fire`), as clouds and enemies are placed at random.
 
 ## Not known
 

@@ -7,7 +7,7 @@
 #   LUFTRAUSERS_DIR  the installed game (default ~/games/Luftrausers): bin/ and data/, read in place and never changed
 #   VC2010           Microsoft's vcredist_x86.exe of 2010 (default ~/Downloads/vcredist_x86.exe; the recipe names its
 #                    address and digest)
-#   JOBS             compilers at once (default 4); the first build took 6 to 13 minutes on 4 cores
+#   JOBS             compilers at once (default 4); the first build took 6 to 13 minutes on 4 cores, 22 beside other work
 # `can`: why it cannot run (no game, no setup program of 2010), else nothing.
 # Passes when the seven images the recipe lifts are lifted and compiled, and the session gets to its end: strict, so
 # that the first function nothing answers and the first thing OpenGL is unsure of end the run and fail the test, with

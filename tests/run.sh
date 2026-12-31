@@ -510,7 +510,8 @@
 #   luftrausers  tests/gfx/luftrausers.sh: LUFTRAUSERS (Windows x86, OpenGL 2.1) from the user's installed game
 #            (LUFTRAUSERS_DIR) and Microsoft's C++ redistributable of 2010 (VC2010): its code, seven images, lifted and
 #            compiled with its recipe's choices, then its session played in Node, strict, on the virtual clock: the
-#            notices, the opening scene, the title and a flight that hits an enemy, Steam not found (6 to 13 minutes)
+#            notices, the opening scene, the title and a flight that hits an enemy, Steam not found (6 to 13
+#            minutes, 22 beside other work)
 #   crimsonland  tests/gfx/crimsonland.sh: Crimsonland (Windows x64, Direct3D 11) from the user's installed game
 #            (CRIMSONLAND_DIR): its code, four images, lifted and compiled with its recipe's choices, then its session
 #            played in Node, strict: the title, the menu, the quests and the first quest, Steam not found, the profile

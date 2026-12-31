@@ -449,7 +449,7 @@ programs of our own (`tests/run.sh win32sdl`, `rawinput`, `opengl`). Still to do
 ### LUFTRAUSERS (2014), GLSL 1.20 on OpenGL 2.1
 
 An engine of its maker's own on SDL 2, OpenAL Soft and OpenGL 2.1, from the folder Steam installs
-([luftrausers.md](luftrausers.md)). Its seven images build into a module of 27.8 MB, with Microsoft's C++ runtime of 2010
+([luftrausers.md](luftrausers.md)). Its seven images build into a module of 27.9 MB, with Microsoft's C++ runtime of 2010
 out of Microsoft's own setup program. In headless Chrome with no graphics card scripted keys played its tutorial, fights,
 missions, the hangar and flights with new parts, and the save is kept. The still screens and the sound agree with
 Wine's. Steam's library runs as shipped and finds no Steam. `tests/run.sh luftrausers` plays its session in Node. Still to
