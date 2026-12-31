@@ -6,11 +6,15 @@
 // wrote, one a collector keeps (tools/debug.mjs collect), or one `pnpm debug:runs pull` fetched (<run>/<label>)
 import fs from 'node:fs'; import path from 'node:path'; import zlib from 'node:zlib'; import { fileURLToPath } from 'node:url';
 
-export function readRun(folder) {
+// `most`: the bytes its samples may unpack to in all. A collector reads what anybody who reaches it sent, in its own process: a
+// run made to unpack to more than it can hold is not read there
+export function readRun(folder, { most = Infinity } = {}) {
   const json = (name) => { const f = path.join(folder, 'files', name); return fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : null; }, d = path.join(folder, 'samples');
   const start = json('start.json'); if (start?.format !== 'pisco-debug-run') throw new Error(`${folder}: no debug run (files/start.json)`); if (start.version !== 1) throw new Error(`${folder}: a run of version ${start.version}: this reads version 1`);
   // (a run may be anybody's who reaches a collector: a sample that unpacks to more than any recorder writes is not read)
-  const samples = fs.existsSync(d) ? fs.readdirSync(d).filter((n) => /^\d{6}\.json\.gz$/.test(n)).sort().map((n) => JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(d, n)), { maxOutputLength: 64 << 20 }))) : [];
+  let left = most;
+  const unpacked = (n) => { try { const raw = zlib.gunzipSync(fs.readFileSync(path.join(d, n)), { maxOutputLength: Math.max(1, Math.min(64 << 20, left)) }); left -= raw.length; return raw; } catch (e) { throw e.code === 'ERR_BUFFER_TOO_LARGE' ? new Error(`${folder}: its samples unpack to more than ${Math.min(64 << 20, most)} bytes: not read${most === Infinity ? '' : ` here (node tools/debug-run.mjs ${folder} reads it)`}`) : e; } };
+  const samples = fs.existsSync(d) ? fs.readdirSync(d).filter((n) => /^\d{6}\.json\.gz$/.test(n)).sort().map((n) => JSON.parse(unpacked(n))) : [];
   return { folder, start, gpu: json('gpu.json'), machine: json('machine.json'), end: json('end.json'), samples };
 }
 // each frame as { at, ms }: when it was there (ms since the run began), and how long after the one before. of: 'frames' the app gave, or 'shown' in the window
@@ -41,8 +45,8 @@ function marksOf(marks) {
   return marks.filter((m) => !often(m.name) || of(m.name)[0] === m).map((m) => (often(m.name) ? `${m.name} ${t(m)} to ${t(of(m.name).at(-1))} (${of(m.name).length} times)` : `${m.name} ${t(m)}`));
 }
 // What a run says, in lines
-export function said(folder, range = {}) {
-  const run = readRun(folder), { start, gpu, end, machine } = run, last = run.samples.at(-1), n = (x, d = 1) => x.toFixed(d), part = { ...range, ...between(run, range) };
+export function said(folder, range = {}, reading = {}) {
+  const run = readRun(folder, reading), { start, gpu, end, machine } = run, last = run.samples.at(-1), n = (x, d = 1) => x.toFixed(d), part = { ...range, ...between(run, range) };
   const drawn = gpu ? `${gpu.name} (${gpu.backend}, ray queries: ${gpu.rays ? 'yes' : 'no'})` : start.outside ? 'a program of the computer\'s own' : 'it never opened its GPU', power = machine?.power ? `  on ${machine.power.source === 'ac' ? 'power' : 'its battery'}` : '';
   const lines = [`${start.app.name} ${start.app.version ?? ''}  ${Object.entries(start.tags).map(([k, v]) => `${k}=${v}`).join(' ')}  ${drawn}  ${start.computer.system}${power}  ${start.began}${start.outside || last?.last || (end && !last) ? '' : '  (cut short)'}`];   // (cut short: its recorder did not end, so up to its last 10 s are not there)
   for (const of of ['frames', 'shown']) {
@@ -53,8 +57,11 @@ export function said(folder, range = {}) {
   if (last) { const t = last.total, r = t.rays; lines.push(`  whole run: ${t.errors.count} errors, ${t.pipelines.made} pipelines (${t.pipelines.waits} waits, the longest ${t.pipelines.longest} ms)${r ? `, rays: ${r.built} structures built, ${r.updated} updated, ${r.tops} of instances` : ''}, ${n(last.memory.process / 2 ** 30)} GiB`); }
   if (end) lines.push(`  ended ${end.signal ? `by ${end.signal}` : `with ${end.code}`} after ${n(end.seconds)} s${end.marks.length ? `; marks: ${marksOf(end.marks).join(', ')}` : ''}${end.power && machine?.power && end.power.source !== machine.power.source ? `; at its end on ${end.power.source === 'ac' ? 'power' : 'its battery'}` : ''}`);
   // (what a run says of itself goes to a terminal: nothing in it moves the cursor or sets the window's title)
-  return lines.map((l) => l.replace(/[\x00-\x1f\x7f-\x9f]/g, '?'));
+  return lines.map(plain);
 }
+// A line for a terminal: what a run holds (anybody's who reaches a collector) neither moves the cursor nor sets the window's title,
+// in what is read of it and in what is said when it cannot be read
+export const plain = (line) => String(line).replace(/[\x00-\x1f\x7f-\x9f]/g, '?');
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const range = {}, folders = [], a = process.argv.slice(2), usage = () => { console.error('node tools/debug-run.mjs [--from <s>] [--to <s>] [--last <s>] [--from-mark <name>] [--to-mark <name>] <folder>...'); process.exit(2); };
@@ -63,5 +70,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   for (const [x, y] of [['from', 'fromMark'], ['to', 'toMark'], ['last', 'from'], ['last', 'fromMark']]) if (range[x] !== undefined && range[y] !== undefined) { console.error(`--${x} and --${y.replace('Mark', '-mark')}: one of the two`); process.exit(2); }
   if (['from', 'to', 'last'].some((k) => range[k] !== undefined && !Number.isFinite(range[k]))) usage();
   if (!folders.length || ['from', 'to', 'last'].some((k) => k in range && !(range[k] >= 0))) usage();
-  try { for (const folder of folders) for (const line of said(folder, range)) console.log(line); } catch (e) { console.error(e.message); process.exit(1); }
+  try { for (const folder of folders) for (const line of said(folder, range)) console.log(line); } catch (e) { console.error(plain(e.message)); process.exit(1); }
 }

@@ -57,18 +57,21 @@ export function meantOf(folder, places) { let urls; try { urls = fs.readFileSync
 // those for a place that gives no answer at all. The answer, by place: how many files it kept, refused, and has not, and
 // `why` it has not (a status, or what the network said).
 export async function sendRun({ folder, places, over = () => true, patience = 0, reach = patience, poll = 500, say = () => {}, send = put, sleep = (ms) => new Promise((go) => setTimeout(go, ms)), now = () => Date.now() }) {
-  const run = nameOf(folder), begun = () => fs.existsSync(path.join(folder, 'files', FIRST)); let ended = null;
+  const run = nameOf(folder), begun = () => fs.existsSync(path.join(folder, 'files', FIRST)); let ended = over() ? now() : null;   // (a run that had ended: the waits count from now)
   const one = async (place) => {
-    const book = ledger(folder, place), tally = { place: place.name, kept: 0, refused: 0, left: 0 }; let wait = 1000, moved = 0;
+    const book = ledger(folder, place), tally = { place: place.name, kept: 0, refused: 0, left: 0 }; let wait = 1000, moved = 0, heard = false;
     const until = (answers = true) => { if (ended === null && over()) ended = now(); return ended === null ? Infinity : Math.max(ended, moved) + (answers ? patience : Math.min(patience, reach)); };
     for (;;) {
       // (start.json goes first: while the run still runs, nothing goes before it is there. end.json goes last)
       const done = over(), todo = filesOf(folder).filter((f) => !book.has(f)), next = !done && !begun() ? undefined : todo.find((f) => f.name !== LAST || f.kind !== 'files' || (done && todo.length === 1));
       if (!next) { if (done && !todo.length) return tally; if (now() >= until()) { tally.left = todo.length; return tally; } await sleep(poll); continue; }
       if (next.size > MOST[next.kind]) { book.note(next, 'refused 413'); tally.refused++; say(`debug: ${next.kind}/${next.name} is ${next.size} bytes, more than a place takes (${MOST[next.kind]}): not sent`); continue; }
-      const r = await send(place, { run, kind: next.kind, name: next.name }, fs.readFileSync(next.file));
+      // (a place that has given no answer yet has no longer for this file than it is waited for at all, once the run has ended)
+      const r = await send(place, { run, kind: next.kind, name: next.name }, fs.readFileSync(next.file), heard || ended === null ? {} : { within: Math.max(1000, until(false) - now()) });
+      if (r.kept || r.refused || /^\d+$/.test(String(r.why))) heard = true;
       if (r.kept) { book.note(next, 'kept'); tally.kept++; wait = 1000; moved = now(); continue; }
-      if (r.refused === 401) { say(`debug: ${place.name} does not know this key: nothing is sent there`); tally.left = todo.length; tally.why = '401'; return tally; }   // (not written down: with a key it knows, all of it goes)
+      // (not written down: with a key it knows, or asked by a name it takes, all of it goes)
+      if (away(r.refused)) { say(r.refused === 401 ? `debug: ${place.name} does not know this key: nothing is sent there` : `debug: ${place.name} does not take the name it is asked by as its own (421; a collector is told its names with --host): nothing is sent there`); tally.left = todo.length; tally.why = `${r.refused}`; return tally; }
       if (r.refused) { book.note(next, `refused ${r.refused}`); tally.refused++; moved = now(); say(`debug: ${place.name} refused ${next.kind}/${next.name} (${r.refused}): not sent`); continue; }
       // (a place says how long, but is never waited for longer than a minute at a time: the run's end is seen in between)
       const pause = Math.min(1000 * (r.wait ?? wait / 1000), 60_000); wait = Math.min(wait * 2, 60_000);
@@ -79,7 +82,9 @@ export async function sendRun({ folder, places, over = () => true, patience = 0,
   return Promise.all(places.map(one));
 }
 // Whether what a place has not kept was the place's own answer (a status), or no answer of its (the network's word, a wrong key)
-export const answered = (why) => /^\d+$/.test(String(why)) && why !== '401';
+export const answered = (why) => /^\d+$/.test(String(why)) && !away(why);
+// The answers that are of the place and not of a file: it does not know the key (401), or is not the place that was asked (421)
+export const away = (why) => ['401', '421'].includes(String(why));
 // The runs of a folder: each folder in it whose files/start.json is a debug run's
 const isRun = (d) => { try { return JSON.parse(fs.readFileSync(path.join(d, 'files', FIRST), 'utf8')).format === 'pisco-debug-run'; } catch { return false; } };
 export const runsIn = (runs) => { let names = []; try { names = fs.readdirSync(runs); } catch {} return names.map((n) => path.join(runs, n)).filter(isRun).sort(); };

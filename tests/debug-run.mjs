@@ -2,7 +2,7 @@
 // tests/debug-run.mjs: a debug run's files (web/gpu/debug-run.mjs, docs/debug-runs.md) and what tools/debug-run.mjs reads of them,
 // with a clock, a back end and a window made up here. No GPU, no app.
 import assert from 'node:assert/strict'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
-import { masked, maskFor, openRun, tagsOf } from '../web/gpu/debug-run.mjs';
+import { masked, maskedIn, maskFor, openRun, tagsOf } from '../web/gpu/debug-run.mjs';
 import { figures, framesOf, readRun, within } from '../tools/debug-run.mjs';
 
 const top = fs.mkdtempSync(path.join(os.tmpdir(), 'pisco-debug-run-')); let made = 0;
@@ -28,6 +28,11 @@ try {
     assert.equal(maskFor({ home: '/root', user: 'root', host: 'localhost' })('root at /root on localhost'), 'root at /root on localhost'); assert.equal(maskFor({ user: 'max' })('the maximum is max'), 'the maximum is ~'); assert.equal(maskFor({})('/Users/somebody/x'), '/Users/~/x');
   }
 
+  { // only the fields that hold what a computer or an app wrote are masked, and their values alone: a file's own words stay
+    assert.deepEqual(maskedIn({ format: '/Users/somebody/x', args: ['/Users/somebody/x', { '/home/a': '/home/a' }], none: undefined }, ['args', 'none', 'absent']), { format: '/Users/somebody/x', args: ['/Users/~/x', { '/home/a': '/home/~' }], none: undefined });
+    const m = make({ env: { SW_DEBUG_TAGS: 'where=/Users/somebody', SW_ENVIRON: 'HOME=/home/somebody' } }); await m.run.end(); const r = readRun(m.folder);
+    assert.deepEqual(r.start.tags, { where: '/Users/somebody' }); assert.deepEqual(r.start.settings, { SW_ENVIRON: 'HOME=/home/~' }); assert.equal(r.start.format, 'pisco-debug-run');
+  }
   { // a run: what was started, then what draws it, then its samples, the last at its end
     const m = make({ env: { SW_DEBUG_TAGS: 'rays=1', SW_GPU_RAYS: '0', SW_ENVIRON: 'HOME=/home/somebody', SW_SAVES: '/Users/somebody/saves' } }), times = [[], [5, 15.004, 25.008]], window = { times: () => times.shift() ?? [], shown: 3, sound: () => ({ given: 100, silent: 1 }) };
     m.clock.t = 1100; m.run.drawn({ backend: m.backend, memory, window, gpu });

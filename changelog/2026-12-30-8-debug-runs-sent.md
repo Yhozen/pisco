@@ -16,5 +16,9 @@ come. PISCO Play and `pisco` never start it, and send nothing.
 - **A run goes to the places it was started for**, and to no other: one sent to a developer's computer is not sent to the Worker
   because a later run is.
 - **This computer's own names** (its user, the user's folder, the computer) are written as `~` in a run, wherever they stand as a
-  word; before, only the folder below `Users` or `home` was.
+  word; before, only the folder below `Users` or `home` was. Only what a computer or an app wrote is masked: a run's own words
+  (its format, its tags, a mark's name) stay, whoever the person is.
+- **A Ctrl-C is the app's alone.** At a terminal the launcher gives the app no second one. A program the app left behind is not
+  ended for printing to nobody: the run is written at the app's end, and the launcher stays while that program has the output.
+- **A place that gives no answer** has ten seconds, also when it takes the request and says nothing.
 - The debug Worker answers an address of two slashes (`PUT //`) with 404, as any address that is none. It answered 500.

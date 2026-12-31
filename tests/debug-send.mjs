@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'; import fs from 'node:fs'; import http from 'node:http'; import net from 'node:net'; import os from 'node:os'; import path from 'node:path'; import zlib from 'node:zlib';
 import { spawn } from 'node:child_process'; import { fileURLToPath } from 'node:url';
 import { addressOf, MOST, placeOf, RUN, runName } from '../web/debug/names.js'; import { put } from '../web/debug/put.js';
-import { collector } from '../tools/debug/collect.mjs'; import { answered, filesOf, meantFor, meantOf, nameOf, placeAt, placesOf, runsIn, sendRun } from '../tools/debug/send.mjs';
+import { collector } from '../tools/debug/collect.mjs'; import { answered, away, filesOf, meantFor, meantOf, nameOf, placeAt, placesOf, runsIn, sendRun } from '../tools/debug/send.mjs';
 import { added, launch, Log, marked } from '../tools/debug/launch.mjs'; import { nvidia, power } from '../tools/debug/machine.mjs';
 import { between, readRun, said as saidOf } from '../tools/debug-run.mjs';
 
@@ -67,7 +67,7 @@ try {
     const as = (name, headers) => new Promise((go, no) => { const r = http.request(file + name, { method: 'PUT', headers: { 'content-length': '1', ...headers } }, (res) => { res.resume(); res.on('end', () => go(res.statusCode)); }); r.on('error', no); r.end('x'); });
     assert.equal(await as('a.json', { host: 'rebound.example:8460' }), 421); assert.equal(await as('a.json', { host: 'collector.example:8460' }), 201); assert.equal(await as('b.json', { host: 'a-computer.tail0000.ts.net' }), 201); assert.equal(await as('c.json', { host: 'localhost:1' }), 201);
     assert.equal(await as('c.json', { host: 'localhost:1' }), 200); assert.equal(await as('d.json', { host: 'ts.net.rebound.example' }), 421);
-    assert.equal(await as('d.json', { origin: 'https://a.page.example' }), 403); assert.equal(await as('d.json', { origin: 'null' }), 403); assert.equal(await as('d.json', { origin: url }), 201);
+    assert.equal(await as('d.json', { origin: 'https://a.page.example' }), 403); assert.equal(await as('d.json', { origin: 'null' }), 403); assert.equal(await as('d.json', { host: 'localhost:8460', origin: 'http://localhost:3000' }), 403); assert.equal(await as('d.json', { host: 'localhost:8460', origin: 'http://127.0.0.1:8460' }), 403); assert.equal(await as('d.json', { origin: url }), 201);
     assert.deepEqual(told, ['a', 'b', 'c', 'd'].map((n) => `20261230-141502-names files/${n}.json`)); assert.equal(all(runs).length, 4);
     // an address of nothing, written as no client writes it
     for (const bad of ['//', '///', '//[', '/\\', '//?', '//x/runs/20261230-141502-names/files/a.json', 'http://']) assert.equal(await raw(url, `GET ${bad} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n`), 404, bad);
@@ -85,7 +85,8 @@ try {
   }
   { // a disk that is nearly full: later, and it says so once for each file
     const runs = dir(), said = [], url = await listen(collector({ runs, least: Infinity, say: (s) => said.push(s) })), a = await ask(`${url}/runs/20261230-141502-full/files/a.json`);
-    assert.deepEqual([a.status, a.headers['retry-after']], [503, '10']); assert.deepEqual(fs.readdirSync(runs), []);   // (no folder either: nothing is made before it is known to fit) assert.equal(said.length, 1); assert.match(said[0], /20261230-141502-full\/files\/a\.json is not kept: the disk is nearly full/);
+    assert.deepEqual([a.status, a.headers['retry-after']], [503, '10']); assert.deepEqual(fs.readdirSync(runs), []);   // (no folder either: nothing is made before it is known to fit)
+    assert.equal(said.length, 1); assert.match(said[0], /20261230-141502-full\/files\/a\.json is not kept: the disk is nearly full/);
   }
   { // one file to a place: kept, there already, later, refused
     const runs = dir(), url = await listen(collector({ runs })), at = { run: '20261230-141502-puts', kind: 'files', name: 'a.json' }, bytes = Buffer.from('{}');
@@ -130,6 +131,10 @@ try {
     const f2 = aRun(path.join(dir(), '20261230-141502-nokey'), { 'files/start.json': '{}', 'files/end.json': '{}' }), q = fake(() => ({ refused: 401 })), lines = [];
     assert.deepEqual(await sendRun({ folder: f2, places: [here], send: q.send, say: (s) => lines.push(s) }), [{ place: 'a.place', kept: 0, refused: 0, left: 2, why: '401' }]); assert.equal(q.asked.length, 1); assert.match(lines[0], /does not know this key/);
     assert.equal((await sendRun({ folder: f2, places: [here], send: fake().send }))[0].kept, 2);
+    // a collector asked by a name it does not take as its own (421): the same, for it is of the place and of no file
+    const f21 = aRun(path.join(dir(), '20261230-141502-name'), { 'files/start.json': '{}', 'files/end.json': '{}' }), q21 = fake(() => ({ refused: 421 })), l21 = [];
+    assert.deepEqual(await sendRun({ folder: f21, places: [here], send: q21.send, say: (s) => l21.push(s) }), [{ place: 'a.place', kept: 0, refused: 0, left: 2, why: '421' }]); assert.equal(q21.asked.length, 1); assert.match(l21[0], /does not take the name it is asked by as its own \(421/);
+    assert.equal((await sendRun({ folder: f21, places: [here], send: fake().send }))[0].kept, 2); assert.deepEqual([401, 421, '401', '421', 404, undefined].map(away), [true, true, true, true, false, false]);
     // without patience, what a place puts off stays for the next time
     const f3 = aRun(path.join(dir(), '20261230-141502-left'), { 'files/start.json': '{}', 'files/end.json': '{}' }), off = fake(() => ({ later: true, wait: null, why: 'ETIMEDOUT' }));
     assert.deepEqual(await sendRun({ folder: f3, places: [here], send: off.send }), [{ place: 'a.place', kept: 0, refused: 0, left: 2, why: 'ETIMEDOUT' }]); assert.equal(off.asked.length, 1);
@@ -152,7 +157,17 @@ try {
     // no answer at all: ten seconds, though the patience is longer
     const f2 = aRun(path.join(dir(), '20261230-141502-reach'), { 'files/start.json': '{}', 'files/end.json': '{}' }), dead = fake(() => ({ later: true, wait: null, why: 'ECONNREFUSED' })); let t2 = 0;
     assert.deepEqual(await sendRun({ folder: f2, places: [here], send: dead.send, patience: 150_000, reach: 10_000, sleep: async (ms) => { t2 += ms; }, now: () => t2 }), [{ place: 'a.place', kept: 0, refused: 0, left: 2, why: 'ECONNREFUSED' }]); assert(t2 > 0 && t2 <= 10_000, String(t2));
-    assert.deepEqual(['429', '503', 'ECONNREFUSED', '401', undefined].map(answered), [true, true, false, false, false]);
+    assert.deepEqual(['429', '503', 'ECONNREFUSED', '401', '421', undefined].map(answered), [true, true, false, false, false, false]);
+    // a place that takes the request and never answers: the file has no longer than the place is waited for, counted from the
+    // start for a run that had ended. Once a place has answered, a file has the time its size needs
+    const m1 = aRun(path.join(dir(), '20261230-141502-mute'), { 'files/start.json': '{}', 'files/end.json': '{}' }), mw1 = []; let mt1 = 0;
+    assert.deepEqual(await sendRun({ folder: m1, places: [here], patience: 150_000, reach: 10_000, now: () => mt1, sleep: async (ms) => { mt1 += ms; }, send: async (place, at, bytes, o) => { mw1.push(o.within); mt1 += o.within ?? 30_000; return { later: true, wait: null, why: 'TimeoutError' }; } }), [{ place: 'a.place', kept: 0, refused: 0, left: 2, why: 'TimeoutError' }]);
+    assert.deepEqual(mw1, [10_000]); assert.equal(mt1, 10_000);
+    const m2 = aRun(path.join(dir(), '20261230-141502-once'), { 'files/start.json': '{}', 'files/end.json': '{}' }), mw2 = []; let mt2 = 0;
+    await sendRun({ folder: m2, places: [here], patience: 5000, reach: 2000, now: () => mt2, sleep: async (ms) => { mt2 += ms; }, send: async (place, at, bytes, o) => { mw2.push(o.within); return mw2.length === 1 ? { kept: true } : { later: true, wait: null, why: 'TimeoutError' }; } }); assert.deepEqual(mw2.slice(0, 2), [2000, undefined]);
+    // (while the run still runs nothing is cut short: its end is not known)
+    const m3 = aRun(path.join(dir(), '20261230-141502-runs'), { 'files/start.json': '{}' }), mw3 = []; let mo3 = false;
+    await sendRun({ folder: m3, places: [here], over: () => mo3, send: async (place, at, bytes, o) => { mw3.push(o.within); mo3 = true; return { kept: true }; } }); assert.deepEqual(mw3, [undefined]);
     // a place that says an hour is asked again within a minute; its own waits double to a minute and no further; a kept file sets them back
     const f3 = aRun(path.join(dir(), '20261230-141502-waits'), { 'files/start.json': '{}', 'files/a.json': '{}', 'files/end.json': '{}' }), slept3 = [];
     const slow = fake((key, k) => (key === 'files/start.json' && k === 1 ? { later: true, wait: 3600, why: '503' } : key === 'files/a.json' && k <= 8 ? { later: true, wait: null, why: '503' } : key === 'files/end.json' && k === 1 ? { later: true, wait: null, why: '503' } : { kept: true }));
@@ -202,7 +217,7 @@ try {
     fs.writeFileSync(path.join(d, 'prog.mjs'), `import fs from 'node:fs'; console.log('loading /Users/somebody/game'); console.log('flight begins'); await new Promise((r) => setTimeout(r, 150)); console.error('flight ends'); fs.writeFileSync(${JSON.stringify(path.join(reports, 'new.json'))}, '{"fps":60}'); console.log('flight begins'); process.exit(3);`);
     const out = { text: '', write(b) { this.text += b; } }, said = [], made = { facts: async () => ({ power: { source: 'battery', percent: 50 } }), powered: async () => ({ source: 'ac', percent: 51 }) };   // (the machine, made up: the test is of no computer's own)
     const r = await launch({ command: [process.execPath, path.join(d, 'prog.mjs'), '/Users/somebody/x'], folder, outside: true, tags: 'host=outside', note: 'a try', marks: [marked('begin=^flight begins'), marked('end=flight ends')], add: [added(`report.json=${reports}`), added(`none.json=${path.join(d, 'none')}`)], places: [placeAt(url)], say: (s) => said.push(s), out, err: out, ...made });
-    assert.equal(r.code, 3); assert.deepEqual(r.sent, [{ place: new URL(url).host, kept: 5, refused: 0, left: 0 }]);
+    assert.equal(r.code, 3); assert.deepEqual(r.sent, [{ place: new URL(url).host, kept: 5, refused: 0, left: 0 }]); assert.equal(r.lingering, null);
     assert.deepEqual(all(path.join(runs, '20261230-141502-launch')), ['files/end.json', 'files/log.txt.gz', 'files/machine.json', 'files/report.json', 'files/start.json']);
     const run = readRun(path.join(runs, '20261230-141502-launch')), { start, end } = run, logText = zlib.gunzipSync(fs.readFileSync(path.join(runs, '20261230-141502-launch/files/log.txt.gz'))).toString();
     assert.equal(start.outside, true); assert.deepEqual(start.tags, { host: 'outside' }); assert.equal(start.app.name, path.basename(process.execPath, path.extname(process.execPath))); assert(!JSON.stringify(start).includes('somebody')); assert(!logText.includes('somebody')); assert(!JSON.stringify(end).includes('somebody'));
@@ -241,8 +256,24 @@ try {
     // the host itself, with an app that is not there: the start is the launcher's, and what the host said is the run's last lines
     const f7 = path.join(d, 'runs', '20261230-141502-no-app'), r7 = await launch({ command: [path.join(d, 'absent.wasm'), 'x.exe'], folder: f7, tags: 'try=1', env, ...quiet }), run7 = readRun(f7);
     assert.notEqual(r7.code, 0); assert.equal(run7.start.launcher, true); assert(!('outside' in run7.start)); assert.deepEqual(run7.start.tags, { try: '1' }); assert.equal(run7.start.app.name, 'absent'); assert(run7.end.last.some((l) => l.includes('run-node.mjs')), run7.end.last.join('\n'));
-    // a helper the program left behind holds its output open: it is not waited for
-    if (process.platform !== 'win32') { const f8 = path.join(d, 'runs', '20261230-141502-helper'), t8 = Date.now(), r8 = await launch({ command: ['/bin/sh', '-c', 'sleep 7 & echo started'], folder: f8, outside: true, ...quiet }); assert.equal(r8.code, 0); assert(Date.now() - t8 < 6000, String(Date.now() - t8)); assert.deepEqual(readRun(f8).end.log, { lines: 1, left_out: 0 }); }
+    // a program the app left behind holds its output open: the run has its end at the app's own, and is not kept waiting; what the
+    // other prints later is still read (it is not ended for printing to nobody), until it ends
+    if (process.platform !== 'win32') {
+      const f8 = path.join(d, 'runs', '20261230-141502-helper'), done = path.join(d, 'done'), o8 = { text: '', write(b) { this.text += b; } }, t8 = Date.now(); let seen = null;
+      const r8 = await launch({ command: ['/bin/sh', '-c', `(sleep 4; echo late; touch '${done}') & echo started`], folder: f8, outside: true, ...quiet, out: o8, err: o8, written: (f) => { seen = fs.existsSync(path.join(f, 'files/end.json')); } }), end8 = readRun(f8).end;
+      assert.equal(r8.code, 0); assert(Date.now() - t8 < 3900, String(Date.now() - t8)); assert.deepEqual(end8.log, { lines: 1, left_out: 0 }); assert(end8.seconds < 1.5, String(end8.seconds)); assert.equal(seen, true);
+      assert(r8.lingering instanceof Promise); assert(!fs.existsSync(done)); await r8.lingering; assert(fs.existsSync(done)); assert.match(o8.text, /started\nlate\n/);
+    }
+    // a place that gives no answer is not waited for longer than `reach`, though the patience is long
+    { const f9 = path.join(d, 'runs', '20261230-141502-dead'), t9 = Date.now(), r9 = await launch({ command: [process.execPath, '-e', '0'], folder: f9, outside: true, places: [placeAt('http://127.0.0.1:1')], patience: 60_000, reach: 300, ...quiet });
+      assert.equal(r9.code, 0); assert.equal(r9.sent[0].kept, 0); assert(r9.sent[0].left >= 3, JSON.stringify(r9.sent)); assert(!answered(r9.sent[0].why)); assert(Date.now() - t9 < 8000, String(Date.now() - t9)); }
+    // a signal: at a terminal a Ctrl-C reached the app on its own, and it is not given a second one; elsewhere it is passed on. SIGTERM always is
+    if (process.platform !== 'win32') for (const terminal of [true, false]) {
+      const f10 = path.join(d, 'runs', `20261230-141502-term${terminal ? 1 : 0}`), o10 = { text: '', write(b) { this.text += b; } };
+      const going = launch({ command: [process.execPath, '-e', 'process.on("SIGINT", () => console.log("one more")); console.log("up"); setTimeout(() => {}, 30_000)'], folder: f10, outside: true, terminal, ...quiet, out: o10, err: o10 });
+      await until(() => o10.text.includes('up')); process.kill(process.pid, 'SIGINT'); await (terminal ? new Promise((go) => setTimeout(go, 400)) : until(() => o10.text.includes('one more'))); process.kill(process.pid, 'SIGTERM');
+      const r10 = await going; assert.equal(r10.signal, 'SIGTERM'); assert.equal(o10.text.includes('one more'), !terminal);
+    }
   }
   { // the command line, as a person types it
     const home = dir(), runsA = dir(), a = await listen(collector({ runs: runsA })), runsB = dir(), b = await listen(collector({ runs: runsB })), env = { PISCO_HOME: home }, d = dir(), mine = path.join(home, 'debug-runs');
@@ -259,11 +290,19 @@ try {
     const absent = await run(cliFile, ['send', path.join(d, '20261230-141502-absent')], { env }); assert.equal(absent.code, 2); assert.match(absent.err, /no debug run/);
     const hand = aRun(path.join(d, 'by-hand')), sent = await run(cliFile, ['send', '--to', a, hand], { env }); assert.equal(sent.code, 0, sent.err); assert.match(sent.err, /1 files kept/); assert.match(sent.err, /all of it is sent/); assert.equal(fs.readdirSync(runsA).length, 2);
     const after = await run(cliFile, ['send', hand, '--to', a], { env }); assert.equal(after.code, 2); assert.match(after.err, /--to comes before the folders/);
+    // without a folder, a run that nobody started for a place is not sent, and that is said
+    { const runsH = dir(); aRun(path.join(runsH, '20261230-141502-hand')); const r = await run(cliFile, ['send', '--to', a, '--runs', runsH], { env });
+      assert.equal(r.code, 0, r.err); assert.match(r.err, /1 runs were started for no place and are not sent: node tools\/debug\.mjs send <its folder>/); assert.match(r.err, /nothing to send \(0 runs/); assert(!fs.readdirSync(runsA).includes('20261230-141502-hand')); }
+    // somebody whose name is a word of the run's own: the format, the tags and the marks stay what they are; what the app was given does not say the name
+    { const h = path.join(dir(), 'pisco'); fs.mkdirSync(h); const before = new Set(fs.readdirSync(mine));
+      const r = await run(cliFile, ['run', '--outside', '--tag', 'made-by=pisco', '--mark', 'pisco=^up', '--note', `of ${h}`, process.execPath, '-e', 'console.log("up")', path.join(h, 'a file')], { env: { ...env, HOME: h, USERPROFILE: h } });
+      const [name] = fs.readdirSync(mine).filter((n) => !before.has(n)), got = readRun(path.join(mine, name)); assert.equal(r.code, 0, r.err); assert.match(r.err, /made-by=pisco/);
+      assert.equal(got.start.format, 'pisco-debug-run'); assert.deepEqual(got.start.tags, { 'made-by': 'pisco' }); assert.deepEqual(got.end.marks.map((m) => m.name), ['pisco']); assert(!JSON.stringify(got.start.args).includes('pisco')); assert(!got.end.note.includes('pisco')); assert.deepEqual(Object.keys(got.start).sort(), ['app', 'args', 'began', 'computer', 'format', 'launcher', 'outside', 'settings', 'tags', 'version']); }
     // what is wrong is said in a line, and nothing is started
     for (const [args, says] of [[['run', '--nope', 'x'], /no option --nope/], [['run', '--outside', '--tag', 'Bad=1', 'x'], /--tag: "Bad=1" is not <name>=<value>/], [['collect', '--port', 'abc'], /--port abc/], [['collect', '--port', '99999'], /--port 99999/], [['fly'], /node tools\/debug\.mjs run/], [['run'], /node tools\/debug\.mjs run/], [['run', '--to', 'not an address', 'x'], /a place is an address/], [['run', '--add', 'trace.part=x', 'x'], /--add/]]) {
       const r = await run(cliFile, args, { env }); assert.equal(r.code, 2, args.join(' ')); assert.match(r.err, says); assert(!/\n\s+at /.test(r.err), r.err); assert(!r.err.includes('is kept in'), r.err);
     }
-    assert.equal(fs.readdirSync(mine).length, 2);
+    assert.equal(fs.readdirSync(mine).length, 3);   // (nothing more than the three runs above)
     // a places file that is none: said with its name, and with nothing of what it holds. The usage is still there
     fs.writeFileSync(path.join(home, 'debug.json'), '{"to": [{"url": "https://a.place", "key": pisco_pasted}]}'); const bad = await run(cliFile, ['send'], { env }); assert.equal(bad.code, 2); assert.match(bad.err, /debug\.json: a places file is/); assert(!bad.err.includes('pisco_pasted'));
     assert.match((await run(cliFile, [], { env })).err, /node tools\/debug\.mjs run/); fs.rmSync(path.join(home, 'debug.json'));
@@ -284,7 +323,11 @@ try {
       const whole = aRun(path.join(d, '20261230-141502-pass'), { 'files/start.json': JSON.stringify({ format: 'pisco-debug-run', version: 1, began: '2026-12-30T14:15:02.000Z', tags: { from: 'elsewhere' }, app: { name: 'an app' }, outside: true, computer: { system: 'darwin' } }), 'files/end.json': JSON.stringify({ ended: '2026-12-30T14:15:03.000Z', code: 0, signal: null, seconds: 1, marks: [], log: { lines: 0, left_out: 0 }, added: [] }) });
       assert.deepEqual(await sendRun({ folder: whole, places: [placeAt(url)] }), [{ place: `127.0.0.1:${port}`, kept: 2, refused: 0, left: 0 }]);
       await until(() => fs.existsSync(path.join(runsB, '20261230-141502-pass', 'files', 'end.json')) && /2 files kept {2}20261230-141502-pass/.test(err)); assert.match(err, /from=elsewhere {2}a program of the computer's own/); assert.match(err, /ended with 0 after 1\.0 s/);
+      // a run that cannot be read: what is said of it is plain text too, whatever the run holds
+      const odd = aRun(path.join(d, '20261230-141502-odd'), { 'files/start.json': JSON.stringify({ format: 'pisco-debug-run', version: '\x1b[2J' }), 'files/end.json': '{}' }); await sendRun({ folder: odd, places: [placeAt(url)] });
+      await until(() => /a run of version \?\[2J/.test(err)); assert(!err.includes('\x1b'));
       child.kill(); await ended; }
+    { const odd = aRun(path.join(d, '20261230-141502-esc'), { 'files/start.json': JSON.stringify({ format: 'pisco-debug-run', version: '\x1b]0;a title\x07' }) }), r = await run(readerFile, [odd]); assert.equal(r.code, 1); assert.match(r.err, /a run of version \?\]0;a title\?: this reads version 1/); assert(!r.err.includes('\x1b') && !r.err.includes('\x07'), JSON.stringify(r.err)); }
   }
   { // what is read: the part the marks name, a part with nothing in it, a run cut short, and nothing that moves a terminal
     const sample = (from, more = {}) => zlib.gzipSync(JSON.stringify({ frames: { from, each: Array(50).fill(1000) }, total: { errors: { count: 0 }, pipelines: { made: 0, waits: 0, longest: 0 } }, memory: { process: 2 ** 30 }, ...more }));   // (50 frames of 10 ms)
@@ -300,7 +343,11 @@ try {
     const cut = aRun(path.join(dir(), '20261230-141502-cut'), { 'files/start.json': start, 'samples/000001.json.gz': sample(0), 'files/end.json': end([]) }), early = aRun(path.join(dir(), '20261230-141502-early'), { 'files/start.json': start, 'files/end.json': end([]) }), going = aRun(path.join(dir(), '20261230-141502-going'), { 'files/start.json': start });
     assert(saidOf(cut)[0].endsWith('(cut short)')); assert(!saidOf(early)[0].includes('cut short')); assert(saidOf(going)[0].endsWith('(cut short)'));
     // a sample that unpacks to more than any recorder writes is not read
-    const bomb = aRun(path.join(dir(), '20261230-141502-bomb'), { 'files/start.json': start, 'samples/000001.json.gz': zlib.gzipSync(Buffer.alloc(65 << 20, 0x20)) }); assert.throws(() => readRun(bomb), (e) => e.code === 'ERR_BUFFER_TOO_LARGE');
+    const bomb = aRun(path.join(dir(), '20261230-141502-bomb'), { 'files/start.json': start, 'samples/000001.json.gz': zlib.gzipSync(Buffer.alloc(65 << 20, 0x20)) }); assert.throws(() => readRun(bomb), /its samples unpack to more than 67108864 bytes: not read$/);
+    // and a collector, which reads in its own process what anybody sent it, reads no run whose samples unpack to more than it is given for all of them
+    const many = Object.fromEntries([1, 2, 3].map((i) => [`samples/00000${i}.json.gz`, zlib.gzipSync(JSON.stringify({ frames: { from: 0, each: Array(20_000).fill(1000) }, total: { errors: { count: 0 }, pipelines: { made: 0, waits: 0, longest: 0 } }, memory: { process: 1 } }))]));
+    const heavy = aRun(path.join(dir(), '20261230-141502-heavy'), { 'files/start.json': start, ...many }); assert.equal(readRun(heavy).samples.length, 3); assert.equal(readRun(heavy, { most: 400_000 }).samples.length, 3);
+    assert.throws(() => saidOf(heavy, {}, { most: 250_000 }), /its samples unpack to more than 250000 bytes: not read here \(node tools\/debug-run\.mjs .*20261230-141502-heavy reads it\)/);
     // the reader's own command line
     const cli = await run(readerFile, ['--from-mark', 'lap', '--to-mark', 'turn', f]); assert.equal(cli.code, 0, cli.err); assert.match(cli.out, /frames 20 in 0\.2 s/);
     for (const args of [['--help'], ['--nope', f], ['--from', '1', '--from-mark', 'lap', f], ['--to', '1', '--to-mark', 'lap', f], ['--last', '1', '--from', '1', f], ['--from', 'soon', f]]) assert.equal((await run(readerFile, args)).code, 2, args.join(' '));

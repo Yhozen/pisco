@@ -17,14 +17,16 @@
 // The app's own settings are the environment's, as for web/run-node.mjs (SW_WINDOW=full, SW_ENVIRON, ...). Without a place the run
 // is kept and nothing is sent.
 // It ends as its work did. run: with the app's own code (1 when a signal ended it, 127 when it did not start); a run that could
-// not be sent does not change that. send: 0 when nothing is left to send, 1 when a file was refused or is left. 2: what was asked
+// not be sent does not change that. A signal is the app's: at a terminal a Ctrl-C reaches the app on its own, elsewhere it is passed
+// on; the launcher stays for the run's end. It also stays while a program the app left behind has the app's output open. send: 0 when nothing is left to send, 1 when a file was refused or is left. 2: what was asked
 // for cannot be done as it was written.
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
-import { FIRST, LAST, runName } from '../web/debug/names.js'; import { tagsOf } from '../web/gpu/debug-run.mjs'; import { said } from './debug-run.mjs';
-import { collector } from './debug/collect.mjs'; import { added, launch, marked } from './debug/launch.mjs'; import { answered, meantOf, placeAt, placesOf, runsIn, sendRun } from './debug/send.mjs';
+import { FIRST, LAST, runName } from '../web/debug/names.js'; import { tagsOf } from '../web/gpu/debug-run.mjs'; import { plain, said } from './debug-run.mjs';
+import { collector } from './debug/collect.mjs'; import { added, launch, marked } from './debug/launch.mjs'; import { answered, away, meantOf, placeAt, placesOf, runsIn, sendRun } from './debug/send.mjs';
 
 for (const o of [process.stdout, process.stderr]) o.on('error', () => {});   // (whoever reads this may go away: the work goes on)
-const say = (s) => process.stderr.write(`${s}\n`), stop = (line, code = 2) => { say(line); process.exit(code); };
+// (what is said may quote a run, a file or an answer of somebody else's: each line goes to the terminal as plain text)
+const say = (s) => process.stderr.write(`${String(s).split('\n').map(plain).join('\n')}\n`), stop = (line, code = 2) => { say(line); process.exit(code); };
 const home = process.env.PISCO_HOME || path.join(os.homedir(), '.pisco'), mine = (p) => p.replace(/^~(?=$|[\\/])/, os.homedir());
 const [verb, ...argv] = process.argv.slice(2), o = { to: [], tag: [], mark: [], add: [], host: [], rest: [] };
 const takes = { '--to': 1, '--key': 1, '--places': 1, '--runs': 1, '--tag': 1, '--note': 1, '--mark': 1, '--add': 1, '--port': 1, '--host': 1, '--outside': 0 };
@@ -59,16 +61,21 @@ if (verb === 'run' && o.rest.length) {
   // what earlier runs could not send goes now, behind the app's start: each to the places it was started for, and to no other
   if (places.length) sendAll(runsIn(runs), (d) => meantOf(d, places) ?? [], {}, (d, s) => { if (s && (s.kept || s.refused)) say(`${sentLine(s)}  ${path.basename(d)}, an earlier run`); }).catch(() => {});
   if (!places.length) say(`debug: no place to send to (--to, or ${path.join(home, 'debug.json')}): the run is kept in ${folder}`);
-  let r; try { r = await launch({ command: o.rest, folder, outside: !!o.outside, tags: o.tag.join(','), note: o.note ?? null, marks, add, places, say }); } catch (e) { stop(`debug: ${e.message}`); }
-  try { for (const line of said(folder)) say(line); } catch (e) { say(`debug: ${e.message}`); }
-  say(`debug: the run is in ${folder}`); process.exit(r.signal ? 1 : r.code ?? 1);
+  // (what the run says of itself comes once it has its end, before the places have all of it)
+  const written = () => { try { for (const line of said(folder)) say(line); } catch (e) { say(`debug: ${e.message}`); } say(`debug: the run is in ${folder}`); };
+  let r; try { r = await launch({ command: o.rest, folder, outside: !!o.outside, tags: o.tag.join(','), note: o.note ?? null, marks, add, places, say, written }); } catch (e) { stop(`debug: ${e.message}`); }
+  // (a program the app left behind still prints into this one: it stays for it, so that the other is not ended for printing to nobody)
+  if (r.lingering) { say('debug: a program the app started still has its output open: this stays until that one ends (the run is whole; a Ctrl-C leaves)'); await r.lingering; }
+  process.exit(r.signal ? 1 : r.code ?? 1);
 } else if (verb === 'send') {
   if (!places.length) stop(`debug: no place to send to (--to, or ${path.join(home, 'debug.json')})`);
   const option = o.rest.find((f) => f.startsWith('--')); if (option) stop(`debug: ${option} comes before the folders`);
   for (const f of o.rest) if (!fs.existsSync(path.join(f, 'files', FIRST))) stop(`debug: ${f}: no debug run (files/${FIRST})`);
   // (a folder named here goes to every place; without one, each run not sent yet goes to the places it was started for. A place
   // that counts the files of a minute is waited out; one that does not answer is given ten seconds)
-  const folders = o.rest.length ? o.rest : runsIn(path.resolve(o.runs ?? path.join(home, 'debug-runs'))); let wrong = 0, kept = 0;
+  const all = o.rest.length ? o.rest : runsIn(path.resolve(o.runs ?? path.join(home, 'debug-runs'))), folders = o.rest.length ? all : all.filter((d) => meantOf(d, places) !== null); let wrong = 0, kept = 0;
+  // (a run nobody started for a place, one made by hand or kept for another computer, goes nowhere on its own)
+  if (all.length > folders.length) say(`debug: ${all.length - folders.length} runs were started for no place and are not sent: node tools/debug.mjs send <its folder> sends one to every place`);
   await sendAll(folders, (d) => (o.rest.length ? places : meantOf(d, places) ?? []), { patience: 150_000, reach: 10_000 }, (d, s, e) => {
     if (e) { say(`debug: ${d}: ${e.message}`); wrong++; return; }
     if (s.kept || s.refused || s.left) say(`${sentLine(s)}  ${d}`); wrong += s.left + s.refused; kept += s.kept;
@@ -77,7 +84,7 @@ if (verb === 'run' && o.rest.length) {
 } else if (verb === 'collect' && !o.rest.length) {
   const runs = path.resolve(o.runs ?? 'out/debug-collected'), port = Number(o.port ?? 8460); if (!(Number.isInteger(port) && port >= 0 && port < 65536)) stop(`debug: --port ${o.port}: a number below 65536`);
   // (a run's end is the last of it to come: what it says is shown then)
-  const kept = ({ run, kind, name }) => { if (kind !== 'files' || name !== LAST) return; try { say(''); for (const line of said(path.join(runs, run))) say(line); } catch (e) { say(`debug: ${run}: ${e.message}`); } };
+  const kept = ({ run, kind, name }) => { if (kind !== 'files' || name !== LAST) return; try { say(''); for (const line of said(path.join(runs, run), {}, { most: 32 << 20 })) say(line); } catch (e) { say(`debug: ${run}: ${e.message}`); } };
   let server; try { server = collector({ runs, say, kept, hosts: o.host, others: (req, res, pathname) => { if (pathname !== '/' || req.method !== 'GET') return false; res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }); res.end('pisco debug collector: ready\n'); return true; } }); } catch (e) { stop(`debug: ${runs}: ${e.message}`, 1); }
   server.on('error', (e) => stop(`debug: port ${port}: ${e.message}`, 1));
   server.listen(port, '127.0.0.1', () => {
@@ -97,7 +104,7 @@ if (verb === 'run' && o.rest.length) {
         await sendAll(todo, () => on.filter((p) => !off.has(p.name)), { patience: 120_000, reach: 10_000 }, (d, s, e) => {
           if (e) { say(`debug: ${path.basename(d)}: ${e.message}`); return; }
           tallies.set(d, [...(tallies.get(d) ?? []), s]); if (s.kept || s.refused) say(`${sentLine(s)}  ${path.basename(d)}`);
-          if (s.why === '401' && !off.has(s.place)) { off.add(s.place); say(`debug: nothing more is passed on to ${s.place} until this collector is started again`); }
+          if (away(s.why) && !off.has(s.place)) { off.add(s.place); say(`debug: nothing more is passed on to ${s.place} until this collector is started again`); }
         });
         for (const [d, sent] of tallies) if (sent.length === on.length && sent.every((s) => !s.left) && fs.existsSync(path.join(d, 'files', LAST))) whole.add(d);
       } catch (e) { say(`debug: ${e.message}`); }

@@ -33,7 +33,11 @@ export function maskFor({ home = '', user = '', host = '' } = {}) {
 }
 const mine = () => { try { return { home: os.homedir(), user: os.userInfo().username, host: os.hostname() }; } catch { return {}; } };
 export const masked = maskFor(mine());
-export const maskedAll = (x) => (typeof x === 'string' ? masked(x) : Array.isArray(x) ? x.map(maskedAll) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [masked(k), maskedAll(v)])) : x);
+export const maskedAll = (x) => (typeof x === 'string' ? masked(x) : Array.isArray(x) ? x.map(maskedAll) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, maskedAll(v)])) : x);
+// `what` with those of its fields masked: the ones that hold what the computer or the app wrote (an argument, a path, a line).
+// The rest are the run's own words (its format, its tags, the name of a mark), which a person's name must leave as they are:
+// somebody called "pisco" or "forest" has a run that reads as any other
+export const maskedIn = (what, fields) => ({ ...what, ...Object.fromEntries(fields.filter((k) => what[k] !== undefined).map((k) => [k, maskedAll(what[k])])) });
 
 // Moments (ms), each kept as how long after the one before it. `from` is the moment the first is counted from: the last of the
 // sample before. Whole hundredths of a millisecond, whose sums are right: what one was rounded by, the next makes good
@@ -63,7 +67,7 @@ export function openRun({ folder, about, env = {}, say, now = () => performance.
   fs.mkdirSync(samples, { recursive: true }); fs.mkdirSync(files, { recursive: true });
   const began = now(), since = (t) => t - began; let writing = Promise.resolve(), failed = false, n = 0;
   const write = (file, make) => { writing = writing.then(async () => { if (failed) return; const part = `${file}.part`; await fs.promises.writeFile(part, await make()); await fs.promises.rename(part, file); }).catch((e) => { if (!failed) say(`debug run: ${e.message}: nothing more is recorded`); failed = true; clearInterval(timer); }); };
-  const json = (name, what) => { const text = JSON.stringify(maskedAll(what), null, 1); write(path.join(files, name), () => text); };
+  const json = (name, what) => { const text = JSON.stringify(what, null, 1); write(path.join(files, name), () => text); };
 
   const frames = new Moments(most); let backend = null, memory = null, window = null, timer = null, told = 0, sampled = 0, busy = performance.eventLoopUtilization(), cpu = process.cpuUsage(), shown = null, shownFrom = 0;
   const sample = (last = false) => {
@@ -80,10 +84,10 @@ export function openRun({ folder, about, env = {}, say, now = () => performance.
     sampled = since(to); const text = JSON.stringify(s); write(path.join(samples, `${String(n).padStart(6, '0')}.json.gz`), () => gzip(text));
   };
 
-  json('start.json', {
+  json('start.json', maskedIn({
     format: 'pisco-debug-run', version: 1, began: new Date().toISOString(), tags, ...about, settings: Object.fromEntries(SETTINGS.filter((k) => env[k] !== undefined).map((k) => [k, env[k]])),
     computer: computer(),
-  });
+  }, ['args', 'settings']));
   return {
     long: LONG,
     // the app opened its GPU: samples begin. `window`: { times(), shown, sound() }, or null

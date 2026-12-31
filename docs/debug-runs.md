@@ -58,10 +58,17 @@ marks, its end and the files added. The frames of the real game are in its own r
 they were given: a line that holds a password or a token is no line for a debug run.
 
 **How it ends.** `run` ends with the app's own code: 1 when a signal ended the app, 127 when it did not start, 2 when the line was
-wrong and nothing was started. A run that could not be sent does not change the code. A signal is the app's: Ctrl-C and a closed
-terminal reach the app on their own, one sent to the launcher alone is passed on, and the launcher stays to write the run's end.
-Once the app has ended, a helper it left behind is not waited for. `send` ends with 0 when nothing is left to send, with 1 when a
-file was refused or is left.
+wrong and nothing was started. A run that could not be sent does not change the code. `send` ends with 0 when nothing is left to
+send, with 1 when a file was refused or is left.
+
+A signal is the app's, and the launcher stays to write the run's end. At a terminal a Ctrl-C, and the terminal's closing, reach the
+app on their own: the launcher does not give the app a second one, which an app takes for "now, without saving". Started by another
+program (no terminal), the launcher passes on a SIGINT or a SIGHUP it gets. A SIGTERM is always passed on.
+
+The run's end is the app's own. A program the app left behind (a wrapper that starts the game and ends, a helper) may still have
+the app's output open: what it prints in the next two seconds is in the run's log, then the run is written and sent without it.
+The launcher itself stays until that program ends or a Ctrl-C, and still shows what it prints: a program whose output nobody reads
+is ended by the system when it prints.
 
 A run that could not be sent stays in its folder, and goes with the next run or with `send`: to the places it was started for
 (`sent/places.txt` beside it), and to no other. A run started for a developer's computer is not sent to the Worker because a later
@@ -89,8 +96,15 @@ answered beside the run (`sent/`). What a place puts off is asked again: after t
 else later each time. What it refuses is said and not asked again; a file larger than a place takes is never sent. A place that
 sends elsewhere (a redirect, a network that wants a sign-in first) is asked again later, and nothing goes where it points. The
 launcher stays for a place that still takes files, for two minutes after the app's end or after the last file the place took; then
-it leaves, and what is left goes the next time. `send` waits out a place that counts the files of a minute, and gives one that does
-not answer ten seconds.
+it leaves, and what is left goes the next time. A place that gives no answer at all (nothing listens there, or it takes a request
+and says nothing) has ten seconds, from the launcher after the app's end and from `send`. Both wait out a place that counts the
+files of a minute.
+
+Two answers are of the place and not of a file: 401 (it does not know the key) and 421 (a collector that does not take the name it
+was asked by as its own). Nothing is written down for them, so all of the run goes once the key or the name is right.
+
+`send` without a folder sends each run of `--runs` to the places it was started for. A run that was started for no place (one made
+with `SW_DEBUG_RUN` alone, one a collector keeps) is counted and not sent: `send <its folder>` sends it to every place.
 
 **The collector** makes a developer's computer a place:
 
@@ -104,8 +118,10 @@ reaches it can add runs. It keeps a run as its sender has it, `<run>/files/` and
 and when a run's `end.json` comes it prints what the run says. With less than 1 GiB free it keeps nothing more, and says later.
 
 With places of its own (`--to`, `--places` or `debug.json`) it passes what comes on to them, a run after the other: the test
-computers then need no key, and the developer's computer has the only one. It does not send to itself, and a place that does not
-know the key is not asked again until the collector is started again. The developer's own runs go where `debug.json` says, as any
+computers then need no key, and the developer's computer has the only one. It does not send to itself (a place at `127.0.0.1` or
+`localhost` with its own port; under its tailnet name it would, and be answered that the files are there), and a place that does
+not know the key, or does not take the name, is not asked again until the collector is started again. What it prints of a run it
+reads in its own process: a run whose samples unpack to more than 32 MiB is kept and not read there. The developer's own runs go where `debug.json` says, as any
 run does.
 
 The collector and the Worker answer the same requests alike: `tests/debug-addresses.json` is sent to both
@@ -160,7 +176,12 @@ shaders are not in them.
 
 Who the person is, is written as `~` where that can be told: this computer's own names (its user, the user's folder, the computer)
 wherever they stand as a word, and of anybody else the folder below `Users` or `home`, as far as its name's first space. A name
-that is also a word is masked as the word too: a user called `ray` has `~ tracing` in their logs. A name written another way stays.
+that is also a word is masked as the word too: a user called `ray` has `~ tracing` in their logs. A name written another way stays,
+and so does one of fewer than three letters and one that names nobody (`root`, `admin`, `user`, `runner` and the like).
+
+It is done where a computer or an app wrote the text: the app's arguments, the settings, what was printed, why an app did not
+start, the note. The run's own words are left as they are, whoever the person is: its format, the tags, the name of a mark, of a
+file, of the app. A tag is the developer's to write.
 
 The launcher adds what the app printed, which is the app's to say: a game may print a player's name, or a path. It is masked in the
 same way and no further. A file `--add` names is sent as it is: add only what may be read by whoever reads the place. A picture of a
