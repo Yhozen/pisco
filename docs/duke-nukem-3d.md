@@ -63,7 +63,7 @@ Most of this came with NAM. Only the first point is this game's own.
 
 | | |
 |---|---|
-| Lifts | 2,589 functions; 13 instructions, 0.01 % of them, are not lifted, and none was reached |
+| Lifts | 2,588 functions; 13 instructions, 0.01 % of them, are not lifted, and none was reached |
 | Starts | the logos, the title, the recorded demos in a loop: 9,000 frames without a fault |
 | Plays | a new game on the first level: walks, turns by key and by mouse, shoots. Nine weapons on six more levels of the four episodes, reached with the game's cheats |
 | Saves | saves and loads, also in a new page: the same picture |

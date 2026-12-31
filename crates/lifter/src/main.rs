@@ -1709,7 +1709,7 @@ fn jump_tables32(img: &Image, f: &Func, pending: &[u64]) -> Vec<(u64, Vec<u64>, 
                 if debug { eprintln!("table without bound: jmp at 0x{ip:x}"); }
                 continue;
             };
-            let named = !img.dos && img.relocated(jmp.next_ip() - 4);   // (the displacement is the jump's last field)
+            let named = img.relocated(jmp.next_ip() - 4);   // (the displacement is the jump's last field)
             let slot = |k: &i64| (table + 4 * k) as u64 & 0xFFFF_FFFF;
             let (lowest, highest) = (slot(set.first().unwrap()), slot(set.last().unwrap()));
             let mut held: Option<(u64, u64)> = None;   // from the first entry that is one to the last: the table's bytes
@@ -1720,7 +1720,7 @@ fn jump_tables32(img: &Image, f: &Func, pending: &[u64]) -> Vec<(u64, Vec<u64>, 
                     Some(t) => { targets.push(t); held = Some((held.map_or(at, |h| h.0), at + 4)); }
                     None => {
                         if debug { eprintln!("table at 0x{ip:x}: entry {k} (0x{at:x}) is no code address"); }
-                        let starts = held.is_some_and(|h| h.0 == lowest) && (lowest >= jmp.next_ip() || highest < ip);
+                        let starts = held.is_some_and(|h| h.0 == lowest) && (img.dos || lowest >= jmp.next_ip() || highest < ip);   // (Watcom C puts a table before its jump)
                         if named && starts && entry != Some(0) { break; }
                     }
                 }
@@ -1777,9 +1777,10 @@ fn spilled_jump(img: &Image, i: &Instruction) -> bool {
     img.bits == 64 && !img.elf && i.op0_kind() == OpKind::Memory && i.memory_base() == Register::RSP && i.memory_index() == Register::None
 }
 
-/// `jmp dword ptr [I*4+table]`: the form of a `switch` in 32-bit code.
+/// `jmp dword ptr [I*4+table]`: the form of a `switch` in 32-bit code. Watcom C (DOS) writes it with the prefix CS, whose
+/// base is the flat 0 there as DS's is.
 fn is_table_jump(i: &Instruction) -> bool {
-    i.op0_kind() == OpKind::Memory && i.memory_base() == Register::None && i.memory_index() != Register::None && i.memory_index_scale() == 4 && i.segment_prefix() == Register::None
+    i.op0_kind() == OpKind::Memory && i.memory_base() == Register::None && i.memory_index() != Register::None && i.memory_index_scale() == 4 && matches!(i.segment_prefix(), Register::None | Register::CS)
 }
 
 /// Decodes the function at `entry` by following its control flow. `entries` are the entries that cut a function:

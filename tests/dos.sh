@@ -149,6 +149,12 @@ source = '''
   b902000100 31c0 lz: 40 67e0fc 83f802 0f85>fail 81f900000100 0f85>fail                    ; loopne, to the count's end
   b902000100 31c0 67e002 eb05 e9>fail 81f901000100 0f85>fail                               ; loopne with ZF: no jump
   b902000100 83c801 67e102 eb05 e9>fail 81f901000100 0f85>fail                             ; loope without ZF: no jump
+  bd20000000                          ; 32: a switch by Watcom C, its table read through CS, in a loop: no call a round (100,000 would be too deep)
+  b9a0860100 31c0 lw: 89cb 83e303 83fb03 0f87>fail 2eff249d<tab> align: tab: <k0><k1><k2><k3>
+  k0: 40 e9>nx k1: 40 e9>nx k2: 83c002 e9>nx k3: 40 nx: 49 0f85>lw 3d48e80100 0f85>fail
+  bd21000000                          ; 33: a table before its jump, its index bounded at 256 for 2 entries: a routine behind it that only data names
+  e9>sw align: ctab: <c0><c1> c0: b001 e9>cd c1: b002 e9>cd sw: b801000000 25ff000000 2eff2485<ctab>
+  only: b807000000 c3 ptr: <only> cd: 3c02 0f85>fail ff15<ptr> 83f807 0f85>fail
 '''.replace("SELECTOR", selector) + end
 stops = {   # what each writes is no field and no instruction lifted beside the linked one
     "stop-jump": "bd01000000 66c705<L>0f85 31c0 L: 0f84>fail",                                    # je made jne
