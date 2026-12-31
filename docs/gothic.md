@@ -311,7 +311,7 @@ It is the same after four minutes. What makes the difference:
 - **Power.** The laptop has about 140 to 160 W for the processor and the GPU together. The real game takes 38 W on the processor and gives the
   GPU 95 W. Ours takes 90 to 97 W on the processor, and the GPU gets 63 W and runs at 1.6 GHz, not 1.8. With seven busy threads beside it the real
   game keeps its 95 W; so the firmware gives the GPU its power where the processor needs little, and not otherwise. With the
-  processor's clock held at 4.1 GHz ours made 35.3 frames a second, where it made 31.7 without (before the fog below was drawn).
+  processor's clock held at 4.1 GHz ours makes 32.9 and 33.2 frames a second in the camp, where it makes 28.6 to 28.8 without; it then loads more slowly.
 - **The processor's work** is 5.4 cores: about 3.1 are the app's own code, spread over hundreds of functions, 2.3 the back end's and the driver's.
 - **The GPU's work** is about a quarter more cycles a frame than the real game's, and evenly so: with the fog off, with the shadows off, and
   with both.

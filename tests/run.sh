@@ -731,7 +731,8 @@
 #            points as triangles; rows.c, a constant buffer read past its declared size; lists.c, unordered access views cleared, command signatures and ExecuteIndirect, array
 #            slices as targets and cleared together. Strict in Node: their lines but the GPU's, and in the GPU trace the
 #            arguments' places and the slices each clear names; needs llvm-mingw, and is skipped without it
-#   d3d12gfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): the bytes a clear leaves in a buffer only
+#   d3d12gfx  the same, and sm6.c (shader model 6: a geometry shader, elements of 16 bits written by a pixel shader), in headless Chrome and, where its add-on
+#            is built, on the native host (WebGPU; SwiftShader without GPU=host): the bytes a clear leaves in a buffer only
 #            the GPU sees, the groups two indirect dispatches ran, the texels of each slice, the rows of a constant buffer
 #   viewplaces  tests/viewplaces.mjs: a structured or raw buffer's view that starts anywhere (web/gpu/dxbc2wgsl.js viewsAnywhere)
 #   uavclear  tests/uavclear.mjs: the bytes a clear of a buffer's view writes, by format (web/gpu/dxbc2wgsl.js bufferClear)

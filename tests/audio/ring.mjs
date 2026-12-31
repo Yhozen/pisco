@@ -18,7 +18,7 @@ check(/s64 target = .*\/ 1e6 \* MIXER_RATE\) \+ lead \+ \(s32\)__atomic_load_n\(
   && /static void mixer_main\([^]*?for \(;;\) \{ mix_ahead\(c, LEAD\);/.test(c),
   'rt/mixer.c mixes up to its clock, LEAD and header word 8, and leaves out a stop longer than a second, as the mixer here');
 
-const native = process.argv[2] === 'native' ? createRequire(import.meta.url)((await import('../../web/gpu/native.mjs')).addonPath()) : null;
+const native = process.argv[2] === 'native' ? createRequire(import.meta.url)((await import('../../web/gpu/addon.mjs')).addonPath()) : null;
 // (the add-on gives left and right by turns: as the worklet, a channel after the other)
 function reader() {
   const both = new Float32Array(256), r = { port: {}, read: -1, process(_, [[left, right]]) { r.read = native.soundPull(both); for (let i = 0; i < 128; i++) { left[i] = both[2 * i]; right[i] = both[2 * i + 1]; } } };
