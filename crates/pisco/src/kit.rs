@@ -92,6 +92,26 @@ pub fn info(root: &Path) -> R<Info> {
     Ok(Info { version: s("pisco")?, lifter: s("lifter")? })
 }
 
+/// Only the active installation belongs to install.sh. A checkout, Homebrew or the launcher's own kit might
+/// share its store. Check the program itself, independent of SW_ROOT and the current folder.
+pub fn upgrade() -> R<()> {
+    if !cfg!(any(target_os = "linux", target_os = "macos")) {
+        return Err("pisco upgrade needs a release for Linux or macOS".into());
+    }
+    let home = store::home();
+    let link = home.join("bin/pisco");
+    let installed = home.join("kit").join(VERSION).join("bin/pisco");
+    let exe = std::env::current_exe().and_then(|p| p.canonicalize()).map_err(|e| format!("this pisco: {e}"))?;
+    if !link.is_symlink() || real(&link).as_ref() != Some(&exe) || real(&installed).as_ref() != Some(&exe) {
+        return Err(format!("upgrade the copy installed by install.sh at {}. For Homebrew use `brew upgrade pisco`. In a checkout rebuild with Cargo.", link.display()));
+    }
+    // Use this release's installer, even outside a checkout. Nothing downloaded is run to install the upgrade.
+    let st = Command::new("sh").args(["-c", include_str!("../../../packaging/install.sh"), "install.sh", "--upgrade", VERSION])
+        .env("PISCO_HOME", home).status().map_err(|e| format!("sh: {e}"))?;
+    if !st.success() { return Err("upgrade failed".into()); }
+    Ok(())
+}
+
 /// The lifter's hash: its version and the hash of its sources, its build.rs and Cargo.lock (part of every lift key, and of the
 /// config's build.lifter). A kit records it when it is made, from the same files
 pub fn lifter_hash(root: &Path) -> R<String> {

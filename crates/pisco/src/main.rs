@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // pisco: builds, runs and inspects app images (docs/images.md).
+//   pisco upgrade: the latest stable release of pisco and its kit (packaging/install.sh)
 //   pisco build <recipe dir> [--input <id>=<path>]... [--yes] [--json] [--files-only] [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]
 //   pisco recipe <recipe dir> [--json | --keys]: the recipe as pisco reads it (JSON, for pisco gen and tools/build-app.sh), or the keys schema 1 knows
 //   pisco install <name | recipe dir> [--rev <commit>] [--input <id>=<path>]... [--pull] [--yes] [--json]: built into the store
@@ -55,7 +56,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn usage() -> ! {
-    eprintln!("usage:\n  pisco --version\n  pisco build <recipe dir> [--input <id>=<path>]... [--yes] [--json] [--files-only] [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]\n  pisco recipe <recipe dir> [--json | --keys]\n  pisco base <base> [--check]\n  pisco install <app | owner/repo/app | @ns/app | <git url>#app | recipe dir | image dir> [--rev <commit>] [--input <id>=<path>]... [--pull] [--yes] [--json]\n  pisco push <image | name> <registry>/<repository>:<tag>\n  pisco pull <registry>/<repository>[:<tag> | @sha256:<digest>] [--as <name>]\n  pisco list\n  pisco remove <name>\n  pisco search [words]\n  pisco source add <@ns> <git url> | remove <@ns> | list\n  pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome | --window] [-- app arguments]\n  pisco open <image | name> [--port <n>] [--browser <name> | --no-browser] [-- app arguments]\n  pisco serve\n  pisco launcher [--port <n>] [--browser <name> | --no-browser]\n  pisco steam [--json]\n  pisco census <image | title.exe> [--recipe <recipe dir> | --from <base> --libraries a,b] [--all]\n  pisco inspect <image> [--files]\n  pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]\n  pisco toolchain [fetch <tool>...]\n  pisco kit <folder> [--bin <folder>] [--host <file>] [--native <folder>] [--launcher <folder>] [--store <folder>]\n  pisco gen imports <guest bits> <lifted dir> <out.c> <runtime sources...> | gen recipe [recipe.json] | gen lifter-options <recipe.json>");
+    eprintln!("usage:\n  pisco --version\n  pisco upgrade\n  pisco build <recipe dir> [--input <id>=<path>]... [--yes] [--json] [--files-only] [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]\n  pisco recipe <recipe dir> [--json | --keys]\n  pisco base <base> [--check]\n  pisco install <app | owner/repo/app | @ns/app | <git url>#app | recipe dir | image dir> [--rev <commit>] [--input <id>=<path>]... [--pull] [--yes] [--json]\n  pisco push <image | name> <registry>/<repository>:<tag>\n  pisco pull <registry>/<repository>[:<tag> | @sha256:<digest>] [--as <name>]\n  pisco list\n  pisco remove <name>\n  pisco search [words]\n  pisco source add <@ns> <git url> | remove <@ns> | list\n  pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome | --window] [-- app arguments]\n  pisco open <image | name> [--port <n>] [--browser <name> | --no-browser] [-- app arguments]\n  pisco serve\n  pisco launcher [--port <n>] [--browser <name> | --no-browser]\n  pisco steam [--json]\n  pisco census <image | title.exe> [--recipe <recipe dir> | --from <base> --libraries a,b] [--all]\n  pisco inspect <image> [--files]\n  pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]\n  pisco toolchain [fetch <tool>...]\n  pisco kit <folder> [--bin <folder>] [--host <file>] [--native <folder>] [--launcher <folder>] [--store <folder>]\n  pisco gen imports <guest bits> <lifted dir> <out.c> <runtime sources...> | gen recipe [recipe.json] | gen lifter-options <recipe.json>");
     std::process::exit(2);
 }
 struct Args { pos: Vec<String>, opts: Vec<(String, Option<String>)>, rest: Vec<String> }
@@ -90,6 +91,7 @@ fn main() {
     if matches!(cmd.as_str(), "build" | "install") { serve::sweep_dead(&root); }
     let r = match cmd.as_str() {
         "--version" | "-V" | "version" => { version(&root); Ok(()) }
+        "upgrade" => { if args.len() != 1 { usage() } kit::upgrade() }
         "toolchain" => toolchain::cmd(&root, &args[1..]),
         "gen" => gen::cmd(&root, &args[1..], &|dll| native::api_table(&root, dll)),
         "page" => page::cmd(&root, &args[1..]),

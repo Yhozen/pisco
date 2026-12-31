@@ -36,6 +36,8 @@
 #      archive whose sha256 is not SHA256SUMS' is refused). With SW_ROOT unset, its pisco, and a copy of the two
 #      programs elsewhere, run --version and list, and build and run hello32 from a recipe folder: the image is the
 #      one a checkout builds
+#      pisco upgrade checks a release, leaves the active kit alone on a bad or older one, and switches to a
+#      newer one with both the old kit and the user's files kept
 #      A 32-bit app's stdcall sizes: without llvm-mingw and without a kit's tables, `pisco gen imports` stops
 #      and says so (it used to give an empty table, and an app that stopped at its first call); the kit's have them
 #   9. the toolchain (packaging/toolchain.lock): with no WASI_SDK and an empty toolchain folder, the kit's build of
@@ -329,6 +331,39 @@ mkdir -p $K/bad/download/v$V && cp $rel/*.tar.gz $K/bad/download/v$V/ && sed 's/
 PISCO_HOME=$K/refused PISCO_RELEASES=file://$K/bad sh packaging/install.sh $V > $K/refused.log 2>&1 && bad "install.sh installed an archive whose sha256 is not SHA256SUMS'"
 grep -q "not installed" $K/refused.log || bad "install.sh refused, but not saying why: $(tail -1 $K/refused.log)"
 [ -e $K/refused/kit/$V ] && bad "install.sh kept a refused archive"
+
+# 8b. pisco upgrade, from the installed program. The latest release first has only its checksums: when
+# the one for this machine matches the installed archive, the command needs nothing else.
+latest=$K/rel/latest/download; mkdir -p "$latest"; cp "$rel/SHA256SUMS" "$latest/"
+export PISCO_HOME="$K/upgrade home" PISCO_RELEASES=file://$K/rel
+sh packaging/install.sh "$V" > "$K/upgrade.log" 2>&1 || bad "install before upgrade: $(cat "$K/upgrade.log")"
+active="$PISCO_HOME/bin/pisco"
+out=$("$active" upgrade 2>&1) && grep -q "up to date" <<< "$out" || bad "pisco upgrade of the current kit: $out"
+out=$("$P" upgrade 2>&1) && bad "pisco upgrade from a checkout changed a separate installation"
+grep -q 'install.sh' <<< "$out" || bad "pisco upgrade from a checkout did not say how to install: $out"
+mkdir -p "$PISCO_HOME/apps" "$PISCO_HOME/saves"
+echo kept > "$PISCO_HOME/apps/note"; echo kept > "$PISCO_HOME/saves/note"
+cp "$K/bad/download/v$V/"* "$latest/"
+out=$("$active" upgrade 2>&1) && bad "pisco upgrade took an archive with the wrong sha256"
+grep -q 'not installed' <<< "$out" || bad "pisco upgrade did not say why it refused the archive: $out"
+[ "$(readlink "$active")" = "../kit/$V/bin/pisco" ] || bad "a failed upgrade changed the active kit"
+# Stand-ins for two other releases, with a program that prints the release's version.
+archive=$(basename "$rel"/*.tar.gz)
+mkdir -p "$K/other/bin" "$K/other/rt" "$K/other/bases"
+for v in 0.0.0 "${V%.*}.$((${V##*.} + 10))"; do
+  printf '{"schema":1,"pisco":"%s","lifter":"test"}\n' "$v" > "$K/other/kit.json"
+  printf '#!/bin/sh\necho "pisco %s"\n' "$v" > "$K/other/bin/pisco"
+  chmod +x "$K/other/bin/pisco"; cp "$K/other/bin/pisco" "$K/other/bin/lifter"
+  tar -czf "$latest/$archive" -C "$K/other" . && (cd "$latest" && sha256sum "$archive" > SHA256SUMS)
+  out=$("$active" upgrade 2>&1) || bad "pisco upgrade with $v: $out"
+  if [ "$v" = 0.0.0 ]; then
+    [ "$(readlink "$active")" = "../kit/$V/bin/pisco" ] && [ ! -e "$PISCO_HOME/kit/$v" ] || bad "pisco upgrade installed an older release"
+  else
+    [ "$("$active" --version)" = "pisco $v" ] && [ -x "$PISCO_HOME/kit/$V/bin/pisco" ] || bad "pisco upgrade did not switch kits or lost the old one: $out"
+  fi
+done
+for path in apps saves; do grep -qx kept "$PISCO_HOME/$path/note" || bad "pisco upgrade lost $path"; done
+unset PISCO_RELEASES
 export PISCO_HOME=$K/home
 # 9. wasi-sdk from its publisher's archive (kept in $TOOLS/archives once fetched), served here: once with a byte changed,
 #    once at a link that is dead, and then by a server that fails twice before it answers
