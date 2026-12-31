@@ -15,15 +15,32 @@ pub const DOS_SHIFT: u64 = 0x10_0000;
 pub const SEL_CODE: u64 = 0x08;
 pub const SEL_DATA: u64 = 0x10;
 
-pub fn is_le(data: &[u8]) -> bool {
-    if data.len() < 0x40 || !data.starts_with(b"MZ") { return false; }
-    let o = u32::from_le_bytes(data[0x3C..0x40].try_into().unwrap()) as usize;
-    data.get(o..o + 4).is_some_and(|s| s == b"LE\0\0")
+/// Where the LE program starts in the file: its own MZ header, which its data pages count from. 0 for a program behind
+/// a stub; after the extender for one it is bound to (DOS/4GW Professional: Duke Nukem 3D): the extender's MZ image,
+/// then its modules (`BW`, DOS/16M's format), each naming the place of the next one at 0x1C, the last the program.
+pub fn le_start(data: &[u8]) -> Option<usize> {
+    let u16at = |p: usize| data.get(p..p.checked_add(2)?).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize);
+    let u32at = |p: usize| data.get(p..p.checked_add(4)?).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize);
+    let le = |mz: usize| -> Option<bool> { let o = mz.checked_add(u32at(mz.checked_add(0x3C)?)?)?; Some(data.get(o..o.checked_add(4)?)? == b"LE\0\0") };
+    if !data.starts_with(b"MZ") { return None; }
+    if le(0) == Some(true) { return Some(0); }
+    // the end of the extender's MZ image: its 512-byte pages, and the bytes used of the last (0: all of it)
+    let (last, pages) = (u16at(2)?, u16at(4)?);
+    let mut at = if last == 0 { pages * 512 } else { pages.checked_sub(1)? * 512 + last };
+    loop {
+        match data.get(at..at.checked_add(2)?)? {
+            b"MZ" => return if le(at) == Some(true) { Some(at) } else { None },
+            b"BW" => { let next = u32at(at + 0x1C)?; if next <= at { return None; } at = next; }
+            _ => return None,
+        }
+    }
 }
 
 impl Image {
     pub fn from_le(data: &[u8]) -> Result<Image, String> {
         DOS.with(|d| d.set(true)); // (what `odd` takes for code here)
+        let start = le_start(data).ok_or("not an LE program")?;
+        let data = &data[start..];
         let o = u32::from_le_bytes(data[0x3C..0x40].try_into().unwrap()) as usize;
         let u8at = |p: usize| -> Result<u8, String> { data.get(p).copied().ok_or_else(|| "the file ends early".to_string()) };
         let u16at = |p: usize| -> Result<u16, String> { data.get(p..p + 2).map(|b| u16::from_le_bytes([b[0], b[1]])).ok_or_else(|| "the file ends early".to_string()) };
@@ -62,7 +79,7 @@ impl Image {
             }
             bytes.truncate(vsize as usize);
             sections.push((va + DOS_SHIFT, bytes, vsize.max(1)));
-            raw.push(file_start.unwrap_or(0) as u64);
+            raw.push((start + file_start.unwrap_or(0)) as u64);
             if fl & 4 != 0 { text.push((va + DOS_SHIFT, va + DOS_SHIFT + vsize)); }
         }
         let obj_va = |n: usize| -> Result<u64, String> { objs.get(n.wrapping_sub(1)).map(|o| o.0 + DOS_SHIFT).ok_or_else(|| format!("a fixup to object {n}, which is not there")) };

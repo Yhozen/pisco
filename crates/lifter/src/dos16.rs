@@ -21,7 +21,7 @@ thread_local! {
 }
 
 pub fn is_mz16(d: &[u8]) -> bool {
-    if d.len() < 0x40 || !d.starts_with(b"MZ") || dos::is_le(d) { return false; }
+    if d.len() < 0x40 || !d.starts_with(b"MZ") || dos::le_start(d).is_some() { return false; }
     // (another format's header behind the stub: PE, NE, LE, LX)
     let o = u32::from_le_bytes(d[0x3C..0x40].try_into().unwrap()) as usize;
     let relocs = u16::from_le_bytes([d[0x18], d[0x19]]);

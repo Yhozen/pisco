@@ -181,9 +181,17 @@ for program, text in {"written": source, **{name: text + end for name, text in s
     struct.pack_into("<I", image, header + 0x2C, len(code))
     (out / (program + ".exe")).write_bytes(image + code)
     if "L" in labels: (out / (program + ".at")).write_text(f"at 0x{0x110000 + labels['L']:x}\n")   # (loaded 1 MiB up)
+# A program bound to its extender, as DOS/4GW Professional's are: an MZ image of one page, a BW module, the program
+stub = bytearray(0x200)
+stub[:2] = b"MZ"
+struct.pack_into("<2H", stub, 2, 0, 1)
+module = bytearray(0x40)
+module[:2] = b"BW"
+struct.pack_into("<I", module, 0x1C, 0x240)
+(out / "bound.exe").write_bytes(stub + module + (out / "jump.exe").read_bytes())
 PY
 
-for method in jump fallthrough hook written; do
+for method in jump fallthrough hook bound written; do
   exe=$out/$method.exe
   tools/build-app.sh "$exe" "$out/$method"
   status=0
@@ -191,7 +199,7 @@ for method in jump fallthrough hook written; do
   SW_STRICT=1 SW_CLOCK=16667 timeout 30 node web/run-node.mjs "$out/$method/app.wasm" "$exe" || status=$?
   [ "$status" = 42 ] || { echo "$method: got exit $status, expected 42" >&2; exit 1; }
 done
-echo "DOS: carry flag survives a jump and fall-through into a lifted entry; a routine behind a table is called through a field"
+echo "DOS: carry flag survives a jump and fall-through into a lifted entry; a routine behind a table is called through a field; a program bound to its extender runs"
 stop() {   # it must trap, not end by itself with what the linked code gives
   tools/build-app.sh "$out/$1.exe" "$out/$1" > "$out/$1.build.log" 2>&1 || { echo "$1: build failed ($out/$1.build.log)"; return 1; }
   SW_STRICT=1 SW_CLOCK=16667 timeout 30 node web/run-node.mjs "$out/$1/app.wasm" "$out/$1.exe" > "$out/$1.log" 2>&1 || true

@@ -83,7 +83,7 @@ impl Image {
         if ps5::is_ps5(data) {
             return Image::from_ps5_elf(data);
         }
-        if dos::is_le(data) {
+        if dos::le_start(data).is_some() {
             return Image::from_le(data);
         }
         if data.starts_with(b"\x7fELF") {
