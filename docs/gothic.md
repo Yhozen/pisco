@@ -223,7 +223,10 @@ now has the host write the clock into memory, and a read is a load there
 ([changelog](../changelog/2026-12-26-1-the-clock-in-memory.md)). In headless Chrome on the M1 a read went from 260 to 280
 ns to 21. In one run at the low preset, 640x360, that switched between the clocks every 200 frames, a frame took 35.5 ms
 with the host's clock and 35.3 with the word: no faster. A first version, whose word moved only every 130 us or so, made
-Unreal's waits of 53 cycles of `rdtsc` last until it moved, and took 57.7 ms. Medium settings were not measured.
+Unreal's waits of 53 cycles of `rdtsc` last until it moved, and took 57.7 ms. Medium settings were not measured. On Windows' native host (2026-12-31, Direct3D 12,
+the camp, two runs each by turns) main made 27.7 and 26.8 frames a second. With a ticker that Windows wakes every 15.6 ms, whose
+clock is wrong for a thread that reads it seldom, it was 28.0 and 28.3; with one that never sleeps and takes a core, 28.3 and 28.5. So there
+the ticker ends at once, and nothing is gained.
 
 A first visit was measured on 2026-12-28: a browser that had never run the game and had no compiled shaders of the system's, the
 shaders and the record of earlier runs beside the game, 1280x720 and medium settings, an M1. A save at the mouth of the mine is loaded
