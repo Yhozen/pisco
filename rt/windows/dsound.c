@@ -57,6 +57,7 @@ typedef struct Buffer {
   s32 held;                               // those to every interface of the buffer (below): it is freed with the last
   int primary;
   u32 flags, bytes; u8 *data;             // a secondary buffer's bytes (guest memory: Lock hands out pointers into them)
+  s32 *sharers;                           // how many buffers have those bytes: this one and its duplicates (mixer_lock)
   u16 channels, bits; u32 rate, block;    // its format (WAVEFORMATEX); block: bytes a frame
   int is_float;
   s32 volume, pan; u32 freq;              // hundredths of a decibel, -10000 left .. 10000 right, frames a second
@@ -341,13 +342,30 @@ IMP(dsound, IDirectSound_CreateSoundBuffer) {
   b->flags = (flags & ~(u32)DSBCAPS_LOCHARDWARE) | DSBCAPS_LOCSOFTWARE;   // (a hardware buffer asked for is a software one)
   b->channels = channels; b->bits = bits; b->rate = rate; b->block = channels * bits / 8; b->freq = rate; b->is_float = is_float;
   b->bytes = bytes; size_t whole = (size_t)frames_of(b) * b->block;   // (the mixer reads whole frames)
-  b->data = calloc(1, whole);
+  b->data = calloc(1, whole); b->sharers = malloc(sizeof *b->sharers); *b->sharers = 1;
   if (bits == 8) memset(b->data, 128, whole);   // silence
   b->space = b->space_set = space_default;
   pthread_mutex_lock(&mixer_lock); b->next = buffers; buffers = b; pthread_mutex_unlock(&mixer_lock);
   MP(out) = (gptr)(uptr)b; RET(DS_OK);
 }
-IMP(dsound, IDirectSound_DuplicateSoundBuffer) { com_unsure("DirectSound: DuplicateSoundBuffer is not implemented"); if (ARG(2)) MP(ARG(2)) = 0; RET(DSERR_UNSUPPORTED); }
+// (the buffer, IDirectSoundBuffer ** for one more on the same bytes). Microsoft's page: "Initially, the duplicate buffer will
+// have the same parameters as the original buffer", each is then set, played and stopped by itself, and what is written
+// through one is heard in the other. It starts stopped, at its front, with no notification; the primary buffer has no
+// duplicate (both as Wine does it)
+IMP(dsound, IDirectSound_DuplicateSoundBuffer) {
+  Buffer *o = ARG(1) ? (Buffer *)GP(ARG(1)) : 0; u64 out = ARG(2);
+  if (!o || !out) { RET(DSERR_INVALIDPARAM); return; }
+  MP(out) = 0;
+  if (o->primary) { RET(DSERR_INVALIDCALL); return; }
+  Buffer *b = new_buffer();
+  pthread_mutex_lock(&mixer_lock);
+  b->flags = o->flags; b->bytes = o->bytes; b->data = o->data; b->sharers = o->sharers; ++*b->sharers;
+  b->channels = o->channels; b->bits = o->bits; b->rate = o->rate; b->block = o->block; b->is_float = o->is_float;
+  b->volume = o->volume; b->pan = o->pan; b->freq = o->freq; b->space = o->space; b->space_set = o->space_set;
+  b->next = buffers; buffers = b;
+  pthread_mutex_unlock(&mixer_lock);
+  MP(out) = (gptr)(uptr)b; RET(DS_OK);
+}
 
 // ---- IDirectSoundBuffer8 ----
 #define BUF ((Buffer *)GP(ARG(0)))
@@ -387,11 +405,13 @@ static u32 release(Buffer *b, s32 *refs) {
   if (--b->held == 0) {
     pthread_mutex_lock(&mixer_lock);
     for (Buffer **p = &buffers; *p; p = &(*p)->next) if (*p == b) { *p = b->next; break; }
+    int last = !b->sharers || --*b->sharers == 0;   // (the primary buffer has no bytes)
     pthread_mutex_unlock(&mixer_lock);
     notify_free(b);
     if (b->space_obj) { NotifyObj *o = (NotifyObj *)GP(b->space_obj); o->vtable = 0; free(o); }
     if (b->notify_obj) { NotifyObj *o = (NotifyObj *)GP(b->notify_obj); o->vtable = 0; free(o); }
-    free(b->data); b->vtable = 0; free(b);
+    if (last) { free(b->data); free(b->sharers); }
+    b->vtable = 0; free(b);
   }
   return n;
 }

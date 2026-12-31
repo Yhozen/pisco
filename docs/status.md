@@ -432,7 +432,7 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
 - **DirectSound** (`[libraries.dsound]`): software buffers on the runtime's mixer (no hardware buffers). For a 32-bit
   program its 3D sound is mixed too (`DSBCAPS_CTRL3D`, `IDirectSound3DBuffer`, the primary buffer's
   `IDirectSound3DListener`): distance, the cone, the side as stereo panning, the Doppler shift, deferred settings.
-  `fixtures/dsound3d` prints 112 lines and its recording holds 35 tones, a scene each, at the levels Microsoft's
+  `fixtures/dsound3d` prints 117 lines and its recording holds 37 tones, a scene each, at the levels Microsoft's
   documentation gives where it gives one (`tests/run.sh dsound3d`; not compared with Wine yet). A 64-bit program is
   refused `DSBCAPS_CTRL3D`. Not measured on Windows, and said so in the source and the fixture: how far to the side
   a source above or below the listener is; what `SetAllParameters` says of a distance of 0 or less; whether a buffer
