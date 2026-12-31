@@ -37,7 +37,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | postal | windows-x86 | starts (its menus, its first level and a saved game, each checkpoint at its frame; the pictures beside Wine's by eye) | Wine | `postal` |
 | bioshock-remastered | windows-x86 | builds (its code, from an installed folder; its image not yet made by `pisco build`; played in Chrome on a real GPU from a new game into its second level, its beginning by hand; nothing compared with Windows) | none yet | `bioshock` |
 | strife | windows-x86 | starts (its practice match against bots; the first view beside Wine's, the hero walked by scripted mouse in headless Chrome, by eye only) | Wine | `strife` |
-| shadow-warrior-classic-redux | windows-x86 | builds (its image; its menu and the first levels of both episodes run in headless Chrome on its owner's computer, past its question to Steam; not played by hand, nothing compared with Windows) | none yet | `win32sdl`, `steam` (programs of our own) |
+| shadow-warrior-classic-redux | windows-x86 | builds (its image; its menu and the first levels of both episodes run in headless Chrome on its owner's computer, past its question to Steam; its first level played by scripted keys in Chrome on an RTX 5080 Laptop; not played by hand, nothing compared with Windows) | none yet | `win32sdl`, `steam` (programs of our own) |
 | duke-nukem-3d-megaton | windows-x86 | plays, by script, in Chrome on a graphics card: its first level, a game saved and loaded (locked; from the owner's Steam copy, after their Steam's yes) | none yet | none yet |
 | hello64 | windows-x64 | starts | Wine | `images` |
 | simple-triangle-desktop | windows-x64 | starts | Wine | `st` |

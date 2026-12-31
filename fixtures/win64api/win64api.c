@@ -759,7 +759,9 @@ static void processors(BOOL say) {
   sprintf(line, "GetLogicalProcessorInformationEx: with no buffer %d (error %u), in a byte too few %d (error %u), the size the same: %s, then %d; every record of its size, each processor in one core, one package and one node: %s; the cores alone: %s; GetLogicalProcessorInformation: with no buffer %d (error %u), then the same: %s\n",
     ok[0], (unsigned)e[0], ok[1], (unsigned)e[1], i ? "yes" : "no", ok[2], w[0], cores == told[0].n[RelationProcessorCore] * (8 + sizeof(PROCESSOR_RELATIONSHIP)) ? "yes" : "no", ok[3], (unsigned)e[2], w[1]);
   if (say) out(line);
-  // the same caches by CPUID: leaf 4, and the second level's in leaf 0x80000006, which programs of Intel's compiler read
+}
+static void processor_caches(void) {
+  // The same caches by CPUID (not for `answers`: a real PC's cores may have other caches each, and AMD's tell of theirs elsewhere): leaf 4, and the second level's in leaf 0x80000006, which programs of Intel's compiler read
   unsigned r[4], kib[4] = {0}, l2; int lines = 1;
   for (int k = 0; k < 8; k++) {
     __cpuidex((int *)r, 4, k); unsigned type = r[0] & 31, level = r[0] >> 5 & 7; if (!type || level > 3) break;
@@ -767,7 +769,7 @@ static void processors(BOOL say) {
   }
   __cpuid((int *)r, 0x80000006); l2 = r[2] >> 16;
   sprintf(line, "CPUID's caches are those: %s; lines of 64 bytes: %s; the second level's in leaf 0x80000006 too: %s\n", !memcmp(kib, told[0].kib, sizeof kib) ? "yes" : "no", lines && (r[2] & 255) == 64 ? "yes" : "no", l2 && l2 == kib[2] ? "yes" : "no");
-  if (say) out(line);
+  out(line);
 }
 static void processor_counts(void) {
   for (int k = 0; k < 2; k++) { Relations *r = &told[k];
@@ -835,7 +837,7 @@ void start(void) {
   engine_start();
 #endif
   processors(FALSE);
-  processor_counts();
+  processor_counts(); processor_caches();
   older_programs();
   sockets();
   proxy_and_signature();
