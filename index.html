@@ -354,6 +354,18 @@ refused at once, and says 404. The sha256 is checked as before, and a file with 
 wasi-sdk's archive, and the archives of CBMC and TLA+. They now come from the caches that main fills, and are checked by
 sha256 there too. What is still fetched is tried again.</p>
 
+<h3>The store and PISCO Play know a game that Steam ships in parts <span class="d">2026-12-27</span><span class="tag">PR #625</span></h3>
+<p>A recipe can take one game from Steam as two inputs: its data, and its program for Windows. Shadow Warrior's recipe
+does, since 115. PISCO Play said that such a game was in the Steam library when either part was there, tried to build
+it, and the build stopped. On Linux and on a Mac that is the common case: Steam installs the data with another program.
+The game is in the Steam library now when every part is. With one of them there, its page says so before Play, and Play
+names what is still to get, with the line that has Steam's console download it. Back looks in Steam again.</p>
+<p>A game in the Steam library can also need a file that somebody else gives to anybody, as Shadow Warrior needs two of
+Microsoft's. PISCO Play did not ask about those, and the build stopped at the first. It asks now, with each file, its
+size and its address, as it does for a game that is free from its maker.</p>
+<p>The store's page asks for one copy, by the name of its first part. It tells once that PISCO finds it in Steam, and has
+the link to the shop and the one to Steam once.</p>
+
 <h3>Each test's Chrome has a port of its own <span class="d">2026-12-27</span><span class="tag">PR #622</span></h3>
 <p><code>tools/run-chrome.mjs</code> looked for a free pair of ports, one for the page's server and one for Chrome's DevTools, before
 anything held them. Two runs that started together could take the same pair. Then both talked to one Chrome, and one of
