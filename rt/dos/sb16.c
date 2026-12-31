@@ -2,10 +2,11 @@
 // A Sound Blaster 16 (DSP 4.05; Creative's "Sound Blaster Series Hardware Programming Guide"): 8- and 16-bit, mono and
 // stereo, signed and unsigned output through DMA, single-cycle and auto-initialized, at a rate the program sets; the
 // CT1745 mixer's volumes, and its registers that say the IRQ, the DMA channels and which transfer raised the IRQ.
-// The transfer runs on the app's clock, from the poll (rt/dos/irq.c), and stops at the end of each block until the
-// program's handler had its turn: a sound library fills the block after the one the DMA position is in, so blocks
-// taken several at a time (the mixer's thread mixes ahead, in bursts) would leave some unfilled. What it reads waits
-// in a queue for the mixer, which holds about 40 ms of it: a frame's present may hold the poll up as long.
+// The transfer runs on the app's clock, from the poll (rt/dos/irq.c), one block at a time: after each the poll calls the
+// program's handler, if the PIC lets the IRQ through, and goes on with the next block that is due, handled or not. A
+// sound library fills the block after the one the DMA position is in, so blocks taken several at a time (the mixer's
+// thread mixes ahead, in bursts) would leave some unfilled. What it reads waits in a queue for the mixer, which holds
+// about 40 ms of it: a frame's present may hold the poll up as long.
 #include <math.h>
 #include "dos.h"
 #include "mixer.h"
