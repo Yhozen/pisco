@@ -15,7 +15,12 @@ const gone = new Error('the process has ended');   // (thrown out of the app's c
 const kinds = ['trap', 'instruction not lifted', 'import not implemented', 'indirect call to unknown code', 'image does not fit', 'fatal'];
 // A pooled worker waits on its slot of `ctl` (state, tid, start argument): 1 = idle, 3 = claimed, 2 = to start;
 // the page makes it 0 when it starts the slot's next worker (main.js, startPooled).
+// `from`: the port the app's module comes through, from the worker that compiled it (module.js)
 onmessage = (e) => {
+  const { from, ...d } = e.data;
+  if (from) from.onmessage = (m) => { from.close(); begin({ data: { ...d, module: m.data } }); }; else begin(e);
+};
+function begin(e) {
   const { pool } = e.data;
   if (pool && pool.slot >= 0) {
     const { ctl, slot } = pool, at = slot * 4;
@@ -26,7 +31,7 @@ onmessage = (e) => {
     bus.postMessage({ refill: slot }); // the page starts a new worker for this slot: from here on the slot is that one's
     run({ ...e.data, tid, start });
   } else run(e.data);
-};
+}
 function run(d) {
   const { module, memory, dir, drive = null, driveIndex = null, files: filesAt = null, folder = null, rooted = null, steam = null, tids, tid, args, env, start, pool, store = [], t0 = 0, kernel = null, programs = null, pid = 1, mode = 'start', wide = false } = d;
   // one monotonic clock for every thread (a page that gave no words for it ends the app: the fault would show nowhere else)

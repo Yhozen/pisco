@@ -3308,7 +3308,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       if (!within) { endPass(); texelsIn(texels); }
       for (const x of apart) enc.copyBufferToBuffer(x.buffer, x.from, x.own, x.at, x.bytes);
       if (!computePass) { computePass = enc.beginComputePass(FREE); computePl = null; computeSet.length = 0; stats.compute.passes++; }
-      let of = indirect && [indirect[0].gpu, indirect[1]]; if (of && pl.stages[0].info.rows) { const m = wideOnes.args(computePass, ...of); of = [m.buffer, m.offset]; computePl = null; computeSet.length = 0; }
+      let of = indirect && [indirect[0].gpu, indirect[1]]; if (of && pl.stages[0].info.rows && wideOnes.needed(pl.stages[0].info)) { const m = wideOnes.args(computePass, ...of, pl.stages[0].info); of = [m.buffer, m.offset]; computePl = null; computeSet.length = 0; }
       const cp = computePass; if (computePl !== pl) cp.setPipeline(computePl = pl);
       if (bgs.cbs) { cp.setBindGroup(bgs.cbs.group, bgs.cbs.leaf.bg, bgs.cbs.off, 0, bgs.cbs.list.length); computeSet[bgs.cbs.group] = null; }
       for (let j = 0; j < bgs.length; j += 2) if (computeSet[bgs[j]] !== bgs[j + 1]) cp.setBindGroup(bgs[j], computeSet[bgs[j]] = bgs[j + 1]);
@@ -3592,7 +3592,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       // (reads: the page reads on, and what the GPU gives back lands later. The app waits for the counts of its queries before it
       // draws its next frame, and the page here for all else: those are asked for soon)
       const reads = (late || fenced) && (owes || (!homes.length && asked.length > 0 && (!!staging || !!timed || counts.due > 0)));
-      const work = [enc.finish()].flat(); sending.submit(work, qn > 0 || (!!staging && !reads)); if (work.length > 1) { stats.pieces.cut++; stats.pieces.sent += work.length; }
+      wideOnes.read(enc); const work = [enc.finish()].flat(); sending.submit(work, qn > 0 || (!!staging && !reads)); wideOnes.after(); if (work.length > 1) { stats.pieces.cut++; stats.pieces.sent += work.length; }
       const clocked = timed && times.read(timed);   // (a promise: the times of this segment's timestamps are known)
       if (timed) { const t = times.room(); if (t) await answered(t); }
       stats.segments++;

@@ -172,11 +172,30 @@ IMP(d3d12, Object_QueryInterface) {
 }
 // (counted atomically: an app lets its objects go on whatever thread it is, two at once for one of them)
 IMP(d3d12, Object_AddRef) { Obj *o = d3d12_state_whole(d3d12_obj(ARG(0))); RET(o ? __atomic_add_fetch(&o->refs, 1, __ATOMIC_RELAXED) : 1); }
+// The memory of a PC buffer the CPU sees, once its buffer is gone: the back end may still have lists to read that name it, so
+// it is given back when it has passed the record that says so. (Until 2026-12-31 it never was: Unreal Engine makes and
+// lets go of upload buffers for all it loads.) The console's is its own allocator's, an app's own memory is the app's
+typedef struct Gone { struct Gone *next; u64 at; u32 past; } Gone;
+static Gone *gone_first, **gone_last = &gone_first;
+static void memory_back(void) {   // (in the order they went: the first that is not passed ends it)
+  Gone *l = 0, **e = &l;
+  pthread_mutex_lock(&d3d_lock);
+  while (gone_first && rt_gpu_settled_past(gone_first->past)) { Gone *g = gone_first; if (!(gone_first = g->next)) gone_last = &gone_first; g->next = 0; *e = g; e = &g->next; }
+  pthread_mutex_unlock(&d3d_lock);
+  while (l) { Gone *g = l; l = g->next; free((void *)GP(g->at)); free(g); }
+}
+static void memory_gone(Resource *r) {
+  if (!r->o.console && r->dim == 1 && r->backing && r->owns) {
+    Gone *g = malloc(sizeof *g); g->next = 0; g->at = r->backing; g->past = rt_gpu_head(); r->backing = 0;
+    pthread_mutex_lock(&d3d_lock); *gone_last = g; gone_last = &g->next; pthread_mutex_unlock(&d3d_lock);
+  }
+  memory_back();
+}
 IMP(d3d12, Object_Release) {
   Obj *o = d3d12_state_whole(d3d12_obj(ARG(0))); if (!o) { RET(0); return; }
   s32 r = __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
   if (r == 0) { rt_privates_gone(o); rt_private_release(c); }
-  if (r == 0 && o->cls == C_RESOURCE) { listed((Resource *)o, 0); u32 w = o->id; rec_words(GPU_R_DESTROY, &w, 1); } // its guest backing is kept: the GPU may still read it
+  if (r == 0 && o->cls == C_RESOURCE) { listed((Resource *)o, 0); u32 w = o->id; rec_words(GPU_R_DESTROY, &w, 1); memory_gone((Resource *)o); }
   RET(r < 0 ? 0 : r);
 }
 // (rt/private_data.c; an interface kept so is counted by its own AddRef and Release, ours or the app's)
@@ -495,7 +514,7 @@ u32 d3d12_create_resource(Obj *dev, u32 heap, u32 cpu_page, u64 desc, u64 at, u6
       r->backing = (uptr)r->va;
     }
   } else if (r->dim == 1) {
-    if (cpu) { r->backing = (uptr)aligned_alloc(256, (size_t)((r->width + 255) & ~255ull)); if (!r->backing) return E_OUTOFMEMORY; memset((void *)GP(r->backing), 0, (size_t)r->width); r->va = r->backing; }
+    if (cpu) { r->backing = (uptr)aligned_alloc(256, (size_t)((r->width + 255) & ~255ull)); if (!r->backing) return E_OUTOFMEMORY; memset((void *)GP(r->backing), 0, (size_t)r->width); r->va = r->backing; r->owns = 1; }
     else { pthread_mutex_lock(&d3d_lock); r->va = va_next; va_next += (r->width + 65535) & ~65535ull; pthread_mutex_unlock(&d3d_lock); }
   }
   if (rt_trace) rt_log("d3d12: resource %u dim %u %llux%u format %u heap %u backing 0x%llx va 0x%llx", r->o.id, r->dim, r->width, r->height, r->format, r->heap, r->backing, r->va);
