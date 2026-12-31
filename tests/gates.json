@@ -45,6 +45,7 @@
     { "gate": "fast", "paths": ["fixtures/bigread/**"], "steps": "bigapp bigfile pagereads" },
     { "gate": "fast", "paths": ["tests/serve-cache.mjs"], "steps": "servecache" },
     { "gate": "fast", "paths": ["tests/page-reads.sh", "tests/page-reads.mjs", "tests/page-ahead.mjs"], "steps": "pagereads" },
+    { "gate": "fast", "paths": ["tools/debug-run.mjs", "tests/debug-run.mjs"], "steps": "debugrun", "why": "what is read of a debug run" },
     { "gate": "fast", "paths": ["tests/page-stops.sh", "tests/page-stops.mjs", "tests/stops.mjs"], "steps": "stops" },
     { "gate": "fast", "paths": ["tests/regress.sh", "fixtures/switch/**"], "steps": "node" },
     { "gate": "fast", "paths": ["fixtures/loops/**"], "steps": "loops" },

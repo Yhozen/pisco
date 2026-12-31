@@ -19,6 +19,8 @@ export function openWindow({ gpu, size, title, log, ended }) {
   const canvas = new HiddenCanvas(about.width, about.height); let ring = null, memory = null, sounds = false, shows = null, closing = null;
   const w = {
     canvas, screen: about.screen, hz: about.hz, get shown() { return native.windowShown(); },
+    // (a debug run: when each frame since the last call was shown, in ms from the first call; and the sound given, and what of it was silence for want of frames, in ms)
+    times: () => native.windowTimes(), sound: () => { const [given, silent] = native.soundTold(); return { given: Math.round(given / 48), silent: Math.round(silent / 48) }; },
     // the size a frame of w x h is drawn at: the largest of its shape in the window (the page's object-fit: contain)
     fit(fw, fh) {
       if (!(about.width > 0) || !(about.height > 0)) return null;

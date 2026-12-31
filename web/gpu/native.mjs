@@ -258,7 +258,7 @@ class GPUDevice {
   createTlas(d) { const t = new Made(this, 'tlas', d); t.top = true; t.maxInstances = d.maxInstances; return t; }
   destroy() {}
 }
-const infoOf = (a) => ({ vendor: a.driver, architecture: '', device: a.name, description: `${a.name} (${a.backend}, ${a.driverInfo || a.driver})`, backend: a.backend });
+const infoOf = (a) => ({ vendor: a.driver, architecture: '', device: a.name, description: `${a.name} (${a.backend}, ${a.driverInfo || a.driver})`, driver: a.driverInfo || a.driver, backend: a.backend });
 
 // navigator.gpu: { backend: 'vulkan' | 'dx12' | 'metal', name: a part of the GPU's name } choose the adapter (SW_GPU_BACKEND, SW_GPU_NAME)
 export function openGpu({ backend = process.env.SW_GPU_BACKEND, name = process.env.SW_GPU_NAME } = {}) {

@@ -581,7 +581,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
   };
 
   const copyBytes = bytesCopier(device);
-  const rays = device.rays ? raysOf({ device, g, said: (s) => once(s, s) }) : null; stats.raysLine = () => [rays?.line(), raysPipes.line()].filter(Boolean).join('; ');   // (acceleration structures: the native host's device has them)
+  const rays = device.rays ? raysOf({ device, g, said: (s) => once(s, s) }) : null; stats.rays = rays?.stats ?? null; stats.raysLine = () => [rays?.line(), raysPipes.line()].filter(Boolean).join('; ');   // (acceleration structures: the native host's device has them)
   const pipeStats = stats.pipes = pipelineStats();   // (pipelines.js: what was made, waited for and skipped)
   // The policy for a draw whose pipeline is not made, and each frame's budget for waiting (pipelines.js)
   const policy = pipelinePolicy(pipelines), budget = new FrameBudget(policy, pipeStats); pipeStats.policy = policy.name; if (stops) budget.around = (kind, p) => stops.wait(kind, p);
