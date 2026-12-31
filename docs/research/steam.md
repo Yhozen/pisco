@@ -50,7 +50,8 @@ steam = { app = 1812390, depot = 1812391, manifest = "3944349210736834596", path
 `pisco` (crates/pisco/src/steam.rs) then:
 
 1. **Finds Steam's folders**: on Linux `~/.local/share/Steam`, `~/.steam/steam` and `~/.steam/root`, Flatpak's and
-   Snap's; on a Mac `~/Library/Application Support/Steam`; or `PISCO_STEAM`.
+   Snap's; on a Mac `~/Library/Application Support/Steam`; on Windows the folder Steam has written in the person's
+   registry; or `PISCO_STEAM`.
 2. **Reads the libraries** each one's `steamapps/libraryfolders.vdf` names (Steam's KeyValues text, both its newer
    and its older form), and in each library `steamapps/appmanifest_<app>.acf`: the app's folder, its build, whether
    Steam has all of it, and each installed depot's manifest.
@@ -133,7 +134,7 @@ release of `pisco` is linked statically and cannot load a library.
 needs is looked for beside it and in the system's folder, not in `PATH`. Tried on 2026-12-30 with a signed-in Steam:
 17 games of the account were accepted, none of them installed; two games it does not have were refused, one of them
 also with an owned game's id left in `SteamAppId`; app 480 was a no. In WSL the Linux program passes the question to a `pisco-steam.exe` beside
-it. Steam counts each question as a start of the game: it shows the game as played today, to friends too, and one
+it, which the person puts there: no kit has both yet. Steam counts each question as a start of the game: it shows the game as played today, to friends too, and one
 asked about before it was installed stood as installed in Steam's window until it was installed from Steam's console
 (`app_install <app>`).
 
@@ -142,7 +143,7 @@ be true through Family Sharing or a free weekend, not only a purchase.
 
 **What it does not stop.** PISCO is open source, and the program that asks runs on the person's computer. Someone who
 changes PISCO, puts another program in the place of `pisco-steam`, of `node` (`PATH` finds it) or of Steam's library,
-loads a library into `pisco` itself, or changes the page in their own browser, can make it say yes, as someone who replaces `steam_api.dll` beside the original game can. So can
+loads a library into `pisco` itself, writes another library's path into Steam's registry entry on Windows, or changes the page in their own browser, can make it say yes, as someone who replaces `steam_api.dll` beside the original game can. So can
 someone who writes a recipe or an image of their own that names an app they do have for a game they do not: the app is
 the recipe's word, and only official recipes are reviewed. No check on a person's own computer can prevent these. What
 the rule gives is that PISCO as we ship it has no such switch, ships no such file, and says no when it is not sure. The

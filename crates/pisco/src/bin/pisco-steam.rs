@@ -8,8 +8,9 @@
 //   - "accepted" is printed only when Steam gave a user and says it took this program for that app;
 //   - everything else (no Steam, not running, nobody signed in, refused, an interface missing, a crash, a time-out) is a no;
 //   - nothing is kept, so the next start asks again; and nothing sets the answer: no option, no variable, no file. The
-//     library is looked for in the home folder the system gives the user, not in $HOME, and no other can be named (on
-//     Windows it is the one the running Steam has written in the person's registry, where Steam's own DLL finds it);
+//     library is looked for in the home folder the system gives the user, not in $HOME, and pisco takes no other
+//     name for it (on Windows it is the one the running Steam has written in the person's registry, where Steam's own DLL
+//     finds it);
 //   - an app every account has (480, Valve's example) is a no: a yes to it says nothing of any game.
 // Its callers start it with an empty environment, so that no variable of theirs (LD_PRELOAD) puts code into it.
 // It reads no password, cookie or file of Steam's, never starts Steam, and prints no account name or id.
@@ -135,11 +136,17 @@ mod steam {
         let s = if cfg!(test) { 1 } else { 15 };
         // SAFETY: an alarm of the process's own (SIGALRM)
         #[cfg(unix)] unsafe { libc::alarm(s); }
-        #[cfg(windows)] std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(s));
-            // SAFETY: this process, which has no answer
-            unsafe { TerminateProcess(GetCurrentProcess(), 3) }
-        });
+        // (the thread runs before this goes on: none starts while a library that is loading holds the loader)
+        #[cfg(windows)] {
+            let (runs, seen) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = runs.send(());
+                std::thread::sleep(std::time::Duration::from_secs(s));
+                // SAFETY: this process, which has no answer
+                unsafe { TerminateProcess(GetCurrentProcess(), 3) }
+            });
+            let _ = seen.recv();
+        }
     }
 
     /// The user's home folder as the system has it (not $HOME, which anything may set)
