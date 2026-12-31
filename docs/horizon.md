@@ -192,10 +192,26 @@ An M1 has no hardware for rays. An M5 Pro has (macOS 26.7.3, on power, the same 
 | Native, the slowest 1 % | 187 | 526 |
 
 `vkrays` was right in 20 of 20 runs there. 1.1 % of the pixels compared differ from native Horizon's with rays on, 0.1 % with them off. It was also played for
-50 s in full screen at 120 Hz: once the land was there, half of the frames came within 8.33 ms and 95 % within 8.54. Why Pisco's slowest frames are so
-much slower than native's was not looked into.
+50 s in full screen at 120 Hz: once the land was there, half of the frames came within 8.33 ms and 95 % within 8.54. 
+An RTX 5080 Laptop with Windows 11 (NVIDIA 621.47, a Core Ultra 9 290HX Plus). Beside Pisco is the very same `horizon-client.exe` on Windows itself, over
+Vulkan. Two runs each, their mean; Pisco over Direct3D 12 one run each:
 
-Windows was not tried. A mob's shadow was not looked at.
+| | Rays on | Rays off |
+|---|---|---|
+| Pisco, Vulkan | 512 | 967 |
+| Pisco, Direct3D 12 | 509 | 999 |
+| Windows itself | 753 | 2285 |
+| Half of the frames within, ms: Pisco, Vulkan | 1.39 | 0.69 |
+| and Windows itself | 1.29 | 0.41 |
+
+`vkrays` was right in 20 of 20 runs over each. With rays on, half of the frames are nearly as fast as on Windows itself; the mean is held down by slow ones.
+Those of more than 5 ms come 50 ms apart, which is the game's tick: with `--in-frame` the world's work is done in the frame. That it is the tick was
+not proven. In play the world has a thread of its own.
+
+Seen in play, in both and in native Horizon: with rays on, a quad that lies on another shows its see-through texels (a firefly bush is white, a grass block's
+side all green). That is Horizon's, not Pisco's.
+
+A mob's shadow was not looked at.
 
 ## What is not done
 
