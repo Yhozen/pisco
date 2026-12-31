@@ -57,6 +57,10 @@ export const SteamApp = Schema.Struct({
   input: Schema.String,
   found: Schema.NullOr(Schema.Struct({ path: Schema.String })),
   install: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  // The line that has Steam's console download the input, where Steam does not install it by itself.
+  depot_line: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  // Steam has the game here, without this input: installed for another system, or in part.
+  other: Schema.optionalKey(Schema.NullOr(Schema.Struct({ path: Schema.String }))),
 });
 
 export type SteamApp = typeof SteamApp.Type;

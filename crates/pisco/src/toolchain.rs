@@ -71,6 +71,33 @@ fn module_files(t: &Tool, a: &Archive) -> Vec<String> {
     if let Some(l) = &t.license { v.push(l.file_name().to_string()); }
     v
 }
+/// The waits before a download is tried again, in seconds: four tries in all
+const WAITS: [u64; 3] = [1, 3, 9];
+/// Whether a second try can mend a failed download: no answer or half of one (curl's exit codes: no name, no
+/// connection, cut short, timed out, TLS, empty, send, receive, HTTP/2's streams), or a server that says "not now".
+/// 403 is one: GitHub's downloads answered it for a file they gave a minute later. 404 is not: the link is dead
+fn mendable(exit: Option<i32>, http: u16) -> bool {
+    match exit { Some(22) => matches!(http, 403 | 408 | 429 | 500..=599), Some(c) => matches!(c, 5 | 6 | 7 | 16 | 18 | 28 | 35 | 52 | 55 | 56 | 92), None => false }
+}
+/// `url` into `file` (curl's `args` besides), tried again after a wait when that can mend it. `run` runs curl.
+/// Err: why the last try failed
+fn download(url: &str, file: &Path, args: &[&str], mut run: impl FnMut(&mut Command) -> std::io::Result<std::process::ExitStatus>) -> R<()> {
+    let code = file.with_extension("http");
+    let mut waits = WAITS.iter();
+    loop {
+        // (curl writes the answer's status to its standard output, a file here)
+        let out = io(std::fs::File::create(&code), &code)?;
+        let st = run(Command::new("curl").args(args).args(["--proto", "=https,http", "--connect-timeout", "30", "-w", "%{http_code}", "-o"]).arg(file).arg(url).stdout(out)).map_err(|e| format!("curl: {e}"))?;
+        let http = std::fs::read_to_string(&code).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+        let _ = std::fs::remove_file(&code);
+        if st.success() { return Ok(()); }
+        let why = match st.code() { Some(22) => format!("HTTP {http}"), Some(c) => format!("curl's exit code {c}"), None => "curl was stopped".into() };
+        match waits.next() {
+            Some(s) if mendable(st.code(), http) => { say(&format!("toolchain: {url}: {why}: trying again in {s} s")); std::thread::sleep(std::time::Duration::from_secs(*s)); }
+            _ => return Err(why),
+        }
+    }
+}
 /// The tool's folder in $PISCO_HOME/toolchain: fetched, checked and unpacked when it is not there yet. A module's
 /// folder counts only with its files in it (a folder left part way is removed and fetched again)
 pub fn fetch(t: &Tool) -> R<PathBuf> {
@@ -87,8 +114,7 @@ pub fn fetch(t: &Tool) -> R<PathBuf> {
     say(&format!("toolchain: {} {} is not on this machine: fetching it from {}", t.name, t.version, a.url));
     let step = crate::events::step(if t.name == "wasi-sdk" { "compiler" } else { "tool" }, serde_json::json!({ "tool": t.name, "version": t.version, "url": a.url }));
     let progress = !crate::events::json() && std::io::IsTerminal::is_terminal(&std::io::stderr());
-    let st = crate::events::curl_to(&step, Command::new("curl").args(["-fL", "--proto", "=https,http", if progress { "--progress-bar" } else { "-sS" }, "-o"]).arg(&file).arg(&a.url), &file, a.size).map_err(|e| format!("curl: {e}"))?;
-    if !st.success() { let _ = std::fs::remove_dir_all(&tmp); return Err(format!("{}: could not fetch {}", t.name, a.url)); }
+    if let Err(e) = download(&a.url, &file, &["-fL", if progress { "--progress-bar" } else { "-sS" }], |c| crate::events::curl_to(&step, c, &file, a.size)) { let _ = std::fs::remove_dir_all(&tmp); return Err(format!("{}: could not fetch {}: {e}", t.name, a.url)); }
     if let Some(n) = a.size {
         let got = io(std::fs::metadata(&file), &file)?.len();
         if got != n { let _ = std::fs::remove_dir_all(&tmp); return Err(format!("{}: {} gave {got} bytes, packaging/toolchain.lock says {n}: refused, and not kept", t.name, a.url)); }
@@ -103,8 +129,7 @@ pub fn fetch(t: &Tool) -> R<PathBuf> {
         // its licence, beside it
         if let Some(l) = &t.license {
             let lf = keep.join(l.file_name());
-            let o = Command::new("curl").args(["-fsSL", "--proto", "=https,http", "-o"]).arg(&lf).arg(&l.url).status().map_err(|e| format!("curl: {e}"))?;
-            if !o.success() { let _ = std::fs::remove_dir_all(&tmp); let _ = std::fs::remove_dir_all(&keep); return Err(format!("{}: could not fetch its licence {}", t.name, l.url)); }
+            if let Err(e) = download(&l.url, &lf, &["-fsSL"], |c| c.status()) { let _ = std::fs::remove_dir_all(&tmp); let _ = std::fs::remove_dir_all(&keep); return Err(format!("{}: could not fetch its licence {}: {e}", t.name, l.url)); }
             let got = sha256_file(&lf)?;
             if got != l.sha256 { let _ = std::fs::remove_dir_all(&tmp); let _ = std::fs::remove_dir_all(&keep); return Err(format!("{}: {} gave sha256 {got}, packaging/toolchain.lock says {}: refused, and not kept", t.name, l.url, l.sha256)); }
         }
@@ -195,5 +220,19 @@ pub fn cmd(root: &Path, words: &[String]) -> R<()> {
             Ok(())
         }
         _ => Err("pisco toolchain [fetch <tool>...]".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mendable;
+    #[test]
+    fn a_second_try_only_for_what_it_can_mend() {
+        for http in [403, 408, 429, 500, 502, 503, 504] { assert!(mendable(Some(22), http), "{http}"); }
+        for http in [0, 400, 401, 404, 410, 451] { assert!(!mendable(Some(22), http), "{http}"); }
+        for exit in [6, 7, 18, 28, 35, 52, 56, 92] { assert!(mendable(Some(exit), 0), "{exit}"); }
+        // a url curl cannot read or a scheme it may not use, a disk that is full, a certificate; curl stopped by a signal
+        for exit in [1, 3, 23, 60] { assert!(!mendable(Some(exit), 200), "{exit}"); }
+        assert!(!mendable(None, 0));
     }
 }

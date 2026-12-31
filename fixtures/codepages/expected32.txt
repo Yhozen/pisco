@@ -1,0 +1,43 @@
+UTF-8 63 61 66 e9 20 61 75 20 6c 61 69 74 and a zero: 13 13, 0063 0061 0066 fffd 0020 0061 0075 0020 006c 0061 0069 0074 0000
+UTF-8 63 61 66 e9 and a zero: 5 5, 0063 0061 0066 fffd 0000
+UTF-8 e2 82 41 and a zero: 3 3, fffd 0041 0000
+UTF-8 e2 82 and a zero: 2 2, fffd 0000
+UTF-8 f0 9f 98 41 and a zero: 3 3, fffd 0041 0000
+UTF-8 f0 9f c3 a9 and a zero: 3 3, fffd 00e9 0000
+UTF-8 82 82 41 and a zero: 4 4, fffd fffd 0041 0000
+UTF-8 c0 80 41 and a zero: 4 4, fffd fffd 0041 0000
+UTF-8 e0 80 80 41 and a zero: 4 4, fffd fffd 0041 0000
+UTF-8 ed a0 80 41 and a zero: 4 4, fffd fffd 0041 0000
+UTF-8 f0 8f bf bf 41 and a zero: 5 5, fffd fffd fffd 0041 0000
+UTF-8 f4 90 80 80 41 and a zero: 5 5, fffd fffd fffd 0041 0000
+UTF-8 f5 80 41 and a zero: 4 4, fffd fffd 0041 0000
+UTF-8 ff 41 and a zero: 3 3, fffd 0041 0000
+UTF-8 f0 9f 98 80 e2 82 ac c3 a9 and a zero: 5 5, d83d de00 20ac 00e9 0000
+UTF-8 63 61 66 e9: 4 4, 0063 0061 0066 fffd
+UTF-8 e2 82: 1 1, fffd
+UTF-8 e2 82 ac: 1 1, 20ac
+UTF-8 e0 80: 1 1, fffd
+only what is UTF-8, text 0: 5 5, error 7777
+only what is UTF-8, text 1: 0 0, error 1113
+only what is UTF-8, text 2: 0 0, error 1113
+only what is UTF-8, text 3: 2 2, error 7777
+only whole pairs, text 0: 6, error 7777
+only whole pairs, text 1: 0, error 1113
+half of a pair, to UTF-8: 5, ef bf bd 41 00
+half of a pair, to UTF-8: 5, ef bf bd 41 00
+half of a pair, to UTF-8: 5, 41 ef bf bd 00
+half of a pair, to UTF-8: 8, ef bf bd f0 9f 98 80 00
+page 65001, a letter it has: lost 0; the size alone: lost 0; into 1 byte: lost 7
+page 0, a letter it has: lost 0; the size alone: lost 0; into 1 byte: lost 0
+page 1252, a letter it has: lost 0; the size alone: lost 0; into 1 byte: lost 0
+page 65001, half of a pair: lost 1
+code page 1252: 10, 00a9 0020 0063 0061 0066 00e9 0020 00c3 00a9 0000; back 10, the same 1
+  the first 4 bytes: 4, the last 00e9; a letter it lacks: 4, a?b
+  into 3 characters: 0, error 122, there 00a9 0020 0063 0000
+  into 3 bytes: 0, error 122, there vik
+  with a letter of the caller's: 4, a_b, lost 1; the size alone 4, lost 1; none lacking 5, lost 0
+code page 28591: 10, 00a9 0020 0063 0061 0066 00e9 0020 00c3 00a9 0000; back 10, the same 1
+  the first 4 bytes: 4, the last 00e9; a letter it lacks: 4, a?b
+  into 3 characters: 0, error 122, there 00a9 0020 0063 0000
+  into 3 bytes: 0, error 122, there vik
+  with a letter of the caller's: 4, a_b, lost 1; the size alone 4, lost 1; none lacking 5, lost 0

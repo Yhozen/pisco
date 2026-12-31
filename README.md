@@ -43,6 +43,8 @@ These have run by scripts only, most of them without a graphics card, so their s
 | [Strife](docs/strife.md) (2015) | Direct3D 11 | its practice match against bots starts; the hero walks and learns an ability |
 | [Crimsonland](docs/crimsonland.md) (2014) | Direct3D 11 | its first quest, to the end |
 | [Shadow Warrior Classic Redux](docs/shadow-warrior.md) (2013) | OpenGL | the first levels of both episodes, with its owner's Steam |
+| [Duke Nukem 3D: Megaton Edition](docs/duke-nukem-3d-megaton.md) (2013) | OpenGL | the first level, a game saved and loaded, with its owner's Steam |
+| [Super Hexagon](docs/super-hexagon.md) (2012) | Direct3D 11 | rounds of its first level, with its owner's Steam |
 | [Hammerwatch](docs/hammerwatch.md) (2013) | .NET Framework, OpenGL | its menus and first floor |
 | [VVVVVV](docs/vvvvvv.md) (2010) | SDL 2, Direct3D 9 | the intro and its first rooms, a save and a load |
 | [Medal of Honor: Allied Assault's demo](docs/mohaa.md) (2001) | OpenGL | its menus and its level |
@@ -51,8 +53,7 @@ These have run by scripts only, most of them without a graphics card, so their s
 | [Daggerfall](docs/daggerfall.md) (1996) | DOS, VGA | a new character, into the first dungeon |
 
 **What this does not say.** None of these games was played to its end but Desire. The pictures of Gothic on Direct3D 11, both Tomb
-Raiders and BioShock were not compared with those of a Windows PC. [Super Hexagon](docs/super-hexagon.md) and
-[Duke Nukem 3D: Megaton Edition](docs/duke-nukem-3d-megaton.md) build, and were not seen past their question to Steam.
+Raiders and BioShock were not compared with those of a Windows PC.
 How far each recipe is checked, and by which test: [the levels](docs/status.md#levels).
 
 ## Runtimes
@@ -62,7 +63,7 @@ are is [the specification](docs/spec/README.md).
 
 | Runtime (base) | Imitates | Runs, beside the games above |
 |---|---|---|
-| **Windows x64** (`base/windows-x64`) | 64-bit Windows: Direct3D 11 and 12, DXGI, Vulkan, WASAPI, the C and C++ runtimes | Stockfish 19; Microsoft's SimpleTriangleDesktop and SimplePBR; [ezEngine](docs/ezengine.md)'s samples |
+| **Windows x64** (`base/windows-x64`) | 64-bit Windows: Direct3D 11 and 12, DXGI, Vulkan, OpenGL 2.1 with GLSL shaders, WASAPI, the C and C++ runtimes | Stockfish 19; Microsoft's SimpleTriangleDesktop and SimplePBR; [ezEngine](docs/ezengine.md)'s samples |
 | **Windows x86** (`base/windows-x86`) | 32-bit Windows: Win32, GDI, Direct3D 6, 9 and 11, OpenGL, DirectInput, DirectSound, FMOD | |
 | **Xbox Series** (`base/xbox-series`) | the GDK's console build: kernelx, XMem, XGameRuntime, D3D12.X, DirectStorage, XAudio2 | Doom as a console app; XCL's console test app, 50 of its 50 checks |
 | **Linux x64** (`base/linux-x64`) | Linux at its system calls, for statically linked programs: files, memory, fork, exec, pipes | [fastfetch](docs/fastfetch.md), [neofetch](docs/neofetch.md) on bash and busybox, [cowsay](docs/cowsay.md) on perl |

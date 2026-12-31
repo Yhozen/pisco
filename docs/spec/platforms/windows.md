@@ -94,6 +94,27 @@ Latin-1, though Windows changes those. The C runtime's `_mbspbrk` goes byte by b
 code page is 1252 in `base/windows-x86` and 65001 (UTF-8) in the 64-bit bases, and the C runtime takes no byte of
 either for the first of two.
 
+`MultiByteToWideChar` and `WideCharToMultiByte` read UTF-8 (65001) as Windows does: what is broken is U+FFFD, or an error
+when the program asks for one, and what follows it stays. In a 64-bit base every other page, also one named by its number,
+is what the A functions read and write: UTF-8, where a byte that is none is a Latin-1 letter by itself. Windows gives a named
+page's own bytes there. In `base/windows-x86` every other page is Latin-1, one byte a letter; one it lacks is `?` or the
+caller's own, never a similar one (Windows puts `A` for U+0100). In a 64-bit base a surrogate pair written as two halves of three
+bytes each, as the A functions' text has them, is read as the pair, also as 65001 and with `MB_ERR_INVALID_CHARS`: Windows gives
+U+FFFD there, or the error. `WideCharToMultiByte` tells the caller whether a letter was replaced, in every page.
+
+`wsprintfW` and `wsprintfA` are user32's formatter, not the C runtime's, with its rules: at most 1,024 characters, and converted text
+(`%S`, `%C`) that does not fit in what is left, its width counted, ends the whole text. `%C` of `wsprintfA` writes one byte, as Windows
+does: 1252's, and `?` for a letter 1252 lacks, never a similar one. **Known limit:** a number cut at the 1,024 loses its last digits;
+Windows loses its first.
+
+**Known limit: a file's name with an accent, in a 32-bit program that makes the name's bytes itself.** The A functions of
+files pass a name's bytes on as they are, and names are kept as UTF-8. Measured in `base/windows-x86` with a file
+`CreateFileW` made as `café.dat`: `WideCharToMultiByte(CP_ACP)` gives `63 61 66 e9`, and `CreateFileA` does not find that
+(error 2); `FindFirstFileA`'s own name for it, `63 61 66 c3 a9`, opens. Windows opens the first. No app is known to need it.
+A way to mend it, not tried: in `rt/vfs.c`, where the names of all these functions arrive (a W function's always as UTF-8), look
+again for a name that is not found and is no UTF-8, with each byte as a Latin-1 letter. Until then `wsprintfA` writes wide text (`%S`, `%ls`) as UTF-8 in every
+base, where Windows writes the ANSI code page, so that a name made with it is found.
+
 `base/windows-x64` has one locale, US English, for the user and the system (`GetUserPreferredUILanguages`,
 `LCIDToLocaleName`, `LocaleNameToLCID`), and the invariant one. Any other name or id is one it does not know
 (`ERROR_INVALID_PARAMETER`), though Windows knows it.
@@ -536,11 +557,28 @@ only what a program asks about the graphics card.
 
 What `base/windows-x64` answers of user32, gdi32 and the DLLs beside them, besides the window itself:
 
-- **What GDI draws is shown nowhere.** The window shows the frames of Direct3D and Vulkan. Drawing on the screen or in a
+- **What GDI draws is shown nowhere.** The window shows the frames of Direct3D, Vulkan and OpenGL. Drawing on the screen or in a
   window succeeds. A bitmap has pixels: `FillRect`, `Rectangle`, `LineTo` and `BitBlt` between bitmaps are done, and a
   DIB section's are the app's to read. Regions are real.
 - **There is no font.** `TextOutW`, `DrawTextW` and `GetTextExtentPoint32W` fail, and the log says so once.
-- **No menus, dialogs, touch screen, input method or OpenGL**: what makes one fails with Windows' error for it.
+- **No menus, dialogs, touch screen, input method or window timers** (`SetTimer`): what makes one fails with Windows' error for it.
+- **OpenGL is a library** (`libraries = ["opengl32"]`). Without it `LoadLibrary("opengl32.dll")` finds nothing and there is no pixel
+  format to choose. With it there are two (32 bits of colour, 24 of depth, with 8 of stencil and without), double-buffered, and
+  OpenGL 2.1 as a program with GLSL shaders uses it: programs of one vertex and one fragment shader in GLSL 1.10 or 1.20, vertices from
+  memory or buffer objects, 2D textures of 8-bit formats with mipmaps, framebuffer objects with a texture's first level and a depth
+  buffer. The one extension it names is `GL_ARB_framebuffer_object`. A window's picture is the window's, whichever context draws there. The first use of something here that is not
+  done is said in the log, and stops a strict run; a function that is not there at all has no address (`wglGetProcAddress` gives 0; `SW_GL_STATS` logs each):
+  - **OpenGL's**: a draw without a program (the fixed-function pipeline), the stencil test, `glBlitFramebuffer`, renderbuffers with
+    samples, textures that are not 2D or whose first level is not 0, `GL_CLAMP_TO_BORDER` (`GL_CLAMP` repeats the edge), buffers that pixels are read from
+    or written to. Not there: copies from the screen into a texture, `glGetTexImage`, a constant blend colour, `glDrawBuffers`, `glUniform2i` to `4i`, compressed textures, `glPolygonMode`, and
+    much of what only asks for state. A framebuffer whose texture is of a luminance or an alpha format is
+    not supported (`GL_FRAMEBUFFER_UNSUPPORTED`). Lines and points are a pixel wide, whatever is asked: the only width `glGet` names.
+  - **One draw** brings at most 256 MiB of vertices (16 bytes for each attribute of each) and as much of indices. A larger one is left out, with `GL_OUT_OF_MEMORY`.
+  - **GLSL's**: functions other than `main`, arrays, structures, `ivec` and `bvec` types, samplers but `sampler2D`, `do` loops, `++`, `--` and `=` within
+    an expression, a uniform's own value, `texture2D` in a vertex shader, the fixed-function pipeline's variables, `gl_FragCoord`,
+    `gl_FragData`, derivatives, macros with arguments. Such a shader does not compile: its log has the line and the reason.
+  - Contexts share no objects (`wglShareLists` fails).
+- A window has a DC of its own, the same at every `GetDC` until `DestroyWindow`; the screen's is another. A window past the 64th that asks while 64 have one gets the screen's.
 - A hook (`SetWindowsHookExW`) is accepted and never called; the log says so.
 - **A program makes no input** (in a 32-bit app too): `SendInput` inserts none and fails with `ERROR_ACCESS_DENIED`; the log
   says so once. There is no caret: `SetCaretPos` fails the same way.

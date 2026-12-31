@@ -9,7 +9,7 @@ import { Player, PlayerEvents } from "@pisco-cloud/store/player/Player";
 import { GamePageMessage, GamePageNoDeps, InstallGame } from "../src/pages/GamePage.ts";
 import { LibraryNoDeps } from "../src/pages/Library.ts";
 import { ShelfUnreadable } from "../src/shelf/ReadShelf.ts";
-import { shelf } from "./fixture.ts";
+import { abbey, chapel, inSteam, pyramid, shelf, temple } from "./fixture.ts";
 
 const heading = (name: string) => HtmlLocator.role("heading", { name });
 const link = (name: string) => HtmlLocator.role("link", { name });
@@ -51,6 +51,12 @@ describe("Library", () => {
     }),
   );
 });
+
+// Of a game in two parts, what Steam has: nothing, or one of them.
+const chapelInSteam = (data: "found" | "none") => [
+  inSteam("chapel", "data", data),
+  inSteam("chapel", "engine", "none"),
+];
 
 describe("a game", () => {
   it.effect("its title card, how far it is checked, its controls and devices, and one Play button", () =>
@@ -136,6 +142,80 @@ describe("a game", () => {
         .expect(HtmlLocator.role("group", { name: "It needs your file" }))
         .toHaveText(/pyramid\.binYour dump of the cartridge\./)
         .expect(Locator.text("pisco install pyramid --input rom=<pyramid.bin>"))
+        .toExist();
+    }),
+  );
+
+  it.effect("one of two parts in Steam: the page says so before Play, and then names the missing part only", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(GamePageNoDeps, { name: "temple" });
+      const steam = [inSteam("temple", "data", "found"), inSteam("temple", "engine", "without")];
+      s.loaded("shelf", [{ app: temple, installed: null, steam }])
+        .expect(Locator.text("Steam has a part of it on this computer. The rest is still to get."))
+        .toExist()
+        .click(button("Play Temple"))
+        .expect(HtmlLocator.role("list", { name: "Still to get" }))
+        .toHaveText(
+          /^binIts Windows program, the folder bin\. shop\.exampleSteam’s console \(steam:\/\/open\/console\) downloads it with this line:download_depot 7 72 5$/,
+        )
+        .expect(
+          Locator.text("Steam has the rest of it on this computer. Once this is there too, go back", { exact: false }),
+        )
+        .toExist()
+        // There is no file to give in a terminal.
+        .expect(Locator.text("pisco install temple", { exact: false }))
+        .toBeAbsent();
+    }),
+  );
+
+  it.effect("a game Steam does not have here: install it there, or its console's line where Steam does not", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(GamePageNoDeps, { name: "pyramid" });
+      s.loaded("shelf", [{ app: pyramid, installed: null, steam: [inSteam("pyramid", "rom", "none")] }])
+        .click(button("Play Pyramid"))
+        .expect(HtmlLocator.role("list", { name: "Still to get" }))
+        .toHaveText(/Install it in Steam\. Where Steam does not[\s\S]*download_depot 7 72 5/)
+        .expect(Locator.text("Steam has the rest of it", { exact: false }))
+        .toBeAbsent();
+    }),
+  );
+
+  it.effect("a part of Steam's and a file of the person's both missing: Steam alone is not said to be enough", () =>
+    Effect.gen(function* () {
+      for (const data of ["none", "found"] as const) {
+        const s = yield* HtmlScene.make(GamePageNoDeps, { name: "chapel" });
+
+        s.loaded("shelf", [{ app: chapel, installed: null, steam: chapelInSteam(data) }])
+          .click(button("Play Chapel"))
+          .expect(HtmlLocator.role("list", { name: "Still to get" }))
+          .toHaveText(/Install it in Steam\.[\s\S]*redist/)
+          .expect(Locator.text("go back and press Play", { exact: false }))
+          .toBeAbsent()
+          .expect(Locator.text("Then, in a terminal, with the path of your file.", { exact: false }))
+          .toExist()
+          .expect(Locator.text("pisco install chapel", { exact: false }))
+          .toExist();
+      }
+    }),
+  );
+
+  it.effect("in Steam, with a file from its maker: the page says it asks, and asks for that file only", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(GamePageNoDeps, { name: "abbey" });
+      const steam = [inSteam("abbey", "data", "found"), inSteam("abbey", "engine", "found")];
+      s.loaded("shelf", [{ app: abbey, installed: null, steam }])
+        .expect(
+          Locator.text("Its files are in your Steam library. PISCO asks before it downloads the rest", {
+            exact: false,
+          }),
+        )
+        .toExist()
+        .click(button("Play Abbey"))
+        .expect(HtmlLocator.role("group", { name: "Download what it needs?" }))
+        .toHaveText(
+          /^Download what Abbey needs\?[\s\S]*runtime\.exe \(6\.5 MB\)from https:\/\/runtime\.example\/runtime\.exe/,
+        )
+        .expect(button("Yes, download and build it"))
         .toExist();
     }),
   );
