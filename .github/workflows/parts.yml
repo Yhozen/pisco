@@ -21,6 +21,11 @@ jobs:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0, persist-credentials: false }   # the pull request's commits, for tests/run.sh guard
       - uses: ./.github/actions/tests-setup
+      # (not in tests-setup: main saves ~/tools for every job, and only the step dotnet needs these 575 MB)
+      - name: the .NET SDK, in the part with the step dotnet
+        shell: bash
+        run: |
+          if [[ " $(tests/run.sh parts | grep '^${{ matrix.part }} ') " == *" dotnet "* ]]; then tools/setup-toolchain.sh dotnet; fi
       - name: licences
         if: matrix.part == 1
         run: ~/tools/reuse-venv/bin/reuse lint
@@ -50,4 +55,4 @@ jobs:
       - name: logs
         if: failure() || cancelled()   # (a part that reached its time limit is cancelled)
         uses: actions/upload-artifact@v4
-        with: { name: "test-logs-${{ matrix.part }}", path: "out/*.log", if-no-files-found: ignore, overwrite: true }
+        with: { name: "test-logs-${{ matrix.part }}", path: "out/*.log\nout/dotnet-hello/**/*.log", if-no-files-found: ignore, overwrite: true }
