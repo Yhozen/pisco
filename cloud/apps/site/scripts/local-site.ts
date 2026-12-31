@@ -27,16 +27,21 @@ export class LocalSite extends Context.Service<LocalSite, { readonly url: string
           Effect.sync(
             () =>
               new Miniflare({
-                modules: true,
-                script,
-                compatibilityDate,
                 port,
-                r2Buckets: ["BUCKET"],
-                assets: {
-                  directory: here("../public"),
-                  binding: "ASSETS",
-                  routerConfig: { has_user_worker: true, invoke_user_worker_ahead_of_assets: true },
-                },
+                workers: [
+                  {
+                    config: {
+                      name: "site",
+                      compatibilityDate,
+                      manifest: {
+                        mainModule: "worker.mjs",
+                        modules: { "worker.mjs": { type: "esm", contents: script } },
+                      },
+                      env: { BUCKET: { type: "r2", name: "BUCKET" }, ASSETS: { type: "assets" } },
+                      assets: { directory: here("../public"), hasUserWorker: true, runWorkerFirst: true },
+                    },
+                  },
+                ],
               }),
           ),
           (instance) => Effect.promise(() => instance.dispose()),

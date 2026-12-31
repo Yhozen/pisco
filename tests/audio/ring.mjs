@@ -3,8 +3,10 @@
 // page loads it, against a mixer in JavaScript that does what rt/mixer.c's thread does (its numbers are read from
 // that file), on a made-up time: no sound, no browser, no waiting. Every frame the mixer writes is its own number,
 // so a frame lost, repeated or replaced by silence is seen in what the worklet gives out.
+// `node tests/audio/ring.mjs native`: the native host's reader (crates/native-gpu/src/sound.rs) in the worklet's place.
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { createRequire } from 'node:module';
 import { leave } from '../../web/leave.mjs';
 
 const root = new URL('../../', import.meta.url), text = (f) => fs.readFileSync(new URL(f, root), 'utf8');
@@ -16,7 +18,14 @@ check(/s64 target = .*\/ 1e6 \* MIXER_RATE\) \+ lead \+ \(s32\)__atomic_load_n\(
   && /static void mixer_main\([^]*?for \(;;\) \{ mix_ahead\(c, LEAD\);/.test(c),
   'rt/mixer.c mixes up to its clock, LEAD and header word 8, and leaves out a stop longer than a second, as the mixer here');
 
+const native = process.argv[2] === 'native' ? createRequire(import.meta.url)((await import('../../web/gpu/addon.mjs')).addonPath()) : null;
+// (the add-on gives left and right by turns: as the worklet, a channel after the other)
+function reader() {
+  const both = new Float32Array(256), r = { port: {}, read: -1, process(_, [[left, right]]) { r.read = native.soundPull(both); for (let i = 0; i < 128; i++) { left[i] = both[2 * i]; right[i] = both[2 * i + 1]; } } };
+  r.port.onmessage = ({ data }) => native.soundTry(new Uint8Array(data.buffer)); return r;
+}
 function worklet() {
+  if (native) return reader();
   let Ring;
   vm.runInNewContext(text('web/browser/audio-worklet.js'), { AudioWorkletProcessor: class { constructor() { this.port = {}; } }, registerProcessor: (name, k) => { Ring = k; }, Uint32Array, Float32Array, Atomics, Math });
   return new Ring();

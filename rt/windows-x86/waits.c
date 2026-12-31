@@ -120,17 +120,5 @@ IMP(kernel32, DeleteTimerQueueTimer) { watch_end(c, ARG(1), 1, (u32)ARG(2)); }  
 // (highest node): one node, number 0
 IMP(kernel32, GetNumaHighestNodeNumber) { if (!ARG(0)) { SET_LAST_ERROR(87); RET(0); return; } M32(ARG(0)) = 0; RET(1); }
 
-// (object to signal, object to wait for, ms, alertable): an event is set, a mutex released, a semaphore raised by one
-void imp_kernel32_ReleaseMutex(Cpu *c);
-IMP(kernel32, SignalObjectAndWait) {
-  u64 on = ARG(1); u32 ms = (u32)ARG(2); int ok = 0;
-  pthread_mutex_lock(&rt_wait_lock); Object *o = rt_handle_get(ARG(0)); int type = o ? o->type : OBJ_NONE;
-  if (type == OBJ_EVENT) { o->signaled = 1; rt_signal(); ok = 1; }
-  if (type == OBJ_SEMAPHORE && o->count < o->max) { o->count++; rt_signal(); ok = 1; }
-  pthread_mutex_unlock(&rt_wait_lock);
-  if (type == OBJ_MUTEX) { imp_kernel32_ReleaseMutex(c); ok = (u32)R[RAX] != 0; }
-  if (!ok) { SET_LAST_ERROR(type == OBJ_SEMAPHORE ? 298 : type == OBJ_MUTEX ? 288 : 6); RET(0xFFFFFFFFu); return; }
-  RET(rt_wait(c, 1, &on, 0, ms));
-}
 // (module, exit code): no module is unloaded under a thread here
 IMP(kernel32, FreeLibraryAndExitThread) { rt_thread_exit(c, (u32)ARG(1)); }

@@ -616,7 +616,7 @@ pixels in Chrome are Wine's.
   written from what we thought Windows does. A review doubted them, Wine was asked, and it answers otherwise.
 - **A clean merge is not a right one.** Two ports had written `DrawTextW` at the same time. Git put both in without a word.
 
-### 3.49 Super Meat Boy, and a check that heard nothing wrong (2026-12-25)
+### 3.51 Super Meat Boy, and a check that heard nothing wrong (2026-12-25)
 
 Super Meat Boy ([super-meat-boy.md](super-meat-boy.md)) asked for shader model 3 and for XAudio2 2.7. Its music played
 at the right loudness and was noise: its ADPCM blocks run over the ends of its buffers, and each buffer was read from

@@ -11,8 +11,8 @@
 // - row 3: a slot with a buffer, then empty (zeros)
 // - row 4: pieces of one buffer of 4 KiB (PSSetConstantBuffers1)
 // - row 5: draws into another target between the cells', all with the same constants
-// - row 6: a shader that declares 512 bytes, with a buffer of 512 and with one of 256 that was made for vertices and
-//   has nothing behind it: the first are drawn. The others (even cells) are not, and take no other draw with them
+// - row 6: a shader that declares 512 bytes, with a buffer of 512 and with one of 256 that was made for vertices that
+//   the GPU may write (stream output), so no part of a slab, and has nothing behind it: the first are drawn. The others (even cells) are not, and take no other draw with them
 //   (Direct3D itself leaves open what such a binding reads)
 // - row 7: shaders without constants of their own
 // - row 8: 13 constant buffers in a draw, six of them the vertex shader's; one of the pixel shader's has 8 KiB and is
@@ -133,7 +133,7 @@ int main(int argc, char **argv) {
   for (int k = 0; k < MOST; k++) cb[k] = buffer(16, k % 2 ? D3D11_USAGE_DYNAMIC : D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0);
   rgb(v, 70, 20, 5); a = buffer(16, D3D11_USAGE_IMMUTABLE, D3D11_BIND_CONSTANT_BUFFER, v); rgb(v, 11, 33, 90); b = buffer(16, D3D11_USAGE_IMMUTABLE, D3D11_BIND_CONSTANT_BUFFER, v);
   rgb(bytes512 + 4, 60, 30, 90); rgb(bytes256 + 4, 90, 90, 90);
-  ID3D11Buffer *fits = buffer(sizeof bytes512, D3D11_USAGE_IMMUTABLE, D3D11_BIND_CONSTANT_BUFFER, bytes512), *vertices = buffer(sizeof bytes256, D3D11_USAGE_IMMUTABLE, D3D11_BIND_VERTEX_BUFFER, bytes256);
+  ID3D11Buffer *fits = buffer(sizeof bytes512, D3D11_USAGE_IMMUTABLE, D3D11_BIND_CONSTANT_BUFFER, bytes512), *vertices = buffer(sizeof bytes256, D3D11_USAGE_DEFAULT, D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_STREAM_OUTPUT, bytes256);
 
   static int want[COLS * ROWS][3]; int draws = 0, in_large[3] = {0, 0, 0}; float has[4] = {0};   // (has: what `one` has)
   for (int f = 0; f < frames; f++) {

@@ -124,6 +124,23 @@ CreateDIBitmap: 1; GetObject 24: 3x2, 32 bits a pixel
 CreateDIBitmap of an RLE DIB: 0
 DeleteObject 1
 CreateFontW: 1; GetObject 60: height -13 weight 700 face "Tahoma"
+EnumDisplaySettingsExW, the current mode: 1, the screen's size 1, 32 bits
+EnumDisplaySettingsW: more than one mode 1, the current one among them 1
+ChangeDisplaySettingsW, to the mode it has, as a test: 0, the screen as it was 1
+EnumDisplayMonitors: 1, monitors 1, the screen's rectangle 1, our data 77
+GetMonitorInfoW: 1, the screen 1, flags 1, "\\.\DISPLAY1"
+GetMonitorInfoW of no monitor: 0 error 1461
+MonitorFromPoint 1, MonitorFromWindow 1: the same one
+MsgWaitForMultipleObjects: nothing 258, the second is set 1, a message 1, and with no handles 0
+that message: 1, GetMessagePos where the cursor is 1
+GetDoubleClickTime 500, MapVirtualKeyExW of A 30
+CreateBitmap: 1, 24: 2x2, 8 bytes a row, 32 bits
+CreateIconIndirect, a cursor: 1
+GetProcessMemoryInfo: 1, some memory 1, the most no less 1
+GetProcessMemoryInfo in 39 bytes: 0 error 122
+GetUserObjectInformationW, the station: 1 "WinSta0" 16 bytes; its flags: 1, visible 1, 12 bytes; in 4 bytes: 0 error 122
+EnumChildWindows: 2 children, the last is the inner one 1; stopped at the first: 1; of one with none: 0
+PatBlt: white 1 ffffff, the brush 1 ff0000 beside ffffff, black from the corner back 1 0 beside ffffff
 WMI's locator: 0x00000000
 ConnectServer: 0x00000000, CoSetProxyBlanket 0x00000000
 CreateInstanceEnum(Win32_VideoController): 0x00000000, Next 0x00000000, 1

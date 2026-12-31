@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# main after a merge: the full gate (parts.yml), and when it is red, which merge broke it (docs/merging.md#when-main-is-red).
+#   parts    every default step on main, never cancelled. GitHub keeps one waiting run, so merges that come while one runs
+#            share the next; a run whose parts were taken over so ends as cancelled, not as green
+#   find     after red parts: the failed steps again, and the merge that broke them, by halving those since the last green run
+#            (tools/recover.mjs). It runs main's tests, so it can write nothing
+#   revert   opens a pull request with that merge reverted, and says so where it came from. It runs no test. Merges nothing
+#   check    starts tests.yml on the revert's branch: a pull request opened with a workflow's own token starts none
+# By hand (workflow_dispatch): `find` alone, for the steps and commits given; `revert` too only on main with dry_run off.
+name: main
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      steps: { description: "the steps of tests/run.sh that failed, with spaces", required: true }
+      red: { description: "a commit they fail on (default: the branch's last)", default: "" }
+      good: { description: "a commit before it they passed on (default: main's last green run)", default: "" }
+      dry_run: { description: "only say what would be done", type: boolean, default: true }
+permissions:
+  contents: read
+jobs:
+  parts:
+    if: github.event_name == 'push'
+    concurrency: { group: "main-parts-${{ github.ref }}", cancel-in-progress: false }
+    uses: ./.github/workflows/parts.yml
+
+  find:
+    needs: parts
+    if: always() && (needs.parts.result == 'failure' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      actions: read   # (which runs were green)
+    outputs:
+      found: ${{ steps.find.outputs.found }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: ./.github/actions/tests-setup
+      - name: what the parts said
+        if: github.event_name == 'push'
+        uses: actions/download-artifact@v4
+        with: { pattern: said-*, path: "${{ runner.temp }}/said", merge-multiple: true }
+      - name: the last green runs
+        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+        run: gh run list --workflow main.yml --branch main --event push --status success --limit 50 --json headSha --jq '.[].headSha' | tee "$RUNNER_TEMP/greens"
+      - name: the merge that broke it
+        id: find
+        env:
+          SAID: ${{ runner.temp }}/said
+          GREENS: ${{ runner.temp }}/greens
+          RED: ${{ inputs.red || github.sha }}
+          GOOD: ${{ inputs.good }}
+          STEPS: ${{ inputs.steps }}
+          HEAD: ${{ github.sha }}
+        run: |
+          cp tools/recover.mjs "$RUNNER_TEMP/recover.mjs"   # (other commits are checked out)
+          node "$RUNNER_TEMP/recover.mjs" find "$RUNNER_TEMP/found"
+          echo "found=$(jq -r 'length > 0' "$RUNNER_TEMP/found/found.json")" >> "$GITHUB_OUTPUT"
+          git checkout -qf --detach "$HEAD"
+          if [ "$(jq length "$RUNNER_TEMP/found/found.json")" != 0 ]; then
+            echo "----- what the job revert does, tried here without writing:"
+            DRY=1 GITHUB_STEP_SUMMARY= GITHUB_OUTPUT= node "$RUNNER_TEMP/recover.mjs" open "$RUNNER_TEMP/found"
+          fi
+      - uses: actions/upload-artifact@v4
+        with: { name: found, path: "${{ runner.temp }}/found", overwrite: true }
+
+  revert:
+    needs: find
+    if: always() && needs.find.outputs.found == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || !inputs.dry_run)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: { group: main-revert, cancel-in-progress: false }
+    permissions:
+      contents: write        # the revert's branch
+      pull-requests: write   # its pull request, and the comment
+    outputs:
+      branches: ${{ steps.open.outputs.branches }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: main, fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v4
+        with: { name: found, path: "${{ runner.temp }}/found" }
+      - id: open
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          cp tools/recover.mjs "$RUNNER_TEMP/recover.mjs"
+          node "$RUNNER_TEMP/recover.mjs" open "$RUNNER_TEMP/found"
+
+  check:
+    needs: revert
+    if: always() && needs.revert.result == 'success' && github.ref == 'refs/heads/main' && needs.revert.outputs.branches != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write   # starts tests.yml
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCHES: ${{ needs.revert.outputs.branches }}
+        run: jq -r '.[]' <<< "$BRANCHES" | while read -r b; do gh workflow run tests.yml --ref "$b"; echo "tests.yml started on $b"; done

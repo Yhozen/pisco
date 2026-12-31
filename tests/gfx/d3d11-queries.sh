@@ -30,7 +30,7 @@
 #         asked for first (their second copy in a part), and one with an event alone in 3: 12 parts, 4 cuts; then once
 #         more with each read back held until 60 ms after the one before, so that the parts' answers come one after
 #         the other however fast the GPU is: every line, the one with " order " too, which the page's own word of how
-#         far it is decides; --leave; and --frames with the device lost at its 20th read back: the program gets its
+#         far it is decides; once with each pass in a piece of its own (web/gpu/pieces.js); --leave; and --frames with the device lost at its 20th read back: the program gets its
 #         answers and ends. The reads the same, each read back held for 40 ms more, so that 16 are owed however fast
 #         the GPU is. With GPU=host the machine's own GPU draws.
 # D3D11QUERIES_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL.
@@ -108,6 +108,10 @@ if has chrome; then
         slow='const map = GPUBuffer.prototype.mapAsync; let last = Promise.resolve(); GPUBuffer.prototype.mapAsync = function (...a) { const p = map.apply(this, a), was = last; return last = p.then(() => was.catch(() => {})).then(() => new Promise((r) => setTimeout(r, 60))); };'
         o=$d/chrome$n-slow.txt; env CHROME="$chrome" INIT_SCRIPT="$slow" SW_STRICT=1 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $d/app$n/app.wasm $d/queries$n.exe > $o 2>&1; rc=$?
         judge chrome "queries$n, slow" $rc $o ' no such line ' slow
+        # (each pass in a piece of its own, web/gpu/pieces.js: the counts of a query, and the times, are over many submits)
+        o=$d/chrome$n-pieces.txt; env CHROME="$chrome" PAGE=pieces=1 SW_STRICT=1 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $d/app$n/app.wasm $d/queries$n.exe > $o 2>&1; rc=$?
+        judge chrome "queries$n, in pieces" $rc $o ' order: '
+        grep -q '^gpu pieces: [1-9][0-9]* of [0-9]* submits of lists sent in pieces of 1 passes' $o || result chrome "queries$n, in pieces" FAIL "nothing was sent in pieces: $o"
       fi
       # (a page script that holds each read back for 40 ms more: 16 lists are then owed however fast the GPU is)
       hold='const map = GPUBuffer.prototype.mapAsync; GPUBuffer.prototype.mapAsync = function (...a) { return map.apply(this, a).then(() => new Promise((r) => setTimeout(r, 40))); };'

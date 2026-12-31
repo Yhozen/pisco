@@ -1,0 +1,76 @@
+objects: RGBA8 100x60x1, 7 mips, from 0, base 0: 46084 bytes
+objects:   0: at 0, format 28, 100x60x1, pitch 512, 60 rows of 400
+objects:   1: at 30720, format 28, 50x30x1, pitch 256, 30 rows of 200
+objects:   2: at 38400, format 28, 25x15x1, pitch 256, 15 rows of 100
+objects:   3: at 42496, format 28, 12x7x1, pitch 256, 7 rows of 48
+objects:   4: at 44544, format 28, 6x3x1, pitch 256, 3 rows of 24
+objects:   5: at 45568, format 28, 3x1x1, pitch 256, 1 rows of 12
+objects:   6: at 46080, format 28, 1x1x1, pitch 256, 1 rows of 4
+objects: BC1 64x32x1, 7 mips, from 0, base 0: 5128 bytes
+objects:   0: at 0, format 71, 64x32x1, pitch 256, 8 rows of 128
+objects:   1: at 2048, format 71, 32x16x1, pitch 256, 4 rows of 64
+objects:   2: at 3072, format 71, 16x8x1, pitch 256, 2 rows of 32
+objects:   3: at 3584, format 71, 8x4x1, pitch 256, 1 rows of 16
+objects:   4: at 4096, format 71, 4x4x1, pitch 256, 1 rows of 8
+objects:   5: at 4608, format 71, 4x4x1, pitch 256, 1 rows of 8
+objects:   6: at 5120, format 71, 4x4x1, pitch 256, 1 rows of 8
+objects: BC6H 512x512x2, 10 mips, from 6, base 0: 329728 bytes
+objects:   6: at 0, format 95, 8x8x1, pitch 256, 2 rows of 32
+objects:   7: at 512, format 95, 4x4x1, pitch 256, 1 rows of 16
+objects:   8: at 1024, format 95, 4x4x1, pitch 256, 1 rows of 16
+objects:   9: at 1536, format 95, 4x4x1, pitch 256, 1 rows of 16
+objects:   10: at 2048, format 95, 512x512x1, pitch 2048, 128 rows of 2048
+objects:   11: at 264192, format 95, 256x256x1, pitch 1024, 64 rows of 1024
+objects: BC7 36x20x1, 6 mips, from 0, base 1000: 4112 bytes
+objects:   0: at 1000, format 98, 36x20x1, pitch 256, 5 rows of 144
+objects:   1: at 2536, format 98, 20x12x1, pitch 256, 3 rows of 80
+objects:   2: at 3560, format 98, 12x8x1, pitch 256, 2 rows of 48
+objects:   3: at 4072, format 98, 4x4x1, pitch 256, 1 rows of 16
+objects:   4: at 4584, format 98, 4x4x1, pitch 256, 1 rows of 16
+objects:   5: at 5096, format 98, 4x4x1, pitch 256, 1 rows of 16
+objects: R8 300x3x3, 1 mips, from 1, base 0: 2860 bytes
+objects:   1: at 0, format 61, 300x3x1, pitch 512, 3 rows of 300
+objects:   2: at 1536, format 61, 300x3x1, pitch 512, 3 rows of 300
+objects: RGBA16F 20x6x5, 3 mips, from 0, base 0: 9256 bytes
+objects:   0: at 0, format 10, 20x6x5, pitch 256, 6 rows of 160
+objects:   1: at 7680, format 10, 10x3x2, pitch 256, 3 rows of 80
+objects:   2: at 9216, format 10, 5x1x1, pitch 256, 1 rows of 40
+objects: BC4 16x16x4, 5 mips, from 0, base 512: 6152 bytes
+objects:   0: at 512, format 80, 16x16x4, pitch 256, 4 rows of 32
+objects:   1: at 4608, format 80, 8x8x2, pitch 256, 2 rows of 16
+objects:   2: at 5632, format 80, 4x4x1, pitch 256, 1 rows of 8
+objects:   3: at 6144, format 80, 4x4x1, pitch 256, 1 rows of 8
+objects:   4: at 6656, format 80, 4x4x1, pitch 256, 1 rows of 8
+objects: R11G11B10 1x1x1, 1 mips, from 0, base 0: 4 bytes
+objects:   0: at 0, format 26, 1x1x1, pitch 256, 1 rows of 4
+objects: a buffer 1000x1x1, 1 mips, from 0, base 0: 1000 bytes
+objects:   0: at 0, format 0, 1000x1x1, pitch 1024, 1 rows of 1000
+objects: RGBA8, all levels 16x8x2, 0 mips, from 3, base 0: 3872 bytes
+objects:   3: at 0, format 28, 2x1x1, pitch 256, 1 rows of 8
+objects:   4: at 512, format 28, 1x1x1, pitch 256, 1 rows of 4
+objects:   5: at 1024, format 28, 16x8x1, pitch 256, 8 rows of 64
+objects:   6: at 3072, format 28, 8x4x1, pitch 256, 4 rows of 32
+objects: a target 4096x4096x1, 0 levels asked: 0x00000000, it has 13, 4096x4096x1, format 61, 1 samples, alignment 65536, layout 0, flags 1
+objects: a texture 100x7x3, 0 levels asked: 0x00000000, it has 7, 100x7x3, format 28, 1 samples, alignment 65536, layout 0, flags 0
+objects: a texture 256x256x1, 3 levels asked: 0x00000000, it has 3, 256x256x1, format 71, 1 samples, alignment 65536, layout 0, flags 0
+objects: a 3D texture 4x8x64, 0 levels asked: 0x00000000, it has 7, 4x8x64, format 54, 1 samples, alignment 65536, layout 0, flags 0
+objects: a 1D texture 300x1x1, 0 levels asked: 0x00000000, it has 9, 300x1x1, format 61, 1 samples, alignment 65536, layout 0, flags 0
+objects: four samples 64x64x1, 0 levels asked: 0x80070057
+objects: a buffer 1000x1x1, 1 levels asked: 0x00000000, it has 1, 1000x1x1, format 0, 1 samples, alignment 65536, layout 1, flags 0
+objects: private data not set: 0x887a0002, size 0
+objects: set: 0x00000000
+objects: its size: 0x00000000, 6
+objects: into 3 bytes: 0x887a0003, 6
+objects: into 16: 0x00000000, 6, metro
+objects: of another object: 0x887a0002
+objects: a buffer kept with another has 2 references
+objects: asked for, it is the same, with 3
+objects: replaced by an object of the program's: 1 and 2
+objects: the buffer let go: 1
+objects: SetPrivateData of the device: 0x00000000, read: 0x00000000, abc
+objects: a root signature of version 1.0: 0x00000000, errors none, made: 0x00000000
+objects:   180 bytes: 1 3 18 1 80 1 0 0 3c 2 5 6c 1 0 74 2 44 0 3 1 0 0 1 1 0 0 ffffffff 2 0 3 0 4 15 1 1 1 0 0 8 0 0 41100000 1 0 0
+objects: a root signature of version 1.1: 0x00000000, errors none, made: 0x00000000
+objects:   192 bytes: 2 3 18 1 8c 1 0 0 3c 2 5 74 1 0 80 2 44 0 3 1 0 2 0 1 1 0 0 0 ffffffff 2 0 8 3 0 4 15 1 1 1 0 0 8 0 0 41100000 1 0 0
+objects: the first adapter's vendor and device: said, said
+objects: SetResidencyPriority: 0x00000000

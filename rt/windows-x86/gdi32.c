@@ -235,6 +235,16 @@ int gdi_fill_rect(u32 hdc, const s32 *r, u32 hbrush) {
   }
   return 1;
 }
+// PatBlt(dc, x, y, width, height, operation): BLACKNESS, WHITENESS, and PATCOPY with the DC's brush. A window's DC is
+// not drawn into (the page shows what a graphics API presents), and any other operation is said and refused.
+IMP(gdi32, PatBlt) {
+  u32 dc = (u32)ARG(0), op = (u32)ARG(5); s32 x = (s32)ARG(1), y = (s32)ARG(2), w = (s32)ARG(3), h = (s32)ARG(4);
+  s32 r[4] = {w < 0 ? x + w + 1 : x, h < 0 ? y + h + 1 : y, w < 0 ? x + 1 : x + w, h < 0 ? y + 1 : y + h};   // (back from the pixel at x, y, itself with them)
+  init_stock(); Gdi *d = get(dc, T_DC);
+  if (!d) { RET(dc >> 24 == 1); return; }   // (user32's GetDC: the window's handle with this bit)
+  if (op != 0x42 && op != 0xFF0062 && op != 0xF00021) { rt_log("gdi32: PatBlt: operation 0x%x: not implemented", op); SET_LAST_ERROR(87); RET(0); return; }
+  RET(gdi_fill_rect(dc, r, op == 0x42 ? STOCK + 4 : op == 0xFF0062 ? STOCK + 0 : d->brush));   // (the stock's black and white brushes)
+}
 // GetObject(object, size, buffer): BITMAP (24 bytes) or DIBSECTION (84) for a DIB section, LOGFONT for a font,
 // LOGBRUSH (12) for a brush. With no buffer: the size the object's description has.
 static u32 get_object(Cpu *c, int wide) {

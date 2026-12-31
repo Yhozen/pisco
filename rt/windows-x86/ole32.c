@@ -13,6 +13,11 @@
 IMP(ole32, CoInitialize) { RET(S_OK); }
 IMP(ole32, CoInitializeEx) { RET(S_OK); }
 IMP(ole32, CoUninitialize) {}
+IMP(ole32, OleInitialize) { RET(S_OK); }
+IMP(ole32, OleUninitialize) {}
+// Drag and drop: nothing is ever dragged onto a window here, so the target is not kept (nor held)
+IMP(ole32, RegisterDragDrop) { RET(ARG(1) ? S_OK : 0x80070057u); }   // (window, IDropTarget *)
+IMP(ole32, RevokeDragDrop) { RET(S_OK); }
 // dsound.c, in an app that has it: the object for CLSID_DirectSound or CLSID_DirectSound8 and the interface asked for
 __attribute__((weak)) u32 rt_dsound_class(Cpu *c, u64 clsid, u64 iid, u64 out);
 __attribute__((weak)) u32 rt_dinput8_class(u64 clsid, u64 iid, u64 out);   // dinput8.c: CLSID_DirectInput8's

@@ -55,7 +55,7 @@
 #  13. Steam ([input.steam], docs/spec/recipe.md#steam): a Steam of the test's own (PISCO_STEAM) with two libraries;
 #      daggerfall's folder found in the second (by its appmanifest), the manifest that is not the recipe's said; then in a
 #      depot Steam's console downloaded; with neither, refused, saying how to get it. With no checkout, pisco steam
-#      --json finds it from the catalogue's apps
+#      --json finds it from the catalogue's apps. An input that a copy step places: the same said of it
 # Needs hello's 32-bit build (tests/run.sh build).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
@@ -329,7 +329,7 @@ grep -q "not installed" $K/refused.log || bad "install.sh refused, but not sayin
 [ -e $K/refused/kit/$V ] && bad "install.sh kept a refused archive"
 export PISCO_HOME=$K/home
 # 9. wasi-sdk from its publisher's archive (kept in $TOOLS/archives once fetched), served here: once with a byte changed
-host=$(case "$(uname -s)-$(uname -m)" in Darwin-arm64) echo arm64-macos ;; Darwin-*) echo x86_64-macos ;; *-aarch64|*-arm64) echo arm64-linux ;; *) echo x86_64-linux ;; esac)
+host=$(case "$(uname -s)-$(uname -m)" in (Darwin-arm64) echo arm64-macos ;; (Darwin-*) echo x86_64-macos ;; (*-aarch64|*-arm64) echo arm64-linux ;; (*) echo x86_64-linux ;; esac)
 url=$(awk -v h="$host" '$0 == "[wasi-sdk]" {on = 1; next} /^\[/ {on = 0} on && $1 == h' packaging/toolchain.lock | sed 's/.*url = "\([^"]*\)".*/\1/')
 A=${TOOLS:-$HOME/tools}/archives; mkdir -p $A; wasi=${url##*/}
 [ -f $A/$wasi ] || curl -fsSL -o $A/$wasi.part "$url" && mv -f $A/$wasi.part $A/$wasi 2> /dev/null
@@ -461,6 +461,25 @@ mv $S/appmanifest_1812390.acf $S/lib2/steamapps/
   node -e 'const j = JSON.parse(require("fs").readFileSync(process.argv[1])), a = j.apps.find((x) => x.app === "daggerfall");
     if (j.libraries.length !== 2 || !a || a.found?.how !== "installed" || a.found.same_manifest !== false || a.other !== null) { console.log("FAIL: pisco steam from the catalogue: " + JSON.stringify(j)); }' $K/steam.json
 ) > $K/fails.txt 2>&1; [ -s $K/fails.txt ] && { cat $K/fails.txt; fail=1; }
+# a second Steam input, placed by a copy step (a game whose program is a depot of its own): what is said of it is what is
+# said of the first
+two=$K/two; mkdir -p $two/game $S/lib2/steamapps/common/Two/bin; echo exe > $two/game/two.exe; echo dll > $S/lib2/steamapps/common/Two/bin/two.dll
+printf '%s\n' 'schema = 1' 'name = "two-depots"' 'from = "base/windows-x86:1"' '[[input]]' 'id = "data"' 'kind = "folder"' 'file = "game"' 'files = ["two.exe"]' \
+  'unpinned = "made by this test"' '[[input]]' 'id = "engine"' 'kind = "folder"' 'file = "bin"' 'files = ["two.dll"]' 'unpinned = "made by this test"' \
+  'where = "the folder with two.dll"' 'steam = { app = 7, depot = 71, manifest = "9", path = "bin" }' '[[extract]]' 'kind = "folder"' 'input = "data"' "app = 'C:\\Two'" \
+  '[[extract]]' 'kind = "copy"' 'input = "engine"' "to = 'C:\\Two\\bin'" '[run]' "exe = 'C:\\Two\\two.exe'" > $two/recipe.toml
+acf() { printf '"AppState" { "appid" "7" "StateFlags" "%s" "installdir" "Two" "buildid" "5" "InstalledDepots" { "%s" { "manifest" "8" } } }\n' $1 $2 > $S/lib2/steamapps/appmanifest_7.acf; }
+two() { $P build $two --files-only --out $K/two-out 2>&1; }
+out=$(two) && bad "a copy step's input that is nowhere: built"
+for t in "--input engine=<folder>" "the environment variable ENGINE" "where: the folder with two.dll" "none of Steam's libraries on this computer has it" "steam://install/7 " "download_depot 7 71 9"; do
+  echo "$out" | grep -qF -e "$t" || bad "a copy step's input that is nowhere: not said: $t: $out"
+done
+acf 4 72; out=$(two) && bad "a copy step's input from another platform's install: built"
+echo "$out" | grep -q "has depot 72, not 71" && echo "$out" | grep -q "console.*download_depot 7 71 9" && ! echo "$out" | grep -q "steam://install" || bad "a copy step's input, another platform's install: not said, or not how to get the right one: $out"
+acf 4 71; out=$(two) || bad "a copy step's input from Steam's library: $out"
+echo "$out" | grep -q "input: engine from Steam (installed app 7, Steam's build 5): .*/Two/bin (Steam has all of it installed)" && echo "$out" | grep -q "engine: Steam has manifest 8 of depot 71, the recipe was checked with 9" || bad "a copy step's input from Steam's library: where from, or its other manifest, is not said: $out"
+acf 1026 71; out=$(two) || bad "a copy step's input from an install that is not finished: $out"
+echo "$out" | grep -q "warning: Steam has not finished installing or updating app 7" || bad "a copy step's input from an install that is not finished: not said: $out"
 unset PISCO_STEAM
 [ $fail = 0 ] && rm -rf $K
 

@@ -21,6 +21,8 @@ void rt_gpu_rec_words(u32 op, const u32 *w, u32 n);
 void rt_gpu_present(u32 resource, u64 token, u32 interval);
 // returns once the back end has consumed every record and written what they ask of guest memory (nothing if the ring was never opened)
 void rt_gpu_drain(void);
+u32 rt_gpu_features(void);                 // the word of them (GPU_H_FEATURES)
+int rt_gpu_can(u32 feature);                // whether the back end's device has it (GPU_FEATURE_...); asks once, and may wait for the back end to begin
 // the same for what is in the ring now, when the process ends: it gives up after 10 s where no back end has begun (a page
 // without WebGPU), and after 60 s in which one that has got no further (it may have stopped)
 void rt_gpu_finish(void);
@@ -31,3 +33,4 @@ void rt_gpu_wait_settled(u32 at);           // returns once it is
 typedef struct { u32 n; double since; } GpuAsks;
 int rt_gpu_asked_again(GpuAsks *a, u32 at); // not there yet, `at` as above; 1: the thread slept for it, look again
 void rt_gpu_wait_read(u32 at);              // returns once the back end has read the records up to `at` (GPU_H_TAIL)
+int rt_gpu_refresh(u32 n);                  // waits for the display to have shown n frames more (GPU_H_REFRESHES); 0: the host does not say

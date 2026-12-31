@@ -23,7 +23,7 @@ typedef struct Window {
   int visible, alive, has_frame, disabled;
   int needs_paint;         // its client area has not been painted since it was shown: WM_PAINT is due until someone validates it
   int wide;                // made by CreateWindowExW (IsWindowUnicode)
-  Cpu *made_by;            // the thread that made it, which its procedure runs on
+  u32 thread;              // the id of the thread that made it, which its messages are for
   int full, back_frame; s32 back_x, back_y, back_w, back_h;   // full screen (rt_window_fullscreen): what to put back
   int holds_mode; s32 back_sw, back_sh;   // the display's mode is the one set for this window (only while `full`): the mode to put back
   char title[128]; WndClass *cls;
@@ -33,7 +33,6 @@ typedef struct Window {
 static WndClass classes[64]; static unsigned class_count;
 static Window windows[16]; static unsigned window_count;
 #define DESKTOP_HWND 0x00010010u
-static int quit_posted; static u32 quit_code;
 static u32 focus_hwnd, capture_hwnd;   // the window with the keyboard focus (the one last shown, or set), the one capturing the mouse
 
 static Window *window_of(u64 hwnd) { for (unsigned i = 0; i < window_count; i++) if (windows[i].alive && windows[i].hwnd == (u32)hwnd) return &windows[i]; return 0; }
@@ -49,7 +48,15 @@ static WndClass *class_named(u64 name, int wide) {
 static WndClass *class_of(u64 name) { return class_named(name, 0); }
 static void show(Cpu *c, Window *w, int visible);
 static void cursor_tell(void);
-static u64 send(Cpu *c, Window *w, u32 msg, u64 wp, u64 lp) { return w->proc ? rt_guest_call(c, w->proc, w->hwnd, msg, wp, lp) : 0; }
+// A window's procedure runs on the thread that sends the message, not on the window's own as on Windows. What it posts to
+// "its" thread is still the window's thread's: runs_for, that thread while such a call lasts, else 0
+static __thread u32 runs_for;
+static u64 send(Cpu *c, Window *w, u32 msg, u64 wp, u64 lp) {
+  if (!w->proc) return 0;
+  u32 before = runs_for; runs_for = w->thread == THREAD(c)->id ? 0 : w->thread;
+  u64 r = rt_guest_call(c, w->proc, w->hwnd, msg, wp, lp); runs_for = before; return r;
+}
+static u32 my_thread(Cpu *c) { return runs_for ? runs_for : THREAD(c)->id; }
 static Window *focus_window(void);
 static void client_origin(const Window *w, s32 *x, s32 *y);
 static void client_size(const Window *w, s32 *cw, s32 *ch) {
@@ -107,7 +114,7 @@ static void create_window(Cpu *c, int wide) {
   WndClass *k = class_named(ARG(1), wide);
   if (!k || window_count == 16) { if (rt_trace && !k) { char b[64]; const char *n = text_arg(ARG(1), wide, b, sizeof b); rt_log("CreateWindowEx: no class \"%s\" (0x%x)", n ? n : "", (u32)ARG(1)); } SET_LAST_ERROR(1407); RET(0); return; } // ERROR_CANNOT_FIND_WND_CLASS
   Window *w = &windows[window_count]; memset(w, 0, sizeof *w);
-  w->hwnd = 0x00010060u + 4 * window_count++; w->alive = 1; w->cls = k; w->proc = k->proc; w->instance = (u32)ARG(10); w->wide = wide; w->made_by = c;
+  w->hwnd = 0x00010060u + 4 * window_count++; w->alive = 1; w->cls = k; w->proc = k->proc; w->instance = (u32)ARG(10); w->wide = wide; w->thread = THREAD(c)->id;
   w->exstyle = (u32)ARG(0); w->style = (u32)ARG(3) & ~0x10000000u; w->parent = (u32)ARG(8);   // (WS_VISIBLE comes when it is shown, below)
   if (w->style & 0x40000000) w->id = (u32)ARG(9);       // WS_CHILD: the menu argument is the child's id
   w->has_frame = (w->style & 0x00C00000) == 0x00C00000; // WS_CAPTION
@@ -265,6 +272,7 @@ static void show(Cpu *c, Window *w, int visible) {
   }
   cursor_tell();
 }
+void imp_user32_SetForegroundWindow(Cpu *c);
 IMP(user32, SetWindowPos) {
   Window *w = window_of(ARG(0)); u32 flags = (u32)ARG(6);
   if (!w) { SET_LAST_ERROR(1400); RET(0); return; }
@@ -278,6 +286,10 @@ IMP(user32, ShowWindow) { // SW_HIDE is 0; every other command shows
   if (!w) { RET(0); return; }
   int was = w->visible; show(c, w, (u32)ARG(1) != 0); RET(was);
 }
+IMP(user32, ShowWindowAsync) { imp_user32_ShowWindow(c); }
+IMP(user32, SwitchToThisWindow) { imp_user32_SetForegroundWindow(c); }
+IMP(user32, AllowSetForegroundWindow) { RET(1); }
+IMP(user32, FlashWindow) { Window *w = window_of(ARG(0)); RET(w && w->hwnd == focus_hwnd); }   // whether it was active before: there is no caption to flash
 IMP(user32, UpdateWindow) { RET(1); }
 // (window, x, y, width, height, repaint)
 IMP(user32, MoveWindow) {
@@ -286,8 +298,7 @@ IMP(user32, MoveWindow) {
   RET(1);
 }
 IMP(user32, DestroyWindow) { Window *w = window_of(ARG(0)); if (w) destroy(c, w); RET(w != 0); }
-IMP(user32, PostQuitMessage) { quit_posted = 1; quit_code = (u32)ARG(0); }
-// The message queue holds WM_QUIT once it is posted, and WM_PAINT for a window that was shown and not painted
+// A thread's message queue holds WM_QUIT once it is posted, and WM_PAINT for a window that was shown and not painted
 // since: that one stays due until the window is validated (DefWindowProcA does it), as on Windows. Input does
 // not arrive as messages yet. PeekMessageA(MSG *, window, first, last, flags). MSG: hwnd, message, wParam, lParam, time, pt.x, pt.y
 static int wanted(Cpu *c, u32 msg) { u32 lo = (u32)ARG(2), hi = (u32)ARG(3); return (!lo && !hi) || (msg >= lo && msg <= hi); }
@@ -295,21 +306,38 @@ static int wanted(Cpu *c, u32 msg) { u32 lo = (u32)ARG(2), hi = (u32)ARG(3); ret
 // Posted messages: input, WM_CHAR from TranslateMessage, timers. MSG: hwnd, message, wParam, lParam, time, pt.x, pt.y
 typedef struct { u32 hwnd, msg, wp, lp, time; s32 x, y; int input; } Msg;   // input: the mouse's, not a program's own
 enum { QUEUE = 256 };
-static Msg queue[QUEUE]; static unsigned q_head, q_tail;   // q_head: the next to take
+// Each thread has a queue of its own, as on Windows: of the messages posted to it and to the windows it made, and of its
+// WM_QUIT. It is made when the thread makes a window, looks for a message or posts one to itself; a thread without one is posted none
+typedef struct Queue { struct Queue *next; u32 thread; Msg q[QUEUE]; unsigned head, tail; int quit; u32 quit_code; } Queue;   // head: the next to take
+static Queue *queues;
 static pthread_mutex_t q_lock = PTHREAD_MUTEX_INITIALIZER;
+Object *rt_thread_object(u32 id);   // process.c
+static int thread_runs(u32 id) { if (id == rt_main_thread->id) return 1; Object *o = rt_thread_object(id); return o && !o->signaled; }
+static Queue *queue_of(u32 thread, int make) {   // (q_lock is held)
+  Queue *q = queues, *old = 0;
+  for (; q; q = q->next) if (q->thread == thread) return q;
+  if (!make) return 0;
+  for (q = queues; q && !old; q = q->next) if (!thread_runs(q->thread)) old = q;   // (one an ended thread left)
+  if (old) { old->head = old->tail = 0; old->quit = 0; old->thread = thread; return old; }
+  q = calloc(1, sizeof *q); if (!q) return 0;
+  q->thread = thread; q->next = queues; return queues = q;
+}
 static s32 cursor_x = 512, cursor_y = 384;                 // the cursor, in screen coordinates
-static int queue_message(u32 hwnd, u32 msg, u32 wp, u32 lp, int input) {   // whether the queue had room
-  if (rt_trace > 2) rt_log("post 0x%x to 0x%x: 0x%x 0x%x", msg, hwnd, wp, lp);
+static int queue_message(u32 thread, u32 hwnd, u32 msg, u32 wp, u32 lp, int input) {   // whether the queue had room
+  if (rt_trace > 2) rt_log("post 0x%x to 0x%x (thread %u): 0x%x 0x%x", msg, hwnd, thread, wp, lp);
   pthread_mutex_lock(&q_lock);
-  int room = q_tail - q_head < QUEUE;
-  if (room) queue[q_tail++ % QUEUE] = (Msg){hwnd, msg, wp, lp, (u32)(rt_uptime_us() / 1000), cursor_x, cursor_y, input};   // full: Windows drops input too when a queue is not read
+  Queue *q = queue_of(thread, 1);
+  int room = q && q->tail - q->head < QUEUE;
+  if (room) q->q[q->tail++ % QUEUE] = (Msg){hwnd, msg, wp, lp, (u32)(rt_uptime_us() / 1000), cursor_x, cursor_y, input};   // full: Windows drops input too when a queue is not read
   pthread_mutex_unlock(&q_lock);
   return room;
 }
-static int post(u32 hwnd, u32 msg, u32 wp, u32 lp) { return queue_message(hwnd, msg, wp, lp, 0); }
-static void post_mouse(u32 hwnd, u32 msg, u32 wp, u32 lp) { queue_message(hwnd, msg, wp, lp, 1); }
-// a message posted from elsewhere in the runtime (winmm's MM_WOM_DONE); a window of 0 is the thread's queue, which is this one
+static u32 thread_of(u32 hwnd) { Window *w = window_of(hwnd); return w ? w->thread : rt_main_thread->id; }
+static int post(u32 hwnd, u32 msg, u32 wp, u32 lp) { return queue_message(thread_of(hwnd), hwnd, msg, wp, lp, 0); }
+static void post_mouse(u32 hwnd, u32 msg, u32 wp, u32 lp) { queue_message(thread_of(hwnd), hwnd, msg, wp, lp, 1); }
+// messages posted from elsewhere in the runtime (winmm's MM_WOM_DONE): to a window, and to a thread
 void rt_window_post(u64 hwnd, u32 msg, u64 wp, u64 lp) { post((u32)hwnd, msg, (u32)wp, (u32)lp); }
+void rt_thread_post(u32 thread, u32 msg, u64 wp, u64 lp) { if (thread_runs(thread)) queue_message(thread, 0, msg, (u32)wp, (u32)lp, 0); }
 int win32_post(u32 hwnd, u32 msg, u32 wp, u32 lp) { return post(hwnd, msg, wp, lp); }   // whether there was room for it
 static Window *focus_window(void) {
   Window *w = window_of(focus_hwnd);
@@ -359,8 +387,9 @@ static u32 mouse_keys(void) { // MK_*
   return (b[0] ? 1 : 0) | (b[1] ? 2 : 0) | (b[2] ? 0x10 : 0) | (b[3] ? 0x20 : 0) | (b[4] ? 0x40 : 0) | (k[0x2A] || k[0x36] ? 4 : 0) | (k[0x1D] || k[0x9D] ? 8 : 0);
 }
 // rt/input.c's events since the last look, as the messages Windows would post for them
-static void pump_input(void) {
+static void take_input(void) {
   input_poll(); win32_look_at_devices();
+  if (input_close_asked()) { Window *w = focus_window(); if (w) post(w->hwnd, WM_CLOSE, 0, 0); }
   u32 n = input_event_count();
   if (n - input_seen > 1024) {   // (events were lost: what is down is what it is now)
     input_seen = n - 1024; memcpy(held_keys, input_keys(), sizeof held_keys); memcpy(held_buttons, input_mouse_buttons(), sizeof held_buttons);
@@ -407,29 +436,33 @@ static void pump_input(void) {
   }
   cursor_tell();
 }
+// (one thread at a time: what one takes in goes to the queue of the window it is for, whoever looks)
+static void pump_input(void) { static pthread_mutex_t one = PTHREAD_MUTEX_INITIALIZER; if (pthread_mutex_trylock(&one)) return; take_input(); pthread_mutex_unlock(&one); }
 // SetTimer: a window's timers post WM_TIMER (0x113) when due, or call their procedure
-typedef struct { u32 hwnd, id, ms, proc; u64 due; int used; } Timer;
+typedef struct { u32 hwnd, id, ms, proc; u64 due; int used; u32 thread; } Timer;   // thread: whose queue it is said in
 static Timer timers[16];
-static u32 last_message_time;
+static u32 last_message_time; static s32 last_message_x, last_message_y;
 IMP(user32, GetMessageTime) { RET(last_message_time); }   // of the message last taken from the queue
-static void put_msg(u64 m, const Msg *q) { last_message_time = q->time; M32(m) = q->hwnd; M32(m + 4) = q->msg; M32(m + 8) = q->wp; M32(m + 12) = q->lp; M32(m + 16) = q->time; M32(m + 20) = (u32)q->x; M32(m + 24) = (u32)q->y; }
+IMP(user32, GetMessagePos) { RET((u32)(last_message_x & 0xFFFF) | (u32)(last_message_y & 0xFFFF) << 16); }   // where the cursor was at that message
+static void put_msg(u64 m, const Msg *q) { last_message_time = q->time; last_message_x = q->x; last_message_y = q->y; M32(m) = q->hwnd; M32(m + 4) = q->msg; M32(m + 8) = q->wp; M32(m + 12) = q->lp; M32(m + 16) = q->time; M32(m + 20) = (u32)q->x; M32(m + 24) = (u32)q->y; }
 // Before a message of the mouse is given to the program, the window it is for is asked for its cursor (WM_SETCURSOR 0x20,
 // HTCLIENT and the message), unless the mouse is captured: a game that draws its own pointer may hide Windows' there. What
-// DefWindowProc does on Windows, set the class's cursor, is not done. (Another thread that reads the queue, which all
-// threads here share, does not ask: on Windows a window's procedure runs on the thread that made it)
+// DefWindowProc does on Windows, set the class's cursor, is not done
 static void ask_cursor(Cpu *c, const Msg *q) {
-  Window *w = q->input && !window_of(capture_hwnd) ? window_of(q->hwnd) : 0; if (w && w->made_by == c) send(c, w, 0x20, w->hwnd, 1 | q->msg << 16);
+  Window *w = q->input && !window_of(capture_hwnd) ? window_of(q->hwnd) : 0; if (w) send(c, w, 0x20, w->hwnd, 1 | q->msg << 16);
 }
-// The next message for PeekMessageA / GetMessageA (MSG *, window, first, last, flags): posted ones first, then
-// WM_PAINT, then timers; WM_QUIT when nothing else is there
+// The calling thread's next message for PeekMessageA / GetMessageA (MSG *, window, first, last, flags): posted ones first,
+// then WM_PAINT, then timers; WM_QUIT when nothing else is there
 static int next_message(Cpu *c, u64 m, int remove) {
+  u32 me = THREAD(c)->id;
   pump_input();
   pthread_mutex_lock(&q_lock);
-  for (unsigned k = q_head; k != q_tail; k++) {
-    Msg *q = &queue[k % QUEUE];
+  Queue *mine = queue_of(me, 1);
+  if (mine) for (unsigned k = mine->head; k != mine->tail; k++) {
+    Msg *q = &mine->q[k % QUEUE];
     if (!wanted(c, q->msg) || (ARG(1) && (u32)ARG(1) != q->hwnd)) continue;
     Msg got = *q;
-    if (remove) { for (unsigned j = k; j != q_head; j--) queue[j % QUEUE] = queue[(j - 1) % QUEUE]; q_head++; }
+    if (remove) { for (unsigned j = k; j != mine->head; j--) mine->q[j % QUEUE] = mine->q[(j - 1) % QUEUE]; mine->head++; }
     pthread_mutex_unlock(&q_lock);
     if (remove) ask_cursor(c, &got);
     put_msg(m, &got); return 1;
@@ -437,24 +470,27 @@ static int next_message(Cpu *c, u64 m, int remove) {
   pthread_mutex_unlock(&q_lock);
   if (wanted(c, WM_PAINT)) for (unsigned i = 0; i < window_count; i++) {
     Window *w = &windows[i];
-    if (!w->alive || !w->visible || !w->needs_paint || (ARG(1) && (u32)ARG(1) != w->hwnd)) continue;
+    if (!w->alive || w->thread != me || !w->visible || !w->needs_paint || (ARG(1) && (u32)ARG(1) != w->hwnd)) continue;
     Msg p = {w->hwnd, WM_PAINT, 0, 0, (u32)(rt_uptime_us() / 1000), cursor_x, cursor_y}; put_msg(m, &p);
     return 1;
   }
   u64 now = rt_uptime_us();
   if (wanted(c, 0x113)) for (unsigned i = 0; i < 16; i++) {
     Timer *t = &timers[i];
-    if (!t->used || now < t->due || (ARG(1) && (u32)ARG(1) != t->hwnd)) continue;
+    if (!t->used || t->thread != me || now < t->due || (ARG(1) && (u32)ARG(1) != t->hwnd)) continue;
     if (remove) t->due = now + 1000ull * t->ms;
     Msg p = {t->hwnd, 0x113, t->id, t->proc, (u32)(now / 1000), cursor_x, cursor_y}; put_msg(m, &p);
     return 1;
   }
-  if (quit_posted && wanted(c, WM_QUIT)) {
-    Msg p = {0, WM_QUIT, quit_code, 0, (u32)(now / 1000), cursor_x, cursor_y}; put_msg(m, &p);
-    if (remove) quit_posted = 0;
-    return 1;
+  if (mine && wanted(c, WM_QUIT)) {   // (a queue is never freed, and another thread may post to this one)
+    pthread_mutex_lock(&q_lock); int quit = mine->quit; Msg p = {0, WM_QUIT, mine->quit_code, 0, (u32)(now / 1000), cursor_x, cursor_y}; if (remove) mine->quit = 0; pthread_mutex_unlock(&q_lock);
+    if (quit) put_msg(m, &p);
+    return quit;
   }
   return 0;
+}
+IMP(user32, PostQuitMessage) {
+  pthread_mutex_lock(&q_lock); Queue *q = queue_of(my_thread(c), 1); if (q) { q->quit = 1; q->quit_code = (u32)ARG(0); } pthread_mutex_unlock(&q_lock);
 }
 // The app is at its message queue, and waits there or not: a DirectDraw front buffer it drew into is shown (directdraw.c)
 __attribute__((weak)) void rt_ddraw_pump(int idle);
@@ -468,43 +504,44 @@ IMP(user32, GetMessageA) {
 }
 IMP(user32, GetMessageW) { imp_user32_GetMessageA(c); }
 // MsgWaitForMultipleObjects(count, handles, all, ms, QS_* mask): as WaitForMultipleObjects, and count for a message of any
-// kind (the mask is taken as QS_ALLINPUT), waiting, posted or due
-static int message_waiting(void) {
-  pump_input(); pthread_mutex_lock(&q_lock); int some = q_head != q_tail; pthread_mutex_unlock(&q_lock);
-  for (unsigned i = 0; i < window_count; i++) some |= windows[i].alive && windows[i].visible && windows[i].needs_paint;
-  u64 now = rt_uptime_us(); for (unsigned i = 0; i < 16; i++) some |= timers[i].used && now >= timers[i].due;
-  return some || quit_posted;
+// kind for the calling thread (the mask is taken as QS_ALLINPUT), waiting, posted or due
+static int message_waiting(Cpu *c) {
+  u32 me = THREAD(c)->id;
+  pump_input(); pthread_mutex_lock(&q_lock); Queue *q = queue_of(me, 1); int some = q && (q->head != q->tail || q->quit); pthread_mutex_unlock(&q_lock);
+  for (unsigned i = 0; i < window_count; i++) some |= windows[i].alive && windows[i].thread == me && windows[i].visible && windows[i].needs_paint;
+  u64 now = rt_uptime_us(); for (unsigned i = 0; i < 16; i++) some |= timers[i].used && timers[i].thread == me && now >= timers[i].due;
+  return some;
 }
 IMP(user32, MsgWaitForMultipleObjects) {
   u32 n = (u32)ARG(0), all = ARG(2) != 0, ms = (u32)ARG(3); u64 hs[64], start = rt_uptime_us();
   if (n > 63) { SET_LAST_ERROR(87); RET(0xFFFFFFFFu); return; }
   for (u32 i = 0; i < n; i++) hs[i] = M32(ARG(1) + 4 * i);
   for (;;) {
-    if (message_waiting()) { RET(n); return; }
+    if (message_waiting(c)) { RET(n); return; }
     if (n) { u32 r = rt_wait(c, n, hs, (int)all, 0); if (r != 0x102) { RET(r); return; } }   // WAIT_TIMEOUT
     if (ms != 0xFFFFFFFFu && rt_uptime_us() - start >= 1000ull * ms) { RET(0x102); return; }
     at_queue(1);
     if (rt_clock_virtual()) rt_clock_sleep(1000); else { struct timespec t = {0, 1000000}; nanosleep(&t, 0); }
   }
 }
-// (window, message, wParam, lParam): at the end of the queue; a window that is not there (or a full queue) fails
+// (window, message, wParam, lParam): at the end of its thread's queue, the caller's for no window; a window that is not there (or a full queue) fails
 static void post_message(Cpu *c) {
   u32 hwnd = (u32)ARG(0);
   if (hwnd && hwnd != 0xFFFF && !window_of(hwnd)) { SET_LAST_ERROR(1400); RET(0); return; }
-  if (!post(hwnd, (u32)ARG(1), (u32)ARG(2), (u32)ARG(3))) { SET_LAST_ERROR(1816); RET(0); return; }   // ERROR_NOT_ENOUGH_QUOTA
+  if (!queue_message(hwnd ? thread_of(hwnd) : my_thread(c), hwnd, (u32)ARG(1), (u32)ARG(2), (u32)ARG(3), 0)) { SET_LAST_ERROR(1816); RET(0); return; }   // ERROR_NOT_ENOUGH_QUOTA
   RET(1);
 }
 IMP(user32, PostMessageA) { post_message(c); }
 IMP(user32, PostMessageW) { post_message(c); }
-// (thread, message, wParam, lParam): the one queue is the first thread's, whose windows these are; another has none here
+// (thread, message, wParam, lParam): ERROR_INVALID_THREAD_ID for no thread, and for one that has no queue yet
 IMP(user32, PostThreadMessageW) {
-  if ((u32)ARG(0) != rt_main_thread->id) {
-    extern Object *rt_thread_object(u32 id);   // process.c
-    Object *o = rt_thread_object((u32)ARG(0)); static int told;
-    if (o && !o->signaled && !told++) rt_log("user32: PostThreadMessage to thread %u: only the first thread has a message queue here, so message 0x%x is refused", (u32)ARG(0), (u32)ARG(1));
-    SET_LAST_ERROR(1444); RET(0); return;   // ERROR_INVALID_THREAD_ID
+  u32 id = (u32)ARG(0); int has = id == THREAD(c)->id || id == rt_main_thread->id;
+  if (!has && thread_runs(id)) {
+    pthread_mutex_lock(&q_lock); has = queue_of(id, 0) != 0; pthread_mutex_unlock(&q_lock);
+    static int told; if (!has && !told++) rt_log("user32: PostThreadMessage to thread %u, which has no message queue yet (no window, no look for a message): message 0x%x is refused, as on Windows", id, (u32)ARG(1));
   }
-  if (!post(0, (u32)ARG(1), (u32)ARG(2), (u32)ARG(3))) { SET_LAST_ERROR(1816); RET(0); return; }   // ERROR_NOT_ENOUGH_QUOTA
+  if (!has) { SET_LAST_ERROR(1444); RET(0); return; }
+  if (!queue_message(id, 0, (u32)ARG(1), (u32)ARG(2), (u32)ARG(3), 0)) { SET_LAST_ERROR(1816); RET(0); return; }   // ERROR_NOT_ENOUGH_QUOTA
   RET(1);
 }
 IMP(user32, SetTimer) { // (window, id, ms, procedure): the id (a new one for a window of 0)
@@ -513,7 +550,7 @@ IMP(user32, SetTimer) { // (window, id, ms, procedure): the id (a new one for a 
   if (k < 0) for (int i = 0; i < 16; i++) if (!timers[i].used) { k = i; break; }
   if (k < 0) { RET(0); return; }
   if (!hwnd) id = 0x7000 + (u32)k;
-  timers[k] = (Timer){hwnd, id, (u32)ARG(2) ? (u32)ARG(2) : 10, (u32)ARG(3), rt_uptime_us() + 1000ull * ((u32)ARG(2) ? (u32)ARG(2) : 10), 1};
+  timers[k] = (Timer){hwnd, id, (u32)ARG(2) ? (u32)ARG(2) : 10, (u32)ARG(3), rt_uptime_us() + 1000ull * ((u32)ARG(2) ? (u32)ARG(2) : 10), 1, hwnd ? thread_of(hwnd) : my_thread(c)};
   RET(id);
 }
 IMP(user32, KillTimer) { for (int i = 0; i < 16; i++) if (timers[i].used && timers[i].hwnd == (u32)ARG(0) && timers[i].id == (u32)ARG(1)) { timers[i].used = 0; RET(1); return; } RET(0); }
@@ -528,9 +565,9 @@ IMP(user32, TranslateMessage) {
   if (!with) with = 1 | (k[0x2A] || k[0x36] ? 2 : 0) | (k[0x1D] || k[0x9D] ? 4 : 0);   // (a key the app made up)
   u32 ch = input_char_of(scan, with >> 1 & 1, with >> 2 & 1);
   if (!ch) { RET(1); return; }
-  pthread_mutex_lock(&q_lock);
+  pthread_mutex_lock(&q_lock); Queue *q = queue_of(THREAD(c)->id, 1);
   // first in the queue: the character comes before anything posted after the key
-  if (q_tail - q_head < QUEUE) { q_head--; queue[q_head % QUEUE] = (Msg){M32(m), msg == 0x104 ? 0x106u : 0x102u, ch, M32(m + 12), M32(m + 16), cursor_x, cursor_y}; }
+  if (q && q->tail - q->head < QUEUE) { q->head--; q->q[q->head % QUEUE] = (Msg){M32(m), msg == 0x104 ? 0x106u : 0x102u, ch, M32(m + 12), M32(m + 16), cursor_x, cursor_y}; }
   pthread_mutex_unlock(&q_lock);
   RET(1);
 }
@@ -634,6 +671,7 @@ static void map_key(Cpu *c) {
 }
 IMP(user32, MapVirtualKeyA) { map_key(c); }
 IMP(user32, MapVirtualKeyW) { map_key(c); }
+IMP(user32, MapVirtualKeyExW) { map_key(c); }   // (code, type, layout): there is one layout
 // (key): bit 15 while the key (or mouse button) is down now; bit 0 (pressed since the last call) is not kept
 IMP(user32, GetAsyncKeyState) {
   pump_input(); u32 vk = (u32)ARG(0) & 0xFF;
@@ -755,6 +793,20 @@ IMP(user32, PtInRect) { // (RECT *, POINT by value)
   u64 r = ARG(0); s32 x = (s32)ARG(1), y = (s32)ARG(2); RET(r && x >= (s32)M32(r) && x < (s32)M32(r + 8) && y >= (s32)M32(r + 4) && y < (s32)M32(r + 12));
 }
 IMP(user32, IsRectEmpty) { u64 r = ARG(0); RET(!r || (s32)M32(r + 8) <= (s32)M32(r) || (s32)M32(r + 12) <= (s32)M32(r + 4)); }
+// (window, 0 or the desktop for the top-level ones; procedure, data): each child (WS_CHILD, which an owned window is not), then the
+// children it has, until the procedure says 0
+static u32 children(u32 of, u32 *list, u32 n) {
+  for (unsigned i = 0; i < window_count && n < 16; i++) if (windows[i].alive && (windows[i].style & 0x40000000 ? windows[i].parent : 0) == of) { u32 h = list[n++] = windows[i].hwnd; if (of) n = children(h, list, n); }
+  return n;
+}
+IMP(user32, EnumChildWindows) {
+  u32 of = (u32)ARG(0), list[16]; u64 proc = ARG(1), data = ARG(2); if (of == DESKTOP_HWND) of = 0;
+  if (of && !window_of(of)) { SET_LAST_ERROR(1400); RET(0); return; }
+  u32 n = children(of, list, 0);
+  for (u32 i = 0; i < n; i++) if (window_of(list[i]) && !(u32)rt_guest_call(c, proc, list[i], data, 0, 0)) break;
+  RET(1);
+}
+IMP(user32, UpdateLayeredWindow) { if (!window_of(ARG(0))) { SET_LAST_ERROR(1400); RET(0); return; } RET(1); }   // a splash picture's window: the page shows only what a graphics API presents
 IMP(user32, SetRect) { if (!ARG(0)) { RET(0); return; } put_rect(ARG(0), (s32)ARG(1), (s32)ARG(2), (s32)ARG(3), (s32)ARG(4)); RET(1); }
 // ---- hooks and hot keys: kept, never called (no other program's input passes through this one) ----
 IMP(user32, SetWindowsHookExA) { static u32 next = 0x00050000; RET(next += 4); }
@@ -796,12 +848,14 @@ IMP(user32, EnumDisplaySettingsW) {
   RET(1);
 }
 // (device, DEVMODEW * or 0 for the registry's mode, window, flags: CDS_TEST 2 only asks, parameter): DISP_CHANGE_SUCCESSFUL
-IMP(user32, ChangeDisplaySettingsExW) {
-  u64 d = ARG(1); if ((u32)ARG(3) & 2) { RET(0); return; }
+static void change_mode_w(u64 d, u32 flags) {
+  if (flags & 2) return;
   s32 w = 1024, h = 768; if (d) { u32 f = M32(d + 72); w = f & 0x80000 ? (s32)M32(d + 172) : SCREEN_W; h = f & 0x100000 ? (s32)M32(d + 176) : SCREEN_H; }
   SCREEN_W = w; SCREEN_H = h; if (rt_trace) rt_log("display mode %dx%d", SCREEN_W, SCREEN_H);
-  RET(0);
 }
+IMP(user32, ChangeDisplaySettingsExW) { change_mode_w(ARG(1), (u32)ARG(3)); RET(0); }
+IMP(user32, ChangeDisplaySettingsW) { change_mode_w(ARG(0), (u32)ARG(1)); RET(0); }   // (DEVMODEW * or 0, flags)
+IMP(user32, EnumDisplaySettingsExW) { imp_user32_EnumDisplaySettingsW(c); }
 // ---- the one monitor, whose handle Direct3D 9 gives too (IDirect3D9::GetAdapterMonitor) ----
 enum { HMONITOR1 = 0x00010001 };
 // (dc, clip rectangle, procedure (monitor, dc, RECT *, value), value): the procedure is called once
