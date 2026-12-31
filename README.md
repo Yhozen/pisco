@@ -44,7 +44,7 @@ These have run by scripts only, most of them without a graphics card, so their s
 | [Crimsonland](docs/crimsonland.md) (2014) | Direct3D 11 | its first quest, to the end |
 | [Shadow Warrior Classic Redux](docs/shadow-warrior.md) (2013) | OpenGL | the first levels of both episodes, with its owner's Steam |
 | [Hammerwatch](docs/hammerwatch.md) (2013) | .NET Framework, OpenGL | its menus and first floor |
-| [Super Meat Boy](docs/super-meat-boy.md) (2010) | Direct3D 9, shader model 3 | its first level, to the end; the save is kept |
+| [Super Meat Boy](docs/super-meat-boy.md) (2010) | Direct3D 9, shader model 3 | its first level, to the end, by a script; the save is kept |
 | [VVVVVV](docs/vvvvvv.md) (2010) | SDL 2, Direct3D 9 | the intro and its first rooms, a save and a load |
 | [Medal of Honor: Allied Assault's demo](docs/mohaa.md) (2001) | OpenGL | its menus and its level |
 | [Thief Gold](docs/thief-gold.md) (1999) | Direct3D 6 | into its first mission |

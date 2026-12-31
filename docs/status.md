@@ -471,8 +471,9 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
 
 Built from the folder Steam installed and two of Microsoft's cabinets ([super-meat-boy.md](super-meat-boy.md)). It brought
 Direct3D 9's shader model 3, XAudio2 2.7 with ADPCM, the display's modes, and registered waits and timer queues. Scripted
-keys play level 1-1 to its end in strict mode, and its save is read back at the next start. Still to do: played by hand on
-a real GPU, a real gamepad, and a comparison with Wine.
+keys play level 1-1 to its end in strict mode, and its save is read back at the next start. On an RTX
+5080 Laptop it draws 60 frames a second, there too with the first level played by keys. Still to do: played by a person, a
+real gamepad, and a comparison with Wine.
 
 ### Shadow Warrior Classic Redux (2013), a game that asks Steam
 

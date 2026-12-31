@@ -4,8 +4,8 @@ title: Super Meat Boy, from your own copy, through its first level
 
 A recipe for Super Meat Boy (2010, the 32-bit Windows version), which builds from the folder Steam installed and two cabinets
 of Microsoft's DirectX redistributable. Scripted keys take it from the start through its scenes and menus, play level 1-1 to
-its end and go on to 1-2, with nothing left unanswered. Its save is there at the next start. It was not played by hand yet,
-nor on a real GPU, and nothing is compared with Wine.
+its end and go on to 1-2, with nothing left unanswered. Its save is there at the next start. On an RTX 5080 Laptop it draws
+60 frames a second. No person has played it yet, and nothing is compared with Wine.
 
 What the runtime for 32-bit Windows gained:
 

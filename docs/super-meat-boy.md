@@ -7,7 +7,8 @@ code, logs and pictures stay outside the repository: this page holds names, coun
 Where it stands: its code builds from the folder Steam installed, and it runs in Node and in Chrome. A session of
 scripted keys goes from the start through its scenes, the title, the menus and the level select, plays level 1-1 to its
 end, and goes on to 1-2, in strict mode with nothing left unanswered. The game writes its save, and reads it back when it is
-started again. **Nobody has played it by hand yet, nor on a real GPU, and nothing is compared with Wine or Windows.**
+started again. On a graphics card it draws its 60 frames a second. **No person has played
+it yet, and nothing is compared with Wine or Windows.**
 
 ## The files
 
@@ -23,7 +24,7 @@ redistributable of June 2010, which the recipe pins. They are lifted with the ga
 | | |
 |---|---|
 | Lifted | the exe, `steam_api.dll`, `d3dx9_43.dll`, `D3DCompiler_43.dll` |
-| Imports | 446, of which 46 are not implemented (none was called in the runs below) |
+| Imports | 446, of which 43 are not implemented (none was called in the runs below) |
 | `app.wasm` | 36 MB; about 14 minutes on 4 cores the first time |
 | Libraries | `d3d9`, `dinput8`, `xaudio2` |
 | Steam | `steam_api.dll` runs as it is and finds no Steam, as on a PC where Steam is not running; the game goes on without achievements or leaderboards |
@@ -89,9 +90,14 @@ was played and saved all the same: the save is the surer sign.) No step of `test
 | Node, null GPU, the whole session, strict | 13,284 frames, 2,113,942 draws in 35,443 passes (the draws of the loading screens differ from run to run), 21 shaders, 24 pipelines, 0 records inconsistent |
 | Node, null GPU, the host's clock, 15 s in level 1-1 | 900 frames, 60.0 a second; one core busy |
 | Node's memory | 2.5 GB at most |
+| Windows' Chrome on an RTX 5080 Laptop, 1280x720, strict, the real clock (2026-12-31) | 59.9 frames a second over 33 s of level 1-1, its replay and the start of 1-2, no WebGPU error, no draw left out; the title 1 to 2 minutes after the page was opened |
 | headless Chrome on SwiftShader | 3 to 16 frames a second; from the start to the end of level 1-1 with a stand-in gamepad for the menus and the walking and keys for the jumps, its save written, and read back at the next start; 1,443,429 draws, none skipped, no WebGPU error |
 
 Its 24 pipelines are made while it loads: `pipelines.txt`.
+
+The run on the graphics card was made by keys sent from outside the page (`tools/steer.mjs`), menus included, each picture
+looked at: 1-1 played to its goal, 1-2 begun and its walls climbed. After 1-1 the page was loaded anew: the chapter then said
+2 % where it had said 0 %, and the level list had the level's time.
 
 ## Not there
 
