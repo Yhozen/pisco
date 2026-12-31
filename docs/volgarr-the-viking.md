@@ -28,7 +28,7 @@ files (568 PNG, 388 WAV, 94 maps, 20 Ogg Vorbis, 8 text, 1 XML), each byte XORed
 
 | | |
 |---|---|
-| Lifted | the exe and, as a DLL the game loads itself, `SDL2.dll`; no instruction of the exe's 450,591 distinct ones is refused. `steam_api.dll` is not run ([below](#steam)) |
+| Lifted | the exe and, as a DLL the game loads itself, `SDL2.dll`; no instruction of the exe's 450,575 distinct ones is refused. `steam_api.dll` is not run ([below](#steam)) |
 | Imports | 415 (those of `steam_api.dll`, which is not run, are not counted), 4 not implemented ([below](#what-it-asked-for)) |
 | `app.wasm` | 15 MB; 3 and a half minutes on 4 cores the first time |
 | Libraries | `opengl32`, `d3d9`, `dinput8` (for `dinput.dll`), `dsound`, `steam` |
