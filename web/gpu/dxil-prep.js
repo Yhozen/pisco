@@ -401,14 +401,14 @@ function asParameters(code, same, head, functions) {
 }
 
 // WebGPU's bindings are below 1,000, and those of a pixel shader's own go up by 500 (backend.js). dxil2spv puts register r of space s at r + 100 s, and
-// Unreal Engine has samplers in space 1000: a register whose binding would be 1,000 or more goes where space 4's are, or to the next place there that
-// is free. One of space 5 to 9 stays (backend.js ownPlace)
+// Unreal Engine has samplers in space 1000: a register whose binding would be 1,000 or more, in a pixel shader 500 or more, goes where space 4's are, or to
+// the next place there that is free
 export function smallPlaces(m, info) {
-  const sets = new Map(m.insts.filter((i) => opOf(i) === OP.Decorate && i[2] === DEC.DescriptorSet).map((i) => [i[1], i[3]])), at = m.insts.filter((i) => opOf(i) === OP.Decorate && i[2] === DEC.Binding && sets.get(i[1]) < 4), taken = new Map();
-  if (!at.some((i) => i[3] >= 1000) || m.insts.some((i) => opOf(i) === OP.Capability && i[1] === 4472)) return;   // (rays: the native host's alone, with places of their own)
-  const places = (set) => taken.get(set) ?? taken.set(set, new Map(at.filter((i) => sets.get(i[1]) === set && i[3] < 1000).map((i) => [i[3], i[3]]))).get(set);   // (of a set: what has each place)
+  const end = info.stage === 'pixel' ? 500 : 1000, sets = new Map(m.insts.filter((i) => opOf(i) === OP.Decorate && i[2] === DEC.DescriptorSet).map((i) => [i[1], i[3]])), at = m.insts.filter((i) => opOf(i) === OP.Decorate && i[2] === DEC.Binding && sets.get(i[1]) < 4), taken = new Map();
+  if (!at.some((i) => i[3] >= end) || m.insts.some((i) => opOf(i) === OP.Capability && i[1] === 4472)) return;   // (rays: the native host's alone, with places of their own)
+  const places = (set) => taken.get(set) ?? taken.set(set, new Map(at.filter((i) => sets.get(i[1]) === set && i[3] < end).map((i) => [i[3], i[3]]))).get(set);   // (of a set: what has each place)
   const small = (set, b) => {
-    if (b < 1000) return b; const l = places(set);
+    if (b < end) return b; const l = places(set);
     for (let n = 0; n < 100; n++) { const p = 400 + (b + n) % 100; if (!l.has(p) || l.get(p) === b) { l.set(p, b); return p; } }
     throw new Error(`no place for binding ${b} of set ${set}`);
   };

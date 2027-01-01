@@ -179,8 +179,8 @@ for (const [name, lines] of [['before', ['fn u0_load(p: vec3<u32>) -> vec4<u64> 
   const r = texelsOnTexture(code, info, { small: true, large: true }); return /texture_storage_2d<r64uint, atomic>/.test(r.code) && /textureAtomicMax/.test(r.code) && !/atomicLoad|array</.test(r.code) && r.info.resources[0].words64 ? null : `it stays in a buffer: ${r.code}`;
 }]);
 cases.push(['rows-vulkan', () => { const r = forBrowser('@compute @workgroup_size(1, 1, 1)\nfn main(@builtin(global_invocation_id) a: vec3<u32>) {\n    run(a);\n}\n', { stage: 'compute', spirv: true, resources: [] }); return !/num_workgroups/.test(r.code) && r.info.rows === undefined ? null : 'a Vulkan shader has rows'; }]);
-for (const [name, given, want] of [['stay', [500, 600, 405], [500, 600, 405]], ['far', [100002, 3], [402, 3]], ['taken', [100002, 402, 200002], [403, 402, 404]], ['both', [500, 100000], [500, 400]]]) cases.push([`places-${name}`, () => {
-  const info = { resources: given.map((b) => ({ group: 2, binding: b })) }, insts = given.flatMap((b, i) => [[(4 << 16) | 71, i + 1, 34, 2], [(4 << 16) | 71, i + 1, 33, b]]).concat([[(4 << 16) | 71, 9, 34, 1], [(4 << 16) | 71, 9, 33, 402]]);
+for (const [name, given, want] of [['stay', [500, 600, 405], [500, 600, 405]], ['pixel', [500, 600, 405, 3], [400, 401, 405, 3]], ['pixel-far', [499, 100002], [499, 402]], ['far', [100002, 3], [402, 3]], ['taken', [100002, 402, 200002], [403, 402, 404]], ['both', [500, 100000], [500, 400]]]) cases.push([`places-${name}`, () => {
+  const info = { stage: name.startsWith('pixel') ? 'pixel' : 'vertex', resources: given.map((b) => ({ group: 2, binding: b })) }, insts = given.flatMap((b, i) => [[(4 << 16) | 71, i + 1, 34, 2], [(4 << 16) | 71, i + 1, 33, b]]).concat([[(4 << 16) | 71, 9, 34, 1], [(4 << 16) | 71, 9, 33, 402]]);
   smallPlaces({ insts }, info); const got = insts.filter((i) => i[2] === 33 && i[1] < 9).map((i) => i[3]), said = info.resources.map((r) => r.binding);
   return `${got}` === `${want}` && `${said}` === `${want}` ? null : `${got} and ${said}, not ${want}`;
 }]);

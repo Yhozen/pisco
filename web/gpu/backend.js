@@ -272,10 +272,10 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const probe = passProbe ? makePassProbe(passProbe, { device, log }) : null, viewOf = new WeakMap(); // (?passprobe: probe.js)
   let scan = floatScan ? makeFloatScan(floatScan, { device, log }) : takeApart?.({ device, log }) ?? null;   // (?floatscan: floatscan.js; or asked for from the console)
   // (the first 20, then each other first line once: a later kind of error is not hidden behind an early one's repeats)
-  let errorKinds = 0;
+  let errorKinds = 0, refusedOnce = false;
   const refused = (m) => { errors.count++; const k = 'a bind group was refused'; errors.kinds[k] = (errors.kinds[k] ?? 0) + 1; log(m); };
   device.onuncapturederror = (e) => {
-    if (/\bSubmit\b|CommandBuffer/.test(e.error.message)) joined.apart();
+    if (!refusedOnce && /\bSubmit\b|CommandBuffer/.test(e.error.message)) { refusedOnce = true; joined.apart(); if (!device.queue.writeBuffers) log('gpu: a submit was refused: from here on each list goes alone'); }
     const m = e.error.message, k = m.split('\n')[0].replace(/\d+/g, '#'), known = k in errors.kinds;
     if (errors.count++ < 20 || (!known && errorKinds < 50)) log(`gpu: WebGPU error: ${m}`);
     if (known || errorKinds++ < 50) errors.kinds[k] = (errors.kinds[k] ?? 0) + 1;

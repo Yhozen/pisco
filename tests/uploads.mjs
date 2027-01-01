@@ -92,7 +92,7 @@ const src = new SharedArrayBuffer(1 << 16), bytes = new Uint8Array(src); for (le
 { // from the first submit that is refused each list goes alone: what is held goes, and nothing waits after
   const d = madeUp(); d.createTexture = () => ({ destroy() {} }); const sent = []; d.queue.submit = (l) => sent.push(l.length); const j = joinedSubmits(d, 8);
   for (let i = 0; i < 3; i++) d.queue.submit([i]); check(sent.length === 0 && j.holds(), 'joined: three lists wait'); j.apart(); d.queue.submit([3]); d.queue.submit([4]);
-  check(`${sent}` === '3,1,1' && !j.holds(), `joined, apart: ${sent}`);
+  check(`${sent}` === '1,1,1,1,1' && !j.holds(), `joined, apart: ${sent}`);
 }
 { // the usual frame: nothing waits for a part, two are enough where the GPU is a frame behind
   const d = madeUp(), up = uploads({ device: d, after: 0, part: 16384 }), b = d.createBuffer({ size: 32768, usage: 8 });

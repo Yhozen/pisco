@@ -22,5 +22,5 @@ export function joinedSubmits(device, most) {
     return b;
   };
   const tex = device.createTexture.bind(device); device.createTexture = (d) => { const t = tex(d), x = t.destroy.bind(t); t.destroy = () => { send('destroy'); x(); }; return t; };
-  return { stats, send, apart() { send('apart'); most = 1; }, first(f) { before = f; }, holds: () => held.length > 0, later(f, going = false) { if (going || held.length) after.push(f); else f(); } };
+  return { stats, send, apart() { most = 1; const l = held; held = []; before?.(); for (const c of l) submit([c]); const t = after; after = []; for (const f of t) f(); }, first(f) { before = f; }, holds: () => held.length > 0, later(f, going = false) { if (going || held.length) after.push(f); else f(); } };
 }

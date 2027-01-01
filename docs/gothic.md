@@ -366,7 +366,7 @@ The same path runs in Chrome too, Nanite with it, and is being worked on. The ca
 Compare speeds only with the same record of pipelines (below), and one run right after the other.
 
 **Without Nanite** (`without=atomic-vec2u-min-max` in the page's address, or a graphics card that lacks that atomic) the engine draws its simple meshes: 28.4 and 28.7 frames a
-second, and the first view is 6.0 and 6.8 % a cell from the real game's. Two runs, one view.
+second in the first view, 26 to 36 in others, and three views are 6.0 to 7.7 % a cell from the real game's. Its first visit translates some 2,800 shaders, and is slow until then.
 
 **The pictures against the real game's**, in Chrome 161, the camera turned by a script until the view lies over the real one:
 
