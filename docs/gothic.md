@@ -362,12 +362,28 @@ The same path runs in Chrome too, Nanite with it, and is being worked on. The ca
 | the native host | 28.9 |
 | the real game | 44.7 to 45.2 |
 
-The pictures look right, and no draw or dispatch is left out. They have not been compared cell by cell with the real game's yet.
+The speed moves with the PC's state: the same code gave 20.6 in the evening and 19.2 in the night after.
+
+**The pictures against the real game's**, in Chrome 161, the camera turned by a script until the view lies over the real one:
+
+| preset | views | a cell differs by |
+|---|---|---|
+| "Gothic" | 6 | 4.7, 4.9, 5.8, 3.0, 4.9 and 10.4 % |
+| "High" | 5 | 3.0, 5.8, 8.5, 3.2 and 5.6 % |
+| "Alkimia Overdose" | the first only | 2.3 % |
+
+"Gothic" and "High" were taken before the last change below, and the first three views of "Gothic" that lined up after it gave 2.7, 6.9 and 8.6 %. The light of the
+camp moves with time, in the real game too: two of its own recordings at "Alkimia Overdose" are 10.4 % apart. "High" had 22.6 frames a second and "Alkimia Overdose" 8.7.
+
+**Memory.** Chrome's processes take 27.5 GB at "Gothic", and 4.3 of the PC's 32 GB stay free. Why so much is not known yet.
 
 **What a browser needed besides:**
 
 - **Nanite's 64-bit atomic** is WebGPU's `atomic-vec2u-min-max`, on a buffer. Numbers of 64 bits are pairs of 32, and a texture that shaders write so
   stays in a buffer of words, copied back when it is next used as a texture.
+- **More than 65,535 groups in a row**, which a browser leaves out without a word. They are put in rows (`inRows` in `web/gpu/dxil-device.js`). Lumen's rays at
+  "Alkimia Overdose" are 199,556 and 313,456 groups, of shaders that were not put in rows at first: the camp was dark but for its torches, 57.9 % a cell
+  from the real one. A shader that cannot have rows is named in the log when it is asked for too many.
 - **The shaders are translated in the page**, by dxil-spirv and naga as WebAssembly (`tools/build-dxil-wasm.sh`, `web/gpu/dxil-wasm.js`). On 3,329 shaders they
   say what the native host's say, byte for byte (`tests/dxil-wasm.mjs <folder>`). A first start translates 3,830 of them and is slow in the camp, some 3
   frames a second, until they are made; the next start translates none.
