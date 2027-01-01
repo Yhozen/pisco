@@ -249,10 +249,50 @@ _Static_assert(sizeof rt_calls[0] == 8 && __atomic_always_lock_free(8, 0), "an e
 #ifdef RT_LATE_LIFT
 // Code the program made as it runs (LATE=1, tools/late-lift.sh): the host translates what is at t now and gives back
 // its function's slot in the table, or 0. The translation's data and stack are in rt_late_area.
-__attribute__((import_module("host"), import_name("late_lift"))) u32 host_late_lift(u32 t);
-u8 rt_late_area[8 << 20] __attribute__((aligned(65536)));
+__attribute__((import_module("host"), import_name("late_lift"))) u32 host_late_lift(u32 t, u32 base, u32 size);
+u8 rt_late_area[16 << 20] __attribute__((aligned(65536)));
+#endif
+#ifdef RT_INTERP
+#include "rt.h"
+void interp_load(const u32 *r, u32 fs, u32 ip); int interp_run(u32 *r, u32 *ip, u32 lo, u32 hi, u32 ret, u32 sp0); int interp_exception(void);
+extern u64 interp_count;
+// how many different byte values dominate the first MiB of code: a count, and nothing of what is there
+static void rt_randomness(void) {
+  static u32 h[256]; __builtin_memset(h, 0, sizeof h);
+  for (u32 a = 0x401000; a < 0x501000; a++) h[M8(a)]++;
+  rt_log("first MiB of code: %u int3 bytes, %u zero bytes of 1048576", h[0xCC], h[0]);
+}
+// SW_INTERP=<dll>: that module's code is interpreted; what it calls outside itself runs as ever
+static int rt_interpret(Cpu *c, u32 t) {
+  static const ModuleDef *m; static int looked;
+  if (!looked) { const char *e = getenv("SW_INTERP"); if (e && *e) { m = rt_module_named(e); looked = m != 0; } }
+  if (!m || t - (u32)m->base >= (u32)m->size) return 0;
+  u32 ret = M32(R[RSP]), sp0 = (u32)R[RSP], ip = t, r[8];
+  for (;;) {
+    for (int i = 0; i < 8; i++) r[i] = (u32)R[i];
+    interp_load(r, (u32)c->fs_base, ip);
+    int bad = interp_run(r, &ip, (u32)m->base, (u32)m->base + (u32)m->size, ret, sp0);
+    for (int i = 0; i < 8; i++) R[i] = r[i];
+    if (bad) rt_fatal("interpreter: exception %d at 0x%x after %llu instructions", interp_exception(), ip, interp_count);
+    if (ip == ret && (u32)R[RSP] > sp0) break;
+    u32 back = M32(R[RSP]);
+    static int told; if (rt_trace && told++ < 200) { const char *n = rt_import_name(ip); rt_log("interp: out to %s 0x%x, back to 0x%x (%llu instructions)", n ? n : "code", ip, back, interp_count); }
+    const char *n = rt_import_name(ip);
+    if (n && __builtin_strstr(n, "MessageBox")) {
+      u32 sp = (u32)R[RSP]; int wide = n[__builtin_strlen(n) - 1] == 'W';
+      for (int k = 2; k <= 3; k++) { u32 p = M32(sp + 4 * k); char b[400]; int i = 0; for (; p && i < 399; i++) { u32 ch = wide ? M16(p + 2 * i) : M8(p + i); if (!ch) break; b[i] = ch < 128 ? (char)ch : '?'; } b[i] = 0; rt_log("MessageBox %s: %s", k == 2 ? "says" : "title", b); }
+    }
+    rt_call(c, ip);
+    ip = back;
+  }
+  static int said; if (said++ < 20) { rt_log("interp: 0x%x returned after %llu instructions in all", t, interp_count); rt_randomness(); }
+  return 1;
+}
 #endif
 void rt_dispatch(Cpu *c, u64 t) {
+#ifdef RT_INTERP
+  if (rt_interpret(c, (u32)t)) return;
+#endif
   if (rt_call_found(c, t)) return;
   int i = rt_fn_index(t);
   if (i >= 0) { if (!(t >> 32)) __atomic_store_n(RT_CALL_ENTRY(t), (u64)(uptr)fn_ptrs[i] << 32 | (u32)t, __ATOMIC_RELAXED); fn_ptrs[i](c); return; }
@@ -261,7 +301,9 @@ void rt_dispatch(Cpu *c, u64 t) {
   if (dos_call_made(c, (u32)t)) return;
 #endif
 #ifdef RT_LATE_LIFT
-  { u32 k = host_late_lift((u32)t); if (k) { ((void (*)(Cpu *))(uptr)k)(c); return; } }
+  { const ModuleDef *m = rt_module_of(t);   // outside any image: the 64 KiB block it is in, and the next
+    u32 k = host_late_lift((u32)t, m ? (u32)m->base : (u32)t & ~0xFFFFu, m ? (u32)m->size : 0x20000);
+    if (k) { __atomic_store_n(RT_CALL_ENTRY(t), (u64)k << 32 | (u32)t, __ATOMIC_RELAXED); ((void (*)(Cpu *))(uptr)k)(c); return; } }
 #endif
 #if GUEST_BITS == 32 && defined(__wasm__)
   // what is there (code the program made or loaded, or a pointer gone wrong) and the registers, to tell which

@@ -343,33 +343,40 @@ if (isMainThread) {
   const systemDlls = new Map();
   // Code the program made as it ran (a LATE=1 build, rt/core.c): what is in memory at `t` now is translated and loaded
   // into this instance. The translation is of this run's memory and is deleted as soon as it is loaded
-  let lates = 0;
-  const lateLift = (t) => {
-    t >>>= 0;
-    const image = process.env.SW_LATE_EXE, out = process.env.SW_LATE_OUT, exe = fs.readFileSync(image);
-    const pe = exe.readUInt32LE(0x3c), n = exe.readUInt16LE(pe + 6), opt = exe.readUInt16LE(pe + 20), base = exe.readUInt32LE(pe + 52);
-    let found = false;
-    for (let i = 0; i < n; i++) {
-      const o = pe + 24 + opt + 40 * i, size = exe.readUInt32LE(o + 8), va = base + exe.readUInt32LE(o + 12), raw = exe.readUInt32LE(o + 16), at = exe.readUInt32LE(o + 20);
-      if (t < va || t >= va + Math.max(size, raw)) continue;
-      new Uint8Array(memory.buffer, va, raw).forEach((b, k) => { exe[at + k] = b; }); found = true;
-    }
-    if (!found) return 0;
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pisco-late-'));
+  const lates = [], slots = new Map();
+  Error.stackTraceLimit = 200;
+  // SW_ENTROPY=<hex>,<length hex>: how random that memory is, and nothing of what is in it
+  const entropy = () => { const [at, n] = process.env.SW_ENTROPY.split(',').map((x) => parseInt(x, 16)), c = new Uint32Array(256), m = new Uint8Array(memory.buffer, at, n);
+    for (let i = 0; i < n; i++) c[m[i]]++; return -c.reduce((h, v) => (v ? h + (v / n) * Math.log2(v / n) : h), 0); };
+  // a PE of one section that is what the guest's memory holds at [base, base+size) now, entry at t: what the lifter reads
+  const snapshot = (base, size, t) => {
+    const raw = size - 0x1000, f = Buffer.alloc(0x400 + raw), w = (o, v) => f.writeUInt32LE(v >>> 0, o), h = (o, v) => f.writeUInt16LE(v, o), pe = 0x80, o = pe + 24;
+    h(0, 0x5a4d); w(0x3c, pe); w(pe, 0x4550); h(pe + 4, 0x14c); h(pe + 6, 1); h(pe + 20, 0xe0); h(pe + 22, 0x103);
+    h(o, 0x10b); w(o + 16, t - base); w(o + 28, base); w(o + 32, 0x1000); w(o + 36, 0x200); h(o + 40, 6); h(o + 48, 6); w(o + 56, size); w(o + 60, 0x400); h(o + 68, 3); w(o + 92, 16);
+    const s = o + 0xe0; f.write('.late', s); w(s + 8, raw); w(s + 12, 0x1000); w(s + 16, raw); w(s + 20, 0x400); w(s + 36, 0xe0000020);
+    f.set(new Uint8Array(memory.buffer, base + 0x1000, raw), 0x400);
+    return f;
+  };
+  const lateLift = (t, base, size) => {
+    t >>>= 0; base >>>= 0; size >>>= 0;
+    const name = `f_${t.toString(16)}`, tbl = instance.exports.__indirect_function_table;
+    const add = (f) => { const k = tbl.grow(1); tbl.set(k, f); slots.set(t, k); return k; };
+    if (slots.has(t)) return slots.get(t);
+    const had = lates.find((l) => l[name]); if (had) return add(had[name]);
+    if (lates.length === 64 || t < base + 0x1000 || base + size > memory.buffer.byteLength) return 0;
+    if (process.env.SW_ENTROPY) console.error(`pisco: at the miss of 0x${t.toString(16)}: entropy ${entropy().toFixed(2)} in ${process.env.SW_ENTROPY}`);
+    // in RAM alone (/dev/shm), and gone once loaded: what is translated may be what a program only has decrypted in memory
+    const tmp = fs.mkdtempSync('/dev/shm/pisco-late-');
     try {
-      const snap = path.join(tmp, path.basename(image)), mod = path.join(tmp, 'late.wasm'), t0 = performance.now();
-      fs.writeFileSync(snap, exe);
-      // each translation has 1 MiB of rt_late_area and 4096 slots of the table to itself
-      if (lates === 8) return 0;
-      const area = Number(instance.exports.rt_late_area.value) + (lates++ << 20), tbl = instance.exports.__indirect_function_table, tb = tbl.grow(4096);
-      execFileSync(fileURLToPath(new URL('../tools/late-lift.sh', import.meta.url)), [out, snap, t.toString(16), String(area), mod, String(tb)], { stdio: ['ignore', 'inherit', 'inherit'] });
-      const m = new WebAssembly.Module(fs.readFileSync(mod));
-      const late = new WebAssembly.Instance(m, { env: { ...instance.exports, memory } });   // (its table is the app's own: __indirect_function_table)
-      const k = tbl.grow(1);
-      tbl.set(k, late.exports[`f_${t.toString(16)}`]);
-      console.error(`pisco: translated the code at 0x${t.toString(16)} at run time (${Math.round(performance.now() - t0)} ms)`);
-      return k;
-    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+      const snap = path.join(tmp, 'late.exe'), mod = path.join(tmp, 'late.wasm'), t0 = performance.now();
+      fs.writeFileSync(snap, snapshot(base, size, t));
+      const area = Number(instance.exports.rt_late_area.value) + (lates.length << 18), tb = tbl.grow(8192);
+      execFileSync(fileURLToPath(new URL('../tools/late-lift.sh', import.meta.url)), [process.env.SW_LATE_OUT, snap, t.toString(16), String(area), mod, String(tb)], { stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, TMPDIR: tmp } });
+      const late = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(mod)), { env: { ...instance.exports, memory } });
+      lates.push(late.exports);
+      writeOut(2, `pisco: translated the code at 0x${t.toString(16)} at run time (${Math.round(performance.now() - t0)} ms)\n`);
+      return add(late.exports[name]);
+    } catch (e) { writeOut(2, `pisco: no translation of 0x${t.toString(16)}: ${String(e.message).split('\n')[0]}\n`); return 0; } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   };
   const host = {
     late_lift: lateLift,
@@ -474,7 +481,8 @@ if (isMainThread) {
     else if (tid === 0) { instance.exports._start(); exit(0); }
     else { instance.exports.wasi_thread_start(tid, data.start); GPU_OPEN.close(); ws?.close(); }   // (an open channel keeps the ended thread's worker, some 10 to 40 MB)
   } catch (e) {
-    writeOut(2, String(e.stack || e) + "\n");   // (synchronously: a worker's console is flushed by the main thread, maybe too late)
+    writeOut(2, String(e.stack || e) + "\n");
+    if (process.env.SW_ENTROPY) writeOut(2, `pisco: at the stop: entropy ${entropy().toFixed(2)} in ${process.env.SW_ENTROPY}\n`);   // (synchronously: a worker's console is flushed by the main thread, maybe too late)
     const at = instance.exports.rt_last_pc; // lifted with --trace-pc: the guest block last entered
     if (at) { const pc = new Uint32Array(memory.buffer, Number(at.value), 1)[0]; writeOut(2, `pisco: the last guest block entered: 0x${pc.toString(16)}\n`); }
     const ring = instance.exports.rt_pc_ring; // and the 24 before it

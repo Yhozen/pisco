@@ -379,3 +379,55 @@ IMP(kernel32, FatalAppExitA) { rt_fatal("FatalAppExit: %s", ARG(1) ? GSTR(ARG(1)
 // ---- named pipes: there is no other process to talk to, so none is made ----
 // (name, open mode, pipe mode, instances, out size, in size, timeout, security): INVALID_HANDLE_VALUE, ERROR_NOT_SUPPORTED
 IMP(kernel32, CreateNamedPipeA) { SET_LAST_ERROR(50); RET(0xFFFFFFFFu); }
+
+// ---- toolhelp (spike): what is really there, this one process and the modules it has loaded ----
+static u32 th_next[2];
+static int th_module(Cpu *c, u32 e) {
+  unsigned k = th_next[0];
+  while (k < rt_module_count && !rt_module_loaded(&rt_modules[k])) k++;
+  if (k >= rt_module_count) { SET_LAST_ERROR(18); return 0; }
+  const ModuleDef *m = &rt_modules[k]; th_next[0] = k + 1;
+  u32 size = M32(e); if (size < 548) { SET_LAST_ERROR(24); return 0; }
+  M32(e + 4) = 1; M32(e + 8) = 4; M32(e + 12) = 1; M32(e + 16) = 1; M32(e + 20) = (u32)m->base; M32(e + 24) = (u32)m->size; M32(e + 28) = (u32)m->base;
+  char path[260]; snprintf(path, sizeof path, "C:\\Game\\%s", m->name);
+  u32 i; for (i = 0; m->name[i] && i < 255; i++) M8(e + 32 + i) = (u8)m->name[i]; M8(e + 32 + i) = 0;
+  for (i = 0; path[i] && i < 259; i++) M8(e + 288 + i) = (u8)path[i]; M8(e + 288 + i) = 0;
+  return 1;
+}
+static int th_process(Cpu *c, u32 e) {
+  if (th_next[1]++) { SET_LAST_ERROR(18); return 0; }
+  M32(e + 4) = 0; M32(e + 8) = 4; M32(e + 12) = 0; M32(e + 16) = 0; M32(e + 20) = 1; M32(e + 24) = 0; M32(e + 28) = 8; M32(e + 32) = 0;
+  const char *n = rt_modules[0].name; u32 i; for (i = 0; n[i] && i < 259; i++) M8(e + 36 + i) = (u8)n[i]; M8(e + 36 + i) = 0;
+  return 1;
+}
+IMP(kernel32, CreateToolhelp32Snapshot) { th_next[0] = th_next[1] = 0; rt_log("CreateToolhelp32Snapshot flags 0x%x", (u32)ARG(0)); RET(0x7F540000u); }
+IMP(kernel32, Module32First) { th_next[0] = 0; RET(th_module(c, (u32)ARG(1))); }
+IMP(kernel32, Module32Next) { RET(th_module(c, (u32)ARG(1))); }
+IMP(kernel32, Process32First) { th_next[1] = 0; RET(th_process(c, (u32)ARG(1))); }
+IMP(kernel32, Process32Next) { RET(th_process(c, (u32)ARG(1))); }
+static void th_wide(u32 at, const char *s, u32 n) { u32 i; for (i = 0; s[i] && i + 1 < n; i++) M16(at + 2 * i) = (u8)s[i]; M16(at + 2 * i) = 0; }
+static int th_module_w(Cpu *c, u32 e) {
+  unsigned k = th_next[0];
+  while (k < rt_module_count && !rt_module_loaded(&rt_modules[k])) k++;
+  if (k >= rt_module_count) { SET_LAST_ERROR(18); return 0; }
+  const ModuleDef *m = &rt_modules[k]; th_next[0] = k + 1;
+  M32(e + 4) = 1; M32(e + 8) = 4; M32(e + 12) = 1; M32(e + 16) = 1; M32(e + 20) = (u32)m->base; M32(e + 24) = (u32)m->size; M32(e + 28) = (u32)m->base;
+  char path[260]; snprintf(path, sizeof path, "C:\\Game\\%s", m->name); th_wide(e + 32, m->name, 256); th_wide(e + 544, path, 260);
+  return 1;
+}
+static int th_process_w(Cpu *c, u32 e) {
+  if (th_next[1]++) { SET_LAST_ERROR(18); return 0; }
+  M32(e + 4) = 0; M32(e + 8) = 4; M32(e + 12) = 0; M32(e + 16) = 0; M32(e + 20) = 1; M32(e + 24) = 0; M32(e + 28) = 8; M32(e + 32) = 0;
+  th_wide(e + 36, rt_modules[0].name, 260);
+  return 1;
+}
+IMP(kernel32, Module32FirstW) { th_next[0] = 0; RET(th_module_w(c, (u32)ARG(1))); }
+IMP(kernel32, Module32NextW) { RET(th_module_w(c, (u32)ARG(1))); }
+IMP(kernel32, Process32FirstW) { th_next[1] = 0; RET(th_process_w(c, (u32)ARG(1))); }
+IMP(kernel32, Process32NextW) { RET(th_process_w(c, (u32)ARG(1))); }
+// (spike: pisco's Windows has nothing under any key asked for here; say which)
+IMP(advapi32, RegGetValueW) {
+  char *k = ARG(1) ? rt_narrow(GWSTR(ARG(1))) : 0, *v = ARG(2) ? rt_narrow(GWSTR(ARG(2))) : 0;
+  rt_log("RegGetValueW 0x%x \"%s\" \"%s\": not found", (u32)ARG(0), k ? k : "", v ? v : ""); free(k); free(v); RET(2);
+}
+IMP(kernel32, GetUserDefaultUILanguage) { RET(0x409); }

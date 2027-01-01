@@ -1132,6 +1132,55 @@ static void bind_imports(const ModuleDef *m) {
     MP(import_slots[i]) = at ? at : import_base + 8ull * i;
   }
 }
+#if GUEST_BITS == 32
+// ---- the loader's list (spike, SW_PEB_LDR=1) ----
+// A program may find a function without asking: it walks PEB->Ldr to a DLL's image and reads its export table.
+// The system DLLs here are images of headers and an export table alone; each export's address is the runtime's
+// import of that name (an RVA that wraps past 2^32). The structures are those of winternl.h.
+static u32 cmp_base;
+static int by_name(const void *a, const void *b) { return strcmp(*(const char *const *)a, *(const char *const *)b); }
+static u32 fake_image(const char *dll) {
+  size_t len = strlen(dll); const char **names = malloc(sizeof *names * rt_import_table_count); unsigned n = 0; size_t text = len + 1;
+  for (unsigned k = 0; k < rt_import_table_count; k++) {
+    const char *f = rt_import_table[k].name;
+    if (!strncmp(f, dll, len) && f[len] == '!' && f[len + 1] != '#') { names[n++] = f + len + 1; text += strlen(f + len + 1) + 1; }
+  }
+  qsort(names, n, sizeof *names, by_name);
+  u32 size = (u32)((0x1000 + 40 + 10 * n + text + 0xFFFF) & ~0xFFFFu), base = (u32)rt_valloc(size, 65536);
+  M16(base) = 0x5A4D; M32(base + 0x3C) = 0x80;
+  u32 pe = base + 0x80; M32(pe) = 0x4550; M16(pe + 4) = 0x14C; M16(pe + 20) = 0xE0; M16(pe + 22) = 0x2102;
+  u32 o = pe + 24; M16(o) = 0x10B; M32(o + 28) = base; M32(o + 32) = 0x1000; M32(o + 56) = size; M32(o + 60) = 0x1000; M32(o + 92) = 16;
+  u32 ex = 0x1000, funcs = ex + 40, ptrs = funcs + 4 * n, ords = ptrs + 4 * n, str = ords + 2 * n;
+  M32(o + 96) = ex; M32(o + 100) = str + (u32)text - ex;
+  memcpy((void *)GP(base + str), dll, len + 1); M32(base + ex + 12) = str; str += (u32)len + 1;
+  M32(base + ex + 16) = 1; M32(base + ex + 20) = n; M32(base + ex + 24) = n; M32(base + ex + 28) = funcs; M32(base + ex + 32) = ptrs; M32(base + ex + 36) = ords;
+  for (unsigned i = 0; i < n; i++) {
+    M32(base + funcs + 4 * i) = (u32)rt_dynamic_import(dll, names[i]) - base; M32(base + ptrs + 4 * i) = str; M16(base + ords + 2 * i) = (u16)i;
+    size_t l = strlen(names[i]) + 1; memcpy((void *)GP(base + str), names[i], l); str += (u32)l;
+  }
+  free(names); return base;
+}
+static void link_in(u32 head, u32 node) { u32 last = M32(head + 4); M32(node) = head; M32(node + 4) = last; M32(last) = node; M32(head + 4) = node; }
+static u32 wide_of(const char *s, u32 us) {   // a UNICODE_STRING at us
+  u32 n = (u32)strlen(s), p = (u32)rt_valloc(2 * n + 2, 8);
+  for (u32 i = 0; i <= n; i++) M16(p + 2 * i) = (u8)s[i];
+  M16(us) = (u16)(2 * n); M16(us + 2) = (u16)(2 * n + 2); M32(us + 4) = p; return p;
+}
+static void ldr_init(void) {
+  const char *e = getenv("SW_PEB_LDR"); if (!e || *e != '1') return;
+  u32 ldr = (u32)rt_valloc(0x100, 16); M32((u32)rt_peb + 0x0C) = ldr; M32(ldr) = 0x30; M8(ldr + 4) = 1;
+  for (u32 h = ldr + 0x0C; h <= ldr + 0x1C; h += 8) M32(h) = M32(h + 4) = h;
+  static const char *dlls[] = {0, "ntdll.dll", "kernel32.dll", "kernelbase.dll", "user32.dll", "advapi32.dll"};
+  for (unsigned k = 0; k < sizeof dlls / sizeof dlls[0]; k++) {
+    u32 base = dlls[k] ? fake_image(dlls[k]) : (u32)image_base, pe = base + M32(base + 0x3C), en = (u32)rt_valloc(0x80, 16);
+    M32(en + 0x18) = base; M32(en + 0x1C) = dlls[k] ? 0 : base + M32(pe + 24 + 16); M32(en + 0x20) = M32(pe + 24 + 56);
+    char full[80]; const char *name = dlls[k] ? dlls[k] : "GTAIV.exe"; snprintf(full, sizeof full, "C:\\%s%s", dlls[k] ? "Windows\\System32\\" : "Game\\", name);
+    wide_of(full, en + 0x24); wide_of(name, en + 0x2C); M16(en + 0x38) = 0xFFFF;
+    link_in(ldr + 0x0C, en); link_in(ldr + 0x14, en + 8); if (dlls[k]) link_in(ldr + 0x1C, en + 0x10);
+    if (rt_trace) rt_log("ldr: %s at 0x%x", name, base);
+  }
+}
+#endif
 u64 rt_module_load(Cpu *c, const ModuleDef *m) {
   unsigned k = (unsigned)(m - rt_modules);
   if (!(m->flags & MODULE_ON_DEMAND) || k >= 256) return m->base;
@@ -1268,6 +1317,9 @@ int main(int argc, char **argv) {
 #endif
   rt_peb = rt_valloc(0x1000, 4096);
   MP(rt_peb + PEB_IMAGE_BASE) = image_base;
+#if GUEST_BITS == 32
+  ldr_init();
+#endif
   { extern __attribute__((weak)) void rt_peb_version(u64 peb); if (rt_peb_version) rt_peb_version(rt_peb); }   // the system's version, where a runtime says one (rt/windows-x64/desktop.c)
   Thread *t = rt_main_thread = rt_thread_new(image_stack_reserve);
   current = t;

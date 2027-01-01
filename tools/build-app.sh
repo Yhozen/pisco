@@ -45,7 +45,7 @@ PISCO=$root/target/release/pisco; [ -x "$PISCO" ] || { echo "build-app.sh: $PISC
 RJ=""; if [ -n "${RECIPE:-}" ]; then RJ=$out/recipe.json; "$PISCO" recipe "$RECIPE" --json > "$RJ" || exit 2; fi
 # a cartridge has no header to know it by: the base says what it is
 PLATFORM=""; case "${BASE:-}" in atari-2600|atari-800xl) PLATFORM="--platform $BASE" ;; esac
-"$root/target/release/lifter" "$exe" "$out/app.c" $PLATFORM $(for l in ${LOAD:-}; do printf -- "--load %s " "$l"; done) --split "${SPLIT:-8}" ${TRACE_PC:+--trace-pc} ${DLL_DIR:+--dll-dir "$DLL_DIR=c:/WINDOWS/system32"} $([ -n "$RJ" ] && "$PISCO" gen lifter-options "$RJ")
+"$root/target/release/lifter" "$exe" "$out/app.c" $PLATFORM $(for l in ${LOAD:-}; do printf -- "--load %s " "$l"; done) --split "${SPLIT:-8}" ${LIFT_ARGS:-} ${TRACE_PC:+--trace-pc} ${DLL_DIR:+--dll-dir "$DLL_DIR=c:/WINDOWS/system32"} $([ -n "$RJ" ] && "$PISCO" gen lifter-options "$RJ")
 GUEST_BITS=64; IMAGE_LOW=0; IMAGE_HIGH=0; FIXED_BASE=0; OS=windows
 [ -f "$out/app.env" ] && . "$out/app.env"
 [ -z "${PROFILE:-}" ] || { echo "build-app.sh: PROFILE is gone; BASE=windows-x86, windows-x64, xbox-series or linux-x64" >&2; exit 2; }
@@ -109,6 +109,7 @@ if [ -n "${HIGH_HEAP:-}" ]; then LAYOUT="--stack-first,-z,stack-size=8388608,--g
 LATE_LD=""
 if [ -n "${LATE:-}" ]; then CF="$CF -DRT_LATE_LIFT=1"; LATE_LD=1
   printf '%s\n' "$W/clang" "$TARGET $CF" "$MAX_MEMORY" > "$out/late.cf"; fi
+[ -n "${INTERP:-}" ] && CF="$CF -DRT_INTERP=1"
 LF="$CF -mllvm -switch-to-lookup=false"
 MADE=$({ cat "$root/rt/cpu.h" "$root/rt/avx.h" "$root/rt/modules.h" "$root/rt/dos/real.h"; "$W/clang" --version; echo "$LF"; } | shasum | cut -c1-40)
 ls "$out"/app*.c | xargs -r -P "$JOBS" -n 1 sh -c 'k="$2 $(shasum < "$3" | cut -c1-40)"
@@ -126,8 +127,11 @@ for f in $RT_FILES; do b=$(echo "${f#$root/rt/}" | tr / _ | sed "s/\.c$//"); X="
 "$W/clang" $CF -c "$out/imports.gen.c" -o "$out/imports.gen.o"
 "$W/clang" $CF -c "$out/recipe.gen.c" -o "$out/recipe.gen.o"
 wait
+wait
+if [ -n "${INTERP:-}" ]; then for f in "$root/tools/interp_glue.c" "$INTERP/fpu.c"; do
+  "$W/clang" $CF -I"$INTERP" -DI386_ENABLE_FPU -DI386_ENABLE_MMX -DI386_ENABLE_SSE -DI386_ENABLE_SSE2 -DI386_ENABLE_SSE3 -DI386_ENABLE_SSSE3 -c "$f" -o "$out/rt_x_$(basename "$f" .c).o"; done; fi
 # (what lifted code calls in the runtime, and no more: exporting every symbol pulls in what no host has)
-if [ -n "$LATE_LD" ]; then LATE_LD="-Wl,--export-table,--growable-table,--export=rt_late_area $("$W/llvm-nm" -u "$out"/app*.c.o | awk '$1=="U"{print "-Wl,--export-if-defined="$2}' | sort -u | tr '\n' ' ')"; fi
+if [ -n "$LATE_LD" ]; then LATE_LD="-Wl,--export-table,--growable-table,--export=rt_late_area $("$W/llvm-nm" -u "$out"/app*.c.o | awk '$1=="U"{print "-Wl,--export-if-defined="$2}' | sort -u)"; printf '%s\n' $LATE_LD > "$out/late.rsp"; LATE_LD="@$out/late.rsp"; fi
 "$W/clang" $TARGET -pthread "$out"/app*.c.o "$out"/rt_*.o "$out/imports.gen.o" "$out/recipe.gen.o" $AUDIO_LIBS -o "$out/app.wasm" -mllvm -wasm-enable-sjlj -lsetjmp \
   -Wl,--import-memory,--shared-memory,--initial-memory=$INITIAL_MEMORY,--max-memory=$MAX_MEMORY,--export=wasi_thread_start,--export=rt_last_pc,--export=rt_pc_ring,$LAYOUT \
   -Wl,--export=__heap_base $LATE_LD
