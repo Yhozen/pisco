@@ -363,6 +363,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_DOS_DRIVER_LOG` | debug | a DOS app: each call into the HMI music driver (not volume changes), its arguments and what it returned (rt/dos/blob.c) |
 | `SW_DOS_ENV` | config | a DOS app: variables of its environment (`run.env`), `NAME=value`, one a line |
 | `SW_DUMP_RAW` | debug | Node: every presented frame as packed RGBA, to this file |
+| `SW_ENTROPY` | run | spike, Node: <address>,<length> in hex: how random that memory is, logged; none of its bytes |
 | `SW_ENVIRON` | process | the environment of the program an execve starts, or of a 64-bit Windows app (GetEnvironmentVariable), its values separated by 0x1e |
 | `SW_EXE` | config | a Linux app: the path of its program from the drive's root (`run.exe`), which says the root is the image's drive; then each execve's. A Windows app: its exe's path on C: (`run.exe`), whose folder is the title's folder by its own name, and its command line's and modules' paths. A DOS app: its program's path on C: (`run.exe`), whose folder is the app's folder (`C:\DAGGER` when not said) |
 | `SW_EXIT_FRAMES` | run | end the run after this many presents |
@@ -390,12 +391,17 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_GPU_VERIFY` | debug | `1`: what a GPU back end keeps of a buffer on the GPU is compared with guest memory at each use, and a write no record reported is said (`web/gpu/sent.js`), in the page and in Node |
 | `SW_HLSL_CAPTURE` | debug | D3DCompile logs each source it has no shader for (pisco's warm-up uses it) |
 | `SW_INPUT` | test | a React Native app in Node: a file of input lines (`tap X Y`, `key CODE`, `text ...`) read as it grows |
+| `SW_INTERP` | run | spike (an INTERP build): the DLL whose code is interpreted |
+| `SW_INTERP_ANY` | run | spike (an INTERP build): interpret whatever was not translated |
 | `SW_KEYS` | run | a scripted keyboard: `[[ms, code, keyCode, down], ...]` on the virtual clock |
+| `SW_LATE_EXE` | run | spike (a LATE=1 build): set by the Node host for its workers: the exe |
+| `SW_LATE_OUT` | run | spike (a LATE=1 build): set by the Node host for its workers: the build's folder |
 | `SW_MAX_FRAMES` | run | PS5 and DOS: end the run after this many frames |
 | `SW_MONO_LOG` | debug | a .NET app: the level of Mono's own log (`error`, `warning`, `info`, `debug`), which goes to the run's |
 | `SW_NO_CARGO` | tool | pisco: do not build the lifter first |
 | `SW_OPL_LOG` | debug | a DOS app: the OPL3's register writes from the first note on (rt/dos/opl.c) |
 | `SW_PACE` | run | `off`: a present does not wait for the next 60 Hz frame (DXGI with an interval, the PS5) or the display's refresh (Direct3D 9 with an interval, DirectDraw, .NET's swap interval, a recipe's `[quirks] vsync = "forced"`) |
+| `SW_PEB_LDR` | run | spike: 1: PEB->Ldr lists the exe and images of the system DLLs' export tables |
 | `SW_RANDOM` | run | the values the app's random source answers first (a session's `random`) |
 | `SW_REGISTRY` | config | the registry the app sees, from the config's `registry`: one value a line, `<key>\t<name>\tdword\|sz\t<value>` |
 | `SW_ROOT` | run | without an image: a folder of this machine as a Linux app's root (Node), or as the root folder of a Windows app whose exe lies below it (Node, `tools/run-chrome.mjs`; the page's `&root=`), which is then `C:\Game`; for pisco, the repository |
