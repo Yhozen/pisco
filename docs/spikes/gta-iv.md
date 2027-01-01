@@ -14,19 +14,34 @@ Steam's or Rockstar's place. Where the game says it needs the Rockstar Games Lau
 3. It loads `MTLX.dll`, whose code is packed and obfuscated. Run-time translation (`LATE=1`) handles the packing and
    then recurses without end: the flow does not follow calls and returns. An interpreter (`INTERP=<tiny386>`,
    `SW_INTERP=MTLX.dll`) runs it: 333,598,509 instructions in about 4 s, and `LoadLibrary` succeeds.
-4. The stub jumps to the game's entry point (given to the lifter as `--entry df922b`).
-5. `MTLX` lists processes and modules, reads
+4. `MTLX` lists processes and modules, reads
    `HKLM\SOFTWARE\WOW6432Node\Rockstar Games\Launcher` `InstallFolder`, finds nothing, shows
    "The Rockstar Games Launcher is required to play this title" and ends the process.
 
-The first MiB is still encrypted at that point.
+The first MiB is still encrypted then, and the game's entry point has not been reached. The stub's jump to it
+(`0xdf922b`) was seen only in a run without `MTLX`, where the stub skipped it; that run crashed in the encrypted MiB.
+
+## The interpreter, measured
+
+On our own library (`fixtures/interp`), a 30-million-round loop: native Windows 78 ms, translated 70 ms,
+interpreted 4,531 ms (about 65 times slower; about 110 million instructions a second). A function whose flow does
+not follow calls and returns gives 705082704 natively and interpreted, and **100000 translated, with no error**.
+
+`SW_INTERP_ANY=1` interprets whatever has no translated function. It ran `fixtures/late-lift` with no compiler at
+run time (7,224 instructions interpreted), so unlike `LATE=1` it could work in a browser. Not tried there.
+
+## The launcher
+
+`Launcher.exe` (28 MB, 64-bit) has both code sections encrypted on disk (entropy 7.99). It translates from its
+exception tables with 10.8% of instructions unknown, and stops at its first address. Beside it are a Windows
+service, a Steam helper and a Chromium runtime of about 400 MB, and it needs an online sign-in. Not pursued.
 
 ## Reproduce
 
     cp <GTAIV>/MTLX.dll ~/scratch/gta-iv-run/          # and GTAIV.exe
     git clone https://github.com/hchunhui/tiny386 ~/scratch/third/tiny386     # BSD-3-Clause; 10003c3
     OPT="-O1 -fno-vectorize -fno-slp-vectorize" LIFT_ARGS="--entry df922b" LOAD="$D/MTLX.dll=MTLX.dll" \
-      INTERP=~/scratch/third/tiny386 LATE=1 tools/build-app.sh $D/GTAIV.exe $D/out
+      INTERP=~/scratch/third/tiny386 LATE=1 tools/build-app.sh $D/GTAIV.exe $D/out      # the --entry is only needed without MTLX
     SW_INTERP=MTLX.dll SW_PEB_LDR=1 SW_ROOT=<GTAIV> SW_STRICT=1 node web/run-node.mjs $D/out/app.wasm <GTAIV>/GTAIV.exe
 
 The OPT flags get past a clang wasm backend crash (`Cannot select: CONVERT_LOW_S`).

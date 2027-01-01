@@ -289,6 +289,30 @@ static int rt_interpret(Cpu *c, u32 t) {
   return 1;
 }
 #endif
+#ifdef RT_INTERP
+// SW_INTERP_ANY=1: whatever has no translated function is interpreted, until it reaches one that does, an import, or
+// its caller. No compiler at run time, nothing written out
+int interp_run_any(u32 *r, u32 *ip, u32 ret, u32 sp0, const u8 *has, u32 base, u32 span, u32 tok, u32 toks);
+static int rt_interpret_any(Cpu *c, u32 t) {
+  static int on = -1; static u8 *has; static u32 base, span;
+  if (on < 0) { const char *e = getenv("SW_INTERP_ANY"); on = e && *e == '1';
+    if (on && fn_count) { base = (u32)fn_addrs[0]; span = (u32)fn_addrs[fn_count - 1] - base + 1; has = calloc(span / 8 + 1, 1);
+      for (unsigned i = 0; i < fn_count; i++) { u32 a = (u32)fn_addrs[i] - base; has[a >> 3] |= 1 << (a & 7); } } }
+  if (!on) return 0;
+  u32 ret = M32(R[RSP]), sp0 = (u32)R[RSP], ip = t, r[8];
+  for (;;) {
+    for (int i = 0; i < 8; i++) r[i] = (u32)R[i];
+    interp_load(r, (u32)c->fs_base, ip);
+    int bad = interp_run_any(r, &ip, ret, sp0, has, base, span, (u32)import_base, 8 * 32768);
+    for (int i = 0; i < 8; i++) R[i] = r[i];
+    if (bad) rt_fatal("interpreter: exception %d at 0x%x", interp_exception(), ip);
+    if (ip == ret && (u32)R[RSP] > sp0) break;
+    u32 back = M32(R[RSP]); rt_call(c, ip); ip = back;
+  }
+  static int said; if (said++ < 5) rt_log("interp: 0x%x, untranslated, returned after %llu instructions in all", t, interp_count);
+  return 1;
+}
+#endif
 void rt_dispatch(Cpu *c, u64 t) {
 #ifdef RT_INTERP
   if (rt_interpret(c, (u32)t)) return;
@@ -299,6 +323,9 @@ void rt_dispatch(Cpu *c, u64 t) {
 #ifdef GUEST_DOS
   if (dos_call_copy(c, t)) return;
   if (dos_call_made(c, (u32)t)) return;
+#endif
+#ifdef RT_INTERP
+  if (rt_interpret_any(c, (u32)t)) return;
 #endif
 #ifdef RT_LATE_LIFT
   { const ModuleDef *m = rt_module_of(t);   // outside any image: the 64 KiB block it is in, and the next
@@ -411,3 +438,6 @@ __attribute__((weak)) void rt_registry_sync(void) {}   // rt/windows/registry.c:
 void rt_exit_process(u32 code) { void (*hook)(void) = rt_exit_hook; rt_exit_hook = 0; if (hook) hook(); vfs_sync_open(); rt_registry_sync(); host_exit(code); }
 
 u64 rt_random64(void) { u64 v = 0; arc4random_buf(&v, sizeof v); return v; }
+
+// (spike: a Windows program that makes a system call itself is stopped there)
+__attribute__((weak)) void rt_syscall(Cpu *c, u64 next) { rt_fatal("a system call of its own, number 0x%llx, returning to 0x%llx", (u64)R[RAX], next); }

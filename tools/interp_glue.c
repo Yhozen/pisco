@@ -13,10 +13,22 @@ int interp_run(u32 *r, u32 *ip, u32 lo, u32 hi, u32 ret, u32 sp0) {
   CPUI386 *cpu = cp; int bad = 0; u32 at = cpu->next_ip;
   for (;;) {
     if ((at == ret && (u32)REGi(4) > sp0) || at - lo >= hi - lo) break;
-    if (!cpui386_exec(cpu, 1)) { bad = -1; at = cpu->ip; break; }
+    if (!cpu_exec1(cpu, 1)) { bad = -1; at = cpu->ip; break; }   // (not cpui386_exec: it forgets the fetched page)
+    cpu->ip = cpu->next_ip;
     at = cpu->next_ip; interp_count++;
   }
   for (int i = 0; i < 8; i++) r[i] = REGi(i);
   *ip = at; return bad;
 }
 int interp_exception(void) { return cp->excno; }
+// the same until ip is back in translated code: a function the lift has (a bit of `has`), an import's token, or the return
+int interp_run_any(u32 *r, u32 *ip, u32 ret, u32 sp0, const u8 *has, u32 base, u32 span, u32 tok, u32 toks) {
+  CPUI386 *cpu = cp; int bad = 0; u32 at = cpu->next_ip;
+  for (;;) {
+    if ((at == ret && (u32)REGi(4) > sp0) || at - tok < toks || (at - base < span && (has[(at - base) >> 3] >> ((at - base) & 7) & 1))) break;
+    if (!cpu_exec1(cpu, 1)) { bad = -1; at = cpu->ip; break; }
+    cpu->ip = cpu->next_ip; at = cpu->next_ip; interp_count++;
+  }
+  for (int i = 0; i < 8; i++) r[i] = REGi(i);
+  *ip = at; return bad;
+}
