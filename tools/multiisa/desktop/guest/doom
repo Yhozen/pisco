@@ -1,0 +1,16 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Gabriel Perez <gabriel@garox.org>
+# doom: the build of this shell's instruction set, emulated (kwemu). doom --wasm: pisco's translation of the same file,
+# run by the browser's wasm engine; a native window (guest/doomgeneric_wl.c -wlrelay) shows its frames.
+export WAYLAND_DISPLAY=wayland-1 # (the relay without a copy: kw-init)
+isa=${MULTIISA:-aarch64} d=/opt/multiisa/${MULTIISA:-aarch64} wad=/wad/freedoom1.wad
+[ "$1" = --wasm ] || exec "$d/doom" -iwad "$wad" "$@"
+[ -f "$d/doom.aot.wasm" ] || { echo "doom: no translation for $isa in this image" >&2; exit 1; }
+t=$(mktemp -d /tmp/doom.XXXXXX)
+mkfifo "$t/frames"; : > "$t/keys"
+(cd "$t" && SW_EXE=$d/doom exec "$d/doom.aot.wasm" -iwad "$wad" -kwmapwad -wlout - -wlkeys "$t/keys") > "$t/frames" 2> "$t/log" &
+game=$!
+MULTIISA_WINDOW="$isa aot" /opt/multiisa/aarch64/doom -wlrelay "$t/frames" -wlkeys "$t/keys"
+kill -9 $game 2>/dev/null
+rm -rf "$t"

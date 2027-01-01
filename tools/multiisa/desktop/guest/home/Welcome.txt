@@ -1,0 +1,16 @@
+Three instruction sets, one Linux.
+
+This window is an ordinary Alpine Linux program. So is every other one on
+this desktop: some are x86-64, some AArch64, some RISC-V, and one kernel in
+this browser tab runs them all. The badge in a title bar says which it is.
+
+Things to try
+
+  - Copy text here and paste it into a program of another ISA.
+  - Save this file, then open it from an editor of another ISA.
+  - Drag a window to a side or a corner of the screen.
+  - In a terminal:
+        uname -m
+        on x86_64 uname -m
+        seq 3 | isa-x86_64 filter | isa-i386 filter | isa-riscv64 filter
+        mousepad &

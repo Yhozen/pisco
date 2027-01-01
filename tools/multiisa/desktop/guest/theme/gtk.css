@@ -1,0 +1,95 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * The desktop's GTK 3 theme. GTK parses its theme each time a program starts, and Adwaita's 200 KB took 3.7 s of the 8.3 s
+ * an x86-64 calculator needed to open here. This one has what the desktop's programs use. Nothing depends on :backdrop:
+ * the page's title bar says which window has the focus, and no program draws itself again when it changes. */
+@define-color bg #f5f5f6;
+@define-color base #ffffff;
+@define-color fg #22252b;
+@define-color dim #6c727d;
+@define-color line #dcdde1;
+@define-color accent #2f6fde;
+@define-color theme_bg_color @bg;
+@define-color theme_fg_color @fg;
+@define-color theme_base_color @base;
+@define-color theme_text_color @fg;
+@define-color theme_selected_bg_color @accent;
+@define-color theme_selected_fg_color #ffffff;
+@define-color borders @line;
+* { padding: 0; -gtk-secondary-caret-color: @accent; -GtkScrolledWindow-scrollbar-spacing: 0; }
+window, dialog, .background { background-color: @bg; color: @fg; }
+:disabled { color: alpha(@fg, .38); }
+label { color: inherit; }
+.view, iconview, treeview, textview text { background-color: @base; color: @fg; }
+textview, textview.view { background-color: @base; }
+.view:selected, .view text selection, iconview:selected, treeview.view:selected, entry selection, label selection, .cell:selected, row:selected { background-color: @accent; color: #fff; }
+treeview.view { padding: 2px 4px; }
+treeview.view header button { padding: 4px 8px; border: none; border-bottom: 1px solid @line; border-radius: 0; background: @base; color: @dim; font-weight: 600; }
+treeview.view.separator { color: @line; min-height: 1px; }
+iconview { border-radius: 6px; }
+
+menubar { background-color: @bg; padding: 1px 4px; }
+menubar > menuitem { padding: 4px 9px; border-radius: 6px; }
+menubar > menuitem:hover { background-color: alpha(@fg, .09); }
+.csd.popup, window.popup, window.popup > decoration, tooltip decoration { background: none; box-shadow: none; }
+menu, .menu, .context-menu { background-color: #fdfdfd; border: 1px solid #cfd1d6; padding: 5px; border-radius: 8px; }
+menu menuitem { padding: 5px 10px; min-width: 40px; border-radius: 5px; color: @fg; }
+menu menuitem:hover { background-color: @accent; color: #fff; }
+menu menuitem:disabled { color: alpha(@fg, .38); }
+menu menuitem accelerator { color: alpha(currentColor, .55); }
+menu menuitem check, menu menuitem radio { min-width: 14px; min-height: 14px; margin-right: 6px; border: none; background: none; box-shadow: none; color: inherit; }
+menu menuitem arrow { min-width: 14px; min-height: 14px; margin-left: 10px; -gtk-icon-source: -gtk-icontheme("pan-end-symbolic"); }
+separator { background-color: @line; min-width: 1px; min-height: 1px; }
+menu separator { margin: 5px 4px; }
+tooltip, tooltip.background { background-color: #2b2e35; color: #fff; border-radius: 6px; padding: 4px 6px; }
+tooltip label { color: #fff; }
+
+toolbar { background-color: @bg; padding: 3px 5px; border-bottom: 1px solid @line; }
+toolbar button { padding: 5px 7px; margin: 0 1px; border: none; background: none; }
+toolbar button:hover { background-color: alpha(@fg, .08); }
+toolbar separator { margin: 4px 5px; background-color: @line; }
+button { background-color: #fff; color: @fg; border: 1px solid #d3d5da; border-radius: 7px; padding: 4px 10px; min-height: 20px; }
+button:hover { background-color: #f0f1f4; }
+button:active, button:checked { background-color: #dfe2e8; }
+button:disabled { background-color: @bg; }
+button:focus { border-color: @accent; }
+button.suggested-action, button.default { background-color: @accent; border-color: @accent; color: #fff; }
+button.flat, notebook tab button, spinbutton button, infobar button.close { background: none; border-color: transparent; padding: 2px 5px; }
+entry, spinbutton { background-color: #fff; color: @fg; border: 1px solid #d3d5da; border-radius: 7px; padding: 3px 8px; min-height: 22px; caret-color: @accent; }
+entry:focus, spinbutton:focus { border-color: @accent; }
+spinbutton entry { border: none; }
+combobox arrow { -gtk-icon-source: -gtk-icontheme("pan-down-symbolic"); min-width: 16px; min-height: 16px; }
+check, radio { min-width: 14px; min-height: 14px; margin-right: 6px; border: 1px solid #b9bcc4; background-color: #fff; border-radius: 4px; }
+radio { border-radius: 9px; }
+check:checked { background-color: @accent; border-color: @accent; color: #fff; -gtk-icon-source: -gtk-icontheme("object-select-symbolic"); }
+radio:checked { background-image: radial-gradient(circle, @accent 38%, transparent 42%); border-color: @accent; }
+menu menuitem check:checked { background: none; color: inherit; }
+
+scrollbar { background: none; border: none; }
+scrollbar slider { min-width: 6px; min-height: 6px; margin: 3px; border-radius: 6px; background-color: alpha(#000, .26); }
+scrollbar slider:hover { background-color: alpha(#000, .45); }
+scrollbar.vertical slider { min-height: 34px; }
+scrollbar.horizontal slider { min-width: 34px; }
+scrollbar.overlay-indicator:not(.hovering) slider { min-width: 4px; margin: 2px; }
+frame > border { border: 1px solid @line; border-radius: 7px; }
+frame.flat > border, scrolledwindow, viewport { border: none; }
+paned > separator { background-color: @line; min-width: 1px; min-height: 1px; }
+statusbar { padding: 2px 8px; border-top: 1px solid @line; color: @dim; font-size: 90%; }
+statusbar frame > border { border: none; }
+notebook header { background-color: @bg; border-bottom: 1px solid @line; }
+notebook tab { padding: 4px 12px; color: @dim; border-radius: 7px 7px 0 0; }
+notebook tab:checked { background-color: @base; color: @fg; }
+notebook stack { background-color: @base; }
+infobar > revealer > box { background-color: #fdf0cf; padding: 6px; }
+progressbar trough, scale trough, levelbar trough { background-color: @line; border-radius: 4px; min-height: 5px; min-width: 5px; }
+progressbar progress, scale highlight, levelbar block.filled { background-color: @accent; border-radius: 4px; min-height: 5px; min-width: 5px; }
+scale slider { min-width: 14px; min-height: 14px; margin: -5px; border-radius: 9px; background-color: #fff; border: 1px solid #b9bcc4; }
+dialog .dialog-action-box { padding: 10px; }
+calendar { padding: 3px; background-color: @base; }
+calendar:selected { background-color: @accent; color: #fff; border-radius: 5px; }
+.dim-label { color: @dim; }
+
+/* The page draws every window's frame, so GTK's own title bar (for a program that has none of its own) and shadow go. */
+headerbar { background-color: @bg; padding: 4px 6px; }
+headerbar.default-decoration { min-height: 0; margin: -200px 0 0 0; padding: 0; border: none; opacity: 0; }
+headerbar.default-decoration * { min-height: 0; margin: 0; padding: 0; }
+window.csd, decoration { margin: 0; border: none; border-radius: 0; box-shadow: none; }

@@ -1,0 +1,26 @@
+From 264c683de078c2e1b42065716378cc016b539369 Mon Sep 17 00:00:00 2001
+From: multiisa <multiisa@localhost>
+Date: Fri, 25 Dec 2026 15:56:15 +0000
+Subject: [PATCH 2/3] relay: dial again after 50 ms: a page that resumes a
+ saved machine listens a moment later
+
+---
+ server/src/main.zig | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/server/src/main.zig b/server/src/main.zig
+index 1196b05..20f596a 100644
+--- a/server/src/main.zig
++++ b/server/src/main.zig
+@@ -755,9 +755,9 @@ fn serveStreamLink(relay: *relay_mod.Relay, spec: LinkSpec, text: []const u8, op
+                 relay_mod.dialFailed(relay, err); // each app refused logs relay_mod.refused_line
+                 continue;
+             }
+-            if (!reported) std.log.info("link {s}: {t}; retrying every second", .{ text, err });
++            if (!reported) std.log.info("link {s}: {t}; retrying", .{ text, err });
+             reported = true;
+-            io.sleep(.fromSeconds(1), .awake) catch {};
++            io.sleep(.fromMilliseconds(50), .awake) catch {};
+             continue;
+         };
+         reported = false;

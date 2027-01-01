@@ -1,0 +1,26 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One Linux, three instruction sets</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="booting">
+<div id="wall"></div>
+<main id="space"><div id="output"></div><div id="direct"></div></main>
+<div id="finder"><input id="find" type="search" placeholder="Open a program" autocomplete="off" spellcheck="false" aria-label="Open a program"><div id="found"></div></div>
+<nav id="dock">
+  <button id="show" title="All windows (Ctrl+Alt+Space)" aria-label="All windows"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="4" width="8" height="11" rx="1.5"/><rect x="3" y="13" width="8" height="7" rx="1.5"/><rect x="13" y="17" width="8" height="3" rx="1.2"/></svg></button>
+  <div id="isa" role="radiogroup" aria-label="Instruction set for new windows"></div>
+  <div id="apps"></div>
+  <button id="machine" aria-haspopup="true"><span id="boot">Starting Linux</span></button>
+</nav>
+<div id="switcher" hidden></div>
+<div id="pop" hidden></div>
+<p id="note" role="status" hidden></p>
+<script type="module" src="app.js"></script>
+</body>
+</html>

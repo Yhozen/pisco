@@ -1,0 +1,10 @@
+# The desktop's shells: the prompt says which instruction set this shell's own code is.
+export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+unset LD_PRELOAD # (mimalloc, for the program with the window)
+export PAGER=less LANG=C.UTF-8 HOME=${HOME:-/home/player}
+case ${MULTIISA:-aarch64} in
+x86_64) _c=34 ;; riscv64) _c=33 ;; *) _c=32 ;;
+esac
+PS1="\[\e[1;${_c}m\]${MULTIISA:-aarch64}\[\e[0m\] \w \$ "
+unset _c
+for a in x86_64 aarch64 riscv64; do alias "$a=on $a"; done
