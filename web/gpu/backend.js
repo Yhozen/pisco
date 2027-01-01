@@ -432,7 +432,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // An indirect draw with a geometry shader that makes triangles (rowOf): from the app's arguments, its own and its row,
   // 256 bytes apart in buffers kept for the run, the n-th of a segment's always in the same place
   const argBuffers = [], argRow = (n) => ({ buffer: argBuffers[n >> 8] ??= device.createBuffer({ size: 65536, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.VERTEX }), offset: (n & 255) * 256, size: 48 });
-  let argPipeline = null; const wideOnes = wideDispatches(device, joined.later); stats.wide = wideOnes.stats;   // (indirect dispatches of more than 65,535 groups)
+  let argPipeline = null; const wideOnes = wideDispatches(device, joined.later, log); stats.wide = wideOnes.stats;   // (indirect dispatches of more than 65,535 groups)
   const argPipe = () => (argPipeline ??= device.createComputePipeline({ label: 'arguments', layout: 'auto', compute: { entryPoint: 'main', module: device.createShaderModule({ code: `
 struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, less: u32, calls: u32, first: u32 }
 @group(0) @binding(0) var<storage, read> args: array<u32>;
@@ -3327,7 +3327,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       if (!within) { endPass(); texelsIn(texels); }
       for (const x of apart) enc.copyBufferToBuffer(x.buffer, x.from, x.own, x.at, x.bytes);
       if (!computePass) { computePass = enc.beginComputePass(FREE); computePl = null; computeSet.length = 0; stats.compute.passes++; }
-      let of = indirect && [indirect[0].gpu, indirect[1]], run = pl; if (of && pl.stages[0].info.rows) if (!wideOnes.needed(pl.stages[0].info)) run = plainOf(pl) ?? pl; else { const m = wideOnes.args(computePass, ...of, pl.stages[0].info); of = [m.buffer, m.offset]; computePl = null; computeSet.length = 0; }
+      let of = indirect && [indirect[0].gpu, indirect[1]], run = pl; if (of && pl.stages[0].info.rows === false) { if (wideOnes.watched(pl.stages[0].info)) { wideOnes.args(computePass, ...of, pl.stages[0].info, pl.stages[0].digest); computePl = null; computeSet.length = 0; } } else if (of && pl.stages[0].info.rows) if (!wideOnes.needed(pl.stages[0].info)) run = plainOf(pl) ?? pl; else { const m = wideOnes.args(computePass, ...of, pl.stages[0].info); of = [m.buffer, m.offset]; computePl = null; computeSet.length = 0; }
       const cp = computePass; if (computePl !== run) cp.setPipeline(computePl = run);
       if (bgs.cbs) { cp.setBindGroup(bgs.cbs.group, bgs.cbs.leaf.bg, bgs.cbs.off, 0, bgs.cbs.list.length); computeSet[bgs.cbs.group] = null; }
       for (let j = 0; j < bgs.length; j += 2) if (computeSet[bgs[j]] !== bgs[j + 1]) cp.setBindGroup(bgs[j], computeSet[bgs[j]] = bgs[j + 1]);

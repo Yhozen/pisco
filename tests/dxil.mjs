@@ -12,7 +12,9 @@
 //   - geometry-*: a geometry shader that passes its triangle on to a layer, or to each of n (web/gpu/dxil-geometry.js), one that makes others, and
 //     what it does more, which is refused
 //   - pipeline-*: the name of a raytracing pipeline's shader (web/gpu/rays-state.js) is of all a library says but the names of its values
+//   - rows-*: more groups in a row than a browser has, in rows (web/gpu/dxil-device.js, wide.js): each thread once, and none besides
 // Each module that comes out is read by naga, where one is installed (NAGA, naga), and the WGSL is checked by it again.
+import { forBrowser, withoutRows } from '../web/gpu/dxil-device.js';
 import { writeFileSync, readFileSync, mkdtempSync, rmSync } from 'node:fs'; import { execFileSync } from 'node:child_process'; import { tmpdir } from 'node:os'; import path from 'node:path';
 import { rewriteDxil, finishDxil } from '../web/gpu/dxil-prep.js'; import { passedOnDxil } from '../web/gpu/dxil-geometry.js'; import { layered, readingVertices, typedParts, typedFault, smallWritten, smallStores } from '../web/gpu/dxbc2wgsl.js';
 import { pack, unpack, packedDigest, isPacked } from '../web/gpu/rays-state.js';
@@ -153,6 +155,19 @@ cases.push(['pipeline-back', () => { const b = packed(first), u = unpack(b); ret
 cases.push(['pipeline-names', () => (packedDigest(packed(first)) !== packedDigest(packed(library([5, 9], [[4, 4], [2, 6, 8, 1, 1, 1, 3]], 8))) ? 'other names of values give another shader' : null)]);
 cases.push(['pipeline-code', () => (packedDigest(packed(first)) === packedDigest(packed(library([5, 8], [[1, 2, 3]], 7))) ? 'another instruction gives the same shader' : null)]);
 cases.push(['pipeline-roots', () => (packedDigest(packed(first)) !== packedDigest(packed(first, 'local\t77\tgen\n')) ? 'the number of a root signature is in the name' : null)]);
+
+// (the lines a shader gets for its groups in rows, run here for every thread of a dispatch of `asked` groups, as wide.js splits them)
+for (const [name, size, asked, by] of [['thread', [32, 1, 1], 65537, 'global_invocation_id'], ['square', [4, 4, 1], 131071, 'global_invocation_id'], ['deep', [2, 2, 2], 70001, 'global_invocation_id'], ['group', [1, 1, 1], 199556, 'workgroup_id'], ['few', [4, 2, 1], 40000, 'global_invocation_id']]) cases.push([`rows-${name}`, () => {
+  const code = `fn run(p: vec3<u32>) {\n    u0[p.x] = 1u;\n}\n\n@compute @workgroup_size(${size.join(', ')})\nfn main(@builtin(${by}) param: vec3<u32>) {\n    run(param);\n}\n`, r = forBrowser(code, { stage: 'compute', resources: [] }); if (!r.info.rows) return 'it has no rows';
+  if (/num_workgroups|_n\.x|_w/.test(withoutRows(r.code))) return 'without rows it still asks for its groups';
+  const lines = /var _g = param;\n([^]*?)    run\(_g\);/.exec(r.code)?.[1]; if (!lines) return 'its main is another';
+  const main = new Function('_g', '_n', '_w', `${lines.replace(/(\d+)u\b/g, '$1').replace('return;', 'return false;')} return true;`);
+  const rows = asked > 65535 ? Math.ceil(asked / 65535) : 1, x = Math.ceil(asked / rows), n = rows > 1 ? { x, y: rows, z: 1 + x * rows - asked } : { x: asked, y: 1, z: 1 }, s = by === 'workgroup_id' ? [1, 1, 1] : size, whole = by !== 'workgroup_id', seen = new Uint8Array(asked * s[0] * s[1] * s[2]);
+  for (let c = 0; c < n.z * s[2]; c++) for (let b = 0; b < n.y * s[1]; b++) for (let a = 0; a < n.x * s[0]; a++) { const g = { x: a, y: b, z: c }; if (!main(g, n, { x: Math.floor(a / s[0]), y: Math.floor(b / s[1]), z: Math.floor(c / s[2]) })) continue; if (!whole) g.y = g.z = 0;   // (a shader of its group's number has no more than x of it)
+    if (g.x >= asked * s[0] || g.y >= s[1] || g.z >= s[2]) return `a thread outside: ${g.x} ${g.y} ${g.z}`; seen[(g.z * s[1] + g.y) * asked * s[0] + g.x]++; }
+  const wrong = seen.findIndex((v) => v !== 1); return wrong < 0 ? null : `thread ${wrong} ran ${seen[wrong]} times`;
+}]);
+cases.push(['rows-none', () => (forBrowser('@compute @workgroup_size(1, 1, 1)\nfn main(@builtin(global_invocation_id) a: vec3<u32>, @builtin(workgroup_id) b: vec3<u32>) {\n    run(a, b);\n}\n', { stage: 'compute', resources: [] }).info.rows === false ? null : 'one that asks for both has rows')]);
 
 let fail = 0;
 for (const [name, run] of cases) { let problem; try { problem = run(); } catch (e) { problem = `threw: ${e.message}`; } if (problem) { fail = 1; console.log(`FAIL  ${name}: ${problem}`); } }
