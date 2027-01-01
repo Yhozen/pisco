@@ -63,6 +63,7 @@ import { readImage, httpSource, opfsSource, fileUrl, Drive, driveName, rootedApp
 import { createKernel } from '../kernel.mjs';
 import { memoryImport, appMemory, checkMemory } from '../memory64.mjs';
 import { compileApart } from './module.js';
+import { dxilTranslator, translatorName } from './dxil-pool.js';
 import { fetchAhead } from './ahead.js';
 import { zoneRule } from '../zone.mjs';
 import { clockWords } from '../clock.mjs';
@@ -451,8 +452,7 @@ window.swSavePipelines = () => {
 // store starts again), and the browser may drop them when it is short of space. &warmup=0: none read or kept
 const shaderStore = q.get('warmup') === '0' || typeof caches === 'undefined' ? null : (() => {
   const open = (async () => {
-    const src = new Uint8Array(await (await fetch(new URL('../gpu/dxbc2wgsl.js', import.meta.url))).arrayBuffer());
-    const name = `pisco-shaders-${[...new Uint8Array(await crypto.subtle.digest('SHA-256', src))].slice(0, 8).map((b) => b.toString(16).padStart(2, '0')).join('')}`;
+    const name = `pisco-shaders-${await translatorName()}`;
     for (const k of await caches.keys()) if (k.startsWith('pisco-shaders-') && k !== name) await caches.delete(k);
     let c = await caches.open(name);
     if ((await c.keys()).length > 32768) { await caches.delete(name); c = await caches.open(name); }
@@ -581,7 +581,7 @@ function heard(m) {
     if (q.get('SW_GPU_CAPTURE')) gpuCapture = startGpuCapture();
     startBackend({ memory, ring: m.gpu, wide, device, canvas, dir, log, capture: gpuCapture, passProbe: q.get('passprobe'), floatScan: q.get('floatscan'), onFrame: capture || hashFrames || probe !== null ? onFrame : null, keepAll: hashFrames || probe !== null, onShot,
       scale: q.get('scale') || 1, aniso: q.get('aniso') || 0, displaySize: (q.get('present') || (+q.get('scale') > 1 ? 'display' : 'frame')) === 'display' ? displaySize : null, before: q.get('SW_GPU_DRAWS') === 'before',
-      pipelines: q.get('pipelines') || imagePipelines || 'wait', records: pipelinesText.then((t) => [t]), warm: q.get('warmup') !== '0', foresight: q.get('foresight') !== '0', savePipelines: q.get('warmup') === '0' ? null : savePipelines, shaderStore, hitches, pieces: q.get('pieces'), storage: q.get('storage') === 'made' ? 'made' : 'written',
+      pipelines: q.get('pipelines') || imagePipelines || 'wait', records: pipelinesText.then((t) => [t]), warm: q.get('warmup') !== '0', foresight: q.get('foresight') !== '0', savePipelines: q.get('warmup') === '0' ? null : savePipelines, shaderStore, translator: dxilTranslator({ log }), hitches, pieces: q.get('pieces'), storage: q.get('storage') === 'made' ? 'made' : 'written',
       verify: !!q.get('SW_GPU_VERIFY') && q.get('SW_GPU_VERIFY') !== '0', fetchFile, onPresent: (f) => { debugRun?.frame(); const size = `${f.width}x${f.height}`; if (canvas.dataset.frame !== size) canvas.dataset.frame = size; screenSize(f.width, f.height); firstFrame({}); } }).then((s) => {
       window.swGpu = s; window.swPipelines = s.pipelineRecord; window.swStops = s.stops;
       debugRun?.drawn({ backend: s, memory, gpu: { name: adapter.info?.description || adapter.info?.device || gpuName || null, vendor: adapter.info?.vendor || null, architecture: adapter.info?.architecture || null, backend: 'webgpu', rays: false } });

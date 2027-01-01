@@ -1,0 +1,22 @@
+# naga for the page (web/browser/dxil-tools.js): tools/build-dxil-wasm.sh builds it
+[package]
+name = "pisco-naga-wasm"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+naga = { version = "31", features = ["spv-in", "wgsl-in", "wgsl-out"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[workspace]
