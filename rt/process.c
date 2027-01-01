@@ -289,6 +289,7 @@ static __attribute__((noinline)) void call_other(Cpu *c, u64 t) {   // an import
     u32 i = (u32)((t - import_base) / 8);
 #if GUEST_BITS == 32
     // the return address, and what a stdcall function removes
+    if (import_pop[i] < 0 && !strncmp(import_name_of[i], "ucrtbase.dll!", 13)) import_pop[i] = 0;   // (the C runtime is cdecl: nothing to remove)
     if (import_pop[i] < 0) rt_fatal("no argument size is known for %s (called from 0x%llx): the stack cannot be cleaned", import_name_of[i], (u64)MP(R[RSP]));
     u32 pop = 4 + (u32)import_pop[i];
 #else

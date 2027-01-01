@@ -31,6 +31,13 @@ not follow calls and returns gives 705082704 natively and interpreted, and **100
 run time (7,224 instructions interpreted), in Node and in headless Chrome (`tools/run-chrome.mjs`). The loop in
 Chrome: translated 69 ms, interpreted 4,201 ms.
 
+## Encrypted code inside `.text`
+
+`LIFTER_SKIP=auto` leaves out what is random on disk; in `GTAIV.exe` that is `0x401000..0x4fb000`, and the
+instructions the lifter cannot lift fall from 3,835 to 7. A call into the range is the runtime's. On
+`fixtures/encrypted-text` with a 30-million-round loop: native 16 ms, translated at run time 27 ms (and 180 ms once),
+interpreted 1,737 ms. So: interpret only the obfuscated protection; translate decrypted code once it is there.
+
 ## The launcher
 
 `Launcher.exe` (28 MB, 64-bit) has both code sections encrypted on disk (entropy 7.99). It translates from its

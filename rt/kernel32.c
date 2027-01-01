@@ -1085,6 +1085,8 @@ static u64 module_handle(const char *n) {
   if (!strncasecmp(file, "galaxy64", 8)) return (!file[8] || !strcasecmp(file + 8, ".dll")) && rt_method_import("galaxy64", "Init") ? GALAXY64 : 0;
 #endif
 #if GUEST_BITS == 32
+  // (spike: a packer loads the API sets its program imports from by name; the C runtime's are ucrtbase's)
+  if (getenv("SW_INTERP_ANY") && !strncasecmp(n, "api-ms-win-crt-", 15)) return 0x7FF50000ull;
   // a desktop app names a DLL exactly: "d3d9d.dll" (Direct3D's debug build, which D3DX looks for) is not "d3d9.dll"
   const char *base = strrchr(n, '\\'); base = base ? base + 1 : n;
   size_t len = strlen(base); if (len > 4 && !strcasecmp(base + len - 4, ".dll")) len -= 4;
@@ -1237,6 +1239,9 @@ IMP(kernel32, GetProcAddress) {
   const char *what = name < 0x10000 ? ordinal : GSTR(name);
   u64 a = rt_dynamic_import(sys, what);
   if (!a && !strcmp(sys, "kernel32")) a = rt_dynamic_import("kernelbase", what);
+  // (spike: a packer binds its program's imports this way, and stops at the first that is missing; a program that
+  // imports them itself gets a stub, so this one does too)
+  if (!a && getenv("SW_INTERP_ANY")) { char full[200]; snprintf(full, sizeof full, "%s.dll!%s", sys, what); a = rt_stub_import(strdup(full)); }
   if (!a) SET_LAST_ERROR(127);
   RET(a);
 }
