@@ -4,6 +4,7 @@
 // ANSI functions the core runtime does not have. The system we describe is Windows XP SP3 unless the registry names
 // another (the version of Windows, below), Western European (code page 1252): what a 2005 app was written for.
 #include <ctype.h>
+#include <pthread.h>
 #include "../rt.h"
 #include "../vfs.h"
 #include "../windows/ini.h"
@@ -339,12 +340,64 @@ IMP(kernel32, TerminateThread) {
 }
 // Other programs are not started: an app that starts one (a settings program, a web page) is told it was not found
 IMP(kernel32, WinExec) { rt_log("kernel32: WinExec \"%s\": other programs are not started", GSTR(ARG(0))); RET(2); }
-IMP(kernel32, CreateProcessA) { rt_log("kernel32: CreateProcess \"%s\": other programs are not started", ARG(1) ? GSTR(ARG(1)) : ARG(0) ? GSTR(ARG(0)) : ""); SET_LAST_ERROR(2); RET(0); }
-IMP(kernel32, CreateProcessW) { char *n = ARG(1) ? rt_narrow(GWSTR(ARG(1))) : ARG(0) ? rt_narrow(GWSTR(ARG(0))) : strdup(""); rt_log("kernel32: CreateProcess \"%s\": other programs are not started", n); free(n); SET_LAST_ERROR(2); RET(0); }
-IMP(kernel32, GetExitCodeProcess) { // (process, &code): this one runs (STILL_ACTIVE); there is no other to have a handle of
+// ---- a program beside the exe, started (docs/spec/platforms/windows.md#a-program-beside-the-exe) ----
+// The host starts it when a module was made of it (<name>.exe.wasm beside it: web/run-node.mjs), with a memory of its own.
+// A thread here waits for its end and signals the process's handle, so the waits of the rest of the runtime serve it
+__attribute__((import_module("host"), import_name("proc_spawn"))) int host_proc_spawn(const char *name, u32 nlen, const char *env, u32 elen);
+__attribute__((import_module("host"), import_name("proc_join"))) u32 host_proc_join(int pid);
+extern pthread_mutex_t rt_wait_lock;
+void rt_signal(void);
+void rt_object_drop(Object *o);
+static void *join_child(void *arg) {
+  Object *o = arg; u32 code = host_proc_join((int)(o->key / 4));
+  pthread_mutex_lock(&rt_wait_lock); o->count = code; o->signaled = 1; rt_signal(); rt_object_drop(o); pthread_mutex_unlock(&rt_wait_lock);
+  return 0;
+}
+// `app` and `line` as CreateProcess has them (UTF-8; either may be 0). Returns 0 and fills `pi`, or Windows' error
+static u32 start_program(const char *app, const char *line, const char *cwd, u32 flags, u64 env, u64 pi) {
+  char first[600] = "", path[1024], folder[1100] = "";
+  if (!app && line) {   // the program is the line's first word, between quotes or up to a space
+    const char *s = line + (line[0] == '"'), *e = strchr(s, line[0] == '"' ? '"' : ' ');
+    snprintf(first, sizeof first, "%.*s", e ? (int)(e - s) : (int)strlen(s), s); app = first;
+  }
+  if (!app || !*app) return 87;
+  if (!vfs_path(app, path, sizeof path)) return 2;
+  const char *name = !strncmp(path, "game/", 5) ? path + 5 : 0; u64 size;
+  if (!name || strchr(name, '/') || vfs_stat(app, &size) != 1) return 2;   // (only a program in the exe's folder)
+  if (flags & ~0x08000400u) return 50;   // (CREATE_NO_WINDOW and CREATE_UNICODE_ENVIRONMENT change nothing here)
+  if (env) return 50;
+  if (cwd) { if (vfs_stat(cwd, &size) != 2 || !vfs_full(cwd, folder, sizeof folder)) return 267; }   // ERROR_DIRECTORY
+  else vfs_cwd(folder, sizeof folder);
+  // its settings, a line each: its command line and its folder (SW_PID, which is its own, the host adds)
+  size_t n = strlen(line ? line : app) + strlen(folder) + 64; char *set = malloc(n);
+  int len = snprintf(set, n, "SW_CMDLINE=%s%c", line ? line : app, 0);
+  len += snprintf(set + len, n - len, "SW_CWD=%s", folder);
+  int pid = host_proc_spawn(name, (u32)strlen(name), set, (u32)len);
+  free(set);
+  if (pid < 0) return -pid;
+  Object *o = rt_object_new(OBJ_PROCESS); o->key = 4u * pid;
+  u64 process = rt_handle_new(o), thread = rt_handle_new(o);   // (the first thread's handle waits as the process's does)
+  pthread_mutex_lock(&rt_wait_lock); o->refs++; pthread_mutex_unlock(&rt_wait_lock);
+  pthread_t t; if (pthread_create(&t, 0, join_child, o)) rt_fatal("no thread to wait for the program");
+  pthread_detach(t);
+  M32(pi) = (u32)process; M32(pi + 4) = (u32)thread; M32(pi + 8) = (u32)o->key; M32(pi + 12) = (u32)o->key + 1;
+  return 0;
+}
+static void create_process(Cpu *c, const char *app, const char *line, const char *cwd) {
+  u32 error = start_program(app, line, cwd, (u32)ARG(5), ARG(6), ARG(9));
+  if (!error) { RET(1); return; }
+  rt_log("kernel32: CreateProcess \"%s\": not started (error %u): only a program beside the exe that has a module is", line ? line : app ? app : "", error);
+  SET_LAST_ERROR(error); RET(0);
+}
+IMP(kernel32, CreateProcessA) { create_process(c, ARG(0) ? GSTR(ARG(0)) : 0, ARG(1) ? GSTR(ARG(1)) : 0, ARG(7) ? GSTR(ARG(7)) : 0); }
+IMP(kernel32, CreateProcessW) {
+  char *app = ARG(0) ? rt_narrow(GWSTR(ARG(0))) : 0, *line = ARG(1) ? rt_narrow(GWSTR(ARG(1))) : 0, *cwd = ARG(7) ? rt_narrow(GWSTR(ARG(7))) : 0;
+  create_process(c, app, line, cwd); free(app); free(line); free(cwd);
+}
+IMP(kernel32, GetExitCodeProcess) { // (process, &code): STILL_ACTIVE for this one and for a program that runs
   Object *o = rt_handle_get(ARG(0));
   if (ARG(0) != PSEUDO_PROCESS && (!o || o->type != OBJ_PROCESS)) { SET_LAST_ERROR(6); RET(0); return; }
-  M32(ARG(1)) = 259; RET(1);
+  M32(ARG(1)) = ARG(0) != PSEUDO_PROCESS && o->signaled ? (u32)o->count : 259; RET(1);
 }
 IMP(kernel32, AttachConsole) { SET_LAST_ERROR(6); RET(0); }     // there is no parent console
 IMP(kernel32, SetConsoleMode) { SET_LAST_ERROR(6); RET(0); }    // and no console: what a program writes goes to the log

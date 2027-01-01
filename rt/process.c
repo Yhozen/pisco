@@ -1227,7 +1227,8 @@ int main(int argc, char **argv) {
       if (quoted) { while (back--) *o++ = '\\'; *o++ = '"'; }
     }
     *o = 0;
-    rt_command_line = cl; }
+    // (a program another one started: the command line that one gave, as it is)
+    const char *given = getenv("SW_CMDLINE"); rt_command_line = given ? given : cl; }
   const char *tr = getenv("SW_TRACE");
   rt_trace = tr ? atoi(tr) : 0;
 #if GUEST_BITS == 32
