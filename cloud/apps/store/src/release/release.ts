@@ -3,10 +3,10 @@
 import { Schema } from "effect";
 import type { CatalogueApp } from "../catalogue/app.ts";
 
-// `bytes`: the larger archive of each system's two (Intel and ARM).
+// `bytes`: the larger archive of each system's two (Intel and ARM); Windows has one, and none before 0.6.0.
 export const Release = Schema.Struct({
   version: Schema.String,
-  bytes: Schema.Struct({ mac: Schema.Number, linux: Schema.Number }),
+  bytes: Schema.Struct({ mac: Schema.Number, linux: Schema.Number, windows: Schema.NullOr(Schema.Number) }),
 });
 
 export type Release = typeof Release.Type;
@@ -14,6 +14,9 @@ export type Release = typeof Release.Type;
 // GitHub's "latest": a person who copies the line next month gets that month's pisco, whichever release the page was
 // made with. A picture's or a video's release is never the latest (tools/changelog.mjs publishes them so).
 export const installLine = "curl -fsSL https://github.com/Yhozen/pisco/releases/latest/download/install.sh | sh";
+
+// The same for Windows, in PowerShell.
+export const installLineWindows = "irm https://github.com/Yhozen/pisco/releases/latest/download/install.ps1 | iex";
 
 const numbers = (version: string): ReadonlyArray<number> => version.split(".").map(Number);
 

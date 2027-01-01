@@ -14,7 +14,7 @@ import { CommandLine } from "../components/CopyButton.ts";
 import { ShieldIcon } from "../components/icons.ts";
 import { Poster } from "../components/Poster.ts";
 import { LocalPisco } from "../local/LocalPisco.ts";
-import { installLine, opens, Release, startLine } from "../release/release.ts";
+import { installLine, installLineWindows, opens, Release, startLine } from "../release/release.ts";
 import { StoreRoute } from "../routes.ts";
 import { facts, label, promise, lede, muted, num, small, title, toggle, toggleGroup } from "../ui/style.ts";
 
@@ -47,6 +47,13 @@ export const GetPageMessage = UiSchema.TaggedEnum({
 
 const pathLine = 'export PATH="$HOME/.pisco/bin:$PATH"';
 
+const pathLineWindows = String.raw`$env:PATH = "$HOME\.pisco\bin;$env:PATH"`;
+
+// An app that has to be built is built elsewhere, and its folder is installed on Windows.
+const appsInWsl = String.raw`\\wsl.localhost\<distribution>\home\<you>\.pisco\apps`;
+
+const fromWsl = (name: string): string => `pisco install ${appsInWsl}\\${name}`;
+
 // The steps, numbered, each under a rule.
 const STEPS = "[counter-reset:s]";
 
@@ -56,7 +63,8 @@ const STEP =
 // A column of the page; what is in it may be narrower than its content (a long command scrolls).
 const COLUMN = "grid min-w-0 gap-6 *:min-w-0";
 
-const Banner = <M>(h: Html.H<M>, app: CatalogueApp) => {
+// `builds`: whether PISCO builds on the person's computer. On Windows it does not.
+const Banner = <M>(h: Html.H<M>, app: CatalogueApp, builds: boolean) => {
   const { build, publisher, maker, title } = app;
   const time = build === null ? "" : `: ${aboutMinutes(build.seconds)}`;
 
@@ -67,11 +75,13 @@ const Banner = <M>(h: Html.H<M>, app: CatalogueApp) => {
     later: "",
   }[kindOf(app)];
 
+  const next = builds || kindOf(app) === "here" ? then : `${title} is built in WSL and brought to Windows.`;
+
   return h.div
     .class("mt-6 grid grid-cols-[5rem_1fr] items-center gap-4 rounded-lg border border-rule bg-surface p-4")
     .children(
       Poster(h, app, { corners: "sm" }),
-      h.p(h.b(`To get ${title}, install PISCO first.`), " ", h.span.class(small, muted).children(`Then ${then}`)),
+      h.p(h.b(`To get ${title}, install PISCO first.`), " ", h.span.class(small, muted).children(`Then ${next}`)),
     );
 };
 
@@ -184,8 +194,87 @@ export const GetPageNoDeps = Html.component({
             : appSteps(wanted),
         );
 
+    // The Windows release plays apps and builds none (docs/images.md#installing-pisco).
+    const builtInWsl = (app: CatalogueApp, install: string) => [
+      step(
+        `Build ${app.title} in WSL`,
+        CommandLine(h, install),
+        h.p(
+          "On Windows PISCO plays apps and does not build them. Install PISCO in WSL as the Linux tab says, and run this line there. A Mac or another computer with Linux does too.",
+        ),
+      ),
+      step(
+        "Bring it to Windows",
+        CommandLine(h, fromWsl(app.name)),
+        h.p("In PowerShell. Write your distribution and your name there in place of the parts in < >."),
+      ),
+      step(
+        app.type === "game" ? "Play it" : "Run it",
+        CommandLine(h, `pisco open ${app.name}`),
+        h.p(
+          app.type === "game"
+            ? "Or start it from PISCO Play, in the Start menu."
+            : "It opens in your browser, from your computer.",
+        ),
+      ),
+    ];
+
+    const windowsApp = (app: CatalogueApp | undefined) => {
+      if (app === undefined || app.install === null) {
+        return step(
+          "Open PISCO Play",
+          h.p(
+            "It is in the Start menu, with the games it can get by itself. A game you own is built in WSL, on Linux or on a Mac first: its page in ",
+            h.a.attr("href", StoreRoute.Apps.href()).children("Apps"),
+            " has the lines.",
+          ),
+        );
+      }
+
+      return kindOf(app) === "here" ? appSteps(app) : builtInWsl(app, app.install);
+    };
+
+    const windowsSteps = (from: Release, bytes: number) =>
+      h.ol
+        .class(STEPS)
+        .attr("role", "list")
+        .children(
+          step(
+            "In PowerShell",
+            CommandLine(h, installLineWindows),
+            h.p(
+              `It downloads PISCO ${from.version} for x86-64 (${mb(bytes)}), checks it against the release’s list of fingerprints, puts it in .pisco in your own folder, and puts PISCO Play in the Start menu. Its programs are not signed, so Windows may ask before it starts them.`,
+            ),
+          ),
+          step(
+            "Let the terminal find it",
+            CommandLine(h, pathLineWindows),
+            h.p("It lasts until you close the terminal. PISCO Play does not need it."),
+          ),
+          windowsApp(wanted),
+        );
+
+    const notForWindows = () =>
+      h.ol
+        .class(STEPS)
+        .attr("role", "list")
+        .children(
+          step(
+            "Not yet",
+            h.p(
+              "PISCO itself runs on Mac and Linux for now. On Windows, the apps that run from a link work in Chrome or Edge.",
+            ),
+          ),
+        );
+
+    const windows = () => {
+      const bytes = release?.bytes.windows ?? null;
+
+      return release === null || bytes === null ? notForWindows() : windowsSteps(release, bytes);
+    };
+
     return h.div.children(
-      wanted !== undefined && Banner(h, wanted),
+      wanted !== undefined && Banner(h, wanted, system !== "windows"),
       h.div
         .class(
           "grid grid-cols-[minmax(0,1fr)_minmax(0,24rem)] items-start gap-12 pt-8 pb-6 max-[60rem]:grid-cols-[minmax(0,1fr)]",
@@ -231,21 +320,7 @@ export const GetPageNoDeps = Html.component({
                     tabs
                       .panel({ element: h.div, value: system })
                       ?.key(system)
-                      .children(
-                        system === "windows"
-                          ? h.ol
-                              .class(STEPS)
-                              .attr("role", "list")
-                              .children(
-                                step(
-                                  "Not yet",
-                                  h.p(
-                                    "PISCO itself runs on Mac and Linux for now. On Windows, the apps that run from a link work in Chrome or Edge.",
-                                  ),
-                                ),
-                              )
-                          : steps(system),
-                      ),
+                      .children(system === "windows" ? windows() : steps(system)),
                   ),
             }),
           ),
@@ -262,7 +337,9 @@ export const GetPageNoDeps = Html.component({
                     h.b("One folder."),
                     " PISCO keeps everything in ",
                     h.span.class(num, small).children("~/.pisco"),
-                    ": itself, the apps, the compiler. Removing that folder removes it all. It changes nothing else on your computer.",
+                    system === "windows"
+                      ? ": itself and the apps. Beside it there is only PISCO Play’s shortcut in the Start menu. Removing both removes it all."
+                      : ": itself, the apps, the compiler. Removing that folder removes it all. It changes nothing else on your computer.",
                   ),
                 ),
               h.section(
@@ -271,7 +348,7 @@ export const GetPageNoDeps = Html.component({
                   .class(facts)
                   .children(
                     h.dt("To build an app"),
-                    h.dd("Python 3, bash, curl and tar"),
+                    h.dd("curl and tar, on Mac or Linux"),
                     h.dt("To run a program in the terminal"),
                     h.dd("Node 24"),
                     opens(release) && [
