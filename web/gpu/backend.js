@@ -35,6 +35,7 @@ import { isExplicit } from './records.js';
 import { translate, isDxbc, drawnFlat, withoutClipDistances, typedView, typedFault, smallWritten, smallStores, typedBytes, elementBytes, bufferClear, texelWords, texelSize, texelsOnTexture, earlyDepth, layered, severalLayers, allLayers, overStrip as stripShader, inItsRow, pitchOf, ROOM, primitiveIdFrom, primitiveOf, viewsAnywhere, rangeFrom, readingVertices, FETCH, FIRST_SHIFT, EARLY_DEPTH, ROW_TEXELS } from './dxbc2wgsl.js';
 import { forNaga, forBrowser, withoutRows } from './dxil-device.js';
 import { wideDispatches } from './wide.js';
+import { answerBlocks } from './answer-blocks.js';
 import { isSpirv, shaderDigest, psoTrailer, specValue } from './spirv.js';
 import { passProbe as makePassProbe } from './probe.js';
 import { floatScan as makeFloatScan } from './floatscan.js';
@@ -245,6 +246,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const mapped = (b) => b.mapAsync(GPUMapMode.READ).then(() => true, async (e) => { if (!await gone()) log(`gpu: bytes that were to be read back did not come: ${e.message}`); return false; });
   let segmentsThen = 0;
   const joined = joinedSubmits(device, device.queue.writeBuffers ? 1 : JOINED);
+  const blocks = answerBlocks();
   const workDone = () => new Promise((r) => joined.later(() => device.queue.onSubmittedWorkDone().then(r, () => r())));
   // (what a record throws on a lost device is not the app's end: a buffer that cannot be made there, say. The first is said)
   let threw = 0;
@@ -1548,6 +1550,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
     let cs = p.cs ? await p.cs : null; if (!cs) return null;
     cs = await computeForm(cs, ofDirect3D12(p), (c) => (p.spirv || !texels ? [] : smallWritten(c.info, viewsOf(texels, 0))), formats); if (!cs) return null;
     const desc = { layout: 'auto', compute: programmable(p, named(cs), 0, 'compute', -1, texels) }, key = keyOf(desc), eleven = ofDirect3D11(p.id);
+    while (!cs.ready()) if (!(await cs.wait())) return null;   // (let go again meanwhile)
     const e = byKey.get(keyFor(eleven, key)) ?? makeComputeKeyed(key, desc, cs, false, eleven);
     if (e.warm && !e.hit) { e.hit = true; pipeStats.warm.hit++; }
     return e.promise;
@@ -1556,9 +1559,9 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
   const makeComputeKeyed = (key, desc, cs, warm, eleven) => {
     const e = { promise: null, pl: undefined, warm, hit: false }; byKey.set(keyFor(eleven, key), e);
     pipeStats.made++; pipeStats.compute++;
-    const own = cs.info.spirv ? null : ownLayouts.of([cs], true); desc.compute.module = cs.module; if (own) desc.layout = own.pipeline;
-    e.promise = device.createComputePipelineAsync(desc).then((pl) => {
-      pl.stages = [cs]; pl.visibility = [0]; pl.own = own; pl.key = key; pl.frame = -1; if (own && cs.info.rows) pl.desc = desc;
+    const own = cs.info.spirv ? null : ownLayouts.of([cs], true); kept.hold([cs]); desc.compute.module = cs.module; if (own) desc.layout = own.pipeline;
+    e.promise = device.createComputePipelineAsync(desc).finally(() => kept.release([cs])).then((pl) => {
+      pl.stages = [cs]; pl.visibility = [0]; pl.own = own; pl.key = key; pl.frame = -1; if (own && cs.info.rows) pl.desc = { ...desc, compute: { ...desc.compute, module: null } };   // (plainOf makes its own module: this one is let go)
       return (e.pl = pl);
     }, async (err) => {
       const over = overComputeLimits(device.limits, cs.info.workgroup, await reload(cs) ? cs.code : '');
@@ -1869,6 +1872,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
     const desc = JSON.parse(key), [digest, v] = parseName(desc.compute.module), sh = await shaderByDigest(digest); if (!sh) return null;
     const cs = await computeForm(sh, !eleven && !sh.info.spirv, () => (v.small ? v.small.split(',') : []), v.formats); if (!cs) return null;
     if (cs.name !== desc.compute.module) { given.map.delete(key); return undefined; }   // (a name this back end would not make: no dispatch asks for it)
+    while (!cs.ready()) if (!(await cs.wait())) return null;
     return byKey.has(keyFor(eleven, key)) ? true : makeComputeKeyed(key, desc, cs, true, eleven).promise;
   };
   // The warm-up: a pipeline of the record, made from its key (null: a shader of it is not in the image)
@@ -3625,8 +3629,8 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
         // The bytes of buffers the same: a game that copied 24 bytes to read held the page up for 13.5 of a frame's 32 ms.
         // A buffer destroyed since is not written (its memory may be another's by now)
         let got = null;
-        const s = staging, bytes = s && mapped(s).then((there) => { if (!there) throw new Error('lost'); stats.readbacks++; got = new Uint8Array(s.getMappedRange().slice(0)); s.unmap(); s.destroy(); return qAt < 0 ? null : new BigUint64Array(got.buffer.slice(qAt, qAt + 8 * n)); }), read = clocked ? Promise.all([bytes, clocked]).then(([seen]) => seen) : bytes;
-        const land = owes && [homes.map(([r]) => r), () => { g.refresh(); for (const [r, a, size, to] of homes) if (res.get(r.id) === r) { const b = got.subarray(to, to + size); new Uint8Array(g.buf, r.backing + a, size).set(b); if (r.shadow) copies.put(r.shadow, a, b); } }];
+        const s = staging, bytes = s && mapped(s).then((there) => { if (!there) throw new Error('lost'); stats.readbacks++; got = blocks.copy(s.getMappedRange()); s.unmap(); s.destroy(); const seen = qAt < 0 ? null : new BigUint64Array(got.buffer.slice(qAt, qAt + 8 * n)); if (!land) blocks.back(got); return seen; }), read = clocked ? Promise.all([bytes, clocked]).then(([seen]) => seen) : bytes;
+        const land = owes && [homes.map(([r]) => r), () => { g.refresh(); for (const [r, a, size, to] of homes) if (res.get(r.id) === r) { const b = got.subarray(to, to + size); new Uint8Array(g.buf, r.backing + a, size).set(b); if (r.shadow) copies.put(r.shadow, a, b); } blocks.back(got); }];
         begin();
         const full = counts.later(asked, read, land); if (fenced) pending = [counts.last];   // (the last of them: they land in order)
         sentSoFar();

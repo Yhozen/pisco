@@ -362,10 +362,10 @@ The same path runs in Chrome too, Nanite with it, and is being worked on. The ca
 | the native host | 28.9 |
 | the real game | 44.7 to 45.2 |
 
-The speed moves with the PC's state, and why is not known: the same code gave 20.6 in the evening, 19.2 and later 16.8 in the night after. Two versions are compared one right after the other.
+Compare speeds only with the same record of pipelines (below), and one run right after the other.
 
-**Without Nanite** (`without=atomic-vec2u-min-max` in the page's address, or a graphics card that lacks that atomic) the engine draws its simple meshes: 28.7 frames a second in that same
-night, and the first view is 6.8 % a cell from the real game's. One run, one view.
+**Without Nanite** (`without=atomic-vec2u-min-max` in the page's address, or a graphics card that lacks that atomic) the engine draws its simple meshes: 28.4 and 28.7 frames a
+second, and the first view is 6.0 and 6.8 % a cell from the real game's. Two runs, one view.
 
 **The pictures against the real game's**, in Chrome 161, the camera turned by a script until the view lies over the real one:
 
@@ -379,8 +379,7 @@ night, and the first view is 6.8 % a cell from the real game's. One run, one vie
 bright, which is not explained for certain. The light of the
 camp moves with time, in the real game too: two of its own recordings at "Alkimia Overdose" are 10.4 % apart. "High" had 22.6 frames a second and "Alkimia Overdose" 8.7.
 
-**Memory.** At "Gothic" the page's process holds 10.7 GB of the PC's memory and Chrome's GPU process 5.7 GB; some 4.3 of 32 GB stay free. Each grows by 4 to 5 GB: the GPU
-process while the recorded pipelines are made, the page's as the camp loads. (Windows counts 27.5 GB as promised to them.)
+**Memory.** At "Gothic" some 6 to 7.5 GB of the PC's 32 stay free; it was 4.3 before the compute shaders' modules were let go (below). The game's own memory is 6.3 GB.
 
 **What a browser needed besides:**
 
@@ -400,6 +399,10 @@ process while the recorded pipelines are made, the page's as the camp loads. (Wi
 - No `num_workgroups` in a shader that is dispatched indirectly: 25 us each on the card with it, 2 to 6 without.
 - The command buffers of a frame's 70 lists go in about 14 submits (`web/gpu/joined.js`), and 96 lists may be owed answers, not 16.
 - Sets of descriptors with a texture kept as words are found again: 5,900 bindings a frame are worked out, not 21,000.
+- A compute shader's module is let go once its pipeline is made, as a draw's was before (`KeptModules`). Chrome counts a module as 100 times its WGSL against the page's own heap.
+  Those of Gothic were 2 GB and more, and with the game's memory the page was at Chrome's limit of some 9.2 GB: it collected garbage twice a second. It came with the record of
+  pipelines, which grows when another preset is played: with 2,125 in it 20.5 frames a second, with 3,099 17. Now 20.9 with 3,099, and the page counts 3.3 GB.
+- What is read back, 3.6 MB a frame, goes into memory that was used for it before (`web/gpu/answer-blocks.js`).
 - Chrome 161 checks an indirect dispatch without a buffer of its own for each: 2.5 to 3 frames a second.
 
 **What limits it now.** The game starts a frame when it has the counts of the last one. They come back 30 to 47 ms after their list, behind all that Chrome's GPU
