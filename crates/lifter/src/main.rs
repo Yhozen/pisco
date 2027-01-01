@@ -349,6 +349,11 @@ impl Image {
         list().unwrap_or_default()
     }
     fn is_code(&self, va: u64) -> bool {
+        // LIFTER_SKIP=<lo>-<hi> (hex): what is there on disk is not the code that runs (it is encrypted, say). Nothing
+        // is lifted from it, and a call into it is the runtime's
+        static SKIP: std::sync::OnceLock<Option<(u64, u64)>> = std::sync::OnceLock::new();
+        let skip = SKIP.get_or_init(|| std::env::var("LIFTER_SKIP").ok().and_then(|v| v.split_once('-').and_then(|(a, b)| Some((u64::from_str_radix(a, 16).ok()?, u64::from_str_radix(b, 16).ok()?)))));
+        if skip.is_some_and(|(a, b)| va >= a && va < b) { return false; }
         self.text.iter().any(|(a, e)| va >= *a && va < *e)
     }
 }
