@@ -376,7 +376,8 @@ The speed moves with the PC's state: the same code gave 20.6 in the evening and 
 bright, which is not explained for certain. The light of the
 camp moves with time, in the real game too: two of its own recordings at "Alkimia Overdose" are 10.4 % apart. "High" had 22.6 frames a second and "Alkimia Overdose" 8.7.
 
-**Memory.** Chrome's processes take 27.5 GB at "Gothic", and 4.3 of the PC's 32 GB stay free. Why so much is not known yet.
+**Memory.** At "Gothic" the page's process holds 10.7 GB of the PC's memory and Chrome's GPU process 5.7 GB; some 4.3 of 32 GB stay free. Each grows by 4 to 5 GB: the GPU
+process while the recorded pipelines are made, the page's as the camp loads. (Windows counts 27.5 GB as promised to them.)
 
 **What a browser needed besides:**
 
