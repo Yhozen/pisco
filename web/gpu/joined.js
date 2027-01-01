@@ -7,11 +7,11 @@
 // wait for a fence behind them and send nothing more. `most` 1: nothing waits.
 const SOON = 2;
 export function joinedSubmits(device, most) {
-  const q = device.queue, stats = { asked: 0, sent: 0, for: {} }; let held = [], after = [], timer = 0;
-  const submit = q.submit.bind(q), send = (why) => { if (!held.length) return; const l = held; held = []; stats.sent++; stats.for[why] = (stats.for[why] || 0) + 1; submit(l); const t = after; after = []; for (const f of t) f(); };
+  const q = device.queue, stats = { asked: 0, sent: 0, for: {} }; let held = [], after = [], timer = 0, before = null;   // (before: what must be done before they go: the upload buffers unmapped)
+  const submit = q.submit.bind(q), send = (why) => { if (!held.length) return; const l = held; held = []; before?.(); stats.sent++; stats.for[why] = (stats.for[why] || 0) + 1; submit(l); const t = after; after = []; for (const f of t) f(); };
   if (!(most > 1)) return { stats, send() {}, holds: () => false, later: (f) => f() };
   q.submit = (l) => { stats.asked++; for (const c of l) held.push(c); if (held.length >= most) send('full'); else if (!timer) timer = setTimeout(() => { timer = 0; send('time'); }, SOON); };
-  for (const m of ['writeBuffer', 'writeTexture', 'onSubmittedWorkDone', 'copyExternalImageToTexture']) { const f = q[m].bind(q); q[m] = (...a) => { send(m); return f(...a); }; }
+  for (const m of ['writeBuffer', 'writeTexture', 'onSubmittedWorkDone', 'copyExternalImageToTexture']) if (q[m]) { const f = q[m].bind(q); q[m] = (...a) => { send(m); return f(...a); }; }
   const made = device.createBuffer.bind(device);
   device.createBuffer = (d) => {
     const b = made(d);
@@ -20,5 +20,5 @@ export function joinedSubmits(device, most) {
     return b;
   };
   const tex = device.createTexture.bind(device); device.createTexture = (d) => { const t = tex(d), x = t.destroy.bind(t); t.destroy = () => { send('destroy'); x(); }; return t; };
-  return { stats, send, holds: () => held.length > 0, later(f) { if (held.length) after.push(f); else f(); } };
+  return { stats, send, first(f) { before = f; }, holds: () => held.length > 0, later(f, going = false) { if (going || held.length) after.push(f); else f(); } };
 }

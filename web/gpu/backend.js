@@ -27,7 +27,7 @@ import { startExplicit } from './explicit.js';
 import { raysOf } from './rays.js'; import { bytesCopier } from './copy-bytes.js'; import { raysPipelines } from './rays-pipeline.js';
 import { viewShape, viewFrom, wrongNumbers } from './view-shape.js';
 import { viewFormats } from './view-formats.js';
-import { uploads } from './uploads.js';
+import { uploads, AFTER } from './uploads.js';
 import { joinedSubmits } from './joined.js';
 import { piecesOf, encoderOf } from './pieces.js';
 import { lateStorage } from './storage.js';
@@ -43,6 +43,7 @@ import { pipelinePolicy, pipelineStats, keyOf, stageNames, parseName, withoutPla
 // (the name of the fragment stage that has no output: no shader's digest)
 const NO_OUTPUT = 'none';
 const GROUP_AT_FAULT = /BindGroup(?!Layout)|bind group(?! layout)|Command(Buffer|Encoder)|(Render|Compute)Pass|RenderBundle|submit/i;
+const MANY_LISTS = 16;   // (after a frame of more lists, no bytes go by writeBuffer first: Gothic 1 Remake's 70 lists made 640 such calls a frame, each a copy of its own for the browser)
 const JOINED = 32;   // (command buffers a submit waits for: joined.js)
 
 const FORMATS = {
@@ -242,6 +243,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // A buffer of the GPU's mapped to be read: true, or false when its bytes do not come. And the work sent so far done, or
   // never to be (a GPU process that ended). Neither is ever rejected: the app would wait for ever for what comes after
   const mapped = (b) => b.mapAsync(GPUMapMode.READ).then(() => true, async (e) => { if (!await gone()) log(`gpu: bytes that were to be read back did not come: ${e.message}`); return false; });
+  let segmentsThen = 0;
   const joined = joinedSubmits(device, device.queue.writeBuffers ? 1 : JOINED);
   const workDone = () => new Promise((r) => joined.later(() => device.queue.onSubmittedWorkDone().then(r, () => r())));
   // (what a record throws on a lost device is not the app's end: a buffer that cannot be made there, say. The first is said)
@@ -474,7 +476,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     for (const c of r.copies?.values() ?? []) { c.gpu.destroy(); c.words?.destroy(); for (const w of c.copies?.values() ?? []) w.gpu.destroy(); }
   };
   stats.joined = joined.stats;
-  const sending = uploads({ device, later: joined.later, holds: joined.holds, destroy, spent: stops ? (ms) => stops.spent('buffers', ms) : null }); stats.uploads = sending.stats;   // (buffers' bytes through mapped buffers of our own: every submit here is its, and what ends is destroyed after the next one)
+  const sending = uploads({ device, later: joined.later, holds: joined.holds, first: joined.first, destroy, spent: stops ? (ms) => stops.spent('buffers', ms) : null }); stats.uploads = sending.stats;   // (buffers' bytes through mapped buffers of our own: every submit here is its, and what ends is destroyed after the next one)
   stats.pieces = piecesOf(device, pieces);   // (a list's work in pieces: pieces.js. passes: may be changed as it runs)
   let writeShared = true; // writeBuffer / writeTexture straight from shared memory, until the browser refuses
   const writeBuf = (buf, off, src) => {
@@ -4105,7 +4107,7 @@ ${body}  let sum = ${taps.join('\n    + ')};
       break;
     }
     case GPU.R_WAIT: { const fence = g.addr(g.u32[at / 4], g.u32[at / 4 + 3]), v = BigInt(g.u32[at / 4 + 1]) | BigInt(g.u32[at / 4 + 2]) << 32n; if (!(signalled.get(fence) >= v)) book.waited(); while (g.u64(fence + GPU.FENCE_VALUE) < v && !(coming.get(fence) >= v)) await answered(ring.waitEpoch()); break; }
-    case GPU.R_PRESENT: { const n = presents + 1; try { explicit.flush(); nextGroups(); times.presented(); await present(words(g, at, 4)); } catch (e) { if (told < n && await gone()) counted(presents = n); throw e; } break; }
+    case GPU.R_PRESENT: { const n = presents + 1; try { explicit.flush(); nextGroups(); sending.stats.after = stats.segments - segmentsThen > MANY_LISTS ? 0 : AFTER; segmentsThen = stats.segments; times.presented(); await present(words(g, at, 4)); } catch (e) { if (told < n && await gone()) counted(presents = n); throw e; } break; }
     case GPU.R_MARK: explicit.flush(); await mark(new TextDecoder().decode(g.copy(at, n)).replace(/\0+$/, '')); break;
     default: break;
     }
