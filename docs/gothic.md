@@ -36,7 +36,7 @@ what a PC without its client is told; the wrapper then says by itself that the g
 
 [recipes/gothic-nyras-prologue](../recipes/gothic-nyras-prologue/recipe.toml) holds the choices above, and:
 
-- `-dx11`: Direct3D 11 with shader model 5, which a browser can draw. Direct3D 12 runs on the native host ([below](#direct3d-12)).
+- `-dx11`: Direct3D 11 with shader model 5, which a browser can draw. Direct3D 12 is the recipe's other start: `&start=dx12`, or "Play with Direct3D 12" in PISCO Play ([below](#direct3d-12)).
 - `processors = 8` ([below](#the-crash-that-came-rarely)).
 - wasm64, the C in 160 files, and `-enable-gvn-memdep=false`: with it a file of 30 MB compiles in 46 seconds, without it
   not in 420.

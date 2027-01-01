@@ -673,6 +673,7 @@ pub fn apps(root: &Path, catalogue: &[Value]) -> R<Vec<Value>> {
             "display": c["run"]["display"], "abi": c["abi"], "manifest": a.image.manifest_digest, "source": a.annotations["org.pisco.source"],
             "play": format!("/play/{}/?app={}", kit::VERSION, a.name), "bytes": all, "own_bytes": own, "saves": store::home().join("saves").join(&a.name).is_dir(),
             "window": native && c["run"]["native"].is_array(),
+            "starts": c["run"]["starts"].as_array().into_iter().flatten().map(|s| json!({ "id": s["id"], "title": s["title"] })).collect::<Vec<_>>(),
             "catalogue": listing,
         })
     }).collect())

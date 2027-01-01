@@ -14,7 +14,7 @@ export const Phase = UiSchema.TaggedEnum({
   Ended: { code: Schema.Number, ms: Schema.Number, firstMs: Schema.NullOr(Schema.Number) },
   Crashed: { code: Schema.Number, line: Schema.String, report: Schema.String, ms: Schema.Number },
   // "absent": the frame loaded and no player answered from it.
-  Unsupported: { what: Schema.Literals(["isolation", "webgpu", "jspi", "absent"]) },
+  Unsupported: { what: Schema.Literals(["isolation", "webgpu", "jspi", "start", "absent"]) },
 });
 
 export type Phase = typeof Phase.Type;

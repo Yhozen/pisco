@@ -24,3 +24,5 @@ input = "program"
 [run]
 exe = 'C:\Program Files\formats\formats.exe'
 display = "1300x760"
+# (docs/spec/recipe.md#starts: one any page can take, one that no browser has the feature for)
+starts = [{ id = "list", title = "The list", args = ["--list"] }, { id = "never", title = "Never", args = ["--list"], needs = ["no-such-feature"] }]

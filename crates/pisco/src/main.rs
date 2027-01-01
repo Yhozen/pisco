@@ -349,6 +349,7 @@ fn recipe_cmd(a: &Args) -> R<()> {
     if let Some(d) = &r.cwd { j["run"]["cwd"] = json!(d); }
     if let Some(a) = r.steam_app { j["run"]["steam_app"] = json!(a); }
     if let Some(n) = &r.native { j["run"]["native"] = json!(n); }
+    if !r.starts.is_empty() { j["run"]["starts"] = r.starts.iter().map(|s| s.json()).collect(); }
     println!("{}", serde_json::to_string_pretty(&j).map_err(|e| e.to_string())?);
     Ok(())
 }

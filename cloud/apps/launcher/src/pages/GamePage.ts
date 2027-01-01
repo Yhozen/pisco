@@ -30,6 +30,7 @@ import { fromMakers, hasPart, missing } from "../shelf/shelf.ts";
 export const GamePageMessage = UiSchema.TaggedEnum({
   LoadedShelf: {},
   ClickedPlay: {},
+  ClickedStart: { id: Schema.String },
   ClickedYes: {},
   ClickedNo: {},
   ClickedCancel: {},
@@ -42,7 +43,7 @@ export const GamePageMessage = UiSchema.TaggedEnum({
   StartedPlayer: { firstMs: Schema.Number },
   ExitedPlayer: { code: Schema.Number, ms: Schema.Number },
   CrashedPlayer: { code: Schema.Number, line: Schema.String },
-  RefusedPlayer: { what: Schema.Literals(["isolation", "webgpu", "jspi", "absent"]) },
+  RefusedPlayer: { what: Schema.Literals(["isolation", "webgpu", "jspi", "start", "absent"]) },
   StoppedPlayer: {},
   ReceivedRunEvent: { event: RunEvent },
   FailedRun: { message: Schema.String },
@@ -141,6 +142,7 @@ const refusals = {
   webgpu: "This window cannot draw it: it has no WebGPU.",
   isolation: "This window cannot share memory between threads: it was not served by PISCO.",
   jspi: "This window’s browser is too old for it.",
+  start: "This window’s browser, or this computer’s graphics card, cannot play it that way. Play starts it as usual.",
   absent: "The player did not answer.",
 } as const;
 
@@ -266,6 +268,14 @@ export const GamePageNoDeps = Html.component({
           : Play.isAnyOf(["Idle", "Failed"])(model.play)
             ? begin()
             : $,
+      // Another way to start it: the player's address says which.
+      ClickedStart: ({ id }) => {
+        const play = game?.installed?.play ?? null;
+
+        return play !== null && Play.isAnyOf(["Idle", "Failed"])(model.play)
+          ? start(`${play}&start=${encodeURIComponent(id)}`)
+          : $;
+      },
       ClickedYes: () => (Play.is("Consent")(model.play) ? install(true, afterYes()) : $),
       ClickedNo: () => (Play.is("Consent")(model.play) ? $.evolve({ play: Play.Idle() }) : $),
       ClickedCancel: () =>
@@ -576,13 +586,17 @@ export const GamePageNoDeps = Html.component({
         Idle: () =>
           game.elsewhere === true
             ? Elsewhere(game)
-            : h.div
-                .class("grid justify-items-start gap-3")
-                .children(
-                  PlayButton(game.app, "Play"),
-                  h.p.class("m-0 text-sm text-ink-2").children(whatPlayDoes(game)),
-                  model.notice !== null && h.p.class("m-0 text-sm").attr("role", "status").children(model.notice),
-                ),
+            : h.div.class("grid justify-items-start gap-3").children(
+                PlayButton(game.app, "Play"),
+                // (its native host has a way of its own)
+                game.installed !== null &&
+                  !game.installed.window &&
+                  (game.installed.starts ?? []).map(({ id, title }) =>
+                    button(GamePageMessage.ClickedStart({ id }), `Play with ${title}`).key(id),
+                  ),
+                h.p.class("m-0 text-sm text-ink-2").children(whatPlayDoes(game)),
+                model.notice !== null && h.p.class("m-0 text-sm").attr("role", "status").children(model.notice),
+              ),
         Consent: () => Consent(game),
         NeedsFile: () => NeedsFile(game),
         Installing: ({ build, stopping }) =>

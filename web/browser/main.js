@@ -59,7 +59,7 @@ import { startBackend } from '../gpu/backend.js';
 import { startCapture } from '../gpu/capture.js';
 import { openDevice } from './gpu-device.js';
 import { statsLine } from '../gpu/pipelines.js';
-import { readImage, httpSource, opfsSource, fileUrl, Drive, driveName, rootedApp, words, asText } from '../image.mjs';
+import { readImage, httpSource, opfsSource, fileUrl, Drive, driveName, rootedApp, words, asText, startOf } from '../image.mjs';
 import { createKernel } from '../kernel.mjs';
 import { memoryImport, appMemory, checkMemory } from '../memory64.mjs';
 import { compileApart } from './module.js';
@@ -659,6 +659,12 @@ async function start() {
     image = imageSource ? await readImage(imageSource, { onBytes: counted }).catch((e) => { log(e.message); return null; }) : null;
     if (!image) { ended(125, `the image could not be read: ${player.recent.at(-1) || 'no image'}`); console.log('pisco exit 125'); return; }
     if (image.settings.draws && !adapter) { unsupported('webgpu', needsSay.webgpu); console.log('pisco exit 125'); return; }
+    // (&start=<id>: one of the image's other starts, docs/spec/recipe.md#starts; &without= leaves features out here too)
+    if (q.get('start')) {
+      const out = (q.get('without') || '').split(','), s = startOf(image.settings, q.get('start'), new Set([...(adapter?.features ?? [])].filter((f) => !out.includes(f))));
+      if (s.why) { log(`image: ${s.why}`); unsupported('start', s.why); console.log('pisco exit 125'); return; }
+      image.settings.args = s.args;
+    }
   }
   try { await run(image); } catch (err) { log(`pisco: ${err.message}`); ended(125, err.message); console.log('pisco exit 125'); }
 }

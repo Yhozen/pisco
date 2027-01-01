@@ -9,7 +9,7 @@ libraries = ["dsound", "galaxy"]
 [about]
 display_name = "Gothic 1 Remake: Nyras Prologue"
 version = "1.1"
-revision = 2
+revision = 3
 notes = "GOG's DRM-free build, ported unmodified. The publisher's own wrapper of Steam's API runs as shipped; the runtime answers GOG Galaxy as on a PC without its client: nobody is signed in."
 
 [[input]]
@@ -39,6 +39,8 @@ exe = 'C:\GOG Games\Gothic 1 Remake Nyras Prologue\G1R\Binaries\Win64\G1R-Win64-
 display = "1280x720"
 # Direct3D 11 with its shader model 5 shaders
 args = ["-dx11"]
+# Direct3D 12: the engine's newer picture (Nanite, Lumen), slower in a browser than Direct3D 11 (docs/gothic.md)
+starts = [{ id = "dx12", title = "Direct3D 12", args = ["-dx12"], needs = ["subgroups", "texture-compression-bc"] }]
 
 [cpu]
 # Unreal Engine counts the cores and draws on its main thread when it finds few

@@ -19,7 +19,7 @@ import {
   OpenWindow,
 } from "../src/pages/GamePage.ts";
 import { Play } from "../src/play/chain.ts";
-import { abbey, castle, inSteam, paint, shelf, temple, windowed } from "./fixture.ts";
+import { abbey, castle, inSteam, paint, shelf, temple, twoWays, windowed } from "./fixture.ts";
 
 // hello32's real install (packages/local/test/fixtures), as the server sends it.
 const recorded = readEvents(
@@ -39,7 +39,7 @@ const run = (event: { state: "running" | "ended"; code?: number; line?: string |
 const heard = (event: InstallEvent) => GamePageMessage.ReceivedInstallEvent({ event });
 
 const open = (name: string, then?: "play") =>
-  Effect.map(Story.make(GamePageNoDeps, { name, then }), (s) => s.loaded("shelf", [...shelf, windowed]));
+  Effect.map(Story.make(GamePageNoDeps, { name, then }), (s) => s.loaded("shelf", [...shelf, twoWays, windowed]));
 
 // A game of two parts, its data in Steam here, and its program there or not.
 const inParts = (app: CatalogueApp, engine: "found" | "without") => [
@@ -65,6 +65,27 @@ const tag = (play: Play) =>
   });
 
 describe("the chain", () => {
+  it.effect(
+    "another way to start it: the player's address names it, Play again is the same way; a refusal says so",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open("camp");
+        s.send(GamePageMessage.ClickedStart({ id: "dx12" }));
+        assert.deepStrictEqual(s.model.play, Play.Starting({ play: "/play/0.3.0/?app=camp&start=dx12", run: 1 }));
+
+        s.send(GamePageMessage.StartedPlayer({ firstMs: 5 }))
+          .send(GamePageMessage.ExitedPlayer({ code: 0, ms: 9 }))
+          .send(GamePageMessage.ClickedPlay());
+        assert.deepStrictEqual(s.model.play, Play.Starting({ play: "/play/0.3.0/?app=camp&start=dx12", run: 2 }));
+
+        s.send(GamePageMessage.RefusedPlayer({ what: "start" }));
+        assert.strictEqual(tag(s.model.play), "Failed");
+
+        s.send(GamePageMessage.ClickedPlay());
+        assert.deepStrictEqual(s.model.play, Play.Starting({ play: "/play/0.3.0/?app=camp", run: 3 }));
+      }),
+  );
+
   it.effect(
     "installed: Play starts the player; its first frame is Running, its exit Ended; Play again is a new run",
     () =>

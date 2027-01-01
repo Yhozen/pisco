@@ -116,7 +116,7 @@ export const PlayerEvents = UiSchema.TaggedEnum({
   Started: { firstMs: Schema.Number },
   Exited: { code: Schema.Number, ms: Schema.Number },
   Crashed: { code: Schema.Number, line: Schema.String },
-  Refused: { what: Schema.Literals(["isolation", "webgpu", "jspi", "absent"]) },
+  Refused: { what: Schema.Literals(["isolation", "webgpu", "jspi", "start", "absent"]) },
   Stopped: {},
 });
 
@@ -156,6 +156,12 @@ const missing = {
     title: (app: App) => `${app.title} needs a newer browser.`,
     what: "It needs a part of WebAssembly (JavaScript promise integration) that this browser does not have. A recent Chrome or Edge has it.",
     bar: "No promise integration",
+  },
+  start: {
+    label: "Not this way here",
+    title: (app: App) => `${app.title} cannot be played that way here.`,
+    what: "This browser, or this computer’s graphics card, lacks something this way of playing it needs. Play starts it the usual way.",
+    bar: "Not this way here",
   },
   absent: {
     label: "Cannot run here",

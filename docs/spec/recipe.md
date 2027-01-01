@@ -103,6 +103,7 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `run.env` | table of strings | no | dos: variables of the environment the program starts with, after the runtime's own: `env = { NAME = 'value' }`, what a player's setup would `SET` ([DOS](platforms/dos.md)) |
 | `run.blaster` | string | no | dos: the app's sound card is a Sound Blaster 16 with these settings, written as the `BLASTER` line of a DOS environment: `A220 I7 D1 H5 T6` ([DOS](platforms/dos.md#the-sound-card)) |
 | `run.native` | list of strings | no | windows, with `run.display`: the app gains from a native host (ray tracing, which no browser has: [native-host.md](../native-host.md)), and these are its arguments there, in place of `run.args`. Where there is such a host the launcher plays it on that; elsewhere the key changes nothing |
+| `run.starts` | list of tables | no | windows, with `run.display`: [other ways to start the app](#starts), beside `run.args` |
 | `cpu.features` | list of strings | no | the virtual CPU's features: [the list](#cpu-features). Default: the base's |
 | `cpu.processors` | integer | no | windows: the processors the system reports to the app, 1 to 32 (default 1): [Windows](platforms/windows.md#the-processors) |
 | `cpu.ordered` | `true` | no | windows: each load and store of the app's code is done, in the order the code has them ([Windows](platforms/windows.md#order-between-threads)). For an app with several threads whose image does not list its ordered instructions |
@@ -131,6 +132,23 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `opt` | string | clang's level for the lifted C (`-O0` to `-O3`, `-Os`, `-Oz`; default `-O2`), then any of LLVM's own options, each as `-mllvm -<name>=<value>`; nothing else |
 | `width` | string | windows-x64: the module's memory, `wasm32` (the default: at most 4 GiB) or `wasm64` (Memory64: up to 16 GiB, for an app that needs more; Chrome and Firefox, not Safari). The config then says `guest.memory64` ([image.md](image.md#the-config)) |
 <!-- /hints.pisco -->
+
+### Starts
+
+An app can have more than one way to start, as a game that draws with Direct3D 11 or 12. `run.args` is the usual one. Each of
+`run.starts` is one more:
+
+```toml
+starts = [{ id = "dx12", title = "Direct3D 12", args = ["-dx12"], needs = ["subgroups"] }]
+```
+
+- `id`: `a` to `z`, `0` to `9` and `-`, at most 32, each once. The page's address has it: `&start=dx12`.
+- `title`: what it is called, at most 60 characters. PISCO Play has a button "Play with `title`" under Play.
+- `args`: its arguments, in place of `run.args`.
+- `needs` (optional): the WebGPU features it needs, by their names in WebGPU. A page that lacks one, or is asked for a start the image
+  has not, does not start the app and says why (its `unsupported` message, with `what: "start"`).
+
+Arguments given when the image is run (`&args=`) replace those of a start too. The native host has `run.native` and no starts. The saves are the same for all.
 
 ## Inputs
 
