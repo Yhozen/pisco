@@ -372,13 +372,13 @@ second in the first view, 26 to 36 in others, and three views are 6.0 to 7.7 % a
 
 | preset | views | a cell differs by | frames a second |
 |---|---|---|---|
-| "Gothic" | 4 | 2.7, 6.9, 19.1 and 8.6 % | 20.3 to 20.9 |
+| "Gothic" | 6 | 10.7, 4.5, 7.6, 6.0, 7.3 and 6.0 % | 20.3 to 20.9 |
 | "High" | 4 | 3.4, 6.8, 7.8 and 5.1 % | 23.6 and 23.8 |
 | "Alkimia Overdose" | 5 | 8.0, 7.9, 10.7, 8.2 and 7.3 % | 8.8 |
 
 Two views more, one each of "High" and "Alkimia Overdose", were not lined up when the run ended, and say nothing. The light of the camp moves with time, in the real
 game too: two of its own recordings at "Alkimia Overdose" are 10.4 % apart, and our first view of it is 2.3 % from the one and 8.0 to 11.7 % from the other. The
-19.1 % at "Gothic" is a picture 10 % too bright, which is not explained for certain. Seen beside each other, what differs is the smoke, the torch's flame and the man's breath.
+first view of "Gothic" is 2.7 % from the real one in some runs and 11 % in others, 8 to 10 % brighter then. In one earlier run the third view was 19.1 %, 10 % too bright; that is not explained for certain. Seen beside each other, what differs is the smoke, the torch's flame and the man's breath.
 
 **Memory.** At "Gothic" some 6 to 7.5 GB of the PC's 32 stay free; it was 4.3 before the compute shaders' modules were let go (below). The game's own memory is 6.3 GB.
 
