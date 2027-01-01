@@ -25,7 +25,9 @@ export const PART = 2 << 20, MOST = 16, AFTER = 64 << 10, MANY = 64;
 //
 // spent: told the ms of each write taken (the log of long frames counts them with writeBuffer's); destroy: given each thing
 // that went to end(), once the GPU is done with it
-export function uploads({ device, after = AFTER, part = PART, most = MOST, many = MANY, spent = null, destroy = null }) {
+// later(f): calls f once what was submitted has gone to the GPU's queue; holds(): whether some of it waits to go, which a
+// writeBuffer would send (joined.js)
+export function uploads({ device, later = (f) => f(), holds = () => false, after = AFTER, part = PART, most = MOST, many = MANY, spent = null, destroy = null }) {
   const stats = { after, parts: 0, writes: 0, bytes: 0, full: 0, settled: 0, ended: 0, asked: 0 };   // (after: may be changed as it runs)
   if (device.queue.writeBuffers) return gathered({ device, part, many, spent, destroy });
   const free = []; let used = [], cur = null, at = 0, enc = null, sent = 0, lost = false;
@@ -37,9 +39,9 @@ export function uploads({ device, after = AFTER, part = PART, most = MOST, many 
   };
   // the copies that wait, as a command buffer to be submitted at once; their parts are the GPU's from here
   const take = () => { for (const x of used) { x.bytes = null; x.gpu.unmap(x.n); } const c = enc.finish(); enc = null; cur = null; return c; };
-  const again = () => { const l = used; used = []; for (const x of l) back(x); };
+  const again = () => { const l = used; used = []; later(() => { for (const x of l) back(x); }); };
   let ending = [];
-  const ended = () => { if (!ending.length) return; const l = ending, go = () => { for (const x of l) destroy(x); }; ending = []; stats.asked++; device.queue.onSubmittedWorkDone().then(go, go); };
+  const ended = () => { if (!ending.length) return; const l = ending, go = () => { for (const x of l) destroy(x); }; ending = []; stats.asked++; later(() => device.queue.onSubmittedWorkDone().then(go, go)); };
   const settle = () => { if (!enc) return; stats.settled++; device.queue.submit([take()]); again(); };
   const no = () => { settle(); return false; };
   return {
@@ -48,7 +50,7 @@ export function uploads({ device, after = AFTER, part = PART, most = MOST, many 
     // n bytes at `from` of an ArrayBuffer (or a shared one) to `off` of a buffer; off and n: multiples of 4.
     // false: not taken, the caller writes them itself, now
     write(gpu, off, buf, from, n) {
-      if (!enc) { if ((sent += n) <= stats.after || lost) return false; }
+      if (!enc) { if (((sent += n) <= stats.after && !holds()) || lost) return false; }
       if (n > part) return no();
       if (!cur || at + n > part) { const x = free.pop() ?? make(); if (!x) { stats.full++; return no(); } used.push(cur = x); at = 0; x.n = 0; }
       enc ??= device.createCommandEncoder({ label: 'uploads' });

@@ -42,6 +42,7 @@ import { groupCheck } from './group-check.js';
 import { pipelinePolicy, pipelineStats, keyOf, stageNames, parseName, withoutPlaces, PipelineRecord, FrameBudget, KeptModules, collection, warmUp, LateShaders, shaderFiles, shippedRecord, sayFirst, pixelIo, vertexFor, commonState, guessDescriptor, isPatches, PATCHES_OF_3, layersAPass, severalNow, depthAlone, stripNow } from './pipelines.js';
 // (the name of the fragment stage that has no output: no shader's digest)
 const NO_OUTPUT = 'none';
+const GROUP_AT_FAULT = /BindGroup(?!Layout)|bind group(?! layout)|Command(Buffer|Encoder)|(Render|Compute)Pass|RenderBundle|submit/i;
 const JOINED = 32;   // (command buffers a submit waits for: joined.js)
 
 const FORMATS = {
@@ -241,7 +242,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // A buffer of the GPU's mapped to be read: true, or false when its bytes do not come. And the work sent so far done, or
   // never to be (a GPU process that ended). Neither is ever rejected: the app would wait for ever for what comes after
   const mapped = (b) => b.mapAsync(GPUMapMode.READ).then(() => true, async (e) => { if (!await gone()) log(`gpu: bytes that were to be read back did not come: ${e.message}`); return false; });
-  const workDone = () => device.queue.onSubmittedWorkDone().catch(() => {});
+  const joined = joinedSubmits(device, device.queue.writeBuffers ? 1 : JOINED);
+  const workDone = () => new Promise((r) => joined.later(() => device.queue.onSubmittedWorkDone().then(r, () => r())));
   // (what a record throws on a lost device is not the app's end: a buffer that cannot be made there, say. The first is said)
   let threw = 0;
   ring.failed = async (e) => { const is = await gone(); if (is && !threw++) log(`gpu: the device is lost, and a record failed: ${e?.message ?? e}`); return is; };
@@ -272,8 +274,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const m = e.error.message, k = m.split('\n')[0].replace(/\d+/g, '#'), known = k in errors.kinds;
     if (errors.count++ < 20 || (!known && errorKinds < 50)) log(`gpu: WebGPU error: ${m}`);
     if (known || errorKinds++ < 50) errors.kinds[k] = (errors.kinds[k] ?? 0) + 1;
-    // (the first error: a group may be at fault. All are made again, each checked: group-check.js)
-    if (!checked.on) { checked.on = true; groupAge++; sweepGroups(true); }
+    // (the first error in which a group may be at fault: all are made again, each checked, group-check.js. One of a layout or a
+    // pipeline alone is none: the check costs an answer a group from then on, 180 a frame in Gothic 1 Remake)
+    if (!checked.on && GROUP_AT_FAULT.test(m)) { checked.on = true; groupAge++; sweepGroups(true); }
   };
   const ctx = canvas.getContext('webgpu'), canvasFormat = navigator.gpu.getPreferredCanvasFormat();
   // (the canvas's sRGB view: what present writes through when it averages a frame as light)
@@ -427,7 +430,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // An indirect draw with a geometry shader that makes triangles (rowOf): from the app's arguments, its own and its row,
   // 256 bytes apart in buffers kept for the run, the n-th of a segment's always in the same place
   const argBuffers = [], argRow = (n) => ({ buffer: argBuffers[n >> 8] ??= device.createBuffer({ size: 65536, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.VERTEX }), offset: (n & 255) * 256, size: 48 });
-  let argPipeline = null; const wideOnes = wideDispatches(device); stats.wide = wideOnes.stats;   // (indirect dispatches of more than 65,535 groups)
+  let argPipeline = null; const wideOnes = wideDispatches(device, joined.later); stats.wide = wideOnes.stats;   // (indirect dispatches of more than 65,535 groups)
   const argPipe = () => (argPipeline ??= device.createComputePipeline({ label: 'arguments', layout: 'auto', compute: { entryPoint: 'main', module: device.createShaderModule({ code: `
 struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, less: u32, calls: u32, first: u32 }
 @group(0) @binding(0) var<storage, read> args: array<u32>;
@@ -470,8 +473,8 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     for (const t of r.texelBuffers?.values() ?? []) { t.words.buffer.destroy(); t.size.buffer.destroy(); }
     for (const c of r.copies?.values() ?? []) { c.gpu.destroy(); c.words?.destroy(); for (const w of c.copies?.values() ?? []) w.gpu.destroy(); }
   };
-  const joined = joinedSubmits(device, device.queue.writeBuffers ? 1 : JOINED); stats.joined = joined.stats;
-  const sending = uploads({ device, destroy, spent: stops ? (ms) => stops.spent('buffers', ms) : null }); stats.uploads = sending.stats;   // (buffers' bytes through mapped buffers of our own: every submit here is its, and what ends is destroyed after the next one)
+  stats.joined = joined.stats;
+  const sending = uploads({ device, later: joined.later, holds: joined.holds, destroy, spent: stops ? (ms) => stops.spent('buffers', ms) : null }); stats.uploads = sending.stats;   // (buffers' bytes through mapped buffers of our own: every submit here is its, and what ends is destroyed after the next one)
   stats.pieces = piecesOf(device, pieces);   // (a list's work in pieces: pieces.js. passes: may be changed as it runs)
   let writeShared = true; // writeBuffer / writeTexture straight from shared memory, until the browser refuses
   const writeBuf = (buf, off, src) => {

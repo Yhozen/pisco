@@ -2,12 +2,15 @@
 // Command buffers that follow each other, submitted together. Unreal Engine 5 records a frame in some 70 lists, each its own
 // submit here, and a browser's GPU process pays for each. So a submit waits until `most` command buffers have come, or until
 // something needs them to be on their way: a write by the queue (which goes before all submitted later, and after these), the
-// question when the GPU is done, a buffer mapped or destroyed. `most` 1: nothing waits.
+// question when the GPU is done, a buffer mapped or destroyed. What is asked only so that something can be used again or let go
+// waits with them: later(f) calls f when they have gone, at once when none wait. They go after SOON ms in any case: an app may
+// wait for a fence behind them and send nothing more. `most` 1: nothing waits.
+const SOON = 2;
 export function joinedSubmits(device, most) {
-  const q = device.queue, stats = { asked: 0, sent: 0, for: {} }; let held = [];
-  const submit = q.submit.bind(q), send = (why) => { if (!held.length) return; const l = held; held = []; stats.sent++; stats.for[why] = (stats.for[why] || 0) + 1; submit(l); };
-  if (!(most > 1)) return { stats, send() {} };
-  q.submit = (l) => { stats.asked++; for (const c of l) held.push(c); if (held.length >= most) send('full'); };
+  const q = device.queue, stats = { asked: 0, sent: 0, for: {} }; let held = [], after = [], timer = 0;
+  const submit = q.submit.bind(q), send = (why) => { if (!held.length) return; const l = held; held = []; stats.sent++; stats.for[why] = (stats.for[why] || 0) + 1; submit(l); const t = after; after = []; for (const f of t) f(); };
+  if (!(most > 1)) return { stats, send() {}, holds: () => false, later: (f) => f() };
+  q.submit = (l) => { stats.asked++; for (const c of l) held.push(c); if (held.length >= most) send('full'); else if (!timer) timer = setTimeout(() => { timer = 0; send('time'); }, SOON); };
   for (const m of ['writeBuffer', 'writeTexture', 'onSubmittedWorkDone', 'copyExternalImageToTexture']) { const f = q[m].bind(q); q[m] = (...a) => { send(m); return f(...a); }; }
   const made = device.createBuffer.bind(device);
   device.createBuffer = (d) => {
@@ -17,5 +20,5 @@ export function joinedSubmits(device, most) {
     return b;
   };
   const tex = device.createTexture.bind(device); device.createTexture = (d) => { const t = tex(d), x = t.destroy.bind(t); t.destroy = () => { send('destroy'); x(); }; return t; };
-  return { stats, send };
+  return { stats, send, holds: () => held.length > 0, later(f) { if (held.length) after.push(f); else f(); } };
 }

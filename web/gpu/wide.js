@@ -17,7 +17,7 @@ const CODE = `
   if (n.x > 65535u && n.y == 1u && n.z == 1u) { let rows = (n.x + 65534u) / 65535u; let x = (n.x + rows - 1u) / rows; m = vec3<u32>(x, rows, 1u + x * rows - n.x); }
   made[0] = m.x; made[1] = m.y; made[2] = m.z; made[3] = n.x;
 }`, PLACES = 256, SURE = 32, NEAR = 16384, AGAIN = 256;
-export function wideDispatches(device) {
+export function wideDispatches(device, later = (f) => f()) {
   let pipe = null, group = null; const pages = [], ids = new WeakMap(), groups = new Map(); let used = 0, id = 0; const stats = { made: 0, wide: 0, most: 0 }, known = new WeakMap();
   let asked = [], reading = null; const free = [];   // (asked: the shaders of this list's places)
   const start = () => {
@@ -37,10 +37,10 @@ export function wideDispatches(device) {
   },
   after() {
     if (!reading) return; const { l, n, buffer } = reading; reading = null;
-    buffer.mapAsync(GPUMapMode.READ).then(() => {
+    later(() => buffer.mapAsync(GPUMapMode.READ).then(() => {
       const w = new Uint32Array(buffer.getMappedRange()); for (let i = 0; i < n; i++) { const k = of(l[i]); k.seen++; if (w[i] > 65535 && k.most <= 65535) stats.wide++; if (w[i] > k.most) k.most = w[i]; if (w[i] > stats.most) stats.most = w[i]; }
       buffer.unmap(); free.push(buffer);
-    }, () => {});
+    }, () => {}));
   },
   args(pass, buffer, offset, shader) {
     if (!pipe) { start(); words = places(); } stats.made++;
