@@ -372,7 +372,8 @@ The speed moves with the PC's state: the same code gave 20.6 in the evening and 
 | "High" | 5 | 3.0, 5.8, 8.5, 3.2 and 5.6 % |
 | "Alkimia Overdose" | the first only | 2.3 % |
 
-"Gothic" and "High" were taken before the last change below, and the first three views of "Gothic" that lined up after it gave 2.7, 6.9 and 8.6 %. The light of the
+"Gothic" and "High" were taken before Lumen's rays were put in rows (below). After it, four views of "Gothic" lined up: 2.7, 6.9, 19.1 and 8.6 %, the third 10 % too
+bright, which is not explained for certain. The light of the
 camp moves with time, in the real game too: two of its own recordings at "Alkimia Overdose" are 10.4 % apart. "High" had 22.6 frames a second and "Alkimia Overdose" 8.7.
 
 **Memory.** Chrome's processes take 27.5 GB at "Gothic", and 4.3 of the PC's 32 GB stay free. Why so much is not known yet.
