@@ -32,6 +32,30 @@ mod ps5;
 /// Guest addresses handed out for imports (the IAT slots hold these).
 const IMPORT_BASE: u64 = 0x0F80_0000;
 
+// An executable range, less what is random on disk when LIFTER_SKIP=auto: 16 KiB or more of 4 KiB blocks whose bytes
+// have over 7.9 bits of entropy each are encrypted or compressed, not code. What runs there is the runtime's
+fn push_code(text: &mut Vec<(u64, u64)>, va: u64, vsize: u64, bytes: &[u8]) {
+    if std::env::var("LIFTER_SKIP").as_deref() != Ok("auto") { text.push((va, va + vsize)); return; }
+    let random: Vec<bool> = bytes.chunks(4096).map(|b| {
+        let mut c = [0u32; 256];
+        for &x in b { c[x as usize] += 1; }
+        b.len() == 4096 && -c.iter().filter(|&&v| v > 0).map(|&v| { let p = f64::from(v) / 4096.0; p * p.log2() }).sum::<f64>() > 7.9
+    }).collect();
+    let (mut from, mut i) = (va, 0);
+    while i < random.len() {
+        let mut j = i;
+        while j < random.len() && random[j] { j += 1; }
+        if j - i >= 4 {
+            let (a, b) = (va + 4096 * i as u64, va + 4096 * j as u64);
+            eprintln!("0x{a:x}..0x{b:x} is random on disk: left to run time");
+            if a > from { text.push((from, a)); }
+            from = b;
+        }
+        i = j.max(i + 1);
+    }
+    if va + vsize > from { text.push((from, va + vsize)); }
+}
+
 #[derive(Clone)]
 struct Image {
     bits: u32, // 64 (PE32+) or 32 (PE32): the width of a pointer, a stack slot, an import slot, a relocation
@@ -111,7 +135,7 @@ impl Image {
             sections.push((va, s.data().map_err(|e| e.to_string())?.to_vec(), vsize));
             raw.push(u64::from(hdr.pointer_to_raw_data.get(LE)));
             if hdr.characteristics.get(LE) & 0x2000_0000 != 0 {
-                text.push((va, va + vsize));
+                push_code(&mut text, va, vsize, sections.last().map(|s: &(u64, Vec<u8>, u64)| if s.0 == va { &s.1[..] } else { &[] }).unwrap_or(&[]));
             }
         }
         let dirs: Vec<(u64, u64)> = (0..16).map(|n| pe.data_directory(n).map(|d| (u64::from(d.virtual_address.get(LE)), u64::from(d.size.get(LE)))).unwrap_or((0, 0))).collect();

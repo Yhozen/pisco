@@ -28,7 +28,8 @@ interpreted 4,531 ms (about 65 times slower; about 110 million instructions a se
 not follow calls and returns gives 705082704 natively and interpreted, and **100000 translated, with no error**.
 
 `SW_INTERP_ANY=1` interprets whatever has no translated function. It ran `fixtures/late-lift` with no compiler at
-run time (7,224 instructions interpreted), so unlike `LATE=1` it could work in a browser. Not tried there.
+run time (7,224 instructions interpreted), in Node and in headless Chrome (`tools/run-chrome.mjs`). The loop in
+Chrome: translated 69 ms, interpreted 4,201 ms.
 
 ## The launcher
 

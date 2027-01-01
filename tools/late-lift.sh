@@ -5,6 +5,7 @@
 set -euo pipefail
 R=$(cd "$(dirname "$0")/.." && pwd); o=$1 snap=$2 e=$3 base=$4 mod=$5 tb=$6
 { read -r cc; read -r cf; read -r max; } < "$o/late.cf"
+unset LIFTER_SKIP   # (what is lifted now is what runs)
 d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
 "$R/target/release/lifter" "$snap" "$d/app.c" --split 1 --entry "$e" > "$d/lift.log" 2>&1 || { cat "$d/lift.log" >&2; exit 1; }
 for c in "$d"/app*.c; do $cc $cf -ffreestanding -c "$c" -o "$c.o"; done
