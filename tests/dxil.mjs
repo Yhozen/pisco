@@ -18,6 +18,7 @@
 import { forBrowser, withoutRows } from '../web/gpu/dxil-device.js';
 import { writeFileSync, readFileSync, mkdtempSync, rmSync } from 'node:fs'; import { execFileSync } from 'node:child_process'; import { tmpdir } from 'node:os'; import path from 'node:path';
 import { rewriteDxil, finishDxil, smallPlaces } from '../web/gpu/dxil-prep.js'; import { passedOnDxil } from '../web/gpu/dxil-geometry.js'; import { layered, readingVertices, typedParts, typedFault, smallWritten, smallStores } from '../web/gpu/dxbc2wgsl.js';
+import { texelsOnTexture } from '../web/gpu/dxbc2wgsl.js';
 import { pack, unpack, packedDigest, isPacked } from '../web/gpu/rays-state.js';
 import { leave } from '../web/leave.mjs';
 
@@ -170,6 +171,12 @@ for (const [name, size, asked, ids] of [['thread', [32, 1, 1], 65537, ['thread']
     if (t) { if (t.x >= asked * size[0] || t.y >= size[1] || t.z >= size[2]) return `a thread outside: ${t.x} ${t.y} ${t.z}`; if (seen[(t.z * size[1] + t.y) * asked * size[0] + t.x]++) return 'a thread ran twice'; }
   }
   return ran === seen.length ? null : `${ran} threads ran, of ${seen.length}`;
+}]);
+// (a translation in an image from before 2027, and one of now: both have their 64-bit atomic on the texture of a device that has it)
+for (const [name, lines] of [['before', ['fn u0_load(p: vec3<u32>) -> vec4<u64> { return vec4<u64>(atomicLoad(&u0[u0_at(p)]), 0lu, 0lu, 1lu); }', 'fn u0_max(p: vec3<u32>, v: u64) -> u64 { return atomicMax(&u0[u0_at(p)], v); }', 'fn run() {\n    let a = u0_max(vec3<u32>(), 1lu);\n}']],
+  ['now', ['fn u0_load(p: vec3<u32>) -> vec2<u32> { let w = atomicLoad(&u0[u0_at(p)]); return vec2<u32>(u32(w), u32(w >> 32u)); }', 'fn u0_max(p: vec3<u32>, v: vec2<u32>) { atomicMax(&u0[u0_at(p)], (u64(v.y) << 32u) | u64(v.x)); }', 'fn run() {\n    u0_max(vec3<u32>(), vec2<u32>(1u, 0u));\n}']]]) cases.push([`texture64-${name}`, () => {
+  const code = ['@group(3) @binding(0) var<storage, read_write> u0: array<atomic<u64>>;', 'fn u0_at(p: vec3<u32>) -> u32 { return p.x; }', ...lines, ''].join('\n'), info = { resources: [{ kind: 'uav', group: 3, binding: 0, register: 0, resourceKind: 2, texels: true, wide: true }] };
+  const r = texelsOnTexture(code, info, { small: true, large: true }); return /texture_storage_2d<r64uint, atomic>/.test(r.code) && /textureAtomicMax/.test(r.code) && !/atomicLoad|array</.test(r.code) && r.info.resources[0].words64 ? null : `it stays in a buffer: ${r.code}`;
 }]);
 cases.push(['rows-vulkan', () => { const r = forBrowser('@compute @workgroup_size(1, 1, 1)\nfn main(@builtin(global_invocation_id) a: vec3<u32>) {\n    run(a);\n}\n', { stage: 'compute', spirv: true, resources: [] }); return !/num_workgroups/.test(r.code) && r.info.rows === undefined ? null : 'a Vulkan shader has rows'; }]);
 for (const [name, given, want] of [['stay', [500, 600, 405], [500, 600, 405]], ['far', [100002, 3], [402, 3]], ['taken', [100002, 402, 200002], [403, 402, 404]], ['both', [500, 100000], [500, 400]]]) cases.push([`places-${name}`, () => {

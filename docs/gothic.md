@@ -361,6 +361,7 @@ The same path runs in Chrome too, Nanite with it, and is being worked on. The ca
 | Chrome 159 | 17.0 |
 | the native host | 28.9 |
 | the real game | 44.7 to 45.2 |
+| Chrome 161, Direct3D 11, at the same settings | 25.5 |
 
 Compare speeds only with the same record of pipelines (below), and one run right after the other.
 
