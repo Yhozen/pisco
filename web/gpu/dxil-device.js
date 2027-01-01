@@ -4,15 +4,16 @@
 // before a barrier (dxil-group.js).
 //   forNaga(code)           the native host's device: it checks no barrier, so each thread's own condition is taken
 //   forBrowser(code, info, most)  a browser's: { code, info, why }; why: the shader cannot be had there; most: how many storage
-//                           buffers a stage has there
+//                           buffers a stage has there; pairs: whether it has WebGPU's one atomic of 64 bits
 import { ROW_TEXELS } from './dxbc2wgsl.js';
 const SAME = /^fn _same\(v: u32\) -> u32 \{.*\}$/m, WAVES = /\b(?:subgroup|quad)[A-Z]\w*\(|@builtin\(subgroup_/;
 
 export const forNaga = (code) => (code.includes('fn _same(') ? code.replace(SAME, 'fn _same(v: u32) -> u32 { return v; }').replace(/^var<workgroup> _first: u32;\n/m, '') : code);
 
-export function forBrowser(code, info, most = 16) {
+export function forBrowser(code, info, most = 16, pairs = true) {
   const enables = [];
   for (const r of info.resources) if (r.texels && r.wide) {
+    if (!pairs) return { code, why: 'this device has no atomics of 64 bits (atomic-vec2u-min-max)' };
     const { text, why } = asPairs(code, r); if (why) return { code, why }; code = text;
     if (!enables.length) enables.push('enable atomic_vec2u_min_max;');
   }
@@ -58,25 +59,18 @@ function asPairs(code, r) {
 }
 
 // A dispatch of more groups in a row than WebGPU has (65,535 a side), which Direct3D 12's drivers run: Unreal Engine builds its
-// field of distances with 160,000. A shader that asks for no more of its group's number than x can have them in rows: {x, y, 1 + n}
-// for y rows of x groups, where the last n of them are too many (web/gpu/wide.js makes the three of what the app asked). No
-// other dispatch has rows of 32,768 groups. null: the shader asks for more
-export const ROW_LEAST = 32768; const GROUP = ', @builtin(workgroup_id) _w: vec3<u32>';
+// field of distances with 160,000, Lumen has 313,456 for its rays. A shader can have them in rows, {x, y, 1 + n} for y rows of x groups, where
+// the last n of them are too many (web/gpu/wide.js makes the three of what the app asked): it is given the numbers of its group and its thread as in
+// the one long row. No other dispatch has rows of 32,768 groups. null: the shader asks how many groups there are
+export const ROW_LEAST = 32768; const GROUP = '@builtin(workgroup_id) _w: vec3<u32>', COUNT = '@builtin(num_workgroups) _n: vec3<u32>';
 function inRows(code) {
-  const main = /^(@compute[^\n]*\n)fn main\((.*)\) \{\n([^]*?)^\}\n/m.exec(code); if (!main || /@builtin\(num_workgroups\)/.test(main[2])) return null;
-  const made = (id, lines, more = '') => code.replace(main[0], () => `${main[1]}fn main(${main[2]}${more}, @builtin(num_workgroups) _n: vec3<u32>) {\n    var _g = ${id};\n    if (_n.x >= ${ROW_LEAST}u && _n.y > 1u) { ${lines} }\n${main[3].replace(new RegExp(`\\b${id}\\b`, 'g'), '_g')}}\n`);
-  const id = /@builtin\(workgroup_id\) (\w+)/.exec(main[2])?.[1], thread = /@builtin\(global_invocation_id\) (\w+)/.exec(main[2])?.[1];
-  // (by its thread's number in all of them: the thread of the long row, and its y and z are those in its group. Lumen's rays, a group for 32)
-  if (thread && !id) {
-    // (the group's number says which are too many: it is one for all its threads, and a barrier may follow)
-    const [x, y] = /@workgroup_size\((\d+), (\d+), \d+\)/.exec(main[1])?.slice(1) ?? []; if (!y) return null;
-    return made(thread, `_g.x += _w.y * _n.x * ${x}u; _g.y -= _w.y * ${y}u; if (_w.z > 0u || _w.x + _w.y * _n.x > _n.x * _n.y - _n.z) { return; }`, GROUP);
-  }
-  if (!id || thread) return null;
-  const given = /\brun\(([^()]*)\);/.exec(main[3])?.[1].split(', ').indexOf(id) ?? -1, run = /^fn run\((.*)\) \{\n/m.exec(code), name = run?.[1].split(', ')[given]?.split(':')[0]; if (given < 0 || !name || main[3].split(new RegExp(`\\b${id}\\b`)).length !== 2) return null;
-  const end = code.indexOf('\n}\n', run.index), body = code.slice(run.index + run[0].length, end); if (new RegExp(`\\b${name}\\b(?!\\.x\\b|\\[0u\\])`).test(body)) return null;
-  return made(id, '_g.x += _g.y * _n.x; if (_g.z > 0u || _g.x > _n.x * _n.y - _n.z) { return; }');
+  const main = /^(@compute[^\n]*\n)fn main\((.*)\) \{\n([^]*?)^\}\n/m.exec(code), size = /@workgroup_size\((\d+), (\d+), \d+\)/.exec(main?.[1] ?? ''); if (!size || /@builtin\(num_workgroups\)/.test(main[2])) return null;
+  const named = (what) => new RegExp(`@builtin\\(${what}\\) (\\w+)`).exec(main[2])?.[1], group = named('workgroup_id'), thread = named('global_invocation_id'), w = group ?? '_w'; let vars = '', sums = '', body = main[3];
+  const own = (id, name, sum) => { if (!id) return; vars += `    var ${name} = ${id};\n`; sums += sum; body = body.replace(new RegExp(`\\b${id}\\b`, 'g'), name); };
+  own(group, '_g', ` _g = vec3<u32>(${w}.x + ${w}.y * _n.x, 0u, 0u);`); own(thread, '_t', ` _t.x += ${w}.y * _n.x * ${size[1]}u; _t.y -= ${w}.y * ${size[2]}u;`);
+  // (which groups are too many: by the group's number, which is one for all its threads, as a barrier may follow)
+  return code.replace(main[0], () => `${main[1]}fn main(${[main[2], ...(group ? [] : [GROUP]), COUNT].filter(Boolean).join(', ')}) {\n${vars}    if (_n.x >= ${ROW_LEAST}u && _n.y > 1u) { if (${w}.z > 0u || ${w}.x + ${w}.y * _n.x > _n.x * _n.y - _n.z) { return; }${sums} }\n${body}}\n`);
 }
 // The same shader without them, for one that is never asked for so many: Chrome copies the arguments of each indirect dispatch whose
 // shader asks for its number of groups. In Gothic 1 Remake's camp such a dispatch took 25 us of the GPU's time, and 2 us without
-export const withoutRows = (code) => code.replace(`${GROUP}, @builtin(num_workgroups)`, ', @builtin(num_workgroups)').replace(', @builtin(num_workgroups) _n: vec3<u32>) {', ') {').replace(/^    if \(_n\.x >= [^\n]*\n/m, '');
+export const withoutRows = (code) => code.replace(new RegExp(`(?:, )?${COUNT.replace(/[()]/g, '\\$&')}\\) \\{`), ') {').replace(new RegExp(`(?:, )?${GROUP.replace(/[()]/g, '\\$&')}\\) \\{`), ') {').replace(/^    if \(_n\.x >= [^\n]*\n/m, '');

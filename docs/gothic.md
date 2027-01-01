@@ -362,7 +362,10 @@ The same path runs in Chrome too, Nanite with it, and is being worked on. The ca
 | the native host | 28.9 |
 | the real game | 44.7 to 45.2 |
 
-The speed moves with the PC's state: the same code gave 20.6 in the evening and 19.2 in the night after.
+The speed moves with the PC's state, and why is not known: the same code gave 20.6 in the evening, 19.2 and later 16.8 in the night after. Two versions are compared one right after the other.
+
+**Without Nanite** (`without=atomic-vec2u-min-max` in the page's address, or a graphics card that lacks that atomic) the engine draws its simple meshes: 28.7 frames a second in that same
+night, and the first view is 6.8 % a cell from the real game's. One run, one view.
 
 **The pictures against the real game's**, in Chrome 161, the camera turned by a script until the view lies over the real one:
 
@@ -385,7 +388,8 @@ process while the recorded pipelines are made, the page's as the camp loads. (Wi
   stays in a buffer of words, copied back when it is next used as a texture.
 - **More than 65,535 groups in a row**, which a browser leaves out without a word. They are put in rows (`inRows` in `web/gpu/dxil-device.js`). Lumen's rays at
   "Alkimia Overdose" are 199,556 and 313,456 groups, of shaders that were not put in rows at first: the camp was dark but for its torches, 57.9 % a cell
-  from the real one. A shader that cannot have rows is named in the log when it is asked for too many.
+  from the real one. Without Nanite it was dark at "Gothic" too, for a shader asked for 132,024. All 919 compute shaders at hand can have rows now. One that asks how many groups there
+  are cannot, and is named in the log when it is asked for too many.
 - **The shaders are translated in the page**, by dxil-spirv and naga as WebAssembly (`tools/build-dxil-wasm.sh`, `web/gpu/dxil-wasm.js`). On 3,329 shaders they
   say what the native host's say, byte for byte (`tests/dxil-wasm.mjs <folder>`). A first start translates 3,830 of them and is slow in the camp, some 3
   frames a second, until they are made; the next start translates none.

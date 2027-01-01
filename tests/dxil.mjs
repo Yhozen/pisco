@@ -157,17 +157,20 @@ cases.push(['pipeline-code', () => (packedDigest(packed(first)) === packedDigest
 cases.push(['pipeline-roots', () => (packedDigest(packed(first)) !== packedDigest(packed(first, 'local\t77\tgen\n')) ? 'the number of a root signature is in the name' : null)]);
 
 // (the lines a shader gets for its groups in rows, run here for every thread of a dispatch of `asked` groups, as wide.js splits them)
-for (const [name, size, asked, by] of [['thread', [32, 1, 1], 65537, 'global_invocation_id'], ['square', [4, 4, 1], 131071, 'global_invocation_id'], ['deep', [2, 2, 2], 70001, 'global_invocation_id'], ['group', [1, 1, 1], 199556, 'workgroup_id'], ['few', [4, 2, 1], 40000, 'global_invocation_id']]) cases.push([`rows-${name}`, () => {
-  const code = `fn run(p: vec3<u32>) {\n    u0[p.x] = 1u;\n}\n\n@compute @workgroup_size(${size.join(', ')})\nfn main(@builtin(${by}) param: vec3<u32>) {\n    run(param);\n}\n`, r = forBrowser(code, { stage: 'compute', resources: [] }); if (!r.info.rows) return 'it has no rows';
-  if (/num_workgroups|_n\.x|_w/.test(withoutRows(r.code))) return 'without rows it still asks for its groups';
-  const lines = /var _g = param;\n([^]*?)    run\(_g\);/.exec(r.code)?.[1]; if (!lines) return 'its main is another';
-  const main = new Function('_g', '_n', '_w', `${lines.replace(/(\d+)u\b/g, '$1').replace('return;', 'return false;')} return true;`);
-  const rows = asked > 65535 ? Math.ceil(asked / 65535) : 1, x = Math.ceil(asked / rows), n = rows > 1 ? { x, y: rows, z: 1 + x * rows - asked } : { x: asked, y: 1, z: 1 }, s = by === 'workgroup_id' ? [1, 1, 1] : size, whole = by !== 'workgroup_id', seen = new Uint8Array(asked * s[0] * s[1] * s[2]);
-  for (let c = 0; c < n.z * s[2]; c++) for (let b = 0; b < n.y * s[1]; b++) for (let a = 0; a < n.x * s[0]; a++) { const g = { x: a, y: b, z: c }; if (!main(g, n, { x: Math.floor(a / s[0]), y: Math.floor(b / s[1]), z: Math.floor(c / s[2]) })) continue; if (!whole) g.y = g.z = 0;   // (a shader of its group's number has no more than x of it)
-    if (g.x >= asked * s[0] || g.y >= s[1] || g.z >= s[2]) return `a thread outside: ${g.x} ${g.y} ${g.z}`; seen[(g.z * s[1] + g.y) * asked * s[0] + g.x]++; }
-  const wrong = seen.findIndex((v) => v !== 1); return wrong < 0 ? null : `thread ${wrong} ran ${seen[wrong]} times`;
+const IDS = { group: ['@builtin(workgroup_id) a: vec3<u32>', 'a'], thread: ['@builtin(global_invocation_id) b: vec3<u32>', 'b'] };
+for (const [name, size, asked, ids] of [['thread', [32, 1, 1], 65537, ['thread']], ['square', [4, 4, 1], 131071, ['thread']], ['deep', [2, 2, 2], 70001, ['thread', 'group']], ['group', [1, 2, 1], 199556, ['group']], ['few', [4, 2, 1], 40000, ['group', 'thread']], ['neither', [2, 1, 1], 65536, []]]) cases.push([`rows-${name}`, () => {
+  const code = `@compute @workgroup_size(${size.join(', ')})\nfn main(${ids.map((k) => IDS[k][0]).join(', ')}) {\n    run(${ids.map((k) => IDS[k][1]).join(', ')});\n}\n`, r = forBrowser(code, { stage: 'compute', resources: [] }); if (!r.info.rows) return 'it has no rows';
+  if (/num_workgroups|_n\b|_w\b/.test(withoutRows(r.code))) return 'without rows it still asks for its groups';
+  const body = /\) \{\n([^]*)    run\((.*)\);/.exec(r.code), js = body[1].replace(/(\d+)u\b/g, '$1').replace(/vec3<u32>\(([^,]*), 0, 0\)/g, '{ x: $1, y: 0, z: 0 }').replace(/= (a|b);/g, '= { ...$1 };').replace('return;', 'return null;');
+  const main = new Function('a', 'b', '_w', '_n', `${js} return [${body[2]}];`), rows = asked > 65535 ? Math.ceil(asked / 65535) : 1, x = Math.ceil(asked / rows), n = rows > 1 ? { x, y: rows, z: 1 + x * rows - asked } : { x: asked, y: 1, z: 1 }, seen = new Uint8Array(asked * size[0] * size[1] * size[2]); let ran = 0;
+  for (let c = 0; c < n.z * size[2]; c++) for (let b = 0; b < n.y * size[1]; b++) for (let a = 0; a < n.x * size[0]; a++) {
+    const w = { x: Math.floor(a / size[0]), y: Math.floor(b / size[1]), z: Math.floor(c / size[2]) }, out = main(w, { x: a, y: b, z: c }, w, n); if (!out) continue; ran++; const g = out[ids.indexOf('group')], t = out[ids.indexOf('thread')];
+    if (g && (g.x >= asked || g.y || g.z)) return `a group outside: ${g.x} ${g.y} ${g.z}`; if (g && t && Math.floor(t.x / size[0]) !== g.x) return 'a thread of another group';
+    if (t) { if (t.x >= asked * size[0] || t.y >= size[1] || t.z >= size[2]) return `a thread outside: ${t.x} ${t.y} ${t.z}`; if (seen[(t.z * size[1] + t.y) * asked * size[0] + t.x]++) return 'a thread ran twice'; }
+  }
+  return ran === seen.length ? null : `${ran} threads ran, of ${seen.length}`;
 }]);
-cases.push(['rows-none', () => (forBrowser('@compute @workgroup_size(1, 1, 1)\nfn main(@builtin(global_invocation_id) a: vec3<u32>, @builtin(workgroup_id) b: vec3<u32>) {\n    run(a, b);\n}\n', { stage: 'compute', resources: [] }).info.rows === false ? null : 'one that asks for both has rows')]);
+cases.push(['rows-none', () => (forBrowser('@compute @workgroup_size(1, 1, 1)\nfn main(@builtin(num_workgroups) a: vec3<u32>) {\n    run(a);\n}\n', { stage: 'compute', resources: [] }).info.rows === false ? null : 'one that asks for the number of groups has rows')]);
 
 let fail = 0;
 for (const [name, run] of cases) { let problem; try { problem = run(); } catch (e) { problem = `threw: ${e.message}`; } if (problem) { fail = 1; console.log(`FAIL  ${name}: ${problem}`); } }

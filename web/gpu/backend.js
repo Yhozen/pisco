@@ -651,7 +651,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
   const onTexture = (code, info) => (device.atomics && info.resources.some((b) => b.texels) ? texelsOnTexture(code, info, { small: device.atomics, large: device.atomics64 }) : { code, info });
   // (and what naga reads, which is the native host's device, is not all a browser asks for, nor has: dxil-device.js. why: it has not what the shader does)
   const prepared = (digest, code, info) => {
-    const own = onTexture(code, info), r = device.naga ? { code: forNaga(own.code), info: own.info } : forBrowser(own.code, own.info, device.limits.maxStorageBuffersPerShaderStage); if (r.why) return r; code = r.code;
+    const own = onTexture(code, info), r = device.naga ? { code: forNaga(own.code), info: own.info } : forBrowser(own.code, own.info, device.limits.maxStorageBuffersPerShaderStage, device.features.has('atomic-vec2u-min-max')); if (r.why) return r; code = r.code;
     if (!clipDistances && info.clipDistances && code.includes('enable clip_distances;')) { code = withoutClipDistances(code); once('noclip', `gpu: the device has no clip-distances: SV_ClipDistance is dropped (shader ${digest} and others)`); }
     return { code, info: r.info };
   };
