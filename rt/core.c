@@ -246,6 +246,12 @@ int rt_fn_index(u64 t) {
 // The targets found last (rt.h rt_call_found)
 u64 rt_calls[1024];
 _Static_assert(sizeof rt_calls[0] == 8 && __atomic_always_lock_free(8, 0), "an entry of rt_calls is read and written whole");
+#ifdef RT_LATE_LIFT
+// Code the program made as it runs (LATE=1, tools/late-lift.sh): the host translates what is at t now and gives back
+// its function's slot in the table, or 0. The translation's data and stack are in rt_late_area.
+__attribute__((import_module("host"), import_name("late_lift"))) u32 host_late_lift(u32 t);
+u8 rt_late_area[8 << 20] __attribute__((aligned(65536)));
+#endif
 void rt_dispatch(Cpu *c, u64 t) {
   if (rt_call_found(c, t)) return;
   int i = rt_fn_index(t);
@@ -253,6 +259,9 @@ void rt_dispatch(Cpu *c, u64 t) {
 #ifdef GUEST_DOS
   if (dos_call_copy(c, t)) return;
   if (dos_call_made(c, (u32)t)) return;
+#endif
+#ifdef RT_LATE_LIFT
+  { u32 k = host_late_lift((u32)t); if (k) { ((void (*)(Cpu *))(uptr)k)(c); return; } }
 #endif
 #if GUEST_BITS == 32 && defined(__wasm__)
   // what is there (code the program made or loaded, or a pointer gone wrong) and the registers, to tell which

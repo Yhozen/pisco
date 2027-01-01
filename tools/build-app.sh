@@ -105,6 +105,10 @@ if [ -n "${HIGH_HEAP:-}" ]; then LAYOUT="--stack-first,-z,stack-size=8388608,--g
 # An object stays when what it was made from is the same: the C, the headers it reads
 # (rt/cpu.h, rt/avx.h, rt/modules.h, rt/dos/real.h), the compiler and its flags, whose sum is kept beside it (.key). By dates, other flags
 # made nothing anew, and the C (2 GB of a large app's) could not be deleted between two builds
+# LATE=1: code made at run time is translated then (tools/late-lift.sh). The translation links against this module
+LATE_LD=""
+if [ -n "${LATE:-}" ]; then CF="$CF -DRT_LATE_LIFT=1"; LATE_LD=1
+  printf '%s\n' "$W/clang" "$TARGET $CF" "$MAX_MEMORY" > "$out/late.cf"; fi
 LF="$CF -mllvm -switch-to-lookup=false"
 MADE=$({ cat "$root/rt/cpu.h" "$root/rt/avx.h" "$root/rt/modules.h" "$root/rt/dos/real.h"; "$W/clang" --version; echo "$LF"; } | shasum | cut -c1-40)
 ls "$out"/app*.c | xargs -r -P "$JOBS" -n 1 sh -c 'k="$2 $(shasum < "$3" | cut -c1-40)"
@@ -122,6 +126,8 @@ for f in $RT_FILES; do b=$(echo "${f#$root/rt/}" | tr / _ | sed "s/\.c$//"); X="
 "$W/clang" $CF -c "$out/imports.gen.c" -o "$out/imports.gen.o"
 "$W/clang" $CF -c "$out/recipe.gen.c" -o "$out/recipe.gen.o"
 wait
+# (what lifted code calls in the runtime, and no more: exporting every symbol pulls in what no host has)
+if [ -n "$LATE_LD" ]; then LATE_LD="-Wl,--export-table,--growable-table,--export=rt_late_area $("$W/llvm-nm" -u "$out"/app*.c.o | awk '$1=="U"{print "-Wl,--export-if-defined="$2}' | sort -u | tr '\n' ' ')"; fi
 "$W/clang" $TARGET -pthread "$out"/app*.c.o "$out"/rt_*.o "$out/imports.gen.o" "$out/recipe.gen.o" $AUDIO_LIBS -o "$out/app.wasm" -mllvm -wasm-enable-sjlj -lsetjmp \
   -Wl,--import-memory,--shared-memory,--initial-memory=$INITIAL_MEMORY,--max-memory=$MAX_MEMORY,--export=wasi_thread_start,--export=rt_last_pc,--export=rt_pc_ring,$LAYOUT \
-  -Wl,--export=__heap_base
+  -Wl,--export=__heap_base $LATE_LD

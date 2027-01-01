@@ -18,6 +18,7 @@
 // from any of them ends the process even while others are blocked.
 import fs from 'node:fs'; import zlib from 'node:zlib';
 import path from 'node:path';
+import os from 'node:os'; import { execFileSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
 import { Worker, isMainThread, workerData, parentPort, threadId } from 'node:worker_threads';
 import module from 'node:module';
 import { captureFolder, fileSink } from './gpu/capture-node.mjs';
@@ -84,6 +85,7 @@ if (isMainThread) {
     args = rest.length ? rest : image.settings.args;   // (arguments given replace the image's, as a container's command does)
   } else {
     const [exePath, ...more] = rest; args = more;
+    process.env.SW_LATE_EXE = path.resolve(exePath); process.env.SW_LATE_OUT = path.dirname(path.resolve(first));
     const bytes = fs.readFileSync(first); mem = memoryImport(bytes); module = await WebAssembly.compile(bytes);
     const exe = path.resolve(exePath), root = process.env.SW_ROOT ? path.resolve(process.env.SW_ROOT) : null, start = Buffer.alloc(4096);
     dir = root ?? path.dirname(exe); // the app's folder: its exe and the DLLs it ships
@@ -197,7 +199,7 @@ if (isMainThread) {
     }, 100).unref();
   };
   const startProcess = (data) => {
-    const all = { t0: performance.timeOrigin, exitFlag, dir, rooted, imageDir, folder, steamApp: image?.settings.steamApp ?? 0, saves, store, kernel, programs, tid: 0, wide, ...state?.workerData, ...data };
+    const all = { t0: performance.timeOrigin, exitFlag, dir, rooted, imageDir, folder, steamApp: image?.settings.steamApp ?? 0, saves, store, kernel, programs, tid: 0, wide, late: { SW_LATE_EXE: process.env.SW_LATE_EXE, SW_LATE_OUT: process.env.SW_LATE_OUT }, ...state?.workerData, ...data };
     const w = data.pid === 1 && data.mode === 'start' ? early : new Worker(new URL(import.meta.url), { workerData: all, resourceLimits: { stackSizeMb: STACK_MB } });
     if (w === early) early.postMessage(all);
     w.on('error', (e) => { console.error(e); process.exit(121); });
@@ -215,6 +217,7 @@ if (isMainThread) {
   startProcess({ module, memory, tids, args, env, pid: 1, mode: 'start' });
 } else {
   const data = workerData.early ? await new Promise((go) => parentPort.once('message', go)) : workerData;
+  if (data.late?.SW_LATE_EXE) Object.assign(process.env, data.late);
   const { exitFlag, module, memory, dir, rooted = null, imageDir, folder, steamApp = 0, tids, tid, args, env, saves, store, t0, kernel, programs, pid = 1, mode = 'start', state = null, wide = false } = data;
   // an address from the app: wasm32's come as i32s (past 2 GiB negative), a wasm64 build's as i64s (BigInts); a number either way
   const U = wide ? (x) => Number(x) : (x) => Number(x) >>> 0;
@@ -338,7 +341,38 @@ if (isMainThread) {
   };
 
   const systemDlls = new Map();
+  // Code the program made as it ran (a LATE=1 build, rt/core.c): what is in memory at `t` now is translated and loaded
+  // into this instance. The translation is of this run's memory and is deleted as soon as it is loaded
+  let lates = 0;
+  const lateLift = (t) => {
+    t >>>= 0;
+    const image = process.env.SW_LATE_EXE, out = process.env.SW_LATE_OUT, exe = fs.readFileSync(image);
+    const pe = exe.readUInt32LE(0x3c), n = exe.readUInt16LE(pe + 6), opt = exe.readUInt16LE(pe + 20), base = exe.readUInt32LE(pe + 52);
+    let found = false;
+    for (let i = 0; i < n; i++) {
+      const o = pe + 24 + opt + 40 * i, size = exe.readUInt32LE(o + 8), va = base + exe.readUInt32LE(o + 12), raw = exe.readUInt32LE(o + 16), at = exe.readUInt32LE(o + 20);
+      if (t < va || t >= va + Math.max(size, raw)) continue;
+      new Uint8Array(memory.buffer, va, raw).forEach((b, k) => { exe[at + k] = b; }); found = true;
+    }
+    if (!found) return 0;
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pisco-late-'));
+    try {
+      const snap = path.join(tmp, path.basename(image)), mod = path.join(tmp, 'late.wasm'), t0 = performance.now();
+      fs.writeFileSync(snap, exe);
+      // each translation has 1 MiB of rt_late_area and 4096 slots of the table to itself
+      if (lates === 8) return 0;
+      const area = Number(instance.exports.rt_late_area.value) + (lates++ << 20), tbl = instance.exports.__indirect_function_table, tb = tbl.grow(4096);
+      execFileSync(fileURLToPath(new URL('../tools/late-lift.sh', import.meta.url)), [out, snap, t.toString(16), String(area), mod, String(tb)], { stdio: ['ignore', 'inherit', 'inherit'] });
+      const m = new WebAssembly.Module(fs.readFileSync(mod));
+      const late = new WebAssembly.Instance(m, { env: { ...instance.exports, memory } });   // (its table is the app's own: __indirect_function_table)
+      const k = tbl.grow(1);
+      tbl.set(k, late.exports[`f_${t.toString(16)}`]);
+      console.error(`pisco: translated the code at 0x${t.toString(16)} at run time (${Math.round(performance.now() - t0)} ms)`);
+      return k;
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  };
   const host = {
+    late_lift: lateLift,
     fault: (kind, a) => { console.error(`pisco: ${kinds[kind]}${kind === 5 ? '' : ` at 0x${BigInt.asUintN(64, a).toString(16)}`}`); exit(120); },
     now_us: nowUs,
     read_file: (name, nlen, off, len, dst) => {
