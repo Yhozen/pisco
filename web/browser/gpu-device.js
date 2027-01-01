@@ -15,7 +15,7 @@ export async function openDevice(adapter, without = []) {
   if (adapter.features.has('wgpu-shader-i16') && adapter.features.has('shader-f16') && !without.includes('shader-f16')) want.push('shader-f16');
   for (const k of ['maxBufferSize', 'maxStorageBufferBindingSize', 'maxSampledTexturesPerShaderStage', 'maxSamplersPerShaderStage', 'maxStorageBuffersPerShaderStage', 'maxStorageTexturesPerShaderStage', 'maxUniformBuffersPerShaderStage', 'maxBindingsPerBindGroup', 'maxDynamicUniformBuffersPerPipelineLayout', 'maxDynamicStorageBuffersPerPipelineLayout', 'maxTextureArrayLayers', 'maxTextureDimension1D', 'maxTextureDimension2D', 'maxTextureDimension3D', 'maxColorAttachmentBytesPerSample', 'maxInterStageShaderVariables', 'maxVertexAttributes']) if (adapter.limits[k] !== undefined) limits[k] = adapter.limits[k];
   const device = await adapter.requestDevice({ requiredFeatures: want, requiredLimits: limits }), { subgroupMinSize: least, subgroupMaxSize: most } = adapter.info ?? {};
-  device.answersDue = 96;   // (as on the native host: a frame of Unreal Engine's is some 70 lists, and with 16 the page stood still for them)
+  device.answersDue = 96;   // (after a frame of more than 16 lists, backend.js: one of Unreal Engine's is some 70, and with 16 the page stood still for them)
   if (want.includes('subgroups') && least && most) device.waves = [least, most];   // (as the native host's device says it)
   return { device, features: want };
 }

@@ -291,7 +291,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const PART_MS = 2, CUT_WORDS = 4096; let letGo = 0;   // (letGo: when it last had one)
   const bell = new MessageChannel(); let rung = null; bell.port1.onmessage = () => rung();
   const turn = () => new Promise((r) => { rung = r; bell.port2.postMessage(0); });
-  const counts = new Counts(ring, (id) => res.get(id), (r, offset, n) => book.stale(r, offset, n), device.answersDue), times = new Times(device, counts.atMost + 1, gone);   // (occlusion queries; timestamps)
+  const counts = new Counts(ring, (id) => res.get(id), (r, offset, n) => book.stale(r, offset, n), device.queue.writeBuffers ? device.answersDue : undefined), times = new Times(device, Math.max(counts.atMost, device.answersDue ?? 0) + 1, gone);   // (occlusion queries; timestamps)
   // settled(): when the frames read back for onFrame so far have been given to it (the page waits for it before it
   // says the app ended: an app that ends at a frame, SW_EXIT_FRAMES, would lose its last one)
   const inflight = new Set();
@@ -4108,7 +4108,7 @@ ${body}  let sum = ${taps.join('\n    + ')};
       break;
     }
     case GPU.R_WAIT: { const fence = g.addr(g.u32[at / 4], g.u32[at / 4 + 3]), v = BigInt(g.u32[at / 4 + 1]) | BigInt(g.u32[at / 4 + 2]) << 32n; if (!(signalled.get(fence) >= v)) book.waited(); while (g.u64(fence + GPU.FENCE_VALUE) < v && !(coming.get(fence) >= v)) await answered(ring.waitEpoch()); break; }
-    case GPU.R_PRESENT: { const n = presents + 1; try { explicit.flush(); nextGroups(); sending.stats.after = stats.segments - segmentsThen > MANY_LISTS ? 0 : AFTER; segmentsThen = stats.segments; times.presented(); await present(words(g, at, 4)); } catch (e) { if (told < n && await gone()) counted(presents = n); throw e; } break; }
+    case GPU.R_PRESENT: { const n = presents + 1; try { explicit.flush(); nextGroups(); const many = stats.segments - segmentsThen > MANY_LISTS; sending.stats.after = many ? 0 : AFTER; if (!device.queue.writeBuffers) counts.atMost = many && device.answersDue || GPU.ANSWERS_DUE; segmentsThen = stats.segments; times.presented(); await present(words(g, at, 4)); } catch (e) { if (told < n && await gone()) counted(presents = n); throw e; } break; }
     case GPU.R_MARK: explicit.flush(); await mark(new TextDecoder().decode(g.copy(at, n)).replace(/\0+$/, '')); break;
     default: break;
     }
