@@ -16,6 +16,17 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Gothic 1 Remake on Direct3D 12, in Chrome <span class="d">2027-01-01</span><span class="tag">PR #720</span></h3>
+<p>The demo of Gothic 1 Remake can now be played in Chrome the way the game itself prefers: on Direct3D 12, with Unreal Engine's Nanite, Lumen and virtual shadow
+maps. Direct3D 11 stays how it starts; PISCO Play has a second button, "Play with Direct3D 12".</p>
+<ul>
+<li><b>The picture</b> in the first camp is 3 to 11 % a cell from the real game's, in fifteen views at three presets; two recordings of the real game were 10 % apart.</li>
+<li><b>The speed</b> on an RTX 5080 laptop at 2560x1600: 20 to 21 frames a second at "Gothic", 24 at "High", 9 at "Alkimia Overdose", in Chrome 161. We wanted half of the real game's 45, and are 2 short. On the native host it is 28.</li>
+<li><b>What it needs:</b> a recent Chrome. Where the graphics card lacks a 64-bit atomic, the engine draws without Nanite, at 28 frames a second here.</li>
+<li><b>For other apps:</b> the page translates Direct3D 12 shaders by itself; a recipe can name more than one way to start (<code>run.starts</code>); and a page with many compute shaders holds less memory.</li>
+<li><b>Not tried:</b> the finished package, which needs the shop's installer, and anything after the first quest.</li>
+</ul>
+
 <h3>The store says how to get PISCO on Windows <span class="d">2026-12-31</span><span class="tag">PR #719</span></h3>
 <p>The page "Get PISCO" said that PISCO runs on Mac and Linux only. Since 0.6.0 there is a kit for Windows, and the page has its line for
 PowerShell. For an app we publish it goes on as elsewhere. For one that has to be built it says how: in WSL, on Linux or on a Mac, and
