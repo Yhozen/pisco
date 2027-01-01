@@ -96,7 +96,9 @@ if (isMainThread) {
     }
   }
   // a Linux app: its processes (web/kernel.mjs), each in a worker of its own
-  const kernel = WebAssembly.Module.exports(module).some((e) => e.name === 'rt_fork_resume') ? createKernel() : null;
+  // a Windows app with a program beside its exe that has a module (<name>.exe.wasm) has processes too
+  const beside = () => { try { return !!dir && fs.readdirSync(dir).some((f) => /\.exe\.wasm$/i.test(f)); } catch { return false; } };
+  const kernel = WebAssembly.Module.exports(module).some((e) => e.name === 'rt_fork_resume') || beside() ? createKernel() : null;
   const programs = image?.config.programs || null;   // an app image's other programs: path -> module blob
   // a wasm64 build's memory is 64-bit, of the module's maximum (docs/memory.md); every other app's is wasm32's 4 GiB
   const memory = appMemory(mem), wide = !!mem?.memory64;
@@ -147,6 +149,7 @@ if (isMainThread) {
     env.SW_DISPLAY ??= `${ready.window.screen.join('x')}@${ready.window.hz}`; if (ready.memory) env.SW_GPU_MEMORY ??= `${ready.memory}`;
   }
   GPU_OPEN.onmessage = async (e) => {
+    if (e.data?.start) { startProgram(e.data.start).catch((x) => { say(`a program did not start: ${x.stack}`); process.exit(121); }); return; }
     if (typeof e.data === 'object') { ready?.window?.opened(e.data, memory); return; }   // (what a thread of the app opened: its input, its sound)
     const { startNull } = await import('./gpu/null.js');
     if (capDir && !cap) {
@@ -196,6 +199,11 @@ if (isMainThread) {
       }
     }, 100).unref();
   };
+  // CreateProcess: a program beside the exe, its module beside it, with a memory of its own
+  const startProgram = async ({ pid, wasm, settings }) => {
+    const bytes = fs.readFileSync(wasm), own = appMemory(memoryImport(bytes));
+    startProcess({ module: await WebAssembly.compile(bytes), memory: own, pid, mode: 'spawn', tids: new Int32Array(new SharedArrayBuffer(4)).fill(1), args: [], env: { ...env, ...settings } });
+  };
   const startProcess = (data) => {
     const all = { t0: performance.timeOrigin, exitFlag, dir, rooted, imageDir, folder, steamApp: image?.settings.steamApp ?? 0, saves, store, kernel, programs, tid: 0, wide, ...state?.workerData, ...data };
     const w = data.pid === 1 && data.mode === 'start' ? early : new Worker(new URL(import.meta.url), { workerData: all, resourceLimits: { stackSizeMb: STACK_MB } });
@@ -233,7 +241,9 @@ if (isMainThread) {
   const u8 = () => new Uint8Array(memory.buffer);
   const dv = () => new DataView(memory.buffer);
   const text = (p, n) => Buffer.from(memory.buffer, U(p), U(n)).toString();
-  const exit = (code) => { exitFlag[1] = code; Atomics.store(exitFlag, 0, 1); Atomics.notify(exitFlag, 0); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0); };
+  let processes = null;   // (a kernel's host functions, set below)
+  const started = pid > 1 && !!env.SW_PID;   // (a Windows program that another started: its end is its own)
+  const exit = (code) => { if (started) processes.exit(code); exitFlag[1] = code; Atomics.store(exitFlag, 0, 1); Atomics.notify(exitFlag, 0); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0); };
   const argv = ['app.wasm', ...args], envv = Object.entries(env).map(([k, v]) => `${k}=${v}`);
   const strings = (list, ptrs, buf) => { let p = buf; list.forEach((s, i) => { setP(ptrs + W * i, p); const b = Buffer.from(s + '\0'); u8().set(b, p); p += b.length; }); return 0; };
   const sizes = (list, a, b) => { setP(a, list.length); setP(b, list.reduce((n, s) => n + Buffer.byteLength(s) + 1, 0)); return 0; };
@@ -421,16 +431,29 @@ if (isMainThread) {
   };
   // a wasm64 build: its pointers come as BigInts, numbers here (fault's address is the guest's, 64 bits)
   if (wide) for (const [k, f] of Object.entries(host)) if (k !== 'fault') host[k] = (...a) => f(...a.map((x) => (typeof x === 'bigint' ? Number(x) : x)));
-  if (kernel) Object.assign(host, processImports(kernel, { pid, memory: () => memory, module, ask: (m) => parentPort.postMessage(m), end: () => process.exit(0),
+  if (kernel) Object.assign(host, processes = processImports(kernel, { pid, memory: () => memory, module, ask: (m) => parentPort.postMessage(m), end: () => process.exit(0),
     // where a program's module is: an app image's (its config), or beside the program in SW_ROOT
     program: (name) => {
       const p = name.replace(/^c:\//i, '');
       if (programs) return programs['/' + p] ? { blob: programs['/' + p] } : null;
       const f = path.join(dir, p + '.wasm'); return fs.existsSync(f) ? { file: f } : null;
     } }), pid === 1 ? { exit: host.exit } : {});
+  // CreateProcess (rt/windows-x86/kernel32_desktop.c): <name> in the exe's folder, if <name>.wasm is beside it
+  host.proc_spawn = (name, nlen, set, slen) => {
+    const file = text(name, nlen), wasm = processes && resolve(file) && resolve(`${file}.wasm`);
+    if (!wasm) return -2;                // ERROR_FILE_NOT_FOUND
+    const child = processes.proc_new(); if (child < 0) return -8;
+    const settings = Object.fromEntries(text(set, slen).split('\0').map((s) => [s.slice(0, s.indexOf('=')), s.slice(s.indexOf('=') + 1)]));
+    delete env.SW_SESSION_STEPS;
+    GPU_OPEN.postMessage({ start: { pid: child, wasm, settings: { ...settings, SW_PID: String(4 * child) } } });
+    return child;
+  };
+  host.proc_join ??= () => 0;
+  // (a started program draws and sounds nothing, and hears no input: the devices are the first process's)
+  if (started) for (const k of ['gpu_open', 'audio_open', 'win32_input_open', 'android_input_open']) host[k] = () => writeOut(2, `pisco: ${k} in a started program: not there\n`);
   const spawn = (arg) => {
     const t = Atomics.add(tids, 0, 1);
-    new Worker(new URL(import.meta.url), { workerData: { t0, exitFlag, module, memory, dir, rooted, imageDir, folder, steamApp, tids, tid: t, args, env, saves, store, state, wide, start: arg }, resourceLimits: { stackSizeMb: STACK_MB } })
+    new Worker(new URL(import.meta.url), { workerData: { t0, exitFlag, module, memory, dir, rooted, imageDir, folder, steamApp, tids, tid: t, args, env, saves, store, kernel, pid, state, wide, start: arg }, resourceLimits: { stackSizeMb: STACK_MB } })
       .on('error', (e) => { console.error(e); exit(122); });
     return t;
   };

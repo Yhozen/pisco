@@ -15,9 +15,14 @@ extern const char *rt_command_line;
 
 // ---- process and threads ----
 IMP(kernel32, ExitProcess) { rt_exit_process((u32)ARG(0)); }
-IMP(kernel32, TerminateProcess) { rt_exit_process((u32)ARG(1)); }
+IMP(kernel32, TerminateProcess) {   // (a program that was started cannot be ended from outside: refused)
+  Object *o = ARG(0) == PSEUDO_PROCESS ? 0 : rt_handle_get(ARG(0));
+  if (o && o->type == OBJ_PROCESS && o->key) { rt_log("kernel32: TerminateProcess of a started program: refused"); SET_LAST_ERROR(5); RET(0); return; }
+  rt_exit_process((u32)ARG(1));
+}
 IMP(kernel32, GetCurrentProcess) { RET(PSEUDO_PROCESS); }
-IMP(kernel32, GetCurrentProcessId) { RET(4); }
+// (4, and for a program that was started 4 times its number: the host's SW_PID)
+IMP(kernel32, GetCurrentProcessId) { const char *p = getenv("SW_PID"); RET(p ? (u32)strtoul(p, 0, 10) : 4); }
 IMP(kernel32, GetCurrentThread) { RET(PSEUDO_THREAD); }
 IMP(kernel32, GetCurrentThreadId) { RET(THREAD(c)->id); }
 IMP(kernel32, OpenProcess) { SET_LAST_ERROR(5); RET(0); }

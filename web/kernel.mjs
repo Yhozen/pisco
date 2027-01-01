@@ -49,6 +49,22 @@ export function processImports(sab, { pid, memory, ask, module, program, end, fo
       ask({ fork: { pid: child, memory: copy, module } });
       return child;
     },
+    // Windows' CreateProcess (rt/windows-x86/kernel32_desktop.c): a process of another program, its parent going on.
+    // proc_new gives it a number; proc_join waits for its end and gives its exit code
+    proc_new: () => {
+      lock(); const child = k[0]++; unlock();
+      if (child >= PROCS) return -11;
+      k[proc(child)] = 1; k[proc(child) + 1] = pid; k[proc(child) + 2] = 0;
+      return child;
+    },
+    proc_join: (child) => {
+      const at = proc(child);
+      for (;;) {
+        const gen = Atomics.load(k, 2);
+        if (Atomics.load(k, at) !== 1) { Atomics.store(k, at, 3); return k[at + 2] >>> 0; }
+        Atomics.wait(k, 2, gen);
+      }
+    },
     // execve: the supervisor starts the program's module in a new worker with this pid, and ends this one
     proc_exec: (path, plen, args, alen, env, elen) => {
       const text = (p, n) => new TextDecoder().decode(mem().slice(p, p + n));

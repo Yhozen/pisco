@@ -349,6 +349,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_BREAK_SKIP` | debug | with SW_BREAK: the first this many times the block is entered are not logged |
 | `SW_CALL_STATS` | debug | count every import's calls |
 | `SW_CLOCK` | run | the virtual clock: microseconds a presented frame (a run is then the same every time) |
+| `SW_CMDLINE` | process | a Windows program that another started: its command line, as that one gave it; the host sets it |
 | `SW_CWD` | process | a Linux app: the working folder of the program an execve starts. A Windows app: its current folder at the start, a folder of C: (default `C:\title`); a host sets it for a folder with `SW_ROOT` |
 | `SW_D3D11_STATS` | debug | `1`: what Direct3D 11's buffers take of guest memory (their own, the slabs of slots) and where the rest of guest memory is, how often dynamic vertex and index buffers are written, how often the context waited for the GPU, how often `GetData` was asked before the answer was there and slept for it, and which frame's copy a buffer mapped to read holds, at the end and each 1,000 frames |
 | `SW_D3D9_FRAMES` | debug | Direct3D 9's calls of every frame |
@@ -396,6 +397,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_NO_CARGO` | tool | pisco: do not build the lifter first |
 | `SW_OPL_LOG` | debug | a DOS app: the OPL3's register writes from the first note on (rt/dos/opl.c) |
 | `SW_PACE` | run | `off`: a present does not wait for the next 60 Hz frame (DXGI with an interval, the PS5) or the display's refresh (Direct3D 9 with an interval, DirectDraw, .NET's swap interval, a recipe's `[quirks] vsync = "forced"`) |
+| `SW_PID` | process | a Windows program that another started: its process number; the host sets it |
 | `SW_RANDOM` | run | the values the app's random source answers first (a session's `random`) |
 | `SW_REGISTRY` | config | the registry the app sees, from the config's `registry`: one value a line, `<key>\t<name>\tdword\|sz\t<value>` |
 | `SW_ROOT` | run | without an image: a folder of this machine as a Linux app's root (Node), or as the root folder of a Windows app whose exe lies below it (Node, `tools/run-chrome.mjs`; the page's `&root=`), which is then `C:\Game`; for pisco, the repository |

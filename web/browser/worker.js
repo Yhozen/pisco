@@ -224,6 +224,9 @@ function run(d) {
     android_input_open: (ring) => bus.postMessage({ androidInput: ring >>> 0 }), // a React Native app's touches, keys and text (rt/react-native/host.c)
     // the image's Steam app, when the Steam client on this computer accepts it: asked through `pisco open`'s local server
     // (docs/spec/local.md), which is why `steam` is set on a page of that server only (main.js). 0: no, whatever went wrong
+    // CreateProcess of a program beside the exe: Node only (web/run-node.mjs)
+    proc_spawn: () => { post({ log: 'pisco: CreateProcess: a page starts no other program' }); return -2; },
+    proc_join: () => 0,
     steam_app: () => {
       const say = (s) => bus.postMessage({ out: `pisco: Steam: ${s}\n` });
       if (!steam) { say('not asked: this page is not of a PISCO on this computer, or the image names no app'); return 0; }

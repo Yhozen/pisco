@@ -269,6 +269,20 @@ nobody is signed in, a sign-in fails, and what needs a user is refused. It says 
   nothing else of that file. Versions 1.139.2, 1.150 and 1.152.10 are known, and a later one is taken to be as 1.152.10; without a
   file, or without a version in it, it is 1.152.10. Another version stops the run at `Init`, with its number.
 
+## A program beside the exe
+
+A 32-bit app's `CreateProcessA/W` starts a program that is in its exe's folder and has a module made of it beside it
+(`<name>.exe.wasm`), in Node. It runs in a worker of its own with a memory of its own, with the command line and the current
+folder it was given, while its parent goes on. The process's handle is signalled when it ends: the waits take it, and
+`GetExitCodeProcess` gives `STILL_ACTIVE` (259), then its exit code. A process's number is 4 for the first and 4 times its
+number for the next ones. The first thread's handle waits as the process's does.
+
+Anything else is refused, and said in the log: a program that is not there, is in another folder or has no module is not
+found (error 2), and no program of the computer is ever started; `CREATE_SUSPENDED` and other flags, and an environment of
+its own, are `ERROR_NOT_SUPPORTED` (50); `TerminateProcess` of a started program is `ERROR_ACCESS_DENIED` (5).
+Handles are not inherited, the processes share no memory, events or pipes, and what one writes to files, the other does not see. A started program draws, sounds and hears nothing, and ends with the first process. A
+page starts none.
+
 ## Steam
 
 The library `steam` answers for `steam_api.dll` (`base/windows-x86`) and `steam_api64.dll` (`base/windows-x64`), for a game that will not start without it
