@@ -89,6 +89,11 @@ const src = new SharedArrayBuffer(1 << 16), bytes = new Uint8Array(src); for (le
   j.send('end'); for (let i = 0; i < want.length; i++) check(Buffer.compare(Buffer.from(got[i].data), Buffer.from(want[i])) === 0, `joined: list ${i} read something else`);
   check(j.stats.asked >= 3000 && j.stats.sent < 0.75 * j.stats.asked && j.stats.for.full > 0 && j.stats.for.writeBuffer > 0, `joined: ${JSON.stringify(j.stats)}`);
 }
+{ // from the first submit that is refused each list goes alone: what is held goes, and nothing waits after
+  const d = madeUp(); d.createTexture = () => ({ destroy() {} }); const sent = []; d.queue.submit = (l) => sent.push(l.length); const j = joinedSubmits(d, 8);
+  for (let i = 0; i < 3; i++) d.queue.submit([i]); check(sent.length === 0 && j.holds(), 'joined: three lists wait'); j.apart(); d.queue.submit([3]); d.queue.submit([4]);
+  check(`${sent}` === '3,1,1' && !j.holds(), `joined, apart: ${sent}`);
+}
 { // the usual frame: nothing waits for a part, two are enough where the GPU is a frame behind
   const d = madeUp(), up = uploads({ device: d, after: 0, part: 16384 }), b = d.createBuffer({ size: 32768, usage: 8 });
   for (let f = 0; f < 200; f++) { for (let k = 0; k < 10; k++) up.write(b, 1024 * k, src, 0, 1024); const n = d.submits; up.submit([[]]); check(d.submits === n + 1, 'the copies go with the segment, in one submit'); if (f) await d.gpuDone(1); }

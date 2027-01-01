@@ -667,11 +667,11 @@ a multiple of 256 is not bound, and what a read past its end gives is the browse
 DXIL is translated once for both hosts: dxil-spirv makes SPIR-V, `web/gpu/dxil-prep.js` rewrites it, naga makes WGSL. In a page both are WebAssembly in workers
 (`web/browser/dxil-pool.js`), fetched at the first such shader. The WGSL is then fitted to the device (`web/gpu/dxil-device.js`):
 
-- **A number of 64 bits** is a pair of 32-bit ones. Its one atomic a browser has is the max of a pair in a buffer (`atomic-vec2u-min-max`): a shader that only asks for that gets
+- **A number of 64 bits** is a pair of 32-bit ones. The atomics of it a browser has are the max and the min of a pair in a buffer, which do not say what was there (`atomic-vec2u-min-max`): a shader that only asks for that gets
   it, and one that also asks whether the texel is nearer already is answered 0, so it always stores. Any other use, or a device without the feature, refuses the shader,
   by name in the log. Without the feature the app is not told that it has 64-bit atomics on textures.
 - **A texture with atomics** is kept in a buffer of words while shaders write it, and is copied back before it is next used as a texture.
-- **An indirect dispatch of more than 65,535 groups a side** is left out by a browser without an error. A shader asked for so many runs as rows of 32,768 groups or more,
+- **An indirect dispatch of more than 65,535 groups a side** is left out by a browser without an error. One of `n` by 1 by 1 is answered; more in y or z is still left out, unsaid. A shader asked for so many runs as rows of 32,768 groups or more,
   and works out each group's and thread's number as in the one long row; groups past the last return at once. Only a shader that asks how many groups there are
   cannot, and the log names it when it is asked for too many.
 - **More storage buffers than a stage has** (16): of those that are only read, the ones the shader reads in the fewest places are read through textures.

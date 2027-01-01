@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# build-dxil-wasm.sh [folder]: what a page translates Direct3D 12 shaders with (web/browser/dxil-tools.js), as WebAssembly: naga
+# build-dxil-wasm.sh [folder]: what a page translates Direct3D 12 shaders with (web/gpu/dxil-wasm.js), as WebAssembly: naga
 # (crates/naga-wasm) and dxil-spirv (dxil-wgsl/dxil2spv.cpp with DXIL_SPIRV, by default what tools/setup-toolchain.sh dxil put in
 # ~/scratch/deps). Into web/dxil, which the page asks, or the folder given. WASI_SDK: as for the other builds
 set -euo pipefail

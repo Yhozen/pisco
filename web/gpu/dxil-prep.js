@@ -401,13 +401,19 @@ function asParameters(code, same, head, functions) {
 }
 
 // WebGPU's bindings are below 1,000, and those of a pixel shader's own go up by 500 (backend.js). dxil2spv puts register r of space s at r + 100 s, and
-// Unreal Engine has samplers in space 1000: the registers of the spaces past 4 go where space 4's are
-function smallPlaces(m, info) {
+// Unreal Engine has samplers in space 1000: a register whose binding would be 1,000 or more goes where space 4's are, or to the next place there that
+// is free. One of space 5 to 9 stays (backend.js ownPlace)
+export function smallPlaces(m, info) {
   const sets = new Map(m.insts.filter((i) => opOf(i) === OP.Decorate && i[2] === DEC.DescriptorSet).map((i) => [i[1], i[3]])), at = m.insts.filter((i) => opOf(i) === OP.Decorate && i[2] === DEC.Binding && sets.get(i[1]) < 4), taken = new Map();
-  if (!at.some((i) => i[3] >= 500) || m.insts.some((i) => opOf(i) === OP.Capability && i[1] === 4472)) return;   // (rays: the native host's alone, with places of their own)
-  const small = (b) => (b < 500 ? b : 400 + b % 100);
-  for (const i of at) { const k = `${sets.get(i[1])}/${small(i[3])}`; if ((taken.get(k) ?? i[3]) !== i[3]) throw new Error(`two registers of spaces past 3 at binding ${k}`); taken.set(k, i[3]); i[3] = small(i[3]); }
-  for (const r of info.resources) r.binding = small(r.binding);
+  if (!at.some((i) => i[3] >= 1000) || m.insts.some((i) => opOf(i) === OP.Capability && i[1] === 4472)) return;   // (rays: the native host's alone, with places of their own)
+  const places = (set) => taken.get(set) ?? taken.set(set, new Map(at.filter((i) => sets.get(i[1]) === set && i[3] < 1000).map((i) => [i[3], i[3]]))).get(set);   // (of a set: what has each place)
+  const small = (set, b) => {
+    if (b < 1000) return b; const l = places(set);
+    for (let n = 0; n < 100; n++) { const p = 400 + (b + n) % 100; if (!l.has(p) || l.get(p) === b) { l.set(p, b); return p; } }
+    throw new Error(`no place for binding ${b} of set ${set}`);
+  };
+  for (const i of at) i[3] = small(sets.get(i[1]), i[3]);
+  for (const r of info.resources) r.binding = small(r.group, r.binding);
 }
 
 // (the register of the layer, in a geometry shader's outputs and a pixel shader's inputs)

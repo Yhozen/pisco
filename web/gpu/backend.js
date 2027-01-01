@@ -275,6 +275,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   let errorKinds = 0;
   const refused = (m) => { errors.count++; const k = 'a bind group was refused'; errors.kinds[k] = (errors.kinds[k] ?? 0) + 1; log(m); };
   device.onuncapturederror = (e) => {
+    if (/\bSubmit\b|CommandBuffer/.test(e.error.message)) joined.apart();
     const m = e.error.message, k = m.split('\n')[0].replace(/\d+/g, '#'), known = k in errors.kinds;
     if (errors.count++ < 20 || (!known && errorKinds < 50)) log(`gpu: WebGPU error: ${m}`);
     if (known || errorKinds++ < 50) errors.kinds[k] = (errors.kinds[k] ?? 0) + 1;
@@ -1575,7 +1576,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
   const plainOf = (pl) => {
     if (pl.plain !== undefined || !pl.desc) return pl.plain ?? null; pl.plain = null; const cs = pl.stages[0];
     (async () => {
-      if (cs.code == null && !(await reload(cs))) return; const code = withoutRows(cs.code); if (/\bnum_workgroups\b/.test(code)) return;
+      const had = cs.code != null; while (cs.code == null) if (!(await reload(cs))) return; const code = withoutRows(cs.code); if (!had) cs.code = null; if (/\bnum_workgroups\b/.test(code)) return;
       pl.plain = await device.createComputePipelineAsync({ ...pl.desc, compute: { ...pl.desc.compute, module: device.createShaderModule({ label: cs.name, code }) } }); stats.wide.plain = (stats.wide.plain || 0) + 1;
     })().catch((e) => log(`gpu: compute shader ${cs.name} without rows: ${e.message}`));
     return null;
@@ -3018,7 +3019,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
     // The dispatches after it too, whose pipelines depend on the views bound at the compute bind point (computeAhead): a
     // dispatch works its own out from its own state, so a view the app changes meanwhile costs a pipeline, never a result
     const askAhead = (p, s, k, to, ibf) => { if (p.shaders[0] && (!p.ps || p.shaders[1])) renderPipeline(p, k, to[0], to[1], to[2], ibf, sharedViewsOf(p.shaders[1], s), texelFree(p) ? '' : texelFormatsOf(0, p.shaders, s), true); };
-    const viewless = (p) => texelFree(p) && !(p.shaders[1] && (p.shaders[1].sampled ??= sampledTextures(p.shaders[1])).length > maxTextures);
+    const viewless = (p) => texelFree(p) && !(p.shaders[1] && p.shaders[1].aliases);
     const askLater = (p, s, k, to, ibf) => {
       const views = budget.waits() ? { rs: s.rs.slice(), args: [s.args[0].slice(), []] } : null, key = views ? null : keyIn(p, k, to[0], to[1], to[2], ibf, '', '');
       if (key !== null) { if (later.has(key)) return; later.add(key); }
@@ -4043,7 +4044,7 @@ ${body}  let sum = ${taps.join('\n    + ')};
         }
         enc.copyTextureToBuffer({ texture: src }, { buffer: rb, bytesPerRow: pitch }, { width: W, height: H });
       }
-      sending.submit([enc.finish()]); joined.send('present');
+      joined.send('present'); sending.submit([enc.finish()]); joined.send('present');   // (alone: what is refused before it does not take the picture along)
       if (rb) {
         capturing++;
         const t = performance.now(), n = presents;

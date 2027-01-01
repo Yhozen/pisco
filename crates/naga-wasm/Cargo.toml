@@ -1,4 +1,4 @@
-# naga for the page (web/browser/dxil-tools.js): tools/build-dxil-wasm.sh builds it
+# naga for the page (web/gpu/dxil-wasm.js): tools/build-dxil-wasm.sh builds it
 [package]
 name = "pisco-naga-wasm"
 version = "0.0.0"

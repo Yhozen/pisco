@@ -18,7 +18,7 @@ export function forBrowser(code, info, most = 16, pairs = true) {
     if (!enables.length) enables.push('enable atomic_vec2u_min_max;');
   }
   if (WAVES.test(code)) { enables.push('enable subgroups;'); code = code.replace(/^diagnostic\(off, derivative_uniformity\);\n/m, (x) => `${x}diagnostic(off, subgroup_uniformity);\n`); }
-  ({ code, info } = throughTextures(code, info, most)); const long = inRows(code); if (long) code = long; if (long || info.stage === 'compute') info = { ...info, rows: !!long };
+  ({ code, info } = throughTextures(code, info, most)); const long = info.spirv ? null : inRows(code); if (long) code = long; if (!info.spirv && (long || info.stage === 'compute')) info = { ...info, rows: !!long };
   return { code: enables.length ? `${enables.join('\n')}\n${code}` : code, info };
 }
 
@@ -61,7 +61,8 @@ function asPairs(code, r) {
 // A dispatch of more groups in a row than WebGPU has (65,535 a side), which Direct3D 12's drivers run: Unreal Engine builds its
 // field of distances with 160,000, Lumen has 313,456 for its rays. A shader can have them in rows, {x, y, 1 + n} for y rows of x groups, where
 // the last n of them are too many (web/gpu/wide.js makes the three of what the app asked): it is given the numbers of its group and its thread as in
-// the one long row. No other dispatch has rows of 32,768 groups. null: the shader asks how many groups there are
+// the one long row. An app's own dispatch of 32,768 groups or more by 2 or more is taken for such rows: none was met. A Vulkan shader has none: Vulkan allows
+// no more than WebGPU. null: the shader asks how many groups there are
 export const ROW_LEAST = 32768; const GROUP = '@builtin(workgroup_id) _w: vec3<u32>', COUNT = '@builtin(num_workgroups) _n: vec3<u32>';
 function inRows(code) {
   const main = /^(@compute[^\n]*\n)fn main\((.*)\) \{\n([^]*?)^\}\n/m.exec(code), size = /@workgroup_size\((\d+), (\d+), \d+\)/.exec(main?.[1] ?? ''); if (!size || /@builtin\(num_workgroups\)/.test(main[2])) return null;

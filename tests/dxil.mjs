@@ -12,11 +12,12 @@
 //   - geometry-*: a geometry shader that passes its triangle on to a layer, or to each of n (web/gpu/dxil-geometry.js), one that makes others, and
 //     what it does more, which is refused
 //   - pipeline-*: the name of a raytracing pipeline's shader (web/gpu/rays-state.js) is of all a library says but the names of its values
+//   - places-*: registers of spaces a browser has no binding for go to a free one; those it has stay
 //   - rows-*: more groups in a row than a browser has, in rows (web/gpu/dxil-device.js, wide.js): each thread once, and none besides
 // Each module that comes out is read by naga, where one is installed (NAGA, naga), and the WGSL is checked by it again.
 import { forBrowser, withoutRows } from '../web/gpu/dxil-device.js';
 import { writeFileSync, readFileSync, mkdtempSync, rmSync } from 'node:fs'; import { execFileSync } from 'node:child_process'; import { tmpdir } from 'node:os'; import path from 'node:path';
-import { rewriteDxil, finishDxil } from '../web/gpu/dxil-prep.js'; import { passedOnDxil } from '../web/gpu/dxil-geometry.js'; import { layered, readingVertices, typedParts, typedFault, smallWritten, smallStores } from '../web/gpu/dxbc2wgsl.js';
+import { rewriteDxil, finishDxil, smallPlaces } from '../web/gpu/dxil-prep.js'; import { passedOnDxil } from '../web/gpu/dxil-geometry.js'; import { layered, readingVertices, typedParts, typedFault, smallWritten, smallStores } from '../web/gpu/dxbc2wgsl.js';
 import { pack, unpack, packedDigest, isPacked } from '../web/gpu/rays-state.js';
 import { leave } from '../web/leave.mjs';
 
@@ -169,6 +170,12 @@ for (const [name, size, asked, ids] of [['thread', [32, 1, 1], 65537, ['thread']
     if (t) { if (t.x >= asked * size[0] || t.y >= size[1] || t.z >= size[2]) return `a thread outside: ${t.x} ${t.y} ${t.z}`; if (seen[(t.z * size[1] + t.y) * asked * size[0] + t.x]++) return 'a thread ran twice'; }
   }
   return ran === seen.length ? null : `${ran} threads ran, of ${seen.length}`;
+}]);
+cases.push(['rows-vulkan', () => { const r = forBrowser('@compute @workgroup_size(1, 1, 1)\nfn main(@builtin(global_invocation_id) a: vec3<u32>) {\n    run(a);\n}\n', { stage: 'compute', spirv: true, resources: [] }); return !/num_workgroups/.test(r.code) && r.info.rows === undefined ? null : 'a Vulkan shader has rows'; }]);
+for (const [name, given, want] of [['stay', [500, 600, 405], [500, 600, 405]], ['far', [100002, 3], [402, 3]], ['taken', [100002, 402, 200002], [403, 402, 404]], ['both', [500, 100000], [500, 400]]]) cases.push([`places-${name}`, () => {
+  const info = { resources: given.map((b) => ({ group: 2, binding: b })) }, insts = given.flatMap((b, i) => [[(4 << 16) | 71, i + 1, 34, 2], [(4 << 16) | 71, i + 1, 33, b]]).concat([[(4 << 16) | 71, 9, 34, 1], [(4 << 16) | 71, 9, 33, 402]]);
+  smallPlaces({ insts }, info); const got = insts.filter((i) => i[2] === 33 && i[1] < 9).map((i) => i[3]), said = info.resources.map((r) => r.binding);
+  return `${got}` === `${want}` && `${said}` === `${want}` ? null : `${got} and ${said}, not ${want}`;
 }]);
 cases.push(['rows-none', () => (forBrowser('@compute @workgroup_size(1, 1, 1)\nfn main(@builtin(num_workgroups) a: vec3<u32>) {\n    run(a);\n}\n', { stage: 'compute', resources: [] }).info.rows === false ? null : 'one that asks for the number of groups has rows')]);
 

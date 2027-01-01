@@ -146,7 +146,7 @@ static bool run(const void *bin, size_t size, const char *entry, std::vector<uin
 }
 
 #if defined(PISCO_DXIL_LIBRARY) && defined(__wasm__)
-// The same in a page (web/browser/dxil-tools.js), which has no exceptions here: what breaks off traps, and the page makes the
+// The same in a page (web/gpu/dxil-wasm.js), which has no exceptions here: what breaks off traps, and the page makes the
 // module anew. `answer` gets four words: where the module's words are (0: none), how many, where the text is, its length
 extern "C" __attribute__((visibility("default"))) void pisco_dxil2spv_wasm(const void *bin, size_t size, const char *entry, uint32_t *answer) {
   static std::vector<uint32_t> words; static std::string text; words.clear(); std::string json, why;
