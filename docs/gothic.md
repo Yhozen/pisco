@@ -351,6 +351,45 @@ the threads. Of 319 waits between dispatches a frame that the app asks for, wgpu
 `SW_DLLS`. Shaders without a translation beside the
 game are translated as it runs; `SW_SHADER_STORE=<folder>` keeps them for the next run.
 
+### Direct3D 12 in Chrome
+
+The same path runs in Chrome too, Nanite with it, and is being worked on. The camp at "Gothic", 2560x1600, on the PC above, 2026-12-31:
+
+| where | frames a second |
+|---|---|
+| Chrome 161 (Beta) | 20.6 |
+| Chrome 159 | 17.0 |
+| the native host | 28.9 |
+| the real game | 44.7 to 45.2 |
+
+The pictures look right, and no draw or dispatch is left out. They have not been compared cell by cell with the real game's yet.
+
+**What a browser needed besides:**
+
+- **Nanite's 64-bit atomic** is WebGPU's `atomic-vec2u-min-max`, on a buffer. Numbers of 64 bits are pairs of 32, and a texture that shaders write so
+  stays in a buffer of words, copied back when it is next used as a texture.
+- **The shaders are translated in the page**, by dxil-spirv and naga as WebAssembly (`tools/build-dxil-wasm.sh`, `web/gpu/dxil-wasm.js`). On 3,329 shaders they
+  say what the native host's say, byte for byte (`tests/dxil-wasm.mjs <folder>`). A first start translates 3,830 of them and is slow in the camp, some 3
+  frames a second, until they are made; the next start translates none.
+
+**What made it faster**, from about 10 frames a second in the morning:
+
+- The page's main thread does not hold the game's WebAssembly module, which a worker compiles (`web/browser/module.js`). V8 spent 38 ms on it at each full collection.
+- No `num_workgroups` in a shader that is dispatched indirectly: 25 us each on the card with it, 2 to 6 without.
+- The command buffers of a frame's 70 lists go in about 14 submits (`web/gpu/joined.js`), and 96 lists may be owed answers, not 16.
+- Sets of descriptors with a texture kept as words are found again: 5,900 bindings a frame are worked out, not 21,000.
+- Chrome 161 checks an indirect dispatch without a buffer of its own for each: 2.5 to 3 frames a second.
+
+**What limits it now.** The game starts a frame when it has the counts of the last one. They come back 30 to 47 ms after their list, behind all that Chrome's GPU
+process, 80 % busy, has before them. No thread of the game is more than 43 % busy.
+
+**What was tried and gave nothing, or less:**
+
+- 90 % of the 1,780 indirect dispatches a frame have no groups: Nanite's materials that are not in view. Without them it would be 24 frames a second. To ask the GPU for the
+  groups before the pass is exact, and gave 17.8: what the game waits for comes later by as much. To go by the last frame's would leave out what has just come into view.
+- All of Chrome's checks off: 21.6. So direct dispatches in the place of indirect ones cannot give more than that.
+- Small copies joined, smaller batches of command buffers, fences told before their own work is done: within the noise.
+
 ## What is not known
 
 - Anything past the start of the quest "Finding Jorik": the demo was not played to its end.
