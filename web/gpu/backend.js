@@ -2304,7 +2304,10 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       if (w.view) return { va: a ? a.va : null, desc: null };
       return { va: null, desc: (a && rr?.desc) || null };   // (fetch's own copy, written by nothing)
     };
-    const again = (fx) => { for (let j = 0; j < fx.length; j += 4) { const t = fx[j]; if (t === 0) useBuffer(fx[j + 1], fx[j + 2], fx[j + 3]); else if (t === 1) wrote(fx[j + 1], fx[j + 2], fx[j + 3]); else if (t === 2) syncTitleTexture(fx[j + 1]); else if (t === 3) wroteTexture(fx[j + 1]); else if (t === 4) { const r = fx[j + 1]; clearedFirst(r); if (r.words64) r.wideIn = null; if (fx[j + 2] !== 0) touch(r, fx[j + 2]); } else if (t === 6) { const r = fx[j + 1], u = fx[j + 2]; clearedFirst(r); if (!texelUse.includes(u)) texelUse.push(u); touch(r, fx[j + 3]); } else if (ownLevel(fx[j + 1], fx[j + 2], 1, fx[j + 3]) >= 0) ownRead = `${fx[j + 1].format} ${fx[j + 1].width}x${fx[j + 1].height}, level ${fx[j + 2]}`; } };
+    // a texture's texels as words, t (texelsOf), or their size (v: 0), had by a draw or dispatch: what of it other words have is
+    // brought home first, its own stay where they are
+    const wordsHad = (r, t, v) => { if (r.away) for (const o of r.away) if (o !== t && meets(r, o.write, t.write)) { broughtHome(r); break; } clearedFirst(r); if (v !== 0) { if (!texelUse.includes(t)) texelUse.push(t); touch(r, v); } };
+    const again = (fx) => { for (let j = 0; j < fx.length; j += 4) { const t = fx[j]; if (t === 0) useBuffer(fx[j + 1], fx[j + 2], fx[j + 3]); else if (t === 1) wrote(fx[j + 1], fx[j + 2], fx[j + 3]); else if (t === 2) syncTitleTexture(fx[j + 1]); else if (t === 3) wroteTexture(fx[j + 1]); else if (t === 4) { const r = fx[j + 1]; clearedFirst(r); if (r.words64) r.wideIn = null; if (fx[j + 2] !== 0) touch(r, fx[j + 2]); } else if (t === 6) { const r = fx[j + 1], u = fx[j + 2]; clearedFirst(r); if (!texelUse.includes(u)) texelUse.push(u); touch(r, fx[j + 3]); } else if (t === 7) wordsHad(fx[j + 1], fx[j + 2], fx[j + 3]); else if (ownLevel(fx[j + 1], fx[j + 2], 1, fx[j + 3]) >= 0) ownRead = `${fx[j + 1].format} ${fx[j + 1].width}x${fx[j + 1].height}, level ${fx[j + 2]}`; } };
     // (one remembered, done again: false when it is of a level that the draw now has as its target, and so is another thing)
     const still = (m) => {
       if (m.segment === segment && m.once && !clears.size) { if (m.r !== null && m.r.away) broughtHome(m.r); if (m.tex !== null) touch(m.tex, m.texAs); return true; }
@@ -2562,7 +2565,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       if (id >= OLD) keepSet(q, set);
       const plan = set.plan, items = set.items; texN = 0; texAll = plan.writesTextures; ownDepth = false; ownRead = false; rec = null; drawing = bp === 0 ? set.pl : null;
       // (textures that have words may have newer ones than in this segment's last draw of the set)
-      if (set.worded !== worded) { set.worded = worded; set.homes = items.filter((m) => m?.r?.texelBuffers).map((m) => m.r); } for (const r of set.homes) if (r.away) broughtHome(r);
+      if (set.worded !== worded) { set.worded = worded; set.homes = items.filter((m) => m?.r?.texelBuffers && !m.words).map((m) => m.r); } for (const r of set.homes) if (r.away) broughtHome(r);
       if (set.segment !== segment) { set.segment = segment; for (let k = 0; k < items.length; k++) { const m = items[k]; if (m === null) continue; texAt = k; if (m.once && m.segment === segment) { if (m.tex !== null) touch(m.tex, m.texAs); } else { m.segment = segment; again(m.fx); } } }
       else for (const k of set.live) { const m = items[k]; texAt = k; if (m.once) touch(m.tex, m.texAs); else again(m.fx); }
       if (bp === 0 && (ownRead || texN)) {   // (what it is depends on the draw's targets: worked out, when it is not what it was)
@@ -2691,11 +2694,9 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
           if (r && r.dim !== 0) {
             const long = !isDepth(r.format) && blockOf(r.format) === 1 && texelBytes(r.format) === 8, t = !(b.wide ? long : wordTexel(r.format) || (long && kind === 'uavsize')) ? null : texelsOf(r, rr.desc[4], rr.desc[6], rr.desc[7]);
             if (!t) { lack = `a ${r.format} texture of ${r.width}x${r.height} with atomics`; rec = null; return null; }
-            if (r.away?.some((o) => o !== t && meets(r, o.write, t.write))) broughtHome(r); if (r.app) syncTitleTexture(r); clearedFirst(r);
-            if (kind === 'uav') { if (!texelUse.includes(t)) texelUse.push(t); touch(r, list[k].loads ? t.both : t.write); }
+            const v = kind === 'uav' ? list[k].loads ? t.both : t.write : 0; if (r.app) syncTitleTexture(r); wordsHad(r, t, v); rec.push(7, r, t, v);
             resource = kind === 'uav' ? t.words : t.size;
-          } else resource = nullResource(kind === 'uav' ? 'uav' : 'cbv', 'array', b.binding);
-          rec.no = true;
+          } else { resource = nullResource(kind === 'uav' ? 'uav' : 'cbv', 'array', b.binding); rec.no ||= 1; }
         } else if (kind === 'srvfirst' || kind === 'uavfirst') {   // where the view of the buffer beside it starts
           const v = viewOn(rr, descKind, anywhere); resource = placeRow(v ? v.at.first : 0, v ? v.at.pad : 0);
         } else if (anywhere) {
@@ -2793,9 +2794,9 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
         const fx = rec; rec = null;
         // (all that is done again is of one resource. With nothing to do again, words that name something found none of it)
         if (!fx.length && !fx.no && kind !== 'sampler' && (src.va || src.desc?.[0])) lacked = true;
-        const it = { epoch: resEpoch, rs, bp, va: src.va, desc: src.desc, resource, fx, hk, r: fx.length ? fx[1] : null, segment, once: true, tex: null, texAs: null };
+        const it = { epoch: resEpoch, rs, bp, va: src.va, desc: src.desc, resource, fx, hk, r: fx.length ? fx[1] : null, segment, once: true, tex: null, texAs: null, words: false };   // (words: it has the texture's words: they are not brought home for it)
         // (once: what is done again is so for the segment, but that the draw or dispatch has the texture: no writes, no level looked for among the targets)
-        for (let j = 0; j < fx.length; j += 4) { const t = fx[j]; if (t === 1 || t === 3 || t === 5 || t === 6 || (t === 2 && fx[j + 1].app) || (t === 4 && (it.tex !== null || fx[j + 1].words64))) it.once = false; else if (t === 4 && fx[j + 2] !== 0) { it.tex = fx[j + 1]; it.texAs = fx[j + 2]; } }
+        for (let j = 0; j < fx.length; j += 4) { const t = fx[j]; if (t === 7) { it.once = false; it.words = true; } else if (t === 1 || t === 3 || t === 5 || t === 6 || (t === 2 && fx[j + 1].app) || (t === 4 && (it.tex !== null || fx[j + 1].words64))) it.once = false; else if (t === 4 && fx[j + 2] !== 0) { it.tex = fx[j + 1]; it.texAs = fx[j + 2]; } }
         if (fx.no === true) setOff_ = true; items[k] = it; memo[k] = fx.no || w?.constants !== undefined ? null : it;
         if (memo[k] && hk >= 0) { const t = list[k].table; if (t.epoch === resEpoch) { if (t.all.size >= DESC_PLACES) t.all.clear(); t.all.set(hk, memo[k]); t.places[hk & DESC_PLACES - 1] = memo[k]; } }
       }
