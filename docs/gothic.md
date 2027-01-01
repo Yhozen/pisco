@@ -369,15 +369,15 @@ second, and the first view is 6.0 and 6.8 % a cell from the real game's. Two run
 
 **The pictures against the real game's**, in Chrome 161, the camera turned by a script until the view lies over the real one:
 
-| preset | views | a cell differs by |
-|---|---|---|
-| "Gothic" | 6 | 4.7, 4.9, 5.8, 3.0, 4.9 and 10.4 % |
-| "High" | 5 | 3.0, 5.8, 8.5, 3.2 and 5.6 % |
-| "Alkimia Overdose" | the first only | 2.3 % |
+| preset | views | a cell differs by | frames a second |
+|---|---|---|---|
+| "Gothic" | 4 | 2.7, 6.9, 19.1 and 8.6 % | 20.3 to 20.9 |
+| "High" | 4 | 3.4, 6.8, 7.8 and 5.1 % | 23.6 and 23.8 |
+| "Alkimia Overdose" | 5 | 8.0, 7.9, 10.7, 8.2 and 7.3 % | 8.8 |
 
-"Gothic" and "High" were taken before Lumen's rays were put in rows (below). After it, four views of "Gothic" lined up: 2.7, 6.9, 19.1 and 8.6 %, the third 10 % too
-bright, which is not explained for certain. The light of the
-camp moves with time, in the real game too: two of its own recordings at "Alkimia Overdose" are 10.4 % apart. "High" had 22.6 frames a second and "Alkimia Overdose" 8.7.
+Two views more, one each of "High" and "Alkimia Overdose", were not lined up when the run ended, and say nothing. The light of the camp moves with time, in the real
+game too: two of its own recordings at "Alkimia Overdose" are 10.4 % apart, and our first view of it is 2.3 % from the one and 8.0 to 11.7 % from the other. The
+19.1 % at "Gothic" is a picture 10 % too bright, which is not explained for certain. Seen beside each other, what differs is the smoke, the torch's flame and the man's breath.
 
 **Memory.** At "Gothic" some 6 to 7.5 GB of the PC's 32 stay free; it was 4.3 before the compute shaders' modules were let go (below). The game's own memory is 6.3 GB.
 
@@ -389,6 +389,8 @@ camp moves with time, in the real game too: two of its own recordings at "Alkimi
   "Alkimia Overdose" are 199,556 and 313,456 groups, of shaders that were not put in rows at first: the camp was dark but for its torches, 57.9 % a cell
   from the real one. Without Nanite it was dark at "Gothic" too, for a shader asked for 132,024. All 919 compute shaders at hand can have rows now. One that asks how many groups there
   are cannot, and is named in the log when it is asked for too many.
+- **What of this a game's shaders need** is counted by `node tools/shader-needs.mjs <shaders folder> --used <record>`. Of the 1,723 that Gothic drew with, 304
+  use the operations of a wave, 206 atomics on a texture, 85 of those the one of 64 bits, and 7 have more than 16 storage buffers.
 - **The shaders are translated in the page**, by dxil-spirv and naga as WebAssembly (`tools/build-dxil-wasm.sh`, `web/gpu/dxil-wasm.js`). On 3,329 shaders they
   say what the native host's say, byte for byte (`tests/dxil-wasm.mjs <folder>`). A first start translates 3,830 of them and is slow in the camp, some 3
   frames a second, until they are made; the next start translates none.
@@ -413,6 +415,7 @@ process, 80 % busy, has before them. No thread of the game is more than 43 % bus
 - 90 % of the 1,780 indirect dispatches a frame have no groups: Nanite's materials that are not in view. Without them it would be 24 frames a second. To ask the GPU for the
   groups before the pass is exact, and gave 17.8: what the game waits for comes later by as much. To go by the last frame's would leave out what has just come into view.
 - All of Chrome's checks off: 21.6. So direct dispatches in the place of indirect ones cannot give more than that.
+- Chrome 162 (Canary): 20.6, against 20.3 of Chrome 161 right after it.
 - Small copies joined, smaller batches of command buffers, fences told before their own work is done: within the noise.
 
 ## What is not known

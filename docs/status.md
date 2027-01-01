@@ -329,6 +329,8 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   played to its end. On the native host it runs with its default, Direct3D 12 (Nanite, Lumen, virtual shadow maps), into the first camp: 28 to
   29 frames a second at the preset it picks, 2560x1600, on an RTX 5080 Laptop, where the real game makes 45. Its light and its materials there are the
   real game's at three presets.
+  On Direct3D 12, its second way to start, it plays in Chrome on an RTX 5080 laptop with Nanite: 20 to 21 frames a second at 2560x1600
+  and the preset "Gothic", the real game 45 ([its page](gothic.md#direct3d-12)).
 - **Crimsonland** ([crimsonland.md](crimsonland.md)), Steam's version 1.3.5.2: its four images build (796,814
   instructions, 6 not lifted) into a module of 13.7 MB, and `pisco build` makes its image from an installed copy. In
   headless Chrome with no graphics card its first quest was played to its end, and the profile is kept; Steam's library

@@ -181,6 +181,11 @@ jobs:
         uses: actions/cache/save@v4
         with: { path: ~/tools, key: "${{ steps.toolchains.outputs.cache-primary-key }}" }
       - run: cargo build --release --locked -p pisco
+      - name: "the page's translators of Direct3D 12 shaders (web/dxil, which a kit has with web)"
+        run: |
+          tools/setup-toolchain.sh wasi dxil && rustup target add wasm32-wasip1
+          tools/build-dxil-wasm.sh
+          node tests/dxil-wasm.mjs; for f in naga.wasm dxil-spirv.wasm version.txt LICENSES.txt; do test -s web/dxil/$f; done
       - uses: actions/download-artifact@v4
         with: { path: bins, pattern: "bin-*" }
       - if: needs.what.outputs.bun == 'true'

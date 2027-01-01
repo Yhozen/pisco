@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // tools/native-licenses.mjs <target triple> <dxil-spirv's folder, or ''> <out file>: the licence notices of what is linked into the native
 // host's add-on (crates/native-gpu's crates for that system, from Cargo's own copies) and into pisco-dxil beside it. They ask to go
-// with the program: tools/build-native-gpu.sh writes the file beside the add-on, and pisco kit --native copies it with it
+// with the program: tools/build-native-gpu.sh writes the file beside the add-on, and pisco kit --native copies it with it.
+// A fourth and fifth argument: another crate's folder and what it is called in the first line (tools/build-dxil-wasm.sh)
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-const [target, dxil, out] = process.argv.slice(2);
+const [target, dxil, out, of = path.join(import.meta.dirname, '../crates/native-gpu'), what = "PISCO's native host (pisco-native-gpu) and into pisco-dxil"] = process.argv.slice(2);
 if (!out) { console.error("tools/native-licenses.mjs <target triple> <dxil-spirv's folder, or ''> <out file>"); process.exit(2); }
-const crate = path.join(import.meta.dirname, '../crates/native-gpu');
+const crate = path.resolve(of);
 const meta = JSON.parse(execFileSync('cargo', ['metadata', '--locked', '--format-version', '1', '--filter-platform', target], { cwd: crate, encoding: 'utf8', maxBuffer: 1 << 28 }));
 // what is linked: the normal dependencies from the add-on down, not those of a build script or a test
 const nodes = new Map(meta.resolve.nodes.map((n) => [n.id, n])), seen = new Set(), todo = [meta.resolve.root];
@@ -34,6 +35,6 @@ if (dxil) {
   walk(dxil, 3);
 }
 const line = '-'.repeat(100);
-fs.writeFileSync(out, `What is linked into PISCO's native host (pisco-native-gpu) and into pisco-dxil, and its licences.\n\n${list.join('\n')}\n${none.length ? `\nTheir packages carry no licence file; the licence is the one named above: ${none.join(', ')}\n` : ''}`
+fs.writeFileSync(out, `What is linked into ${what}, and its licences.\n\n${list.join('\n')}\n${none.length ? `\nTheir packages carry no licence file; the licence is the one named above: ${none.join(', ')}\n` : ''}`
   + [...texts].map(([t, who]) => `\n${line}\n${who.join(', ')}\n${line}\n\n${t}\n`).join(''));
 console.log(`${out}: ${list.length} parts, ${texts.size} texts, ${none.length} without a file of their own`);
