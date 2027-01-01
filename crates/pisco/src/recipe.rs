@@ -74,6 +74,8 @@ pub struct Recipe {
     pub exe: String, pub display: Option<String>, pub args: Vec<String>,
     /// [run] native: the app gains from the native host (a window of its own, ray queries), and its arguments there
     pub native: Option<Vec<String>>,
+    /// [run] starts: other ways to start the app, beside run.args (docs/spec/recipe.md#starts)
+    pub starts: Vec<Start>,
     /// [run] cwd: a Windows app's current folder at its start, a folder of C: (none: C:\title, the exe's folder)
     pub cwd: Option<String>,
     /// run.blaster (dos): the sound card, as the DOS environment's BLASTER says it
@@ -222,14 +224,38 @@ pub fn from_exe(exe: &str, file: &str) -> R<String> {
     Ok("../".repeat(folders - same) + &b[same..].join("/"))
 }
 
+/// One more way to start an app in a page: what it is called there, its arguments in place of run.args, and the WebGPU
+/// features a browser must have for it
+#[derive(Debug, Clone, PartialEq)]
+pub struct Start { pub id: String, pub title: String, pub args: Vec<String>, pub needs: Vec<String> }
+impl Start { pub fn json(&self) -> serde_json::Value { serde_json::json!({ "id": self.id, "title": self.title, "args": self.args, "needs": self.needs }) } }
 /// Every key a recipe of schema 1 may have, "table.key" (docs/spec/recipe.md has the same list: tests/run.sh spec)
 pub const KEYS: &[&str] = &["schema", "name", "from", "libraries",
     "about.display_name", "about.version", "about.revision", "about.notes",
     "input.id", "input.kind", "input.file", "input.files", "input.sha256", "input.built_by", "input.unpinned", "input.url", "input.size", "input.where", "input.steam", "input.beside",
     "extract.kind", "extract.input", "extract.app", "extract.map", "extract.language", "extract.root", "extract.groups", "extract.from", "extract.files", "extract.to",
-    "run.exe", "run.cwd", "run.display", "run.args", "run.env", "run.blaster", "run.native",
+    "run.exe", "run.cwd", "run.display", "run.args", "run.env", "run.blaster", "run.native", "run.starts",
     "cpu.features", "cpu.processors", "cpu.ordered", "dll", "registry", "files", "quirks",
     "code.entries", "code.base", "code.load", "warmup.frames", "warmup.session", "shaders.translate", "shaders.without", "shaders.pipelines", "shaders.pipeline_wait", "permissions.network", "hints"];
+/// [run] starts, each { id, title, args, needs }
+fn starts(run: &toml::Table, at: &dyn std::fmt::Display) -> R<Vec<Start>> {
+    let Some(v) = run.get("starts") else { return Ok(Vec::new()) };
+    if s(run, "display").is_none() { return Err(format!("{at}: run.starts: for an app that draws (run.display)")); }
+    let list = v.as_array().filter(|l| !l.is_empty()).ok_or(format!("{at}: run.starts: a list of {{ id, title, args }}"))?;
+    let mut out: Vec<Start> = Vec::new();
+    for x in list {
+        let t = x.as_table().ok_or(format!("{at}: run.starts: each is a table {{ id, title, args }}"))?;
+        if let Some(k) = t.keys().find(|k| !["id", "title", "args", "needs"].contains(&k.as_str())) { return Err(format!("{at}: run.starts: {k} is not a key of a start (id, title, args, needs)")); }
+        let id = s(t, "id").filter(|i| !i.is_empty() && i.len() <= 32 && i.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')).ok_or(format!("{at}: run.starts: id: a-z, 0-9 and -, at most 32"))?;
+        let title = s(t, "title").filter(|n| !n.trim().is_empty() && n.chars().count() <= 60 && !n.chars().any(char::is_control)).ok_or(format!("{at}: run.starts: {id}: title: what it is called, at most 60 characters"))?;
+        let args = strs(t, "args")?.filter(|a| !a.is_empty()).ok_or(format!("{at}: run.starts: {id}: args: its arguments"))?;
+        let needs = strs(t, "needs")?.unwrap_or_default();
+        if let Some(n) = needs.iter().find(|n| n.is_empty() || !n.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')) { return Err(format!("{at}: run.starts: {id}: needs: \"{n}\" is no name of a WebGPU feature")); }
+        if out.iter().any(|o| o.id == id) { return Err(format!("{at}: run.starts: {id} is there twice")); }
+        out.push(Start { id: id.to_string(), title: title.to_string(), args, needs });
+    }
+    Ok(out)
+}
 /// [hints.pisco] opt as clang's arguments: its level (-O0 to -O3, -Os, -Oz), then any of LLVM's own options, each as
 /// `-mllvm -<name>` or `-mllvm -<name>=<value>` (ezEngine's recipes turn off GVN's memory dependence, which is most
 /// of their build's time: docs/ezengine.md). Nothing else: a recipe does not choose clang's other arguments.
@@ -479,7 +505,7 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
 
     // [run], by platform
     let run = table(&t, "run")?.ok_or(format!("{at}: no [run]"))?;
-    let run_keys: &[&str] = match platform.as_str() { "linux-x64" | "linux-a64" | "linux-rv64" | "ps5" | "dotnet" => &["exe", "args"], "dos" => &["exe", "args", "env", "blaster"], "atari-2600" | "atari-800xl" | "react-native" => &["exe"], "windows-x86" | "windows-x64" => &["exe", "cwd", "display", "args", "native"], _ => &["exe", "display", "args"] };
+    let run_keys: &[&str] = match platform.as_str() { "linux-x64" | "linux-a64" | "linux-rv64" | "ps5" | "dotnet" => &["exe", "args"], "dos" => &["exe", "args", "env", "blaster"], "atari-2600" | "atari-800xl" | "react-native" => &["exe"], "windows-x86" | "windows-x64" => &["exe", "cwd", "display", "args", "native", "starts"], _ => &["exe", "display", "args"] };
     if let Some(k) = run.keys().find(|k| !run_keys.contains(&k.as_str())) { return Err(format!("{at}: [run] {k}: not a key of {platform}'s [run] ({}; docs/spec/platforms/)", run_keys.join(", "))); }
     let exe = s(run, "exe").ok_or(format!("{at}: [run] exe"))?;
 
@@ -538,6 +564,7 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
             Some(_) if s(run, "display").is_none() => return Err(format!("{at}: run.native: for an app that draws (run.display)")),
             n => n,
         },
+        starts: starts(run, &at)?,
         cwd: match run.get("cwd") {
             None => None,
             Some(Value::String(d)) if d.starts_with("C:\\") && !d.contains('/') && !d[3..].split('\\').any(|p| p.is_empty() || p == "." || p == "..") => Some(d.clone()),
@@ -807,6 +834,16 @@ pub fn implemented(root: &Path, files: &[String]) -> R<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // [run] starts: what is taken, and what is refused
+    #[test]
+    fn other_starts() {
+        let of = |l: &str| starts(&format!("display = \"1280x720\"\nstarts = {l}").parse::<toml::Table>().unwrap(), &"r");
+        let good = of(r#"[{ id = "dx12", title = "Direct3D 12", args = ["-dx12"], needs = ["subgroups"] }, { id = "b", title = "B", args = ["-b"] }]"#).unwrap();
+        assert_eq!((good.len(), good[0].id.as_str(), good[0].needs.len(), good[1].needs.len()), (2, "dx12", 1, 0));
+        for wrong in [r#"[]"#, r#""dx12""#, r#"["dx12"]"#, r#"[{ id = "DX", title = "D", args = ["-a"] }]"#, r#"[{ id = "a", args = ["-a"] }]"#, r#"[{ id = "a", title = "A" }]"#, r#"[{ id = "a", title = "A", args = [] }]"#,
+            r#"[{ id = "a", title = "A", args = ["-a"], needs = ["a b"] }]"#, r#"[{ id = "a", title = "A", args = ["-a"], more = 1 }]"#, r#"[{ id = "a", title = "A", args = ["-a"] }, { id = "a", title = "B", args = ["-b"] }]"#] { assert!(of(wrong).is_err(), "{wrong}"); }
+        assert!(starts(&r#"starts = [{ id = "a", title = "A", args = ["-a"] }]"#.parse::<toml::Table>().unwrap(), &"r").is_err(), "without a display");
+    }
     // [code] load: a DLL in the exe's folder or below it by its path from there, one elsewhere by its whole path
     #[test]
     fn a_dll_the_app_loads() {

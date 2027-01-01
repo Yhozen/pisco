@@ -12,9 +12,13 @@
 //   - geometry-*: a geometry shader that passes its triangle on to a layer, or to each of n (web/gpu/dxil-geometry.js), one that makes others, and
 //     what it does more, which is refused
 //   - pipeline-*: the name of a raytracing pipeline's shader (web/gpu/rays-state.js) is of all a library says but the names of its values
+//   - places-*: registers of spaces a browser has no binding for go to a free one; those it has stay
+//   - rows-*: more groups in a row than a browser has, in rows (web/gpu/dxil-device.js, wide.js): each thread once, and none besides
 // Each module that comes out is read by naga, where one is installed (NAGA, naga), and the WGSL is checked by it again.
+import { forBrowser, withoutRows } from '../web/gpu/dxil-device.js';
 import { writeFileSync, readFileSync, mkdtempSync, rmSync } from 'node:fs'; import { execFileSync } from 'node:child_process'; import { tmpdir } from 'node:os'; import path from 'node:path';
-import { rewriteDxil, finishDxil } from '../web/gpu/dxil-prep.js'; import { passedOnDxil } from '../web/gpu/dxil-geometry.js'; import { layered, readingVertices, typedParts, typedFault, smallWritten, smallStores } from '../web/gpu/dxbc2wgsl.js';
+import { rewriteDxil, finishDxil, smallPlaces } from '../web/gpu/dxil-prep.js'; import { passedOnDxil } from '../web/gpu/dxil-geometry.js'; import { layered, readingVertices, typedParts, typedFault, smallWritten, smallStores } from '../web/gpu/dxbc2wgsl.js';
+import { texelsOnTexture } from '../web/gpu/dxbc2wgsl.js';
 import { pack, unpack, packedDigest, isPacked } from '../web/gpu/rays-state.js';
 import { leave } from '../web/leave.mjs';
 
@@ -153,6 +157,34 @@ cases.push(['pipeline-back', () => { const b = packed(first), u = unpack(b); ret
 cases.push(['pipeline-names', () => (packedDigest(packed(first)) !== packedDigest(packed(library([5, 9], [[4, 4], [2, 6, 8, 1, 1, 1, 3]], 8))) ? 'other names of values give another shader' : null)]);
 cases.push(['pipeline-code', () => (packedDigest(packed(first)) === packedDigest(packed(library([5, 8], [[1, 2, 3]], 7))) ? 'another instruction gives the same shader' : null)]);
 cases.push(['pipeline-roots', () => (packedDigest(packed(first)) !== packedDigest(packed(first, 'local\t77\tgen\n')) ? 'the number of a root signature is in the name' : null)]);
+
+// (the lines a shader gets for its groups in rows, run here for every thread of a dispatch of `asked` groups, as wide.js splits them)
+const IDS = { group: ['@builtin(workgroup_id) a: vec3<u32>', 'a'], thread: ['@builtin(global_invocation_id) b: vec3<u32>', 'b'] };
+for (const [name, size, asked, ids] of [['thread', [32, 1, 1], 65537, ['thread']], ['square', [4, 4, 1], 131071, ['thread']], ['deep', [2, 2, 2], 70001, ['thread', 'group']], ['group', [1, 2, 1], 199556, ['group']], ['few', [4, 2, 1], 40000, ['group', 'thread']], ['neither', [2, 1, 1], 65536, []]]) cases.push([`rows-${name}`, () => {
+  const code = `@compute @workgroup_size(${size.join(', ')})\nfn main(${ids.map((k) => IDS[k][0]).join(', ')}) {\n    run(${ids.map((k) => IDS[k][1]).join(', ')});\n}\n`, r = forBrowser(code, { stage: 'compute', resources: [] }); if (!r.info.rows) return 'it has no rows';
+  if (/num_workgroups|_n\b|_w\b/.test(withoutRows(r.code))) return 'without rows it still asks for its groups';
+  const body = /\) \{\n([^]*)    run\((.*)\);/.exec(r.code), js = body[1].replace(/(\d+)u\b/g, '$1').replace(/vec3<u32>\(([^,]*), 0, 0\)/g, '{ x: $1, y: 0, z: 0 }').replace(/= (a|b);/g, '= { ...$1 };').replace('return;', 'return null;');
+  const main = new Function('a', 'b', '_w', '_n', `${js} return [${body[2]}];`), rows = asked > 65535 ? Math.ceil(asked / 65535) : 1, x = Math.ceil(asked / rows), n = rows > 1 ? { x, y: rows, z: 1 + x * rows - asked } : { x: asked, y: 1, z: 1 }, seen = new Uint8Array(asked * size[0] * size[1] * size[2]); let ran = 0;
+  for (let c = 0; c < n.z * size[2]; c++) for (let b = 0; b < n.y * size[1]; b++) for (let a = 0; a < n.x * size[0]; a++) {
+    const w = { x: Math.floor(a / size[0]), y: Math.floor(b / size[1]), z: Math.floor(c / size[2]) }, out = main(w, { x: a, y: b, z: c }, w, n); if (!out) continue; ran++; const g = out[ids.indexOf('group')], t = out[ids.indexOf('thread')];
+    if (g && (g.x >= asked || g.y || g.z)) return `a group outside: ${g.x} ${g.y} ${g.z}`; if (g && t && Math.floor(t.x / size[0]) !== g.x) return 'a thread of another group';
+    if (t) { if (t.x >= asked * size[0] || t.y >= size[1] || t.z >= size[2]) return `a thread outside: ${t.x} ${t.y} ${t.z}`; if (seen[(t.z * size[1] + t.y) * asked * size[0] + t.x]++) return 'a thread ran twice'; }
+  }
+  return ran === seen.length ? null : `${ran} threads ran, of ${seen.length}`;
+}]);
+// (a translation in an image from before 2027, and one of now: both have their 64-bit atomic on the texture of a device that has it)
+for (const [name, lines] of [['before', ['fn u0_load(p: vec3<u32>) -> vec4<u64> { return vec4<u64>(atomicLoad(&u0[u0_at(p)]), 0lu, 0lu, 1lu); }', 'fn u0_max(p: vec3<u32>, v: u64) -> u64 { return atomicMax(&u0[u0_at(p)], v); }', 'fn run() {\n    let a = u0_max(vec3<u32>(), 1lu);\n}']],
+  ['now', ['fn u0_load(p: vec3<u32>) -> vec2<u32> { let w = atomicLoad(&u0[u0_at(p)]); return vec2<u32>(u32(w), u32(w >> 32u)); }', 'fn u0_max(p: vec3<u32>, v: vec2<u32>) { atomicMax(&u0[u0_at(p)], (u64(v.y) << 32u) | u64(v.x)); }', 'fn run() {\n    u0_max(vec3<u32>(), vec2<u32>(1u, 0u));\n}']]]) cases.push([`texture64-${name}`, () => {
+  const code = ['@group(3) @binding(0) var<storage, read_write> u0: array<atomic<u64>>;', 'fn u0_at(p: vec3<u32>) -> u32 { return p.x; }', ...lines, ''].join('\n'), info = { resources: [{ kind: 'uav', group: 3, binding: 0, register: 0, resourceKind: 2, texels: true, wide: true }] };
+  const r = texelsOnTexture(code, info, { small: true, large: true }); return /texture_storage_2d<r64uint, atomic>/.test(r.code) && /textureAtomicMax/.test(r.code) && !/atomicLoad|array</.test(r.code) && r.info.resources[0].words64 ? null : `it stays in a buffer: ${r.code}`;
+}]);
+cases.push(['rows-vulkan', () => { const r = forBrowser('@compute @workgroup_size(1, 1, 1)\nfn main(@builtin(global_invocation_id) a: vec3<u32>) {\n    run(a);\n}\n', { stage: 'compute', spirv: true, resources: [] }); return !/num_workgroups/.test(r.code) && r.info.rows === undefined ? null : 'a Vulkan shader has rows'; }]);
+for (const [name, given, want] of [['stay', [500, 600, 405], [500, 600, 405]], ['pixel', [500, 600, 405, 3], [400, 401, 405, 3]], ['pixel-far', [499, 100002], [499, 402]], ['far', [100002, 3], [402, 3]], ['taken', [100002, 402, 200002], [403, 402, 404]], ['both', [500, 100000], [500, 400]]]) cases.push([`places-${name}`, () => {
+  const info = { stage: name.startsWith('pixel') ? 'pixel' : 'vertex', resources: given.map((b) => ({ group: 2, binding: b })) }, insts = given.flatMap((b, i) => [[(4 << 16) | 71, i + 1, 34, 2], [(4 << 16) | 71, i + 1, 33, b]]).concat([[(4 << 16) | 71, 9, 34, 1], [(4 << 16) | 71, 9, 33, 402]]);
+  smallPlaces({ insts }, info); const got = insts.filter((i) => i[2] === 33 && i[1] < 9).map((i) => i[3]), said = info.resources.map((r) => r.binding);
+  return `${got}` === `${want}` && `${said}` === `${want}` ? null : `${got} and ${said}, not ${want}`;
+}]);
+cases.push(['rows-none', () => (forBrowser('@compute @workgroup_size(1, 1, 1)\nfn main(@builtin(num_workgroups) a: vec3<u32>) {\n    run(a);\n}\n', { stage: 'compute', resources: [] }).info.rows === false ? null : 'one that asks for the number of groups has rows')]);
 
 let fail = 0;
 for (const [name, run] of cases) { let problem; try { problem = run(); } catch (e) { problem = `threw: ${e.message}`; } if (problem) { fail = 1; console.log(`FAIL  ${name}: ${problem}`); } }

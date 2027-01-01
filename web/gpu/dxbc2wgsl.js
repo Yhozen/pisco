@@ -142,14 +142,18 @@ export function texelsOnTexture(code, info, { small, large }) {
     if (!r.texels || !(r.wide ? large : small) || !RK[r.resourceKind]) continue;
     const n = `u${r.binding}`, used = Array.from(code.matchAll(new RegExp(`^fn ${n}_(\\w+)\\(`, 'gm')), (m) => m[1]), ops = used.filter((w) => !['at', 'load', 'store', 'dims'].includes(w));
     if (ops.some((w) => !OPS[w] || (r.wide && w !== 'max' && w !== 'min'))) continue;
-    // (each call: its result has a name nothing in the rest of the function says again)
-    const calls = ops.length ? [...code.matchAll(new RegExp(`^(.*)\\b${n}_(?:${ops.join('|')})\\(`, 'gm'))].filter((m) => !m[1].startsWith('fn ')) : [];
+    // (each call: its result has a name nothing in the rest of the function says again. One of 64 bits, whose number is a pair, gives nothing where nothing
+    // asks. long: of an image from before 2027, whose translations have numbers of 64 bits there, and always give one)
+    const long = r.wide && new RegExp(`^fn ${n}_(?:load\\(p: vec3<u32>\\) -> vec4<u64>|\\w+\\(p: vec3<u32>, v: (?:vec4<)?u64)`, 'm').test(code), pair = r.wide && !long, [T, zero] = long ? ['u64', '0lu'] : ['u32', '0u'];
+    if (pair && ops.some((w) => new RegExp(`^fn ${n}_${w}\\([^)]*\\) ->`, 'm').test(code))) continue;
+    const calls = ops.length && !pair ? [...code.matchAll(new RegExp(`^(.*)\\b${n}_(?:${ops.join('|')})\\(`, 'gm'))].filter((m) => !m[1].startsWith('fn ')) : [];
     if (calls.some((m) => { const name = /^\s*let (\w+) = $/.exec(m[1])?.[1]; if (!name) return !/^\s*_ = $/.test(m[1]); const end = code.indexOf('\n}\n', m.index); return new RegExp(`\\b${name}\\b`).test(code.slice(m.index + m[0].length, end < 0 ? undefined : end)); })) continue;
-    const dim = RK[r.resourceKind], at = AT[dim], [T, zero] = r.wide ? ['u64', '0lu'] : ['u32', '0u'];
+    const dim = RK[r.resourceKind], at = AT[dim], both = '(u64(v.y) << 32u) | u64(v.x)';
     code = code.replace(new RegExp(`^@group\\(3\\) @binding\\(${r.binding}\\) var<storage, read_write> ${n}: .*$`, 'm'), `@group(3) @binding(${r.binding}) var ${n}: texture_storage_${dim}<${r.wide ? 'r64uint' : 'r32uint'}, atomic>;`)
       .replace(new RegExp(`^@group\\(3\\) @binding\\(${64 + r.binding}\\) var<uniform> ${n}_size: .*\\n`, 'm'), '').replace(new RegExp(`^fn ${n}_at\\(.*\\n`, 'm'), '')
-      .replace(new RegExp(`^fn ${n}_(\\w+)\\(.*$`, 'gm'), (x, w) => ({ load: `fn ${n}_load(p: vec3<u32>) -> vec4<${T}> { return textureLoad(${n}, ${at}); }`, store: `fn ${n}_store(p: vec3<u32>, v: vec4<${T}>) { textureStore(${n}, ${at}, v); }`, dims: `fn ${n}_dims() -> vec3<u32> { return ${dim === '3d' ? `textureDimensions(${n})` : `vec3<u32>(textureDimensions(${n}), ${dim === '2d' ? '1u' : `textureNumLayers(${n})`})`}; }` }[w]
-        ?? `fn ${n}_${w}(p: vec3<u32>, v: ${T}) -> ${T} { textureAtomic${OPS[w]}(${n}, ${at}, v); return ${zero}; }`));
+      .replace(new RegExp(`^fn ${n}_(\\w+)\\(.*$`, 'gm'), (x, w) => ({ load: pair ? `fn ${n}_load(p: vec3<u32>) -> vec2<u32> { let w = textureLoad(${n}, ${at}).x; return vec2<u32>(u32(w), u32(w >> 32u)); }` : `fn ${n}_load(p: vec3<u32>) -> vec4<${T}> { return textureLoad(${n}, ${at}); }`,
+        store: pair ? `fn ${n}_store(p: vec3<u32>, v: vec2<u32>) { textureStore(${n}, ${at}, vec4<u64>(${both}, 0lu, 0lu, 1lu)); }` : `fn ${n}_store(p: vec3<u32>, v: vec4<${T}>) { textureStore(${n}, ${at}, v); }`, dims: `fn ${n}_dims() -> vec3<u32> { return ${dim === '3d' ? `textureDimensions(${n})` : `vec3<u32>(textureDimensions(${n}), ${dim === '2d' ? '1u' : `textureNumLayers(${n})`})`}; }` }[w]
+        ?? (pair ? `fn ${n}_${w}(p: vec3<u32>, v: vec2<u32>) { textureAtomic${OPS[w]}(${n}, ${at}, ${both}); }` : `fn ${n}_${w}(p: vec3<u32>, v: ${T}) -> ${T} { textureAtomic${OPS[w]}(${n}, ${at}, v); return ${zero}; }`)));
     done.add(r.binding);
   }
   if (!done.size) return { code, info };

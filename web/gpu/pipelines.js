@@ -57,6 +57,8 @@ export const statsLine = (s) => `${s.made} made (${s.asked} at a draw, ${s.scout
 // when no pipeline is being made of it, but for the KEEP_MODULES used last: one vertex shader has many pipelines.
 // hold(stages): a pipeline is asked of the device; release(stages): it is made, or failed. A stage: { letGo() }, which
 // gives the module, or without letGo one whose module stays.
+// Chrome also counts a module as 100 times its WGSL against the page's own heap (Tint's memory, guessed: gpu_shader_module.cc). The 1,000 compute
+// shaders of Gothic 1 Remake on Direct3D 12 were 2 GB so, and the page collected garbage twice a second: 17 frames a second, not 20.
 // WebGPU has no destroy() for a module: its memory comes back when JavaScript's collector finds it, and with a large
 // heap that may take minutes. So when MANY_MODULES let go are still there, collect() asks for a collection: a promise,
 // one at a time (collection below; null: the browser has no way to ask)

@@ -98,6 +98,18 @@ if has chrome; then
       elif ! cmp -s $shot $c/shots/gpu-replay.png; then result chrome replay FAIL "its picture is not the live run's: $shot, $c/shots/gpu-replay.png"
       else result chrome replay PASS "frames 5 and 6 drawn again from their capture: the same picture, $(grep -m1 '^replay: 2 frames, ' $d/replay.txt | sed 's/^replay: 2 frames, //; s/; 0 WebGPU.*//')"; fi
     fi
+    # an image's other starts (docs/spec/recipe.md#starts), by the page's &start=
+    img=$d/image-display; o=$d/image-display.txt
+    if [ ! -f target/release/pisco ]; then echo "chrome starts: not run (no target/release/pisco)"
+    elif ! target/release/pisco build fixtures/d3d11-formats/display --yes --out $img > $o 2>&1; then result chrome starts FAIL "the image was not built: $o"
+    else
+      said=""; for s in list never none; do CHROME="$chrome" PAGE=start=$s TIMEOUT=60 timeout 100 node tools/run-chrome.mjs $img > $d/start-$s.txt 2>&1 || true; done
+      node web/run-node.mjs $d/app/app.wasm $d/formats.exe --list > $d/list-node.txt 2>&1
+      grep -q '^formats: ' $d/list-node.txt && cmp -s <(lines $d/start-list.txt) <(lines $d/list-node.txt) || said="start=list did not get --list: $d/start-list.txt"
+      grep -q 'Never: this browser or its graphics card lacks no-such-feature' $d/start-never.txt && ! grep -q '^formats: ' $d/start-never.txt || said="start=never was not refused for its feature: $d/start-never.txt"
+      grep -q 'has no start "none" (it has list, never)' $d/start-none.txt && ! grep -q '^formats: ' $d/start-none.txt || said="start=none was not refused: $d/start-none.txt"
+      if [ -n "$said" ]; then result chrome starts FAIL "$said"; else result chrome starts PASS "one start got its arguments; one without its feature and one that is not there were refused"; fi
+    fi
     ran=1
   fi
 fi

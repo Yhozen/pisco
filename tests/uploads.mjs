@@ -16,8 +16,9 @@
 //   - with a queue that takes many writes at once (the native host's): the same 3,000 segments, given in one call each
 // And web/gpu/descs.js, the sets of descriptors found again by their words, in guest memory of both widths; and
 // web/gpu/shader-store.mjs, translations kept for the next run: whole or not there, and those of another translator gone.
-globalThis.GPUBufferUsage = { MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8 }; globalThis.GPUMapMode = { WRITE: 2 };
+globalThis.GPUBufferUsage = { MAP_READ: 1, MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8 }; globalThis.GPUMapMode = { WRITE: 2 };
 const { uploads } = await import(new URL('../web/gpu/uploads.js', import.meta.url));
+const { joinedSubmits } = await import(new URL('../web/gpu/joined.js', import.meta.url));
 const { Pieces, piecesOf, encoderOf, PASSES, FRAMES } = await import(new URL('../web/gpu/pieces.js', import.meta.url));
 const { lateStorage, FEW } = await import(new URL('../web/gpu/storage.js', import.meta.url));
 const { descriptors, OLD } = await import(new URL('../web/gpu/descs.js', import.meta.url)), { shaderStoreIn, translatorIs } = await import(new URL('../web/gpu/shader-store.mjs', import.meta.url));
@@ -32,6 +33,7 @@ function madeUp() {
   d.createBuffer = ({ size, usage, mappedAtCreation }) => {
     const b = { size, usage, data: new Uint8Array(size), map: null, dead: false, busy: 0 }; if (usage & 2) d.made++;
     if (mappedAtCreation) b.map = new Uint8Array(size);
+    b.destroy = () => { b.dead = true; };
     b.getMappedRange = () => { if (!b.map) throw new Error('not mapped'); return b.map.buffer; };
     b.unmap = () => { if (!b.map) throw new Error('unmap of a buffer that is not mapped'); b.data.set(b.map); b.map.buffer.transfer(); b.map = null; };   // (transfer: what is written later throws)
     b.mapAsync = () => (d.lost ? Promise.reject(new Error('lost')) : new Promise((ok) => d.busy.push(() => { b.map = Uint8Array.from(b.data); ok(); })));
@@ -68,6 +70,29 @@ const src = new SharedArrayBuffer(1 << 16), bytes = new Uint8Array(src); for (le
   }
   check(under > 300 && over > 300 && large > 100 && own > 100 && gone > 100 && up.stats.full > 50, `each path is taken (under ${under}, over ${over}, large ${large}, own ${own}, gone ${gone}, full ${up.stats.full})`);
   check(d.made === 5 && up.stats.parts === 5, `${d.made} parts made, 5 at most`);
+}
+{ // joined submits (web/gpu/joined.js): lists wait for each other and share the parts, and go at the 8th, at a writeBuffer, at a
+  // question or after a while, in the middle of the next list's copies too. Every list reads what it would have read by itself
+  const d = madeUp(); d.createTexture = () => ({ destroy() {} }); const own = d.queue.submit, j = joinedSubmits(d, 8), S = 32768, want = [], got = [];
+  const up = uploads({ device: d, later: j.later, holds: j.holds, first: j.first, after: 4096, part: 16384, most: 6 }), bufs = [0, 1, 2].map(() => d.createBuffer({ size: S, usage: 8 })), ref = bufs.map(() => new Uint8Array(S));
+  for (let n = 0; n < 3000; n++) {
+    for (let k = rnd(12); k > 0; k--) {
+      const b = rnd(3), size = 4 * (1 + rnd(rnd(8) ? 200 : 5000)), to = 4 * rnd((S - size) / 4), from = 4 * rnd((src.byteLength - size) / 4);
+      if (!up.write(bufs[b], to, src, from, size)) d.queue.writeBuffer(bufs[b], to, src, from, size);
+      ref[b].set(bytes.subarray(from, from + size), to);
+      if (!rnd(40)) { j.send('test'); await d.gpuDone(); }   // (a submit that goes, and is done, while this list's copies are being written)
+    }
+    const b = rnd(3), o = 4 * rnd((S - 256) / 4), to = d.createBuffer({ size: 256, usage: 8 }); want.push(ref[b].slice(o, o + 256)); got.push(to);
+    up.submit([[[bufs[b], o, to, 0, 256]]]);
+    if (!rnd(6)) await d.gpuDone(rnd(3)); if (!rnd(300)) await new Promise((r) => setTimeout(r, 5));
+  }
+  j.send('end'); for (let i = 0; i < want.length; i++) check(Buffer.compare(Buffer.from(got[i].data), Buffer.from(want[i])) === 0, `joined: list ${i} read something else`);
+  check(j.stats.asked >= 3000 && j.stats.sent < 0.75 * j.stats.asked && j.stats.for.full > 0 && j.stats.for.writeBuffer > 0, `joined: ${JSON.stringify(j.stats)}`);
+}
+{ // from the first submit that is refused each list goes alone: what is held goes, and nothing waits after
+  const d = madeUp(); d.createTexture = () => ({ destroy() {} }); const sent = []; d.queue.submit = (l) => sent.push(l.length); const j = joinedSubmits(d, 8);
+  for (let i = 0; i < 3; i++) d.queue.submit([i]); check(sent.length === 0 && j.holds(), 'joined: three lists wait'); j.apart(); d.queue.submit([3]); d.queue.submit([4]);
+  check(`${sent}` === '1,1,1,1,1' && !j.holds(), `joined, apart: ${sent}`);
 }
 { // the usual frame: nothing waits for a part, two are enough where the GPU is a frame behind
   const d = madeUp(), up = uploads({ device: d, after: 0, part: 16384 }), b = d.createBuffer({ size: 32768, usage: 8 });

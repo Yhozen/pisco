@@ -5,6 +5,8 @@
 use crate::bad;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
+#[path = "wgsl.rs"]
+mod wgsl;
 use std::{ffi::{c_char, c_void, CStr, CString}, sync::OnceLock};
 
 type Told = extern "C" fn(*mut c_void, *const u32, usize, *const c_char);
@@ -47,24 +49,12 @@ pub fn dxil(container: Uint8Array, entry: Option<String>) -> AsyncTask<Dxil> { A
 #[napi]
 pub fn dxil_now(container: Uint8Array, entry: Option<String>) -> Result<Module> { module(&container, entry.as_deref()).map(|(words, json)| Module { spirv: words.into(), json }) }
 
-fn valid(m: &naga::Module, caps: naga::valid::Capabilities) -> std::result::Result<naga::valid::ModuleInfo, Box<naga::WithSpan<naga::valid::ValidationError>>> {
-    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), caps).subgroup_stages(naga::valid::ShaderStages::all()).subgroup_operations(naga::valid::SubgroupOperationSet::all()).validate(m)
-}
-// (an error with what caused it, in one line)
-fn why(e: &dyn std::error::Error) -> String { let mut s = e.to_string(); let mut e = e.source(); while let Some(x) = e { s += &format!(": {x}"); e = x.source(); } s }
 pub struct Naga(Vec<u8>, bool);
 impl Task for Naga {
     type Output = String; type JsValue = String;
-    // (as naga's command line does it, with --keep-coordinate-space)
     fn compute(&mut self) -> Result<String> {
-        let no = |e: String| Error::from_reason(format!("naga: {e}")); let bytes = std::mem::take(&mut self.0);
-        if self.1 {
-            let text = String::from_utf8(bytes).map_err(|e| no(e.to_string()))?; let m = naga::front::wgsl::parse_str(&text).map_err(|e| no(e.emit_to_string(&text)))?;
-            valid(&m, naga::valid::Capabilities::all() - naga::valid::Capabilities::TEXTURE_EXTERNAL).map_err(|e| no(e.emit_to_string(&text)))?; return Ok(String::new());
-        }
-        let m = naga::front::spv::parse_u8_slice(&bytes, &naga::front::spv::Options { adjust_coordinate_space: false, strict_capabilities: false, block_ctx_dump_prefix: None }).map_err(|e| no(why(&e)))?;
-        let info = valid(&m, naga::back::wgsl::supported_capabilities()).map_err(|e| no(why(&*e)))?;
-        naga::back::wgsl::write_string(&m, &info, naga::back::wgsl::WriterFlags::empty()).map_err(|e| no(why(&e)))
+        let bytes = std::mem::take(&mut self.0);
+        (if self.1 { wgsl::check(&bytes).map(|()| String::new()) } else { wgsl::of(&bytes) }).map_err(|e| Error::from_reason(format!("naga: {e}")))
     }
     fn resolve(&mut self, _: Env, s: String) -> Result<String> { Ok(s) }
 }

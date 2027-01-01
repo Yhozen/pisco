@@ -21,7 +21,7 @@ Games, the big ones first, as far as they were seen to run. The speeds are frame
 
 | Game | Draws with | How far | Speed |
 |---|---|---|---|
-| [Gothic 1 Remake: Nyras Prologue](docs/gothic.md) (2025), the demo | Unreal Engine 5.4, Direct3D 11; Direct3D 12 on the native host | the first conversation and the first quest; it saves and goes on; played by hand into the mine | about 16 in the first conversation, 1280x720, medium settings |
+| [Gothic 1 Remake: Nyras Prologue](docs/gothic.md) (2025), the demo | Unreal Engine 5.4, Direct3D 11; Direct3D 12 as a choice in Chrome, and on the native host | the first conversation and the first quest; it saves and goes on; played by hand into the mine | about 16 in the first conversation, 1280x720, medium settings |
 | [Shadow of the Tomb Raider](docs/shadow-of-the-tomb-raider.md) (2018) | Direct3D 11; its Direct3D 12 renderer draws the benchmark and a piece of the story | from its start to the flood after the first temple | 30 to 35 in open views, 1280x720 |
 | [Rise of the Tomb Raider](docs/rise-of-the-tomb-raider.md) (2016) | Direct3D 11 | played by hand from the first mountain to London | about 35 on the first mountain, 1280x720 |
 | [BioShock Remastered](docs/bioshock.md) (2016) | Direct3D 11, 32 bits | from a new game into its second level, its beginning by hand | about 79 at the dock, 118 and more in the lighthouse |

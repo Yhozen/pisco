@@ -28,6 +28,7 @@ int rt_gpu_can(u32 feature);                // whether the back end's device has
 void rt_gpu_finish(void);
 int rt_gpu_lost(void);                      // the back end's device is lost (GPU_H_LOST): what is read back from now on does not come
 u32 rt_gpu_settled(void);                   // the position in the ring up to which it has (GPU_H_SETTLED)
+u32 rt_gpu_head(void);                      // the position after the records so far
 int rt_gpu_settled_past(u32 at);            // ... is at or past `at`, a position the head had
 void rt_gpu_wait_settled(u32 at);           // returns once it is
 // An answer asked for again and again (Direct3D 11's GetData in a loop): zeroed when it came, or is asked for anew

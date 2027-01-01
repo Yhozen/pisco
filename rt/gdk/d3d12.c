@@ -172,11 +172,30 @@ IMP(d3d12, Object_QueryInterface) {
 }
 // (counted atomically: an app lets its objects go on whatever thread it is, two at once for one of them)
 IMP(d3d12, Object_AddRef) { Obj *o = d3d12_state_whole(d3d12_obj(ARG(0))); RET(o ? __atomic_add_fetch(&o->refs, 1, __ATOMIC_RELAXED) : 1); }
+// The memory of a PC buffer the CPU sees, once its buffer is gone: the back end may still have lists to read that name it, so
+// it is given back when it has passed the record that says so. (Until 2026-12-31 it never was: Unreal Engine makes and
+// lets go of upload buffers for all it loads.) The console's is its own allocator's, an app's own memory is the app's
+typedef struct Gone { struct Gone *next; u64 at; u32 past; } Gone;
+static Gone *gone_first, **gone_last = &gone_first;
+static void memory_back(void) {   // (in the order they went: the first that is not passed ends it)
+  Gone *l = 0, **e = &l;
+  pthread_mutex_lock(&d3d_lock);
+  while (gone_first && rt_gpu_settled_past(gone_first->past)) { Gone *g = gone_first; if (!(gone_first = g->next)) gone_last = &gone_first; g->next = 0; *e = g; e = &g->next; }
+  pthread_mutex_unlock(&d3d_lock);
+  while (l) { Gone *g = l; l = g->next; free((void *)GP(g->at)); free(g); }
+}
+static void memory_gone(Resource *r) {
+  if (!r->o.console && r->dim == 1 && r->backing && r->owns) {
+    Gone *g = malloc(sizeof *g); g->next = 0; g->at = r->backing; g->past = rt_gpu_head(); r->backing = 0;
+    pthread_mutex_lock(&d3d_lock); *gone_last = g; gone_last = &g->next; pthread_mutex_unlock(&d3d_lock);
+  }
+  memory_back();
+}
 IMP(d3d12, Object_Release) {
   Obj *o = d3d12_state_whole(d3d12_obj(ARG(0))); if (!o) { RET(0); return; }
   s32 r = __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
   if (r == 0) { rt_privates_gone(o); rt_private_release(c); }
-  if (r == 0 && o->cls == C_RESOURCE) { listed((Resource *)o, 0); u32 w = o->id; rec_words(GPU_R_DESTROY, &w, 1); } // its guest backing is kept: the GPU may still read it
+  if (r == 0 && o->cls == C_RESOURCE) { listed((Resource *)o, 0); u32 w = o->id; rec_words(GPU_R_DESTROY, &w, 1); memory_gone((Resource *)o); }
   RET(r < 0 ? 0 : r);
 }
 // (rt/private_data.c; an interface kept so is counted by its own AddRef and Release, ours or the app's)
@@ -298,7 +317,7 @@ IMP(d3d12, Device_CheckFeatureSupport) { // (feature, data, size)
   case 0: if (n >= 60) { Obj *d = d3d12_obj(ARG(0)); memset((void *)GP(p), 0, n); M32(p + 8) = 3; M32(p + 12) = d && d->console ? 1 : 0; M32(p + 16) = 3; M32(p + 36) = 40; M32(p + 56) = 1; } RET(S_OK); return;
   case 2: if (n >= 24) { u32 cnt = M32(p), best = 0; for (u32 i = 0; i < cnt; i++) { u32 lv = M32(M64(p + 8) + 4 * i); if (lv <= 0xc100 && lv > best) best = lv; } M32(p + 16) = best; } RET(S_OK); return; // feature levels {how many, (+8) the list, (+16) the highest there is}
   case 3: if (n >= 12) { M32(p + 4) = 0xFFFFFFFF; M32(p + 8) = 0xFFFFFFFF; } RET(S_OK); return; // format support: everything
-  case 7: if (n >= 4) { Obj *d = d3d12_obj(ARG(0)); u32 most = !rays_for(d) ? 0x60 : wide_for(d) ? 0x66 : 0x65; if (!M32(p) || M32(p) > most) M32(p) = most; } RET(S_OK); return; // shader model 6.0; 6.5, the first with ray queries, on a device that has them; 6.6, the first with 64-bit atomics, on one that has those and waves too
+  case 7: if (n >= 4) { Obj *d = d3d12_obj(ARG(0)); u32 most = wide_for(d) ? 0x66 : rays_for(d) ? 0x65 : 0x60; if (!M32(p) || M32(p) > most) M32(p) = most; } RET(S_OK); return; // shader model 6.0; 6.5, the first with ray queries, on a device that has them; 6.6, the first with 64-bit atomics, on one that has those and waves (whether it has ray queries is another answer: 27)
   case 8: { memset((void *)GP(p), 0, n); u32 has = rt_gpu_features(), least = has >> GPU_FEATURE_WAVE_LEAST_SHIFT & 15, most = has >> GPU_FEATURE_WAVE_MOST_SHIFT & 15; if (n >= 24 && wide_for(d3d12_obj(ARG(0)))) { M32(p) = 1; M32(p + 4) = 1u << least; M32(p + 8) = 1u << most; M32(p + 12) = 128u << most; M32(p + 20) = 1; } RET(S_OK); return; } // D3D12_OPTIONS1 {waves, lanes in one at least, at most, in all, compute resource states, 64-bit integers}
   case 37: { memset((void *)GP(p), 0, n); if (n >= 16 && wide_for(d3d12_obj(ARG(0)))) { M32(p + 8) = 1; M32(p + 12) = 1; } RET(S_OK); return; } // D3D12_OPTIONS9 {mesh shaders' two, 64-bit atomics on typed resources, on shared memory, ...}
   // D3D12_OPTIONS11 {64-bit atomics on what a descriptor table binds}: Unreal Engine draws without Nanite on a device that says no
@@ -495,7 +514,7 @@ u32 d3d12_create_resource(Obj *dev, u32 heap, u32 cpu_page, u64 desc, u64 at, u6
       r->backing = (uptr)r->va;
     }
   } else if (r->dim == 1) {
-    if (cpu) { r->backing = (uptr)aligned_alloc(256, (size_t)((r->width + 255) & ~255ull)); if (!r->backing) return E_OUTOFMEMORY; memset((void *)GP(r->backing), 0, (size_t)r->width); r->va = r->backing; }
+    if (cpu) { r->backing = (uptr)aligned_alloc(256, (size_t)((r->width + 255) & ~255ull)); if (!r->backing) return E_OUTOFMEMORY; memset((void *)GP(r->backing), 0, (size_t)r->width); r->va = r->backing; r->owns = 1; }
     else { pthread_mutex_lock(&d3d_lock); r->va = va_next; va_next += (r->width + 65535) & ~65535ull; pthread_mutex_unlock(&d3d_lock); }
   }
   if (rt_trace) rt_log("d3d12: resource %u dim %u %llux%u format %u heap %u backing 0x%llx va 0x%llx", r->o.id, r->dim, r->width, r->height, r->format, r->heap, r->backing, r->va);

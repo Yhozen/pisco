@@ -95,7 +95,13 @@ export function settings(config) {
   const pipelines = config.run.pipeline_wait == null ? null : String(config.run.pipeline_wait);
   // (steamApp: the app a host asks the local Steam client about when the app does, docs/spec/host.md#steam)
   const steamApp = config.run.steam_app ?? 0;
-  return { name: config.name, steamApp, text: linux, draws, exe, folder, exeName: exe.slice(folder.length ? folder.length + 1 : 0), args: config.run.args || [], display: config.run.display || null, env, pool, pipelines };
+  return { name: config.name, steamApp, text: linux, draws, exe, folder, exeName: exe.slice(folder.length ? folder.length + 1 : 0), args: config.run.args || [], starts: config.run.starts || [], display: config.run.display || null, env, pool, pipelines };
+}
+// One of an image's other starts (docs/spec/recipe.md#starts) by its id, for a browser with these WebGPU features: { args }, or { why }
+// when there is no such start, or the browser lacks what it needs
+export function startOf(settings, id, features) {
+  const s = settings.starts.find((x) => x.id === id); if (!s) return { why: `${settings.name} has no start "${id}"${settings.starts.length ? ` (it has ${settings.starts.map((x) => x.id).join(', ')})` : ''}` };
+  const lacks = (s.needs || []).filter((f) => !features?.has(f)); return lacks.length ? { why: `${s.title}: this browser or its graphics card lacks ${lacks.join(', ')}` } : { args: s.args };
 }
 // A name the runtime asks its host for (rt/vfs.c): "c:/<path>" is on the drive, anything else is in the app's folder
 export function driveName(name, folder) {

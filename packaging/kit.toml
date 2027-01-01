@@ -8,7 +8,8 @@ schema = 1
 files = [
   "bases",                     # the bases: base.toml and their files
   "rt",                        # the runtimes' sources, compiled into each app
-  "web",                       # the hosts: Node (web/run-node.mjs) and the page (web/browser)
+  "web",                       # the hosts: Node (web/run-node.mjs) and the page (web/browser); with web/dxil, where tools/build-dxil-wasm.sh
+                               # made it (a release does): what a page translates Direct3D 12 shaders with
   "tools/hlsl-prep.mjs",       # a build with [warmup]: the shaders an app compiles
   "tools/shader-prep.mjs",      # with [warmup] and [shaders]: shader bytecode to WGSL
   "tools/dxbc-wgsl/dxbc2wgsl.mjs",

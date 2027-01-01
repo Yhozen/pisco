@@ -145,7 +145,15 @@ static bool run(const void *bin, size_t size, const char *entry, std::vector<uin
   return true;
 }
 
-#ifdef PISCO_DXIL_LIBRARY
+#if defined(PISCO_DXIL_LIBRARY) && defined(__wasm__)
+// The same in a page (web/gpu/dxil-wasm.js), which has no exceptions here: what breaks off traps, and the page makes the
+// module anew. `answer` gets four words: where the module's words are (0: none), how many, where the text is, its length
+extern "C" __attribute__((visibility("default"))) void pisco_dxil2spv_wasm(const void *bin, size_t size, const char *entry, uint32_t *answer) {
+  static std::vector<uint32_t> words; static std::string text; words.clear(); std::string json, why;
+  const bool ok = run(bin, size, entry, words, json, why); text = ok ? json : why;
+  answer[0] = ok ? (uint32_t)(uintptr_t)words.data() : 0; answer[1] = (uint32_t)words.size(); answer[2] = (uint32_t)(uintptr_t)text.data(); answer[3] = (uint32_t)text.size();
+}
+#elif defined(PISCO_DXIL_LIBRARY)
 // The same in the native host's process (crates/native-gpu/src/translate.rs), from any thread: told() gets the module's words
 // and the JSON, or no words and why
 extern "C" __attribute__((visibility("default"))) void pisco_dxil2spv(const void *bin, size_t size, const char *entry, void (*told)(void *, const uint32_t *, size_t, const char *), void *to) {

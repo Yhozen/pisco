@@ -7,3 +7,4 @@ fixtures/**/*.dll
 fixtures/**/*.obj
 fixtures/**/*.lib
 fixtures/**/*.a
+/web/dxil/

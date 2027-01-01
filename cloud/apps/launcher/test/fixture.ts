@@ -163,6 +163,17 @@ export const installedMaze: Game = {
   steam: [],
 };
 
+// Installed, with another way to start it.
+export const twoWays: Game = {
+  app: { ...maze, name: "camp", title: "Camp" },
+  installed: {
+    play: "/play/0.3.0/?app=camp",
+    window: false,
+    starts: [{ id: "dx12", title: "Direct3D 12" }],
+  },
+  steam: [],
+};
+
 // Installed, and played by PISCO's native host in a window of its own.
 export const windowed: Game = {
   app: { ...maze, name: "rays", title: "Rays" },

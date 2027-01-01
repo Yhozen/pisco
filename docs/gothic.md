@@ -36,7 +36,7 @@ what a PC without its client is told; the wrapper then says by itself that the g
 
 [recipes/gothic-nyras-prologue](../recipes/gothic-nyras-prologue/recipe.toml) holds the choices above, and:
 
-- `-dx11`: Direct3D 11 with shader model 5, which a browser can draw. Direct3D 12 runs on the native host ([below](#direct3d-12)).
+- `-dx11`: Direct3D 11 with shader model 5, which a browser can draw. Direct3D 12 is the recipe's other start: `&start=dx12`, or "Play with Direct3D 12" in PISCO Play ([below](#direct3d-12)).
 - `processors = 8` ([below](#the-crash-that-came-rarely)).
 - wasm64, the C in 160 files, and `-enable-gvn-memdep=false`: with it a file of 30 MB compiles in 46 seconds, without it
   not in 420.
@@ -350,6 +350,74 @@ the threads. Of 319 waits between dispatches a frame that the app asks for, wgpu
 **To run it**, as [the Enhanced Edition](metro-exodus-enhanced.md#run-it), with `-dx12` and the game's DLLs in `LOAD`; the Visual C++ ones in
 `SW_DLLS`. Shaders without a translation beside the
 game are translated as it runs; `SW_SHADER_STORE=<folder>` keeps them for the next run.
+
+### Direct3D 12 in Chrome
+
+The same path runs in Chrome too, Nanite with it, and is being worked on. The camp at "Gothic", 2560x1600, on the PC above, 2026-12-31:
+
+| where | frames a second |
+|---|---|
+| Chrome 161 (Beta) | 20.6 |
+| Chrome 159 | 17.0 |
+| the native host | 28.9 |
+| the real game | 44.7 to 45.2 |
+| Chrome 161, Direct3D 11, at the same settings | 25.5 |
+
+Compare speeds only with the same record of pipelines (below), and one run right after the other.
+
+**Without Nanite** (`without=atomic-vec2u-min-max` in the page's address, or a graphics card that lacks that atomic) the engine draws its simple meshes: 28.4 and 28.7 frames a
+second in the first view, 26 to 36 in others, and three views are 6.0 to 7.7 % a cell from the real game's. Its first visit translates some 2,800 shaders, and is slow until then.
+
+**The pictures against the real game's**, in Chrome 161, the camera turned by a script until the view lies over the real one:
+
+| preset | views | a cell differs by | frames a second |
+|---|---|---|---|
+| "Gothic" | 6 | 10.7, 4.5, 7.6, 6.0, 7.3 and 6.0 % | 20.3 to 20.9 |
+| "High" | 4 | 3.4, 6.8, 7.8 and 5.1 % | 23.6 and 23.8 |
+| "Alkimia Overdose" | 5 | 8.0, 7.9, 10.7, 8.2 and 7.3 % | 8.8 |
+
+Two views more, one each of "High" and "Alkimia Overdose", were not lined up when the run ended, and say nothing. The light of the camp moves with time, in the real
+game too: two of its own recordings at "Alkimia Overdose" are 10.4 % apart, and our first view of it is 2.3 % from the one and 8.0 to 11.7 % from the other. The
+first view of "Gothic" is 2.7 % from the real one in some runs and 11 % in others, 8 to 10 % brighter then. In one earlier run the third view was 19.1 %, 10 % too bright; that is not explained for certain. Seen beside each other, what differs is the smoke, the torch's flame and the man's breath.
+
+**Memory.** At "Gothic" some 6 to 7.5 GB of the PC's 32 stay free; it was 4.3 before the compute shaders' modules were let go (below). The game's own memory is 6.3 GB.
+
+**What a browser needed besides:**
+
+- **Nanite's 64-bit atomic** is WebGPU's `atomic-vec2u-min-max`, on a buffer. Numbers of 64 bits are pairs of 32, and a texture that shaders write so
+  stays in a buffer of words, copied back when it is next used as a texture.
+- **More than 65,535 groups in a row**, which a browser leaves out without a word. They are put in rows (`inRows` in `web/gpu/dxil-device.js`). Lumen's rays at
+  "Alkimia Overdose" are 199,556 and 313,456 groups, of shaders that were not put in rows at first: the camp was dark but for its torches, 57.9 % a cell
+  from the real one. Without Nanite it was dark at "Gothic" too, for a shader asked for 132,024. All 919 compute shaders at hand can have rows now. One that asks how many groups there
+  are cannot, and is named in the log when it is asked for too many.
+- **What of this a game's shaders need** is counted by `node tools/shader-needs.mjs <shaders folder> --used <record>`. Of the 1,723 that Gothic drew with, 304
+  use the operations of a wave, 206 atomics on a texture, 85 of those the one of 64 bits, and 7 have more than 16 storage buffers.
+- **The shaders are translated in the page**, by dxil-spirv and naga as WebAssembly (`tools/build-dxil-wasm.sh`, `web/gpu/dxil-wasm.js`). On 3,329 shaders they
+  say what the native host's say, byte for byte (`tests/dxil-wasm.mjs <folder>`). A first start translates 3,830 of them and is slow in the camp, some 3
+  frames a second, until they are made; the next start translates none.
+
+**What made it faster**, from about 10 frames a second in the morning:
+
+- The page's main thread does not hold the game's WebAssembly module, which a worker compiles (`web/browser/module.js`). V8 spent 38 ms on it at each full collection.
+- No `num_workgroups` in a shader that is dispatched indirectly: 25 us each on the card with it, 2 to 6 without.
+- The command buffers of a frame's 70 lists go in about 14 submits (`web/gpu/joined.js`), and 96 lists may be owed answers, not 16.
+- Sets of descriptors with a texture kept as words are found again: 5,900 bindings a frame are worked out, not 21,000.
+- A compute shader's module is let go once its pipeline is made, as a draw's was before (`KeptModules`). Chrome counts a module as 100 times its WGSL against the page's own heap.
+  Those of Gothic were 2 GB and more, and with the game's memory the page was at Chrome's limit of some 9.2 GB: it collected garbage twice a second. It came with the record of
+  pipelines, which grows when another preset is played: with 2,125 in it 20.5 frames a second, with 3,099 17. Now 20.9 with 3,099, and the page counts 3.3 GB.
+- What is read back, 3.6 MB a frame, goes into memory that was used for it before (`web/gpu/answer-blocks.js`).
+- Chrome 161 checks an indirect dispatch without a buffer of its own for each: 2.5 to 3 frames a second.
+
+**What limits it now.** The game starts a frame when it has the counts of the last one. They come back 30 to 47 ms after their list, behind all that Chrome's GPU
+process, 80 % busy, has before them. No thread of the game is more than 43 % busy.
+
+**What was tried and gave nothing, or less:**
+
+- 90 % of the 1,780 indirect dispatches a frame have no groups: Nanite's materials that are not in view. Without them it would be 24 frames a second. To ask the GPU for the
+  groups before the pass is exact, and gave 17.8: what the game waits for comes later by as much. To go by the last frame's would leave out what has just come into view.
+- All of Chrome's checks off: 21.6. So direct dispatches in the place of indirect ones cannot give more than that.
+- Chrome 162 (Canary): 20.6, against 20.3 of Chrome 161 right after it.
+- Small copies joined, smaller batches of command buffers, fences told before their own work is done: within the noise.
 
 ## What is not known
 

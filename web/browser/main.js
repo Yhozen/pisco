@@ -59,9 +59,11 @@ import { startBackend } from '../gpu/backend.js';
 import { startCapture } from '../gpu/capture.js';
 import { openDevice } from './gpu-device.js';
 import { statsLine } from '../gpu/pipelines.js';
-import { readImage, httpSource, opfsSource, fileUrl, Drive, driveName, rootedApp, words, asText } from '../image.mjs';
+import { readImage, httpSource, opfsSource, fileUrl, Drive, driveName, rootedApp, words, asText, startOf } from '../image.mjs';
 import { createKernel } from '../kernel.mjs';
 import { memoryImport, appMemory, checkMemory } from '../memory64.mjs';
+import { compileApart } from './module.js';
+import { dxilTranslator, translatorName } from './dxil-pool.js';
 import { fetchAhead } from './ahead.js';
 import { zoneRule } from '../zone.mjs';
 import { clockWords } from '../clock.mjs';
@@ -166,7 +168,9 @@ function render() {
 const log = (s) => { console.log(s); print(s + '\n'); player.recent.push(s); debugRun?.printed(2, `${s}\n`); };   // (the page's own lines: in a crash's report too)
 const readAhead = fetchAhead(counted);   // the pieces a worker is about to read
 // (0: a worker is on its way to the slot. The starter of a thread reads it: worker.js, spawn)
-const startPooled = (slot) => { Atomics.store(ctl, 4 * slot, 0); const w = new Worker(new URL('worker.js', import.meta.url), { type: 'module' }), worker = ++pooledCount; pooled.set(worker, w); w.onmessage = (e) => heard(e.data.app); w.postMessage({ ...boot, pool: { ctl, slot, worker } }); };
+const startPooled = (slot) => { Atomics.store(ctl, 4 * slot, 0); const w = new Worker(new URL('worker.js', import.meta.url), { type: 'module' }), worker = ++pooledCount; pooled.set(worker, w); w.onmessage = (e) => heard(e.data.app); give(w, { ...boot, pool: { ctl, slot, worker } }); };
+// a worker's first message: with the module, or (a program of one process) the module comes to it from the worker that compiled it
+let apart = null; const give = (w, d) => { if (d.module) w.postMessage(d); else apart.send(w, d); };
 const capture = q.get('capture') === '1', hashFrames = q.get('hash') === '1', clockStep = +(q.get('SW_CLOCK') || 0), probe = q.get('probe');
 const post = (path, body, headers = {}) => fetch(path, { method: 'POST', body, headers }).catch(() => {});
 
@@ -448,8 +452,7 @@ window.swSavePipelines = () => {
 // store starts again), and the browser may drop them when it is short of space. &warmup=0: none read or kept
 const shaderStore = q.get('warmup') === '0' || typeof caches === 'undefined' ? null : (() => {
   const open = (async () => {
-    const src = new Uint8Array(await (await fetch(new URL('../gpu/dxbc2wgsl.js', import.meta.url))).arrayBuffer());
-    const name = `pisco-shaders-${[...new Uint8Array(await crypto.subtle.digest('SHA-256', src))].slice(0, 8).map((b) => b.toString(16).padStart(2, '0')).join('')}`;
+    const name = `pisco-shaders-${await translatorName()}`;
     for (const k of await caches.keys()) if (k.startsWith('pisco-shaders-') && k !== name) await caches.delete(k);
     let c = await caches.open(name);
     if ((await c.keys()).length > 32768) { await caches.delete(name); c = await caches.open(name); }
@@ -578,7 +581,7 @@ function heard(m) {
     if (q.get('SW_GPU_CAPTURE')) gpuCapture = startGpuCapture();
     startBackend({ memory, ring: m.gpu, wide, device, canvas, dir, log, capture: gpuCapture, passProbe: q.get('passprobe'), floatScan: q.get('floatscan'), onFrame: capture || hashFrames || probe !== null ? onFrame : null, keepAll: hashFrames || probe !== null, onShot,
       scale: q.get('scale') || 1, aniso: q.get('aniso') || 0, displaySize: (q.get('present') || (+q.get('scale') > 1 ? 'display' : 'frame')) === 'display' ? displaySize : null, before: q.get('SW_GPU_DRAWS') === 'before',
-      pipelines: q.get('pipelines') || imagePipelines || 'wait', records: pipelinesText.then((t) => [t]), warm: q.get('warmup') !== '0', foresight: q.get('foresight') !== '0', savePipelines: q.get('warmup') === '0' ? null : savePipelines, shaderStore, hitches, pieces: q.get('pieces'), storage: q.get('storage') === 'made' ? 'made' : 'written',
+      pipelines: q.get('pipelines') || imagePipelines || 'wait', records: pipelinesText.then((t) => [t]), warm: q.get('warmup') !== '0', foresight: q.get('foresight') !== '0', savePipelines: q.get('warmup') === '0' ? null : savePipelines, shaderStore, translator: dxilTranslator({ log }), hitches, pieces: q.get('pieces'), storage: q.get('storage') === 'made' ? 'made' : 'written',
       verify: !!q.get('SW_GPU_VERIFY') && q.get('SW_GPU_VERIFY') !== '0', fetchFile, onPresent: (f) => { debugRun?.frame(); const size = `${f.width}x${f.height}`; if (canvas.dataset.frame !== size) canvas.dataset.frame = size; screenSize(f.width, f.height); firstFrame({}); } }).then((s) => {
       window.swGpu = s; window.swPipelines = s.pipelineRecord; window.swStops = s.stops;
       debugRun?.drawn({ backend: s, memory, gpu: { name: adapter.info?.description || adapter.info?.device || gpuName || null, vendor: adapter.info?.vendor || null, architecture: adapter.info?.architecture || null, backend: 'webgpu', rays: false } });
@@ -633,7 +636,7 @@ const needsSay = { isolation: 'This page is not cross-origin isolated (COOP and 
   webgpu: 'This app draws with WebGPU, which this browser does not have (or has turned off).' };
 let adapter = null, gpuName = '', starting = false;
 const gpuP = (async () => {
-  try { adapter = navigator.gpu ? await navigator.gpu.requestAdapter() : null; } catch (err) { log(`gpu: ${err.message}`); }
+  try { adapter = navigator.gpu ? await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }) : null; } catch (err) { log(`gpu: ${err.message}`); }
   if (adapter) gpuName = `${adapter.info?.vendor || ''} ${adapter.info?.architecture || ''} ${adapter.info?.description || ''}`.trim();
   return adapter;
 })();
@@ -656,6 +659,12 @@ async function start() {
     image = imageSource ? await readImage(imageSource, { onBytes: counted }).catch((e) => { log(e.message); return null; }) : null;
     if (!image) { ended(125, `the image could not be read: ${player.recent.at(-1) || 'no image'}`); console.log('pisco exit 125'); return; }
     if (image.settings.draws && !adapter) { unsupported('webgpu', needsSay.webgpu); console.log('pisco exit 125'); return; }
+    // (&start=<id>: one of the image's other starts, docs/spec/recipe.md#starts; &without= leaves features out here too)
+    if (q.get('start')) {
+      const out = (q.get('without') || '').split(','), s = startOf(image.settings, q.get('start'), new Set([...(adapter?.features ?? [])].filter((f) => !out.includes(f))));
+      if (s.why) { log(`image: ${s.why}`); unsupported('start', s.why); console.log('pisco exit 125'); return; }
+      image.settings.args = s.args;
+    }
   }
   try { await run(image); } catch (err) { log(`pisco: ${err.message}`); ended(125, err.message); console.log('pisco exit 125'); }
 }
@@ -717,7 +726,9 @@ async function run(image) {
     wasm = await image.wasm();
   } else wasm = await (await fetchFile(q.get('wasm'))).arrayBuffer();
   setState('compiling');
-  const module = await WebAssembly.compile(wasm);
+  const memInfo = image ? checkMemory(image.config, memoryImport(wasm)) : memoryImport(wasm);   // (an image's config says which)
+  apart = await compileApart(wasm instanceof ArrayBuffer ? wasm : wasm.byteLength === wasm.buffer.byteLength ? wasm.buffer : wasm.slice().buffer); wasm = null;
+  const module = apart.forks ? await apart.whole() : null;   // (null: only the app's threads hold it)
   setState('starting');
   drawn = !!image?.settings.draws; imagePipelines = image?.settings.pipelines ?? null;
   if (image) {
@@ -735,7 +746,6 @@ async function run(image) {
     if (!exe.startsWith(url)) throw new Error(`exe=${q.get('exe')} is not below root=${q.get('root')}`);
     rooted = { url, ...rootedApp(exe.slice(url.length).split('/').map(decodeURIComponent).join('/'), q.get('SW_EXE') ?? undefined) };
   }
-  const memInfo = image ? checkMemory(image.config, memoryImport(wasm)) : memoryImport(wasm);   // (an image's config says which)
   // (64 MiB at first, or what the module declares when that is more: an app whose images end high, tools/build-app.sh)
   memory = sharedMemory(Math.max(1024, Number(memInfo?.initial ?? 0n)), memInfo); wide = !!memInfo?.memory64;
   const tids = new Int32Array(new SharedArrayBuffer(4)); tids[0] = 1;
@@ -765,7 +775,7 @@ async function run(image) {
   pipelinesOf(image ? `image:${image.settings.name}` : new URL(q.get('exe'), location.href).pathname);
   try { store = pageState ? await pageState.readSaves() : await openStore(image ? `image:${image.settings.name}` : new URL(q.get('exe'), location.href).pathname); if (store.length) console.log(`storage: ${store.length} file(s) from earlier sessions`); } catch (e) { log(`storage: ${e.message} (saves will not survive a reload)`); }
   // a Linux app: its processes (web/kernel.mjs), each a worker this page starts (the first, a fork's, an execve's)
-  const kernel = WebAssembly.Module.exports(module).some((e) => e.name === 'rt_fork_resume') ? createKernel() : null, programs = image?.config.programs || null;
+  const kernel = apart.forks ? createKernel() : null, programs = image?.config.programs || null;
   // a game that asks Steam (docs/spec/host.md#steam): only a page of a PISCO on this computer can have it asked, by the
   // name `pisco open` serves the image under. On any other site, and for an image from elsewhere, the answer is no
   const here = ['127.0.0.1', 'localhost'].includes(location.hostname) && q.get('app') && !q.get('image');
@@ -808,7 +818,7 @@ async function run(image) {
         w.terminate();
       }
     };
-    w.postMessage(data);
+    give(w, data);
   };
   startProcess({ ...boot, tid: 0, pid: 1, mode: 'start', pool: { ctl, slot: -1 } });
 }

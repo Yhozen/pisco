@@ -27,7 +27,7 @@ export const PlayerSays = Schema.Union([
   says("save", { name: Schema.String }),
   says("exit", { code: Schema.Number, ms: Schema.Number }),
   says("crash", { code: Schema.Number, line: Schema.String, report: Schema.String, ms: Schema.Number }),
-  says("unsupported", { what: Schema.Literals(["isolation", "webgpu", "jspi"]) }),
+  says("unsupported", { what: Schema.Literals(["isolation", "webgpu", "jspi", "start"]) }),
 ]);
 
 export type PlayerSays = typeof PlayerSays.Type;

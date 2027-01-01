@@ -140,6 +140,7 @@ int rt_gpu_lost(void) { return ring && __atomic_load_n(&ring[GPU_H_LOST], __ATOM
 u32 rt_gpu_settled(void) { u32 at = 0; if (ring) settled_word(&at); return at; }
 // (positions wrap: what is not settled is ahead of the word by at most twice the ring's size, any other is behind it)
 static int past(u32 at, u32 settled) { return at - settled - 1u >= 2u * GPU_RING_BYTES; }
+u32 rt_gpu_head(void) { return ring ? __atomic_load_n(&ring[GPU_H_HEAD], __ATOMIC_ACQUIRE) : 0; }
 int rt_gpu_settled_past(u32 at) { return past(at, rt_gpu_settled()); }
 void rt_gpu_wait_settled(u32 at) {
   if (!ring) return;

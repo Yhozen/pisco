@@ -12,7 +12,8 @@
 #         the others, and one that is blocked in the app's code keeps them (20,000 lines printed: 2.5 GB in the tab).
 #         No start is refused: Windows refuses none, though the page has 32 workers ready. Then a page that gives no
 #         worker after its 48th (a stand-in for one with no memory left): a start is refused after some 10 s, once, the
-#         next five within a second, and the 47 threads that were made all end right. And a page whose own thread is
+#         next five within a second, and the 46 threads that were made all end right (the other two: the app's main thread's, and
+#         the one that holds the app's module for the page, web/browser/module.js). And a page whose own thread is
 #         busy for 12 s when the first worker is taken: it refuses none of 60 that all stay.
 # THREADSEND_PARTS=node,chrome chooses the parts (default both). Environment: MINGW (see build.sh), JOBS, CHROME.
 set -uo pipefail
@@ -55,7 +56,7 @@ case ",$parts," in *,chrome,*)
     [ "$most" -le 137 ] && [ "$now" -le 34 ] || fail "chrome: the workers of ended threads stay: $started started, $most at once at most, $now at the end (the pool and the main thread are 33)"
     CHROME=$chrome SW_STRICT=1 INIT_SCRIPT='if (globalThis.window) { const W = Worker; let n = 0; globalThis.Worker = function (...a) { return ++n > 48 ? { postMessage() {}, terminate() {} } : new W(...a); }; }' TIMEOUT=60 timeout 90 node tools/run-chrome.mjs $app $d/threads-end.exe most 200 > $d/most.txt 2>&1 || fail "chrome: a page with 48 workers: did not end well ($d/most.txt)"
     read -r made right first again next < <(tr -d '\r' < $d/most.txt | sed -n 's/^most: \([0-9]*\) made, \([0-9]*\) right; the first refused after \([0-9]*\) ms; of five more \([0-9]*\) made, in \([0-9]*\) ms$/\1 \2 \3 \4 \5/p')
-    [ "${made:-0}" = 47 ] && [ "$right" = 47 ] && [ "$again" = 0 ] || fail "chrome: a page with 48 workers: $(grep '^most' $d/most.txt || echo no answer) ($d/most.txt)"
+    [ "${made:-0}" = 46 ] && [ "$right" = 46 ] && [ "$again" = 0 ] || fail "chrome: a page with 48 workers: $(grep '^most' $d/most.txt || echo no answer) ($d/most.txt)"
     [ "$first" -ge 9000 ] && [ "$first" -le 20000 ] && [ "$next" -le 1000 ] || fail "chrome: a page with 48 workers: the first refusal took $first ms (some 10,000), five more $next (at most 1,000)"
     CHROME=$chrome SW_STRICT=1 INIT_SCRIPT='if (globalThis.window) { const W = Worker; let n = 0; globalThis.Worker = function (...a) { if (++n === 34) for (const t = performance.now(); performance.now() - t < 12000;); return new W(...a); }; }' TIMEOUT=90 timeout 120 node tools/run-chrome.mjs $app $d/threads-end.exe most 60 > $d/busy.txt 2>&1 || fail "chrome: a page busy for 12 s: did not end well ($d/busy.txt)"
     grep -q '^most: 60 made, 60 right' $d/busy.txt || fail "chrome: a page busy for 12 s: $(grep '^most' $d/busy.txt || echo no answer) ($d/busy.txt)"

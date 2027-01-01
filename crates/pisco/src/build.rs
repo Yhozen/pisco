@@ -1287,6 +1287,7 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
     // (a DOS app's sound card: said only where the recipe says it, so that no other image's digest changes)
     if let Some(b) = &r.blaster { config["run"]["blaster"] = json!(b); }
     if let Some(n) = &r.native { config["run"]["native"] = json!(n); }
+    if !r.starts.is_empty() { config["run"]["starts"] = r.starts.iter().map(|s| s.json()).collect(); }
     let cfg = lay.put_json(oci::CONFIG, &config, &[])?;
     let mut descs: Vec<_> = layers.iter().map(|b| b.descriptor()).collect();
     descs.push(module.descriptor());

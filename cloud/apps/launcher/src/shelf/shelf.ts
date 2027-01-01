@@ -11,7 +11,14 @@ export const Game = Schema.Struct({
   app: CatalogueAppSchema,
   // Installed: the player's address for it (null when PISCO did not give one), and whether PISCO here plays it in a
   // window of its own instead (its native host: docs/native-host.md).
-  installed: Schema.NullOr(Schema.Struct({ play: Schema.NullOr(Schema.String), window: Schema.Boolean })),
+  // `starts`: the other ways its page can start it.
+  installed: Schema.NullOr(
+    Schema.Struct({
+      play: Schema.NullOr(Schema.String),
+      window: Schema.Boolean,
+      starts: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String }))),
+    }),
+  ),
   // Its inputs that Steam ships, and whether Steam has each here. Steam can ship a game in parts, each an input.
   steam: Schema.Array(SteamApp),
   // It has to be built, and the PISCO here builds nothing (it is for Windows): another computer's PISCO builds it.
@@ -51,7 +58,14 @@ export const shelve = (
     return [
       {
         app,
-        installed: here === undefined ? null : { play: here.play ?? null, window: here.window === true },
+        installed:
+          here === undefined
+            ? null
+            : {
+                play: here.play ?? null,
+                window: here.window === true,
+                ...((here.starts ?? []).length > 0 ? { starts: here.starts } : null),
+              },
         steam: steam.apps.filter((s) => s.app === app.name),
         ...(!builds && here === undefined && (app.needs === "publisher" || app.needs === "yours")
           ? { elsewhere: true }

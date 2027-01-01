@@ -43,6 +43,8 @@ export const InstalledApp = Schema.Struct({
   saves: Schema.optionalKey(Schema.Boolean),
   // Whether PISCO here plays it on its native host, in a window of its own (`run`), rather than in a page.
   window: Schema.optionalKey(Schema.Boolean),
+  // Other ways its page can start it, beside the usual one (docs/spec/recipe.md#starts): `&start=<id>` on `play`.
+  starts: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String }))),
   // The player's address for it.
   play: Schema.optionalKey(Schema.NullOr(Schema.String)),
   // Its entry in the catalogue, as the catalogue has it (null: none): a page decodes it with its own schema.
