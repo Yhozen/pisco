@@ -12,16 +12,16 @@ blurb = "The demo of the remake of Gothic, on Unreal Engine 5. It plays past its
 about = """
 The demo of the remake of Gothic, the role-playing game of 2001, with a story of its own: a 64-bit Windows game on Unreal Engine 5.4.
 
-PISCO builds it from your own installed copy. Its opening films, its menu, its first conversations, a hunt and the first fight play, and it saves. It was not played to its end. It needs a fast graphics card and much memory. On its first start the game picks its highest settings, which are too much for a computer with 16 GB of memory: choose medium in its menu. An M1 then draws 19 to 24 frames a second at 1280x720 outside the mine.
+PISCO builds it from GOG's offline installer, which is free. Its opening films, its menu, its first conversations, a hunt and the first fight play, and it saves. It was not played to its end. It needs a fast graphics card and much memory. On its first start the game picks its highest settings, which are too much for a computer with 16 GB of memory: choose medium in its menu. An M1 then draws 19 to 24 frames a second at 1280x720 outside the mine.
 
-We may not give it to you. If you have it on GOG, PISCO reads your installed game on your computer and builds it
+We may not give it to you. If you have it on GOG, PISCO reads the installer you downloaded on your computer and builds it
 there. The files never leave your computer, and PISCO never says you are signed in to GOG Galaxy: the game runs as
 it does on a PC without the Galaxy client.
 """
 devices = ["keyboard", "mouse"]
 
-[get.game]
-how = "Your own copy from GOG, installed: the folder that holds G1R and Engine (build 1.1)."
+[get.installer]
+how = "Your own copy from GOG: the offline installer for Windows, version 1.1 (an .exe and three .bin files, 9.2 GB), in one folder."
 page = "https://www.gog.com/en/game/gothic_1_remake_demo_nyras_prologue"
 
 # How the launcher draws its title card (docs/spec/catalogue.md#card): a gradient, the title's ink and type, a motif.
