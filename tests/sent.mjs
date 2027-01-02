@@ -16,6 +16,7 @@
 //     nor one the front end may still report (the app ahead of the back end by a few frames); a write with no report
 //     is said too when another slot of the same 4 KiB is written and reported every frame (Direct3D 11's slabs)
 const { sentBook, mergeSpans, rangesWith, REPORTED, WRITE_ONLY, UPLOAD } = await import(new URL('../web/gpu/sent.js', import.meta.url));
+const { Ring } = await import('../web/gpu/ring.js');
 const { sameModule } = await import(new URL('../web/gpu/shadow.js', import.meta.url));
 const { Addresses } = await import(new URL('../web/gpu/addresses.js', import.meta.url));
 const { leave } = await import(new URL('../web/leave.mjs', import.meta.url));
@@ -75,8 +76,8 @@ const make = (book, id, size, flags, backing) => { const r = { id, dim: 0, size,
 
 // An app ahead of the page: it appends to a buffer of 1 MiB, publishes a report of the whole buffer after each piece, and
 // a draw of what is there so far; the page runs the records later, a random number behind. What a compare saw of a
-// report published before it is not looked at again, and each draw has the bytes written before it. (The places wrap at 2^32)
-for (const [how, place] of [['as it is', (s) => ({ head: () => s.head >>> 0, at: () => s.at >>> 0 })], ['with no place', () => null], ['with a head too far on', (s) => ({ head: () => (s.head + 4000) >>> 0, at: () => s.at >>> 0 })]]) {
+// report published before it is not looked at again, and each draw has the bytes written before it. (The places are bytes since the start: past 2^32 too)
+for (const [how, place] of [['as it is', (s) => ({ head: () => s.head, at: () => s.at })], ['with no place', () => null], ['with a head too far on', (s) => ({ head: () => s.head + 4000, at: () => s.at })]]) {
   const s = { head: 2 ** 32 - 5000, at: 2 ** 32 - 5000 }, book = sentBook({ memory, wide: false, g, log: () => {}, place: place(s), write: (r, off, buf, at, n) => { r.gpu.set(new Uint8Array(buf, at, n), off); } });
   const size = 1 << 20, r = make(book, 0x40000011, size, REPORTED, 12 << 20), scan = book.copies.scan; let looks = 0, lost = 0, draws = 0, seed = 5;
   book.copies.scan = (...a) => { looks++; return scan(...a); };
@@ -90,11 +91,25 @@ for (const [how, place] of [['as it is', (s) => ({ head: () => s.head >>> 0, at:
   else check(lost > 0, `and ${how}, which claims writes not there yet: the test finds ${lost} lost`);
 }
 
+// A buffer compared whole once, and then only written a little at a time: what a compare has seen says nothing of a write that is
+// reported GiBs of records later. (As 32-bit places, a look 2 GiB back seemed ahead, and each write since was taken for seen: Gothic 1
+// Remake's fog had another pass's constants, a yellow screen and a hung GPU.) The places are the ring's own (Ring.here), which wrap
+for (const gib of [0.5, 1.9, 2.1, 3.9, 4.1, 6.5]) {
+  const ring = Object.assign(Object.create(Ring.prototype), { at: 2 ** 32 - 5000, far: 0, sent: 0, looked: 2 ** 32 - 5000 }); let head = ring.at;
+  const book = sentBook({ memory, wide: false, g, log: () => {}, place: { head: () => ring.far + ((head - ring.at) >>> 0), at: () => ring.far }, write: (r, off, buf, at, n) => { r.gpu.set(new Uint8Array(buf, at, n), off); } });
+  const size = 1 << 20, r = { id: 1, dim: 0, size, backing: 1 << 20, flags: REPORTED, gpu: new Uint8Array(size) }, mem = new Uint8Array(memory.buffer, r.backing, size); mem.fill(1); book.created(r);
+  const pass = (n) => { head = (head + n) >>> 0; ring.here(head); };
+  book.reported(r, 0, size); book.upload(r, 0, size); pass(4096);
+  for (let left = gib * 2 ** 30; left > 0; left -= 2 ** 26) pass(Math.min(left, 2 ** 26));
+  mem.fill(7, 4096, 4240); pass(64); book.reported(r, 4096, 144); book.upload(r, 4096, 4240);
+  check(r.gpu[4096] === 7 && r.gpu[4239] === 7, `a write ${gib} GiB of records after the last compare is sent`); book.destroyed(r);
+}
+
 // The same with a Direct3D 12 upload heap (GPU_RESOURCE_UPLOAD), written with no report: the app writes pieces around a ring of
 // 1 MiB and publishes a list that reads all of it after each; it writes over a piece once the page ran the list that read
 // it (a fence), and is some lists ahead most of the time. Then with lists that wait for a fence the CPU signals: the app writes the piece after it published the list
 for (const how of ['as it is', 'with no place', 'gated by the CPU', 'gated, and nobody says it']) {
-  const s = { head: 2 ** 32 - 5000, at: 2 ** 32 - 5000 }, place = how === 'with no place' ? null : { head: () => s.head >>> 0, at: () => s.at >>> 0 };
+  const s = { head: 2 ** 32 - 5000, at: 2 ** 32 - 5000 }, place = how === 'with no place' ? null : { head: () => s.head, at: () => s.at };
   const book = sentBook({ memory, wide: false, g, log: () => {}, place, write: (r, off, buf, at, n) => { r.gpu.set(new Uint8Array(buf, at, n), off); } });
   const size = 1 << 20, P = 16384, slots = size / P, r = make(book, 5, size, UPLOAD, 12 << 20), scan = book.copies.scan, gated = how.startsWith('gated'); let looks = 0, lost = 0, draws = 0, seed = 9, k = 0;
   book.copies.scan = (c, ga, a, e, eq) => { looks += eq ? e - a : 0; return scan(c, ga, a, e, eq); };
