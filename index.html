@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Lists sent in pieces on a Mac stay in pieces <span class="d">2027-01-02</span><span class="tag">PR #722</span></h3>
+<p>On Apple's GPUs the page sends a long list in pieces, which made Gothic 1 Remake 4 to 15 % faster there. Since 2027-01-01 the page also joined lists that follow each other in one
+submit, for games with 70 lists a frame, and it joined those pieces again. Now it joins lists only after a frame of more than 16 of them, and never pieces. An app
+with a few lists a frame no longer waits up to 2 ms for a fence. A performance audit found it. What it gains on a Mac is not measured yet.</p>
+
 <h3>Gothic 1 Remake on Direct3D 12, in Chrome <span class="d">2027-01-01</span><span class="tag">PR #720</span></h3>
 <p>The demo of Gothic 1 Remake can now be played in Chrome the way the game itself prefers: on Direct3D 12, with Unreal Engine's Nanite, Lumen and virtual shadow
 maps. Direct3D 11 stays how it starts; PISCO Play has a second button, "Play with Direct3D 12".</p>
