@@ -19,6 +19,9 @@ Measured 2027-01-01 in Node 24 on WSL2 (the browser page was not tried). Nothing
 
 - HTTPS from a 64-bit and a 32-bit Windows program (`https.c`, WinHTTP to example.com) works with `gnutls` and
   `ca-certificates` in the image and the CLI's default network: 200 in 1 to 2 s.
+- GTA IV (copied from its own install, never committed) started under this Wine, on the real kernel and emulated, runs
+  its protection and says the Rockstar Games Launcher is required (within 12 s emulated): the copied launcher has no
+  installer entries, and none were written by hand.
 - **In a browser tab** (headless Chrome 159, `browser-main.js`, `browser-serve.mjs`: the web SDK, the disk read by HTTP
   ranges, 3 GiB guest) the launcher shows the same window within 2 minutes. There the bundled initramfs starts its own
   shell, so the page mounts an overlay over the disk and chroots into it; screenshots come back over the console.
