@@ -22,8 +22,9 @@ export function piecesOf(device, asked = null) {
   const told = asked != null && asked !== '';
   return { passes: told ? Math.max(0, Math.floor(+asked) || 0) : device.adapterInfo?.vendor === 'apple' ? PASSES : 0, always: told, counted: null, sent: 0, cut: 0 };
 }
-// the encoder of a segment that begins in this frame
-export const encoderOf = (device, p, frame) => (p.passes && (p.always || (p.counted !== null && frame - p.counted <= FRAMES)) ? new Pieces(device, p.passes) : device.createCommandEncoder());
+// whether a segment that begins in this frame is cut, and its encoder
+export const cuts = (p, frame) => !!p.passes && (p.always || (p.counted !== null && frame - p.counted <= FRAMES));
+export const encoderOf = (device, p, frame) => (cuts(p, frame) ? new Pieces(device, p.passes) : device.createCommandEncoder());
 
 // as a GPUCommandEncoder, but that finish() gives a list of command buffers
 export class Pieces {

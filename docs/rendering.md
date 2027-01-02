@@ -418,6 +418,11 @@ counts or without, and 0 turns it off. On other GPUs it is off, as nothing was m
 run how many it sent (`gpu pieces:`). `tests/run.sh uploads` compares the commands and their order with those of one encoder
 and checks the rule, and `d3d11queriesgfx` runs its queries, timestamps among them, with each pass in a piece of its own.
 
+**Lists joined in one submit** are the opposite, for a browser's GPU process that pays for each submit: Gothic 1 Remake on Direct3D 12 records some 70 lists a
+frame, and they go in about 14 submits (`web/gpu/joined.js`). That is done after a frame of more than 16 lists, and never while lists are cut in pieces. At first
+(2027-01-01) every list in a browser waited up to 2 ms for others to go with. So five pieces of a list went in one submit again, and a fence behind a
+single list was told 2.2 ms later; now each goes at once, and the fence is told after 0.05 ms (in Node with a made-up device, not on a Mac).
+
 ### Constants
 
 A Direct3D 11 game writes a draw's constants to a new place nearly every time: a buffer written while the GPU may still
