@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>No large dispatch is lost in a browser <span class="d">2027-01-02</span><span class="tag">PR #723</span></h3>
+<p>A Direct3D 12 game can ask its graphics card for more than 65,535 groups of work at once, and a browser then does none of it and says nothing. Since 2027-01-01 the page
+split such work, but to save time it looked at a shader's first 32 dispatches and then at one in 256. A large one that came later could be lost, and with it light or
+shadows. Now every one is looked at, in all three directions. A performance audit found the fault; a small program of our own shows it, and prints the same in Chrome as on Windows now.</p>
+
 <h3>Lists sent in pieces on a Mac stay in pieces <span class="d">2027-01-02</span><span class="tag">PR #722</span></h3>
 <p>On Apple's GPUs the page sends a long list in pieces, which made Gothic 1 Remake 4 to 15 % faster there. Since 2027-01-01 the page also joined lists that follow each other in one
 submit, for games with 70 lists a frame, and it joined those pieces again. Now it joins lists only after a frame of more than 16 of them, and never pieces. An app
