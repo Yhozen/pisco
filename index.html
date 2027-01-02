@@ -24,6 +24,11 @@ sent. Gothic's first camp was a yellow screen on a first visit, and the graphics
 <p>Metro Exodus with Direct3D 12 makes 69 frames a second in the first half minute of its first level, where it made 59 (Chrome, RTX 5080 Laptop). A change for Gothic 1 Remake had made it
 slower on 2026-12-30: one line, run for each draw, that V8 is slow at. Direct3D 11 and Gothic itself are as fast as before.</p>
 
+<h3>Gothic 1 Remake from its offline installer <span class="d">2027-01-02</span><span class="tag">PR #726</span></h3>
+<p>The demo of Gothic 1 Remake is built from GOG's offline installer now: the <code>.exe</code> and its three <code>.bin</code> files, as you download them (<code>pisco build recipes/gothic-nyras-prologue --input
+installer=&lt;the .exe&gt;</code>, 14 minutes on a new laptop). Before, it asked for the installed folder, and the one GOG Galaxy makes lacks Microsoft's C++ runtime. The recipe had also stopped building
+on 2026-12-30, when OpenGL became a library that a 64-bit app has to name.</p>
+
 <h3>No large dispatch is lost in a browser <span class="d">2027-01-02</span><span class="tag">PR #723</span></h3>
 <p>A Direct3D 12 game can ask its graphics card for more than 65,535 groups of work at once, and a browser then does none of it and says nothing. Since 2027-01-01 the page
 split such work, but to save time it looked at a shader's first 32 dispatches and then at one in 256. A large one that came later could be lost, and with it light or
