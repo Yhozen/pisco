@@ -29,7 +29,7 @@ import { viewShape, viewFrom, wrongNumbers } from './view-shape.js';
 import { viewFormats } from './view-formats.js';
 import { uploads, AFTER } from './uploads.js';
 import { joinedSubmits } from './joined.js';
-import { piecesOf, encoderOf } from './pieces.js';
+import { piecesOf, encoderOf, cuts } from './pieces.js';
 import { lateStorage } from './storage.js';
 import { isExplicit } from './records.js';
 import { translate, isDxbc, drawnFlat, withoutClipDistances, typedView, typedFault, smallWritten, smallStores, typedBytes, elementBytes, bufferClear, texelWords, texelSize, texelsOnTexture, earlyDepth, layered, severalLayers, allLayers, overStrip as stripShader, inItsRow, pitchOf, ROOM, primitiveIdFrom, primitiveOf, viewsAnywhere, rangeFrom, readingVertices, FETCH, FIRST_SHIFT, EARLY_DEPTH, ROW_TEXELS } from './dxbc2wgsl.js';
@@ -4114,7 +4114,7 @@ ${body}  let sum = ${taps.join('\n    + ')};
       break;
     }
     case GPU.R_WAIT: { const fence = g.addr(g.u32[at / 4], g.u32[at / 4 + 3]), v = BigInt(g.u32[at / 4 + 1]) | BigInt(g.u32[at / 4 + 2]) << 32n; if (!(signalled.get(fence) >= v)) book.waited(); while (g.u64(fence + GPU.FENCE_VALUE) < v && !(coming.get(fence) >= v)) await answered(ring.waitEpoch()); break; }
-    case GPU.R_PRESENT: { const n = presents + 1; try { explicit.flush(); nextGroups(); const many = stats.segments - segmentsThen > MANY_LISTS; sending.stats.after = many ? 0 : AFTER; if (!device.queue.writeBuffers) counts.atMost = many && device.answersDue || GPU.ANSWERS_DUE; segmentsThen = stats.segments; times.presented(); await present(words(g, at, 4)); } catch (e) { if (told < n && await gone()) counted(presents = n); throw e; } break; }
+    case GPU.R_PRESENT: { const n = presents + 1; try { explicit.flush(); nextGroups(); const many = stats.segments - segmentsThen > MANY_LISTS; sending.stats.after = many ? 0 : AFTER; joined.join(many && !cuts(stats.pieces, presents + 1)); if (!device.queue.writeBuffers) counts.atMost = many && device.answersDue || GPU.ANSWERS_DUE; segmentsThen = stats.segments; times.presented(); await present(words(g, at, 4)); } catch (e) { if (told < n && await gone()) counted(presents = n); throw e; } break; }
     case GPU.R_MARK: explicit.flush(); await mark(new TextDecoder().decode(g.copy(at, n)).replace(/\0+$/, '')); break;
     default: break;
     }

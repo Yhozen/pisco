@@ -73,7 +73,7 @@ const src = new SharedArrayBuffer(1 << 16), bytes = new Uint8Array(src); for (le
 }
 { // joined submits (web/gpu/joined.js): lists wait for each other and share the parts, and go at the 8th, at a writeBuffer, at a
   // question or after a while, in the middle of the next list's copies too. Every list reads what it would have read by itself
-  const d = madeUp(); d.createTexture = () => ({ destroy() {} }); const own = d.queue.submit, j = joinedSubmits(d, 8), S = 32768, want = [], got = [];
+  const d = madeUp(); d.createTexture = () => ({ destroy() {} }); const own = d.queue.submit, j = joinedSubmits(d, 8), S = 32768, want = [], got = []; j.join(true);
   const up = uploads({ device: d, later: j.later, holds: j.holds, first: j.first, after: 4096, part: 16384, most: 6 }), bufs = [0, 1, 2].map(() => d.createBuffer({ size: S, usage: 8 })), ref = bufs.map(() => new Uint8Array(S));
   for (let n = 0; n < 3000; n++) {
     for (let k = rnd(12); k > 0; k--) {
@@ -90,9 +90,19 @@ const src = new SharedArrayBuffer(1 << 16), bytes = new Uint8Array(src); for (le
   check(j.stats.asked >= 3000 && j.stats.sent < 0.75 * j.stats.asked && j.stats.for.full > 0 && j.stats.for.writeBuffer > 0, `joined: ${JSON.stringify(j.stats)}`);
 }
 { // from the first submit that is refused each list goes alone: what is held goes, and nothing waits after
-  const d = madeUp(); d.createTexture = () => ({ destroy() {} }); const sent = []; d.queue.submit = (l) => sent.push(l.length); const j = joinedSubmits(d, 8);
+  const d = madeUp(); d.createTexture = () => ({ destroy() {} }); const sent = []; d.queue.submit = (l) => sent.push(l.length); const j = joinedSubmits(d, 8); j.join(true);
   for (let i = 0; i < 3; i++) d.queue.submit([i]); check(sent.length === 0 && j.holds(), 'joined: three lists wait'); j.apart(); d.queue.submit([3]); d.queue.submit([4]);
   check(`${sent}` === '1,1,1,1,1' && !j.holds(), `joined, apart: ${sent}`);
+  j.join(true); d.queue.submit([5]); check(sent.length === 6 && !j.holds(), 'joined, apart: a later join(true) joins them again');
+}
+{ // and when they are not to be joined: a few lists a frame, and a list in pieces (web/gpu/pieces.js), each piece a submit of its own, before and after a time of joining
+  const d = madeUp(); d.createTexture = () => ({ destroy() {} }); const sent = []; d.queue.submit = (l) => sent.push(l.length); const j = joinedSubmits(d, 32); let n = 0;
+  const u = uploads({ device: d, later: j.later, holds: j.holds, first: j.first });
+  const list = (passes) => { const e = encoderOf({ createCommandEncoder: () => ({ beginRenderPass() {}, finish: () => ({ n: n++ }) }) }, { passes: 20, always: true }, 0); for (let i = 0; i < passes; i++) e.beginRenderPass(); u.submit([e.finish()].flat()); };
+  let told = 0; j.later(() => told++); check(told === 1, 'not joined: what waits for the lists is called at once');
+  list(100); check(`${sent}` === '1,1,1,1,1' && !j.holds(), `not joined: five pieces went as ${sent}`);
+  j.join(true); d.queue.submit([1]); d.queue.submit([2]); check(sent.length === 5 && j.holds(), 'joined: two lists wait'); j.later(() => told++); check(told === 1, 'joined: it is called before they went');
+  j.join(false); check(`${sent.slice(5)}` === '2' && told === 2 && !j.holds(), `no longer joined: ${sent.slice(5)}, ${told}`); list(40); check(`${sent.slice(6)}` === '1,1', `no longer joined: two pieces went as ${sent.slice(6)}`);
 }
 { // the usual frame: nothing waits for a part, two are enough where the GPU is a frame behind
   const d = madeUp(), up = uploads({ device: d, after: 0, part: 16384 }), b = d.createBuffer({ size: 32768, usage: 8 });
