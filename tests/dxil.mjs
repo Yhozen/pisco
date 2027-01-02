@@ -15,7 +15,7 @@
 //   - places-*: registers of spaces a browser has no binding for go to a free one; those it has stay
 //   - rows-*: more groups in a row than a browser has, in rows (web/gpu/dxil-device.js, wide.js): each thread once, and none besides
 // Each module that comes out is read by naga, where one is installed (NAGA, naga), and the WGSL is checked by it again.
-import { forBrowser, withoutRows } from '../web/gpu/dxil-device.js';
+import { forBrowser } from '../web/gpu/dxil-device.js';
 import { writeFileSync, readFileSync, mkdtempSync, rmSync } from 'node:fs'; import { execFileSync } from 'node:child_process'; import { tmpdir } from 'node:os'; import path from 'node:path';
 import { rewriteDxil, finishDxil, smallPlaces } from '../web/gpu/dxil-prep.js'; import { passedOnDxil } from '../web/gpu/dxil-geometry.js'; import { layered, readingVertices, typedParts, typedFault, smallWritten, smallStores } from '../web/gpu/dxbc2wgsl.js';
 import { texelsOnTexture } from '../web/gpu/dxbc2wgsl.js';
@@ -158,17 +158,20 @@ cases.push(['pipeline-names', () => (packedDigest(packed(first)) !== packedDiges
 cases.push(['pipeline-code', () => (packedDigest(packed(first)) === packedDigest(packed(library([5, 8], [[1, 2, 3]], 7))) ? 'another instruction gives the same shader' : null)]);
 cases.push(['pipeline-roots', () => (packedDigest(packed(first)) !== packedDigest(packed(first, 'local\t77\tgen\n')) ? 'the number of a root signature is in the name' : null)]);
 
-// (the lines a shader gets for its groups in rows, run here for every thread of a dispatch of `asked` groups, as wide.js splits them)
-const IDS = { group: ['@builtin(workgroup_id) a: vec3<u32>', 'a'], thread: ['@builtin(global_invocation_id) b: vec3<u32>', 'b'] };
-for (const [name, size, asked, ids] of [['thread', [32, 1, 1], 65537, ['thread']], ['square', [4, 4, 1], 131071, ['thread']], ['deep', [2, 2, 2], 70001, ['thread', 'group']], ['group', [1, 2, 1], 199556, ['group']], ['few', [4, 2, 1], 40000, ['group', 'thread']], ['neither', [2, 1, 1], 65536, []]]) cases.push([`rows-${name}`, () => {
-  const code = `@compute @workgroup_size(${size.join(', ')})\nfn main(${ids.map((k) => IDS[k][0]).join(', ')}) {\n    run(${ids.map((k) => IDS[k][1]).join(', ')});\n}\n`, r = forBrowser(code, { stage: 'compute', resources: [] }); if (!r.info.rows) return 'it has no rows';
-  if (/num_workgroups|_n\b|_w\b/.test(withoutRows(r.code))) return 'without rows it still asks for its groups';
-  const body = /\) \{\n([^]*)    run\((.*)\);/.exec(r.code), js = body[1].replace(/(\d+)u\b/g, '$1').replace(/vec3<u32>\(([^,]*), 0, 0\)/g, '{ x: $1, y: 0, z: 0 }').replace(/= (a|b);/g, '= { ...$1 };').replace('return;', 'return null;');
-  const main = new Function('a', 'b', '_w', '_n', `${js} return [${body[2]}];`), rows = asked > 65535 ? Math.ceil(asked / 65535) : 1, x = Math.ceil(asked / rows), n = rows > 1 ? { x, y: rows, z: 1 + x * rows - asked } : { x: asked, y: 1, z: 1 }, seen = new Uint8Array(asked * size[0] * size[1] * size[2]); let ran = 0;
-  for (let c = 0; c < n.z * size[2]; c++) for (let b = 0; b < n.y * size[1]; b++) for (let a = 0; a < n.x * size[0]; a++) {
-    const w = { x: Math.floor(a / size[0]), y: Math.floor(b / size[1]), z: Math.floor(c / size[2]) }, out = main(w, { x: a, y: b, z: c }, w, n); if (!out) continue; ran++; const g = out[ids.indexOf('group')], t = out[ids.indexOf('thread')];
-    if (g && (g.x >= asked || g.y || g.z)) return `a group outside: ${g.x} ${g.y} ${g.z}`; if (g && t && Math.floor(t.x / size[0]) !== g.x) return 'a thread of another group';
-    if (t) { if (t.x >= asked * size[0] || t.y >= size[1] || t.z >= size[2]) return `a thread outside: ${t.x} ${t.y} ${t.z}`; if (seen[(t.z * size[1] + t.y) * asked * size[0] + t.x]++) return 'a thread ran twice'; }
+// (the lines a shader gets for its groups where they are folded, run here for every thread of a dispatch of `asked` groups, folded as web/gpu/wide.js says it to the
+// GPU: fixtures/d3d12/groups.c runs both there)
+const IDS = { group: ['@builtin(workgroup_id) a: vec3<u32>', 'a'], thread: ['@builtin(global_invocation_id) b: vec3<u32>', 'b'], count: ['@builtin(num_workgroups) c: vec3<u32>', 'c'] };
+for (const [name, size, asked, ids] of [['thread', [32, 1, 1], [65537, 1, 1], ['thread']], ['square', [4, 4, 1], [131071, 1, 1], ['thread']], ['deep', [2, 2, 2], [70001, 1, 1], ['thread', 'group']], ['group', [1, 2, 1], [199556, 1, 1], ['group']], ['few', [4, 2, 1], [40000, 1, 1], ['group', 'thread']],
+  ['neither', [2, 1, 1], [65536, 1, 1], []], ['high', [1, 2, 1], [2, 70000, 1], ['thread', 'group']], ['all', [2, 1, 2], [3, 2, 65537], ['group', 'thread', 'count']], ['plain', [2, 2, 1], [30, 20, 10], ['group', 'thread', 'count']]]) cases.push([`folded-${name}`, () => {
+  const code = `@compute @workgroup_size(${size.join(', ')})\nfn main(${ids.map((k) => IDS[k][0]).join(', ')}) {\n    run(${ids.map((k) => IDS[k][1]).join(', ')});\n}\n`, r = forBrowser(code, { stage: 'compute', resources: [] }); if (!r.info.folds || !r.info.resources.some((b) => b.kind === 'asked')) return 'it is not folded';
+  if (/num_workgroups/.test(r.code) && !ids.includes('count')) return 'it asks for its groups';
+  const body = /\) \{\n([^]*)    run\((.*)\);/.exec(r.code), js = body[1].replace(/(\d+)u\b/g, '$1').replace(/([\w.]+) \/ ([\w.]+)/g, 'Math.floor($1 / $2)').replace(/vec3<u32>\((.*?), ([^,]*?), ([^,]*?)\);/g, '{ x: $1, y: $2, z: $3 };').replace(/= (a|b|c);/g, '= { ...$1 };').replace('_asked.xyz', '{ x: _asked.x, y: _asked.y, z: _asked.z }').replace('return;', 'return null;');
+  const main = new Function('a', 'b', 'c', '_w', '_asked', `${js} return [${body[2]}];`), all = asked[0] * asked[1] * asked[2], folds = asked.some((n) => n > 65535), rows = Math.ceil(all / 65535), w = folds ? Math.ceil(all / rows) : 0, n = folds ? [w, rows, 1] : asked, told = { x: asked[0], y: asked[1], z: asked[2], w }, seen = new Uint8Array(all * size[0] * size[1] * size[2]); let ran = 0;
+  for (let c = 0; c < n[2] * size[2]; c++) for (let b = 0; b < n[1] * size[1]; b++) for (let a = 0; a < n[0] * size[0]; a++) {
+    const g0 = { x: Math.floor(a / size[0]), y: Math.floor(b / size[1]), z: Math.floor(c / size[2]) }, out = main(g0, { x: a, y: b, z: c }, { x: n[0], y: n[1], z: n[2] }, g0, told); if (!out) continue; ran++; const g = out[ids.indexOf('group')], t = out[ids.indexOf('thread')], m = out[ids.indexOf('count')];
+    if (g && (g.x >= asked[0] || g.y >= asked[1] || g.z >= asked[2])) return `a group outside: ${g.x} ${g.y} ${g.z}`; if (g && t && (Math.floor(t.x / size[0]) !== g.x || Math.floor(t.y / size[1]) !== g.y || Math.floor(t.z / size[2]) !== g.z)) return 'a thread of another group';
+    if (m && (m.x !== asked[0] || m.y !== asked[1] || m.z !== asked[2])) return `it is told of ${m.x} ${m.y} ${m.z} groups`;
+    if (t) { if (t.x >= asked[0] * size[0] || t.y >= asked[1] * size[1] || t.z >= asked[2] * size[2]) return `a thread outside: ${t.x} ${t.y} ${t.z}`; if (seen[(t.z * asked[1] * size[1] + t.y) * asked[0] * size[0] + t.x]++) return 'a thread ran twice'; }
   }
   return ran === seen.length ? null : `${ran} threads ran, of ${seen.length}`;
 }]);
@@ -178,13 +181,13 @@ for (const [name, lines] of [['before', ['fn u0_load(p: vec3<u32>) -> vec4<u64> 
   const code = ['@group(3) @binding(0) var<storage, read_write> u0: array<atomic<u64>>;', 'fn u0_at(p: vec3<u32>) -> u32 { return p.x; }', ...lines, ''].join('\n'), info = { resources: [{ kind: 'uav', group: 3, binding: 0, register: 0, resourceKind: 2, texels: true, wide: true }] };
   const r = texelsOnTexture(code, info, { small: true, large: true }); return /texture_storage_2d<r64uint, atomic>/.test(r.code) && /textureAtomicMax/.test(r.code) && !/atomicLoad|array</.test(r.code) && r.info.resources[0].words64 ? null : `it stays in a buffer: ${r.code}`;
 }]);
-cases.push(['rows-vulkan', () => { const r = forBrowser('@compute @workgroup_size(1, 1, 1)\nfn main(@builtin(global_invocation_id) a: vec3<u32>) {\n    run(a);\n}\n', { stage: 'compute', spirv: true, resources: [] }); return !/num_workgroups/.test(r.code) && r.info.rows === undefined ? null : 'a Vulkan shader has rows'; }]);
+cases.push(['folded-vulkan', () => { const r = forBrowser('@compute @workgroup_size(1, 1, 1)\nfn main(@builtin(global_invocation_id) a: vec3<u32>) {\n    run(a);\n}\n', { stage: 'compute', spirv: true, resources: [] }); return !/_asked/.test(r.code) && r.info.folds === undefined ? null : 'a Vulkan shader is folded'; }]);
 for (const [name, given, want] of [['stay', [500, 600, 405], [500, 600, 405]], ['pixel', [500, 600, 405, 3], [400, 401, 405, 3]], ['pixel-far', [499, 100002], [499, 402]], ['far', [100002, 3], [402, 3]], ['taken', [100002, 402, 200002], [403, 402, 404]], ['both', [500, 100000], [500, 400]]]) cases.push([`places-${name}`, () => {
   const info = { stage: name.startsWith('pixel') ? 'pixel' : 'vertex', resources: given.map((b) => ({ group: 2, binding: b })) }, insts = given.flatMap((b, i) => [[(4 << 16) | 71, i + 1, 34, 2], [(4 << 16) | 71, i + 1, 33, b]]).concat([[(4 << 16) | 71, 9, 34, 1], [(4 << 16) | 71, 9, 33, 402]]);
   smallPlaces({ insts }, info); const got = insts.filter((i) => i[2] === 33 && i[1] < 9).map((i) => i[3]), said = info.resources.map((r) => r.binding);
   return `${got}` === `${want}` && `${said}` === `${want}` ? null : `${got} and ${said}, not ${want}`;
 }]);
-cases.push(['rows-none', () => (forBrowser('@compute @workgroup_size(1, 1, 1)\nfn main(@builtin(num_workgroups) a: vec3<u32>) {\n    run(a);\n}\n', { stage: 'compute', resources: [] }).info.rows === false ? null : 'one that asks for the number of groups has rows')]);
+cases.push(['folded-full', () => { const r = forBrowser(`${Array.from({ length: 12 }, (x, i) => `@group(0) @binding(${i}) var<uniform> cb${i}: array<vec4<u32>, 1>;\n`).join('')}@compute @workgroup_size(1, 1, 1)\nfn main(@builtin(workgroup_id) a: vec3<u32>) {\n    run(a);\n}\n`, { stage: 'compute', resources: [] }); return r.info.folds === false && !/_asked/.test(r.code) ? null : 'a shader with all its uniform buffers has one more'; }]);
 
 let fail = 0;
 for (const [name, run] of cases) { let problem; try { problem = run(); } catch (e) { problem = `threw: ${e.message}`; } if (problem) { fail = 1; console.log(`FAIL  ${name}: ${problem}`); } }
