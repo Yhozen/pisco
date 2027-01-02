@@ -65,7 +65,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
   const u64 = (lo, hi) => hi * 4294967296 + lo;
   const copy = (d, doff, s, soff, n) => { if (!d?.backing || !s?.backing) return; g.refresh(); g.u8.copyWithin(d.backing + doff, s.backing + soff, s.backing + soff + n); };
   // ---- what the page's back end would send (sent.js) ----
-  const book = sentBook({ memory, wide, g, log, verify: !!process.env.SW_GPU_VERIFY && process.env.SW_GPU_VERIFY !== '0', place: { head: () => ring.word(GPU.H_HEAD), at: () => ring.at } });
+  const book = sentBook({ memory, wide, g, log, verify: !!process.env.SW_GPU_VERIFY && process.env.SW_GPU_VERIFY !== '0', place: { head: () => ring.published(), at: () => ring.far } });
   // buffers by their GPU address, sorted: [va, end, r]. Only those that have one: Direct3D 9's and OpenGL's have none
   // (their records name a buffer by its id); they were kept here too, and each buffer made or destroyed was a walk
   // over the list (Narbacular Drop makes and destroys six a frame)
