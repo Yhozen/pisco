@@ -2062,6 +2062,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
     let passRead = false;   // (whether the pass only reads its depth)
     let enc, uniforms, uniformAt, uploads, written, holding, temps, pass, passKey, passSize, passFormats, passDepth, passSamples, qs, qn, rowsMade;   // (rowsMade: how many of argRow this segment used)
     const begin = () => {
+      if (cuts(stats.pieces, stats.presents)) joined.join(false);   // (an app may ask for its first counts in the middle of a frame)
       enc = times.encoder(encoderOf(device, stats.pieces, stats.presents)); uniforms = false; uploads = []; segment++; useR = null; written = new Map(); holding = new Map(); temps = [];
       wideOnes.sent(); pass = null; passKey = ''; passSize = null; passFormats = null; passDepth = null; passSamples = 1; qs = null; qn = 0; rowsMade = 0;
     };
