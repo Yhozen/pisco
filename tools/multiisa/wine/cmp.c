@@ -5,6 +5,7 @@
 #include <string.h>
 #include <stdint.h>
 typedef unsigned long W;
+typedef struct { uint32_t u[4]; } V128;
 static float fv[32]; static double dv[32]; static int32_t iv[32];
 static uint64_t h; static void mix(uint64_t v) { h = (h ^ v) * 1099511628211ull; }
 #define BEGIN h = 14695981039346656037ull; for (int r = 0; r < 400; r++) for (int i = 0; i < 32; i++) { int j = (i * 7 + r) & 31; (void)j;
@@ -50,5 +51,8 @@ int main(void) {
   // flags pending across a conversion that writes an integer register
   { BEGIN W n; float a = fv[i]; int x = iv[i];
     __asm__ volatile("movss %2, %%xmm0\n\tmov %1, %%eax\n\tadd %%eax, %%eax\n\tcvttss2si %%xmm0, %%ecx\n\tmov $0, %k0\n\tjo 1f\n\tadd $1, %k0\n1:\n\tadd %%ecx, %k0" : "=&r"(n) : "r"(x), "m"(a) : "eax", "ecx", "xmm0", "cc"); mix(n); END("add cvtt jo") }
+  // movlps to memory writes 8 bytes and no more, at any alignment
+  { BEGIN unsigned char buf[24] __attribute__((aligned(16))); V128 in; memcpy(&in, &fv[i & 27], 16); int at = (i + r) & 15; memset(buf, 0xa5, sizeof buf);
+    __asm__ volatile("movdqu %1, %%xmm0\n\tmovlps %%xmm0, %0" : "=m"(*(uint64_t *)(buf + at)) : "m"(in) : "xmm0", "memory"); for (int k = 0; k < 24; k++) mix(buf[k]); END("movlps store") }
   return 0;
 }

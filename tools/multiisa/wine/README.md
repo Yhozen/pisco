@@ -53,23 +53,26 @@ A 32-bit program (`bench.c`), per frame of 4096 float entities and a 4 KiB hash:
 
 The integer half alone was 3.8 times native emulated; the float half about 800 times, because kwemu's JIT compiled only
 scalar add/sub/mul/div and moves. A first pass at packed arithmetic made the float half 2.2 times faster; `bench.c` was not
-timed again after the patch below.
+timed again after that pass.
 
 `../unkernel-patches-wine/0019` compiles more: packed single add/sub/mul/div/min/max/sqrt, cmpps, shufps, unpck*,
-movlhps, movhlps, cvtdq2ps, cvtss2sd, cvtsd2ss, cvtsi2ss/sd and cvttss2si/sd2si (32-bit integers), comiss/ucomiss.
+movlhps, movhlps, cvtdq2ps, cvtss2sd, cvtsd2ss, cvtsi2ss/sd and cvttss2si/sd2si (32-bit integers), comiss/ucomiss, and movlps to memory.
 Compiled code runs one only when MXCSR and the operands need no special handling and hands back otherwise. `insn.c`
-(ns an instruction): unpcklps 54 -> 2, comiss 50 -> 9, cvttss2si 51 -> 9, addps 92 -> 15, sqrtss 59 -> 10.
+(ns an instruction): unpcklps 54 -> 2, comiss 50 -> 9, cvttss2si 51 -> 9, addps 92 -> 15, sqrtss 59 -> 10, and in 32-bit code (`insn32.c`) movlps to memory 55 -> 4.
+The float half of `bench.c` is 620 microseconds a frame (2,350 before; 880 without the movlps store): still about 100
+times the real kernel. In 32-bit code `mulps` from memory (106 ns) and `xorps` from memory (58 ns) are not compiled, and
+the loop uses both.
 
-Checks, against this machine's CPU, 32- and 64-bit: `corr.c` (29 forms) and `cmp.c` (17: compares with branches, flags
+Checks, against this machine's CPU, 32- and 64-bit: `corr.c` (29 forms) and `cmp.c` (18: compares with branches, flags
 pending before and after, conversions at the edges of the range) are identical. `torture.c` (30 forms, NaNs, denormals,
 infinities, four MXCSR settings, sticky flags cleared or kept; 240 hashes) differs in 22, and the emulator without the
 patch gives the same 240 hashes, so the patch adds none. The 22 are `sqrtps`, `sqrtss`, `cvtss2sd`, `cvtsd2ss`:
 for one, `diffin.c` shows the emulator's `cvtss2sd` drops a NaN's payload and does not set the denormal flag.
-The launcher and GTA IV reach the same two screens as before the patch.
+The launcher and GTA IV reach the same two screens as before (run before the movlps store was added).
 
 Not compiled: packed memory operands and double arithmetic for 32-bit code, 64-bit integer conversions, x87 (~120 ns).
 
-unkernel's own `zig build test-x64` passes with the patch (exit 0, no failure, 23 minutes): the floating point audit against the
+unkernel's own `zig build test-x64` passes with the patch (exit 0, no failure, 23 minutes, run again after the movlps store): the floating point audit against the
 physical CPU in every build, lockstep, and the randomized compiler fuzzers. A first version failed it on MXCSR flags and
 NaN bits, which is why the compiled forms now hand back.
 

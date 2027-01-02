@@ -1,20 +1,20 @@
-From fd63f4864d83d3cf0c46f0f94e81b0041e423fe8 Mon Sep 17 00:00:00 2001
+From c5ac23570ec2bee36f90efe111b0622c061f8bf1 Mon Sep 17 00:00:00 2001
 From: Gabriel <gabriel@garox.org>
-Date: Fri, 1 Jan 2027 21:27:36 -0500
+Date: Fri, 1 Jan 2027 22:15:04 -0500
 Subject: [PATCH] kwemu: x86 JIT compiles more SSE: packed single arithmetic,
- compares, shuffles, int conversions
+ compares, shuffles, int conversions, movlps store
 
 Packed add/sub/mul/div/min/max/sqrt, cmpps, shufps, unpck*, movlhps, movhlps, cvtdq2ps, cvtss2sd, cvtsd2ss,
 cvtsi2ss/sd, cvttss2si/sd2si (32-bit integers), comiss/ucomiss and comiss from memory. Compiled code runs a form only
 when MXCSR and the operands need no special handling, and hands back otherwise; the decoded tier uses the reference
-executor except for the shuffles.
+executor except for the shuffles. movlps to memory is decoded as movsd's store.
 ---
  src/x64/jit/common.zig |  19 ++
  src/x64/jit/mem.zig    |  24 ++-
  src/x64/jit/vec.zig    | 419 +++++++++++++++++++++++++++++++++++++++++
  src/x64/opexec.zig     |  26 ++-
- src/x64/ops.zig        |  73 ++++++-
- 5 files changed, 557 insertions(+), 4 deletions(-)
+ src/x64/ops.zig        |  80 +++++++-
+ 5 files changed, 564 insertions(+), 4 deletions(-)
 
 diff --git a/src/x64/jit/common.zig b/src/x64/jit/common.zig
 index f896a66..9cd59d2 100644
@@ -591,7 +591,7 @@ index 5db0ffb..ebd47e4 100644
                  if ((o[0].sz & 0x3f) == @intFromEnum(ops.VecKind.fp_s) and (o[0].aux & 8) == 0) {
                      countFp(cpu, r, o[0].aux & 7);
 diff --git a/src/x64/ops.zig b/src/x64/ops.zig
-index 71dbcc4..63bf380 100644
+index 71dbcc4..ed9c13d 100644
 --- a/src/x64/ops.zig
 +++ b/src/x64/ops.zig
 @@ -193,6 +193,7 @@ pub const VecKind = enum(u8) {
@@ -650,7 +650,21 @@ index 71dbcc4..63bf380 100644
              },
              0xaf => if (insn.isReg() and (insn.op_size == 32 or insn.op_size == 64)) {
                  return .{
-@@ -958,7 +993,43 @@ pub fn decode(insn: d.Insn, pc: u64, off: u16, raw_off: u16, isa: u64) Dec {
+@@ -910,6 +945,13 @@ pub fn decode(insn: d.Insn, pc: u64, off: u16, raw_off: u16, isa: u64) Dec {
+                     .ends = false,
+                 };
+             },
++            // movlps / movlpd to memory: the low 8 bytes, which is movsd's store
++            0x13 => if (pp <= 1 and !insn.isReg() and !insn.is_vex) {
++                if (encodeMem(insn, next_raw, false)) |me| return .{
++                    .op = .{ .h = .store_v, .d = insn.regField(), .e = me.e, .sz = 8, .len = insn.len, .aux = me.idx_seg, .off = off, .imm = me.disp },
++                    .ends = false,
++                };
++            },
+             0x10, 0x11, 0x28, 0x29, 0x6f, 0x7f => {
+                 const is_store = insn.op == 0x11 or insn.op == 0x29 or insn.op == 0x7f;
+                 const aligned = insn.op == 0x28 or insn.op == 0x29 or ((insn.op == 0x6f or insn.op == 0x7f) and pp == 1);
+@@ -958,7 +1000,43 @@ pub fn decode(insn: d.Insn, pc: u64, off: u16, raw_off: u16, isa: u64) Dec {
                      }
                  }
              },
