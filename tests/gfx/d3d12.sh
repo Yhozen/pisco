@@ -5,7 +5,7 @@
 # cleared, command signatures and ExecuteIndirect, targets' array slices) and objects.c (where a texture's parts lie in
 # a buffer, a texture's levels, private data, versioned root signatures, the adapter) and patches.c (patches of 3
 # points through a hull and a domain shader that change nothing: drawn as triangles) and rows.c (a constant buffer read
-# past the size its shader declares) and sm6.c (shader model 6: dispatches side by side, elements of 16 bits written from a
+# past the size its shader declares), groups.c (indirect dispatches of few groups, then of more than WebGPU has a side, then of few) and sm6.c (shader model 6: dispatches side by side, elements of 16 bits written from a
 # pixel shader, a geometry shader that works its triangles out). Lifted on base/windows-x64.
 # node    strict, in Node (the null back end: it draws nothing and runs no shader): fixtures/d3d12/expected.txt and
 #         expected-lists.txt without the lines that say "gpu", and in the GPU trace the two commands of an
@@ -18,7 +18,7 @@
 # D3D12_PARTS=node,chrome,native chooses the parts (default all). A run where no part ran is a FAIL. Wine's words for copy.c
 # are checked by tests/gfx/d3d11.sh; lists.c has not run under Wine or Windows: its numbers are what
 # Microsoft's documentation says, but for the two refusals, whose codes (0x80070057, 0x887a0001) no page gives. What
-# objects.c, patches.c, rows.c and sm6.c print is what they printed on Windows 11 (build 26200).
+# objects.c, patches.c, rows.c, groups.c and sm6.c print is what they printed on Windows 11 (build 26200).
 # Environment: MINGW (see fixtures/d3d12/build.sh), JOBS (compiles, default 2), CHROME, GPU.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root"
@@ -30,7 +30,7 @@ result() { printf '%-6s %-10s %s%s\n' "$1" "$2" "$3" "${4:+ ($4)}"; [ "$3" = PAS
 mkdir -p $d
 fixtures/d3d12/build.sh $d > $d.fixture.log 2>&1 || { tail -5 $d.fixture.log; echo "the fixtures did not build ($d.fixture.log)"; echo FAIL; exit 1; }
 addon=${PISCO_NATIVE_GPU:-target/native-gpu/pisco-native-gpu-$(node -p 'process.platform + "-" + process.arch').node}; if has native && [ ! -f "$addon" ]; then echo "native: not run (no $addon: tools/build-native-gpu.sh)"; parts=${parts//native/}; fi
-for p in copy lists objects patches rows sm6; do
+for p in copy lists objects patches rows sm6 groups; do
   app=$d/$p/app.wasm; want=fixtures/d3d12/expected.txt; [ $p = copy ] || want=fixtures/d3d12/expected-$p.txt; gpu=; [ $p = copy ] && gpu=--gpu
   if [ ! -f $app ] || [ ! $app -nt $d/$p.exe ] || [ -n "$(find rt bases/windows-x64 tools/build-app.sh target/release/lifter -newer $app -print 2>/dev/null | head -1)" ]; then
     env JOBS=${JOBS:-2} BASE=windows-x64 tools/build-app.sh $d/$p.exe $d/$p > $d/build-$p.log 2>&1 || { tail -5 $d/build-$p.log; echo "$p.exe did not lift or compile ($d/build-$p.log)"; echo FAIL; exit 1; }
@@ -43,7 +43,7 @@ for p in copy lists objects patches rows sm6; do
     elif [ $p = copy ]; then result node $p PASS "64 KiB copied twice, two queues"
     elif [ $p = patches ]; then
       if ! node tests/gfx/flat.mjs > $d/flat.txt 2>&1; then result node $p FAIL "$(head -1 $d/flat.txt)"; else result node $p PASS "$(cut -d' ' -f2- $d/flat.txt) of what can be drawn without tessellation"; fi
-    elif [ $p = rows ] || [ $p = sm6 ]; then result node $p PASS "drawn (what the GPU gives is the page's)"
+    elif [ $p = rows ] || [ $p = sm6 ] || [ $p = groups ]; then result node $p PASS "drawn (what the GPU gives is the page's)"
     elif [ $p = objects ]; then result node $p PASS "$(wc -l < $want | tr -d ' ') lines as on Windows"
     else
       # a dispatch: buffer, offset lo, hi; a clear: kind, resource, format, dimension, mip, mips, first slice, slices, ...
@@ -59,8 +59,8 @@ for p in copy lists objects patches rows sm6; do
     fi
     ran=1
   fi
-  dx6=; if [ $p = sm6 ]; then rm -rf $d/shaders; if [ -x "${DXIL2SPV:-target/dxil2spv}" ] && node tools/shader-prep.mjs $d/sm6.exe --out $d/shaders > $d/shader-prep-sm6.log 2>&1; then dx6=1; else dx6=0; fi; fi
-  if has chrome && [ "$dx6" = 0 ]; then echo "chrome $p: not run (no target/dxil2spv: tools/setup-toolchain.sh dxil; $d/shader-prep-sm6.log)"
+  dx6=; if [ $p = sm6 ] || [ $p = groups ]; then rm -rf $d/shaders; if [ -x "${DXIL2SPV:-target/dxil2spv}" ] && node tools/shader-prep.mjs $d/$p.exe --out $d/shaders > $d/shader-prep-$p.log 2>&1; then dx6=1; else dx6=0; fi; fi
+  if has chrome && [ "$dx6" = 0 ]; then echo "chrome $p: not run (no target/dxil2spv: tools/setup-toolchain.sh dxil; $d/shader-prep-$p.log)"
   elif has chrome; then
     chrome=${CHROME:-}; [ -n "$chrome" ] || { [ "$(uname)" = Darwin ] && chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || chrome=google-chrome; }
     if [ ! -x "$chrome" ] && ! command -v "$chrome" > /dev/null; then echo "chrome: skipped (no $chrome)"

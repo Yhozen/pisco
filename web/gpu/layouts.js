@@ -62,6 +62,7 @@ export function entryOf(b, type, sampled, stored = false) {
   if (b.kind === 'sampler') return type === 'sampler' ? { binding, sampler: { type: 'filtering' } } : type === 'sampler_comparison' ? { binding, sampler: { type: 'comparison' } } : null;
   if (b.kind === 'vertices' || b.kind === 'indices') return { binding, buffer: { type: 'read-only-storage' } };   // (dxbc2wgsl.js readingVertices)
   if (b.kind === 'srvfirst' || b.kind === 'uavfirst') return { binding, buffer: { type: 'uniform', minBindingSize: 16 } };   // (where a view starts: dxbc2wgsl.js viewsAnywhere)
+  if (b.kind === 'asked') return { binding, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 16 } };   // (the groups an indirect dispatch was asked for: wide.js)
   if (b.kind === 'places') return { binding, buffer: { type: 'uniform', minBindingSize: 16 * /^array<vec4<u32>, (\d+)>$/.exec(type)[1] } };   // (where the views of typed buffers begin: dxbc2wgsl.js PLACES)
   if (b.kind === 'uav' || b.kind === 'uavsize') {
     if (type === 'vec4<u32>') return { binding, buffer: { type: 'uniform', minBindingSize: 16 } };   // (a texture's size: dxbc2wgsl.js texelWords)
@@ -109,7 +110,7 @@ export function groupsOf(stages, max, maxStored = 0, compute = false) {
     const key = `${b.group}/${b.binding}`, asStored = b.kind === 'cbv' && !!stages[s].stored?.has(b.binding), e = entryOf(b, stages[s].types?.[key] ?? '', !!stages[s].through?.has(key), asStored); if (!e) return null;
     e.visibility = compute ? COMPUTE : s ? FRAGMENT : VERTEX; if (e.sampler?.type === 'filtering' && nearest.has(key)) e.sampler.type = 'non-filtering';
     const list = groups[b.group] ??= [], had = list.find((x) => x.binding === e.binding);
-    if (!had) { list.push(e); if (asStored) stored++; else if (b.kind === 'cbv') constants++; continue; }
+    if (!had) { list.push(e); if (asStored) stored++; else if (b.kind === 'cbv' || b.kind === 'asked') constants++; continue; }
     // (both stages read it: the larger size, and filtered when one of them filters)
     had.visibility |= e.visibility;
     if (had.buffer?.hasDynamicOffset && e.buffer?.hasDynamicOffset && had.buffer.type === e.buffer.type) had.buffer.minBindingSize = Math.max(had.buffer.minBindingSize, e.buffer.minBindingSize);
