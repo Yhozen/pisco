@@ -17,9 +17,10 @@ export function countingDevice({ noted = false } = {}) {
     if (Array.isArray(v)) return '[' + v.map((x) => val(x, d + 1)).join(',') + ']';
     return '{' + Object.keys(v).sort().map((k) => k + ':' + val(v[k], d + 1)).join(',') + '}';
   };
-  // (the bytes of writeBuffer's and copyBufferToBuffer's calls: a size is the last argument, or the array's whole length)
-  const bytes = {}, size = (name, a) => name === 'writeBuffer' ? (a[4] === undefined ? a[2].byteLength - (a[3] ?? 0) * (a[2].BYTES_PER_ELEMENT ?? 1) : a[4] * (a[2].BYTES_PER_ELEMENT ?? 1)) : name === 'copyBufferToBuffer' ? (typeof a[1] === 'number' ? a[4] : a[2]) ?? 0 : 0;
+  // (the bytes of what is written and copied: of an array by its elements; a texture's by the data given; a buffer made mapped, whole)
+  const bytes = {}, size = (name, a) => name === 'writeBuffer' ? (a[4] === undefined ? a[2].byteLength - (a[3] ?? 0) * (a[2].BYTES_PER_ELEMENT ?? 1) : a[4] * (a[2].BYTES_PER_ELEMENT ?? 1)) : name === 'copyBufferToBuffer' ? (typeof a[1] === 'number' ? a[4] : a[2]) ?? a[0].size : name === 'writeTexture' ? a[1].byteLength : name === 'createBuffer' && a[0].mappedAtCreation ? a[0].size : 0;
   const count = (name, args) => { calls.set(name, (calls.get(name) || 0) + 1); const n = size(name, args); if (n) bytes[name] = (bytes[name] ?? 0) + n; if (noted) { trace.n++; mix(name + '(' + args.map((a) => val(a)).join(',') + ')'); } };
+  const also = (name) => { calls.set(name, (calls.get(name) || 0) + 1); };   // (not in the hash: when a buffer is mapped again is the GPU's time)
   const named = (o) => { if (noted) ids.set(o, nextId++); return o; };
   const methods = new Map();
   const method = (p) => (...a) => {
@@ -45,11 +46,11 @@ export function countingDevice({ noted = false } = {}) {
     maxComputeWorkgroupSizeX: 1024, maxComputeWorkgroupSizeY: 1024, maxComputeWorkgroupSizeZ: 64, maxComputeInvocationsPerWorkgroup: 1024,
     maxComputeWorkgroupsPerDimension: 65535, maxComputeWorkgroupStorageSize: 32768, maxInterStageShaderVariables: 28, maxColorAttachmentBytesPerSample: 128,
     maxDynamicUniformBuffersPerPipelineLayout: 8, maxDynamicStorageBuffersPerPipelineLayout: 4, maxBindingsPerBindGroup: 1000, maxBindGroupsPlusVertexBuffers: 24 }, { get: (t, p) => p in t ? t[p] : 1 << 20 });
-  const queue = object({});
+  const queue = object({ writeBuffers: undefined });   // (the native host's own, native.mjs: a browser has none, and without it the back end goes the page's way)
   const device = object({ limits, queue, lost: new Promise(() => {}),
     features: new Set(['depth-clip-control', 'texture-compression-bc', 'float32-filterable', 'rg11b10ufloat-renderable', 'bgra8unorm-storage', 'indirect-first-instance', 'shader-f16', 'depth32float-stencil8', 'dual-source-blending', 'clip-distances', 'float32-blendable']),
     adapterInfo: { vendor: 'counting', architecture: '', description: 'tests/drawcost/device.mjs' },
-    createBuffer: (d) => (count('createBuffer', [d]), object({ size: d.size, usage: d.usage, mapState: 'unmapped', getMappedRange: () => new ArrayBuffer(d.size), mapAsync: () => Promise.resolve(), unmap() {}, destroy() {} })),
+    createBuffer: (d) => (count('createBuffer', [d]), object({ size: d.size, usage: d.usage, mapState: 'unmapped', getMappedRange: () => (also('getMappedRange'), new ArrayBuffer(d.size)), mapAsync: () => (also('mapAsync'), Promise.resolve()), unmap: () => also('unmap'), destroy: () => also('destroy') })),
     createTexture: (d) => {
       count('createTexture', [d]); const s = Array.isArray(d.size) ? d.size : [d.size.width, d.size.height ?? 1, d.size.depthOrArrayLayers ?? 1];
       return object({ width: s[0], height: s[1] ?? 1, depthOrArrayLayers: s[2] ?? 1, format: d.format, mipLevelCount: d.mipLevelCount ?? 1, sampleCount: d.sampleCount ?? 1, dimension: d.dimension ?? '2d', usage: d.usage, createView: (v) => (count('createView', [v]), object({})), destroy() {} });

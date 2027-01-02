@@ -4,9 +4,9 @@
 // the back end's own work, its first frames with the code not yet compiled), the draws, the bindings found as a draw
 // before found them (again) and those worked out, the calls the device was asked, and with --noted the hash of all of
 // them (the first round's).
-import fs from 'node:fs'; import path from 'node:path'; import { pathToFileURL } from 'node:url';
+import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath, pathToFileURL } from 'node:url';
 import { countingDevice, pageGlobals } from './device.mjs';
-const args = process.argv.slice(2), of = args.includes('--web') ? args.splice(args.indexOf('--web'), 2)[1] : new URL('../../web', import.meta.url).pathname, from = (f) => import(pathToFileURL(path.resolve(of, f)).href);
+const args = process.argv.slice(2), of = args.includes('--web') ? args.splice(args.indexOf('--web'), 2)[1] : fileURLToPath(new URL('../../web', import.meta.url)), from = (f) => import(pathToFileURL(path.resolve(of, f)).href);
 const { startBackend } = await from('gpu/backend.js'), { replay, replayMemory } = await from('gpu/replay.js');
 const dir = args.find((a) => !a.startsWith('--') && !/^\d+$/.test(a));
 const rounds = +(args[args.indexOf('--rounds') + 1] || 1) || 1, noted = args.includes('--noted');

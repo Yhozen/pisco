@@ -10,8 +10,8 @@
 #             that is to change none of its calls is checked on one capture: node tests/drawcost/replay.mjs
 #             out/drawcost/record --noted before it and after it
 #   frozen    the same capture drawn by the back end of an older commit, whose name is in tests/drawcost/frozen, and by this
-#             tree's, in turn: as many draws, nothing asked of the device more often, no more bytes, and not 1.3 times as long a
-#             frame (tests/drawcost/against.mjs)
+#             tree's, in turn: as many draws, nothing asked of the device more often, no more bytes, not 1.3 times as long a frame, with
+#             some room for what is a matter of time (tests/drawcost/against.mjs)
 # And the back end's time a frame and a draw, the median of the last 20 frames of three rounds, with how many of the
 # bindings were found as a draw before found them (not checked: a machine's load moves the times).
 # Environment: MINGW (see fixtures/d3d11-many/build.sh), JOBS (compiles, default 2).
