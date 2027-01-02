@@ -517,6 +517,14 @@ platform call, the host's `memcpy` and the JIT's mix.
 
 ## How to measure
 
+**The page's drawing, against a frozen version.** `tests/run.sh drawcost` draws the frames of three captures with this tree's back end and with that of the commit in
+`tests/drawcost/frozen`, in turn. It fails when a draw is lost, when the device is asked for anything more often or given more bytes, or when a frame takes more than 1.3 times as long. It needs no graphics card, so CI runs it. It fails when each upload is copied twice, and when each
+draw sets its pipeline twice. What only costs V8 time is seen from 1.3 times on: what slowed Metro Exodus by a sixth (`Array.fill` a draw) is not. A change that has to ask for more says why and moves the commit.
+
+**A game in Chrome, two versions in turn.** `node tools/perf/page-ab.mjs <game.json> <ref> [<ref>]`, on the machine with the game and the card: each version's page
+code with the same built game, one run after the other, a browser profile for each. The file says how the game is brought to the place that is measured, and stays on that
+machine. Draws a frame are compared first: two versions that draw unlike amounts are not compared in speed.
+
 ```sh
 tests/run.sh loops bench                       # the fixtures: right first
 BASE=windows-x64 tools/build-app.sh <exe> out/<app>      # its log says how many loops count their rounds
@@ -530,3 +538,7 @@ tools/perf/ab.sh origin/main nd tag            # and the games (fetched by pisco
 
 A machine that is building something gives timings that are wrong by half: wait for it, or count CPU time (the
 games' rows in `ab.sh` are CPU time for that reason).
+
+**What was looked at and left** (2027-01-02, an audit of the two weeks before). The store of translated shaders is emptied when either translator changes: the one for Direct3D 12 uses 20 parts of
+the other, so that is right, and for Direct3D 11 it costs 1.9 s of translation once (2,753 shaders). Upload memory may be 64 parts of 2 MiB: Metro used 9, Gothic on Direct3D 12 up to
+51. Compute shaders' modules let go and made again: 553 in a minute of Metro, as many as in December.
