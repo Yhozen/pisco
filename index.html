@@ -16,6 +16,10 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Metro Exodus is a sixth faster in Chrome <span class="d">2027-01-02</span><span class="tag">PR #724</span></h3>
+<p>Metro Exodus with Direct3D 12 makes 69 frames a second in the first half minute of its first level, where it made 59 (Chrome, RTX 5080 Laptop). A change for Gothic 1 Remake had made it
+slower on 2026-12-30: one line, run for each draw, that V8 is slow at. Direct3D 11 and Gothic itself are as fast as before.</p>
+
 <h3>No large dispatch is lost in a browser <span class="d">2027-01-02</span><span class="tag">PR #723</span></h3>
 <p>A Direct3D 12 game can ask its graphics card for more than 65,535 groups of work at once, and a browser then does none of it and says nothing. Since 2027-01-01 the page
 split such work, but to save time it looked at a shader's first 32 dispatches and then at one in 256. A large one that came later could be lost, and with it light or
