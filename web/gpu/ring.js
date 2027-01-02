@@ -50,6 +50,8 @@ export class Ring {
     p.then(done, (e) => { done(); throw e; });   // (the app does not wait for ever)
   }
   // (far: the bytes of all records before it. It does not begin again at 4 GiB as a place does, so it can be kept for as long as one likes)
+  // published(): the same of all records the app has published
+  published() { return this.far + ((this.word(GPU.H_HEAD) - this.at) >>> 0); }
   // The reader is at the record at `tail`. What the last look ahead ended at goes with it: a place is 32 bits, and one
   // left behind is a place between the reader and the writer again 4 GiB of the ring later, in the middle of a record
   here(tail) { this.far += (tail - this.at) >>> 0; this.at = tail; this.sent = tail; if (((this.looked - tail) | 0) < 0) this.looked = tail; }

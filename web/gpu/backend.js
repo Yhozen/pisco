@@ -234,7 +234,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   }
   // what is sent of buffers in guest memory, and the account of all that is sent (sent.js); copies: what was sent of
   // large buffers compared page by page
-  const place = { head: () => ring.far + ((ring.word(GPU.H_HEAD) - ring.at) >>> 0), at: () => ring.far };
+  const place = { head: () => ring.published(), at: () => ring.far };
   const book = sentBook({ memory, wide, g, log, verify, place, write: (r, off, buf, from, n) => writeFrom(r.gpu, off, buf, from, n) }), copies = book.copies;
   // The device is lost (GPU_H_LOST): the app is told before anything it waits for moves on. gone(): something failed, is
   // that why? A promise that fails may do so a little before the device says that it is lost: 1 s is given it, once

@@ -95,8 +95,8 @@ for (const [how, place] of [['as it is', (s) => ({ head: () => s.head, at: () =>
 // reported GiBs of records later. (As 32-bit places, a look 2 GiB back seemed ahead, and each write since was taken for seen: Gothic 1
 // Remake's fog had another pass's constants, a yellow screen and a hung GPU.) The places are the ring's own (Ring.here), which wrap
 for (const gib of [0.5, 1.9, 2.1, 3.9, 4.1, 6.5]) {
-  const ring = Object.assign(Object.create(Ring.prototype), { at: 2 ** 32 - 5000, far: 0, sent: 0, looked: 2 ** 32 - 5000 }); let head = ring.at;
-  const book = sentBook({ memory, wide: false, g, log: () => {}, place: { head: () => ring.far + ((head - ring.at) >>> 0), at: () => ring.far }, write: (r, off, buf, at, n) => { r.gpu.set(new Uint8Array(buf, at, n), off); } });
+  const ring = Object.assign(Object.create(Ring.prototype), { at: 2 ** 32 - 5000, far: 0, sent: 0, looked: 2 ** 32 - 5000, word: () => head }); let head = ring.at;
+  const book = sentBook({ memory, wide: false, g, log: () => {}, place: { head: () => ring.published(), at: () => ring.far }, write: (r, off, buf, at, n) => { r.gpu.set(new Uint8Array(buf, at, n), off); } });
   const size = 1 << 20, r = { id: 1, dim: 0, size, backing: 1 << 20, flags: REPORTED, gpu: new Uint8Array(size) }, mem = new Uint8Array(memory.buffer, r.backing, size); mem.fill(1); book.created(r);
   const pass = (n) => { head = (head + n) >>> 0; ring.here(head); };
   book.reported(r, 0, size); book.upload(r, 0, size); pass(4096);
