@@ -54,8 +54,9 @@ installed folder; what GOG Galaxy installs has no `__redist`, and so not Microso
 Core Ultra 9 290HX Plus with 14 jobs: 90 seconds to unpack 7,564 files, 2 minutes to lift and 9 for the C; 11.5 GB of image, about 13.7 GB of cache while it ran. The library `opengl32` is named since
 then: the exe imports it, for a renderer of the engine's that is not used, and since 64-bit programs have that library (2026-12-30) the build was refused without it.
 
-That image was opened with `pisco open` in Chrome 161 on the RTX 5080 Laptop (2027-01-02, 1920x1080), a first visit with each Direct3D: the menu, a new game, its two pages of text and the first
-talk in the camp, with no WebGPU error and no draw left out. Filmed during the talk, one run each: 33.8 pictures a second with Direct3D 11, 22.5 with 12. Direct3D 11 first showed a yellow
+That image was opened with `pisco open` in Chrome 161 on the RTX 5080 Laptop (2027-01-02, asked for 1920x1080; the recipe's is 1280x720), a first visit in an empty profile with each
+Direct3D: the menu, a new game, its two pages of text and the first talk in the camp, with no WebGPU error and no draw left out. Filmed for 40 s in the talk, one run each: on the first visit 22.5 pictures a second with
+Direct3D 12 and 14.9 with 11, whose film begins while the camp's shaders are still made; on a later visit 33.8 with 11, in a quieter moment of the same talk. Direct3D 11 first showed a yellow
 screen there, which was the page's fault and not the recipe's ([changelog](../changelog/2027-01-02-5-long-plays-keep-their-constants.md)).
 
 Before that the recipe held the digest of the two folders `Engine` and `G1R` and the set-up of the runtime, 7,404 files and 10,906,052,985 bytes (2026-12-29). Built from that whole folder, the image is 11.4 GB, its module is the same to the byte as the day before, and the
