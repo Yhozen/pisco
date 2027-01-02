@@ -99,7 +99,8 @@ const setBlocks = (r, s, t, v) => {
 // g: the guest's memory (ring.js); write(r, offset, buffer, at, n): n bytes at `at` of an ArrayBuffer (the guest's, or the
 // copies') to the GPU (none: only counted). (No view of the bytes: at 1,350 writes a frame the views were garbage)
 // place: where the ring is, { head(): the place up to which the app has published records, at(): that of the record being
-// run } (none: no compare counts for a report, `saw`)
+// run } (none: no compare counts for a report, `saw`). Bytes since the start, not the ring's 32-bit places: a buffer may be compared once and
+// written for hours after, and 2 GiB of records later a place of then would seem ahead
 export function sentBook({ memory, wide, g, log, write = null, verify = false, place = null }) {
   const copies = shadows(memory, wide, log);
   let submits = 0;   // GPU_R_SUBMIT records seen (`changed`)
@@ -136,7 +137,7 @@ export function sentBook({ memory, wide, g, log, write = null, verify = false, p
   // published before the first of them is run). Not once a list has waited for a fence that the CPU signals (`waited`): the
   // app may write what such a list reads until it signals.
   let waits = 0;
-  const seen = (r) => !!place && r.seenV > r.seenU && r.seenWaits === waits && ((r.seenAt - place.at()) | 0) > 0 && !r.gpuWrote && !r.held?.length;
+  const seen = (r) => !!place && r.seenV > r.seenU && r.seenWaits === waits && r.seenAt > place.at() && !r.gpuWrote && !r.held?.length;
   const saw = (r, u, v, head) => {
     if (!place) return;
     // (beside or over a range seen before and still good: both, as of the older look)
