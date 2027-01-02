@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# (spike) against arch/wasm of unkernel's kernel tree, after patches 0001-0018
+
+diff --git a/arch/wasm/kernel/traps.c b/arch/wasm/kernel/traps.c
+index 06fdc1fcb..0ab1f55da 100644
+--- a/arch/wasm/kernel/traps.c
++++ b/arch/wasm/kernel/traps.c
+@@ -292,7 +292,8 @@ static void x86_do_syscall(struct pt_regs *regs, u64 kind)
+ 	long nr;
+ 
+ 	/* an i386 task's int 0x80 (x86_32.c); SYSENTER, or int 0x80 from 64-bit code: none */
+-	if (r->is_compat && kind == KW_SYSCALL_INT80 && test_thread_flag(TIF_X86_32)) {
++	/* a 64-bit task may set its 32-bit TLS entries by int 0x80 (243), as Wine does before it enters 32-bit code */
++	if (kind == KW_SYSCALL_INT80 && (test_thread_flag(TIF_X86_32) ? r->is_compat : (s32)r->gpr[X64_RAX] == 243)) {
+ 		i386_do_syscall(regs);
+ 		return;
+ 	}
+diff --git a/arch/wasm/kernel/x86_signal.c b/arch/wasm/kernel/x86_signal.c
+index 505b95d3b..cc63d52b9 100644
+--- a/arch/wasm/kernel/x86_signal.c
++++ b/arch/wasm/kernel/x86_signal.c
+@@ -238,7 +238,9 @@ SYSCALL_DEFINE0(x86_rt_sigreturn)
+ 	regs->x86.gpr[X64_RSP] = sc.sp;
+ 	regs->x86.rip = sc.ip;
+ 	regs->x86.rflags = (regs->x86.rflags & ~X86_FIX_EFLAGS) | (sc.flags & X86_FIX_EFLAGS);
+-	regs->x86.cs = __USER_CS;
++	/* back into 32-bit code when the handler says so (a 64-bit task that switched modes) */
++	regs->x86.cs = sc.cs == __USER32_CS ? __USER32_CS : __USER_CS;
++	regs->x86.is_compat = sc.cs == __USER32_CS;
+ 	regs->x86.ss = __USER_DS;
+ 	if (kw_reload_segment_caches(&regs->x86, 0x0f))
+ 		goto badframe;
+@@ -259,7 +261,7 @@ static void x86_handle_signal(struct ksignal *ksig, struct pt_regs *regs)
+ 
+ 	rseq_signal_deliver(ksig, regs);
+ 	/* no ia32 signal frames: a handler in an i386 task (x86_32.c) becomes SIGSEGV */
+-	ret = regs->x86.is_compat ? -EFAULT : setup_rt_frame_64(ksig, oldset, regs);
++	ret = regs->x86.is_compat && test_thread_flag(TIF_X86_32) ? -EFAULT : setup_rt_frame_64(ksig, oldset, regs);
+ 
+ 	signal_setup_done(ret, ksig, test_thread_flag(TIF_SINGLESTEP));
+ }

@@ -1,0 +1,53 @@
+# Wine on the in-browser Linux (a spike, not for main)
+
+Question: can Rockstar's launcher run under Wine on the Linux of this folder (unkernel + kwemu), so that a Windows
+program's ownership check is answered by the real launcher, and what would lifting the game's own code add?
+Measured 2027-01-01 in Node 24 on WSL2 (the browser page was not tried). Nothing of any game or launcher is here.
+
+## Worked
+
+- `probe.c`: what Wine needs (signals, fixed and high mappings, fd passing, fork, epoll, 32-bit mode). On the kernel of
+  patches 0001-0018 all pass except `set_thread_area` by `int $0x80` from 64-bit code (-ENOSYS) and with it the switch to
+  32-bit code. `kernel-int80-compat-signals.diff` allows that call, delivers signals taken in 32-bit code and returns
+  there from the handler. With it every line passes. (The signal part has no test of its own.)
+- Alpine's unmodified Wine 11 (new WoW64) then runs a 64-bit and a 32-bit Windows program: 8 s for the first, under 1 s after.
+- Rockstar Games Launcher (a copy of an installed one, not signed in, no network) starts with its service and crash
+  handler and shows "Connecting to Rockstar Games Services", as the same tree does on the real kernel. The window
+  appears about 1.5 to 2 minutes after boot (screenshots every 15 s), the same before and after the float patch.
+- Rockstar's installer draws its language page on the real kernel; Continue did not respond to synthetic clicks. Not taken
+  further (the next page is likely the licence).
+
+## How
+
+An ext4 image labelled `kwroot` made from Alpine packages (`../desktop/apks.py` with `wine xvfb xwd`), with a Wine
+prefix made beforehand on the host in a user-namespace chroot, booted by unkernel's CLI with
+`--disk wine.ext4 --append "console=hvc0 root=/dev/wda rw init=/bin/sh" --mem 3072 --no-net`. Screenshots are `xwd` of
+Xvfb's root window. Building unkernel with wasi-sdk 34's clang needs `CLANG_NO_DEFAULT_CONFIG=1` and gcc for its wasm-ld.
+
+## Speed
+
+A 32-bit program (`bench.c`), per frame of 4096 float entities and a 4 KiB hash:
+
+| | microseconds |
+|---|---|
+| Wine on the real kernel | 5.8 |
+| lifted by pisco | 8.5 |
+| lifted, with a 4096-entry TLB looked up at every access | 32 |
+| emulated by kwemu, before the patch below | 2,350 |
+
+The integer half alone was 3.8 times native emulated; the float half about 800 times, because kwemu's JIT compiled only
+scalar add/sub/mul/div and moves. `insn.c` times one instruction at a time. `kwemu-sse-jit.diff` compiles packed
+add/sub/mul/div, min, max, sqrt, shufps, cmpps and cvtdq2ps: `addps` 92 -> 1.6 ns, the float half 2.2 times faster.
+`corr.c`: 23 forms over zeros, infinities, NaNs and large values give the real CPU's results (NaN bits not compared;
+rounding modes and MXCSR flags are not kept by the new forms). Still slow: unpcklps, movlhps, comiss/ucomiss, cvt* to and
+from integers and doubles (~50 ns each) and x87 (~120 ns).
+
+## Lifting the game inside this machine
+
+Lifted code reads memory directly; a program in kwemu sees it through a software MMU. A lifted module called by the
+emulator would have to look each address up (the third row: 3.7 times lifted code, still far below emulation). Not built.
+
+## Not tried
+
+Network, sign-in, the Steam client (a Steam copy of the game needs it), graphics for a game (no Direct3D 9 path to the
+browser's GPU here), the browser page, running the game itself under this Wine.
