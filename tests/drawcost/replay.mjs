@@ -11,6 +11,11 @@ const { startBackend } = await from('gpu/backend.js'), { replay, replayMemory } 
 const dir = args.find((a) => !a.startsWith('--') && !/^\d+$/.test(a));
 const rounds = +(args[args.indexOf('--rounds') + 1] || 1) || 1, noted = args.includes('--noted');
 pageGlobals();
+// (a wait of a few ms, as joined.js's before it sends what it holds, ends with the frame: two runs then ask for the same in the same order)
+const short = new Map(), { setTimeout: later, clearTimeout: never } = globalThis; let shorts = 0;
+globalThis.setTimeout = (f, ms = 0, ...a) => { if (ms > 16) return later(f, ms, ...a); const id = `short ${++shorts}`; short.set(id, () => f(...a)); return id; };
+globalThis.clearTimeout = (id) => (short.delete(id) ? undefined : never(id));
+const due = () => { for (const [id, f] of [...short]) { short.delete(id); f(); } };
 const meta = JSON.parse(fs.readFileSync(path.join(dir, 'capture.json'), 'utf8')), file = fs.readFileSync(path.join(dir, 'gpu.cap'));
 const data = new Uint8Array(file.buffer, file.byteOffset, file.byteLength);
 const out = { frames: [], draws: 0, again: 0, worked: 0, errors: 0 };
@@ -20,8 +25,8 @@ for (let r = 0; r < rounds; r++) {
   const s = await startBackend({ memory, ring, wide: meta.wide, device: d.device, canvas: d.canvas(), dir: dir + '/', log: () => {},
     fetchFile: async () => new Response('', { status: 404 }) });
   let t = 0;
-  await replay({ memory, ring, data, onWindow: async () => { t = performance.now(); }, onPresent: async (inWindow) => { if (inWindow) { out.frames.push(+(performance.now() - t).toFixed(2)); t = performance.now(); } } });
-  await s.settled?.();
+  await replay({ memory, ring, data, onWindow: async () => { t = performance.now(); }, onPresent: async (inWindow) => { due(); if (inWindow) { out.frames.push(+(performance.now() - t).toFixed(2)); t = performance.now(); } } });
+  due(); await s.settled?.(); due();
   if (r === 0) { out.draws = s.draws; out.again = s.bindings.again; out.worked = s.bindings.worked; out.errors = s.errors?.count ?? 0; }
 }
 out.calls = Object.fromEntries(calls); out.bytes = bytes; if (noted) { out.hash = trace.hash.toString(16); out.noted = trace.n; }

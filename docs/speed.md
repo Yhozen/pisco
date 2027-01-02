@@ -518,8 +518,7 @@ platform call, the host's `memcpy` and the JIT's mix.
 ## How to measure
 
 **The page's drawing, against a frozen version.** `tests/run.sh drawcost` draws the frames of three captures with this tree's back end and with that of the commit in
-`tests/drawcost/frozen`, in turn. It fails when a draw is lost, when the device is asked for anything more often or given more bytes (of uploads and submits, whose number
-is a matter of time, 2 in 100 more are let pass), or when a frame takes more than 1.3 times as long. It needs no graphics card, so CI runs it. It fails when each upload is copied twice, and when each
+`tests/drawcost/frozen`, in turn. It fails when a draw is lost, when the device is asked for anything more often or given more bytes, or when a frame takes more than 1.3 times as long. It needs no graphics card, so CI runs it. It fails when each upload is copied twice, and when each
 draw sets its pipeline twice. What only costs V8 time is seen from 1.3 times on: what slowed Metro Exodus by a sixth (`Array.fill` a draw) is not. A change that has to ask for more says why and moves the commit.
 
 **A game in Chrome, two versions in turn.** `node tools/perf/page-ab.mjs <game.json> <ref> [<ref>]`, on the machine with the game and the card: each version's page

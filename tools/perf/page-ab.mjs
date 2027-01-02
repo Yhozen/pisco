@@ -34,7 +34,7 @@ const middle = (l) => { const s = [...l].sort((a, b) => a - b), k = s.length >> 
 // (the run that is open: ended too when this is, by Ctrl-C or by who started it. The runner ends its browser by itself when it is asked to stop)
 let open = null; for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, async () => { if (open) { open.kill('SIGINT'); await new Promise((r) => { open.on('exit', r); setTimeout(r, 20000); }); } process.exit(130); });
 async function run(v, name) {
-  const app = game.app.map(home).map((x) => (fs.existsSync(x) ? path.resolve(x) : x)), log = path.join(out, `${name}.log`), stem = path.basename(file, '.json');
+  const app = game.app.map(home).map((x, i, l) => (i < (l[0].endsWith('.wasm') ? 2 : 1) ? path.resolve(x) : x)), log = path.join(out, `${name}.log`), stem = path.basename(file, '.json');
   if (app[0].endsWith('.wasm')) { fs.mkdirSync(path.join(v.at, 'out'), { recursive: true }); link(path.dirname(path.resolve(app[0])), path.join(v.at, 'out', `ab-${stem}`)); app[0] = `out/ab-${stem}/${path.basename(app[0])}`; }
   const env = Object.fromEntries(Object.entries(game.env ?? {}).map(([k, x]) => [k, home(String(x))])), fd = fs.openSync(log, 'w');
   const p = spawn('node', ['tools/run-chrome.mjs', ...app], { cwd: v.at, detached: true, stdio: ['ignore', fd, fd], env: { ...process.env, GPU: 'host', STEER: '1', TIMEOUT: '1800', CHROME_PROFILE: path.join(out, `profile-${stem}-${v.id}`), PORT: '8541', ...env } });
