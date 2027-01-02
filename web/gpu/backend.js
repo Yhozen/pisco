@@ -2635,7 +2635,8 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
         const set = recall(plan.q, bp); if (set !== null) return set.out;
         texN = 0; ownRead = false; if (texelUse.length) texelUse = []; lack = 'a binding is missing';
       }
-      const got = plan.got === null || plan.shared ? plan.got = new Array(list.length).fill(null) : plan.got, items = plan.items; plan.shared = false; gotChanged = setOff_ = false; copiesMade.length = 0; items.fill(undefined);
+      const got = plan.got === null || plan.shared ? plan.got = new Array(list.length).fill(null) : plan.got, items = plan.items; plan.shared = false; gotChanged = setOff_ = false; copiesMade.length = 0;
+      for (let k = 0; k < items.length; k++) items[k] = undefined;   // (not fill: a slow call for each draw in V8: 1.4 ms a frame in Metro Exodus)
       for (let k = 0; k < list.length; k++) {
         const w = at ? at[k] : null, m = memo[k]; texAt = k;
         // root constants: their values' slot (no more to work out, and nothing to keep: they change draw to draw)

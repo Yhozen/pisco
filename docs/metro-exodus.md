@@ -157,6 +157,11 @@ more. The record has both now, with the first tunnel's, walked and with the torc
 videos and the menu are shown. 6 are left for the flight. In the tunnel, 73 frames a second were
 counted over 5 s of walking (one run; 140 in the next 5 s, which end at a wall that fills the view).
 
+**2027-01-02: a slow fill for each draw.** Since 2026-12-30 (#663, sets of descriptors remembered) the page cleared a small list with `fill` for each draw whose set is
+not one it remembers, and V8 makes a slow call of that. The first 30 seconds of the level, Direct3D 12, in turn: 68.3 and 69.6 frames a second with a loop in its place, 60.1 and
+58.6 before, and 63.8 and 63.4 with the page before #663. The page's work for a draw's bindings went from 2.1 to 0.7 ms a frame. Direct3D 11, one run each: 49.1, and 48.5
+before. Gothic 1 Remake, one each: 20.3, and 20.4 before.
+
 Rows without that note are of a build that leaves out the menu's check of the speed, as in a second start (above). The check lowers the
 quality where the menu makes fewer than 60 frames a second. It makes 89 to 100 now, and the third row's draws are those of the first two: the
 quality stays as it was. The game itself, on Windows, showed 134 frames a second in the same minute with Direct3D 12 (counted from the
