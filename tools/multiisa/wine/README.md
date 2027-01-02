@@ -17,6 +17,18 @@ Measured 2027-01-01 in Node 24 on WSL2 (the browser page was not tried). Nothing
 - Rockstar's installer draws its language page on the real kernel; Continue did not respond to synthetic clicks. Not taken
   further (the next page is likely the licence).
 
+- HTTPS from a 64-bit and a 32-bit Windows program (`https.c`, WinHTTP to example.com) works with `gnutls` and
+  `ca-certificates` in the image and the CLI's default network: 200 in 1 to 2 s.
+- **In a browser tab** (headless Chrome 159, `browser-main.js`, `browser-serve.mjs`: the web SDK, the disk read by HTTP
+  ranges, 3 GiB guest) the launcher shows the same window within 2 minutes. There the bundled initramfs starts its own
+  shell, so the page mounts an overlay over the disk and chroots into it; screenshots come back over the console.
+
+## Graphics (read from the emulator's source, not run)
+
+DXVK cannot start on unkernel's Vulkan (1.2 subset, no geometry shaders; D3D9 DXVK asks for them), and there is no
+x86-64 ICD. Wine's own Direct3D 9 on virgl GL (2.1 on WebGL2) could plausibly draw a test program; whether shader model 3
+and DXT textures work there is unknown. First experiment: x86-64 Mesa on the wasm renderer, then a small D3D9 sample.
+
 ## How
 
 An ext4 image labelled `kwroot` made from Alpine packages (`../desktop/apks.py` with `wine xvfb xwd`), with a Wine
@@ -49,5 +61,5 @@ emulator would have to look each address up (the third row: 3.7 times lifted cod
 
 ## Not tried
 
-Network, sign-in, the Steam client (a Steam copy of the game needs it), graphics for a game (no Direct3D 9 path to the
-browser's GPU here), the browser page, running the game itself under this Wine.
+The launcher with a network, sign-in, the Steam client (a Steam copy of the game needs it), graphics for a game (no Direct3D 9 path to the
+browser's GPU here), running the game itself under this Wine.
