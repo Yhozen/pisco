@@ -1,0 +1,11 @@
+groups: run
+groups: gpu 96 of 96 dispatches of 100 groups as the first, 800 threads, sum 0051aa40
+groups: gpu 130000 x 1 x 1: 1040000 threads, sum cc595100, 0 of another group, the last group 129999 0 0
+groups: gpu 100 x 1 x 1: 800 threads, sum 0051aa40, 0 of another group, the last group 99 0 0
+groups: gpu 313456 x 1 x 1: 2507648 threads, sum 20ac2300, 0 of another group, the last group 313455 0 0
+groups: gpu 65535 x 1 x 1: 524280 threads, sum 0b6ff2a0, 0 of another group, the last group 65534 0 0
+groups: gpu 65536 x 1 x 1: 524288 threads, sum 0f500000, 0 of another group, the last group 65535 0 0
+groups: gpu 300 x 3 x 2: 14400 threads, sum 2e3e1920, 0 of another group, the last group 299 2 1
+groups: gpu 0 x 5 x 5: 0 threads, sum 00000000, 0 of another group, the last group 0 0 0
+groups: gpu 2 x 40000 x 1: 640000 threads, sum 0cbf9400, 0 of another group, the last group 1 39999 0
+groups: gpu 7 x 1 x 1: 56 threads, sum 0000ca20, 0 of another group, the last group 6 0 0

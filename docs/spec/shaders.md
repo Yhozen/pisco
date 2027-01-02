@@ -671,9 +671,10 @@ DXIL is translated once for both hosts: dxil-spirv makes SPIR-V, `web/gpu/dxil-p
   it, and one that also asks whether the texel is nearer already is answered 0, so it always stores. Any other use, or a device without the feature, refuses the shader,
   by name in the log. Without the feature the app is not told that it has 64-bit atomics on textures.
 - **A texture with atomics** is kept in a buffer of words while shaders write it, and is copied back before it is next used as a texture.
-- **An indirect dispatch of more than 65,535 groups a side** is left out by a browser without an error. One of `n` by 1 by 1 is answered; more in y or z is still left out, unsaid. A shader asked for so many runs as rows of 32,768 groups or more,
-  and works out each group's and thread's number as in the one long row; groups past the last return at once. Only a shader that asks how many groups there are
-  cannot, and the log names it when it is asked for too many.
+- **An indirect dispatch of more than 65,535 groups a side** is left out by a browser without an error. Every one is looked at on the GPU before it runs (`web/gpu/wide.js`), and folded where it is too large: into
+  rows of at most 65,535 groups. A uniform tells the shader what the app asked for, and it works out each group's and thread's number from that; groups past the last return at once, and a shader that asks how many
+  groups there are is told the app's number. This holds for x, y and z, up to 4,200,000,000 groups in all. A shader that has all its 12 uniform buffers already has no room for that one: it is not folded, and the log
+  names it. An app's own (direct) dispatch of so many is refused with a WebGPU error, as before.
 - **More storage buffers than a stage has** (16): of those that are only read, the ones the shader reads in the fewest places are read through textures.
 
 ## Barriers

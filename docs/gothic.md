@@ -386,10 +386,11 @@ first view of "Gothic" is 2.7 % from the real one in some runs and 11 % in other
 
 - **Nanite's 64-bit atomic** is WebGPU's `atomic-vec2u-min-max`, on a buffer. Numbers of 64 bits are pairs of 32, and a texture that shaders write so
   stays in a buffer of words, copied back when it is next used as a texture.
-- **More than 65,535 groups in a row**, which a browser leaves out without a word. They are put in rows (`inRows` in `web/gpu/dxil-device.js`). Lumen's rays at
+- **More than 65,535 groups in a dispatch**, which a browser leaves out without a word. They are folded into rows (`foldGroups` in `web/gpu/dxil-device.js`, `web/gpu/wide.js`). Lumen's rays at
   "Alkimia Overdose" are 199,556 and 313,456 groups, of shaders that were not put in rows at first: the camp was dark but for its torches, 57.9 % a cell
-  from the real one. Without Nanite it was dark at "Gothic" too, for a shader asked for 132,024. All 919 compute shaders at hand can have rows now. One that asks how many groups there
-  are cannot, and is named in the log when it is asked for too many.
+  from the real one. Without Nanite it was dark at "Gothic" too, for a shader asked for 132,024. Until 2027-01-02 a shader was looked at 32 times and then at one dispatch in 256, so a large one that came
+  later could be lost: `fixtures/d3d12/groups.c` showed it, 96 small ones and then three large, all three lost. An audit found that in the code. Now every one is looked at, all those of one buffer of arguments together,
+  18 on average. It costs nothing that can be measured: 20.3 frames a second, and 20.1 without, one after the other.
 - **What of this a game's shaders need** is counted by `node tools/shader-needs.mjs <shaders folder> --used <record>`. Of the 1,723 that Gothic drew with, 304
   use the operations of a wave, 206 atomics on a texture, 85 of those the one of 64 bits, and 7 have more than 16 storage buffers.
 - **The shaders are translated in the page**, by dxil-spirv and naga as WebAssembly (`tools/build-dxil-wasm.sh`, `web/gpu/dxil-wasm.js`). On 3,329 shaders they
@@ -399,7 +400,7 @@ first view of "Gothic" is 2.7 % from the real one in some runs and 11 % in other
 **What made it faster**, from about 10 frames a second in the morning:
 
 - The page's main thread does not hold the game's WebAssembly module, which a worker compiles (`web/browser/module.js`). V8 spent 38 ms on it at each full collection.
-- No `num_workgroups` in a shader that is dispatched indirectly: 25 us each on the card with it, 2 to 6 without.
+- No `num_workgroups` in a shader that is dispatched indirectly: 25 us each on the card with it, 2 to 6 without. What it would say comes in a uniform at a dynamic offset.
 - The command buffers of a frame's 70 lists go in about 14 submits (`web/gpu/joined.js`), and 96 lists may be owed answers, not 16.
 - Sets of descriptors with a texture kept as words are found again: 5,900 bindings a frame are worked out, not 21,000.
 - A compute shader's module is let go once its pipeline is made, as a draw's was before (`KeptModules`). Chrome counts a module as 100 times its WGSL against the page's own heap.

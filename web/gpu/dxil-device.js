@@ -10,7 +10,7 @@ const SAME = /^fn _same\(v: u32\) -> u32 \{.*\}$/m, WAVES = /\b(?:subgroup|quad)
 
 export const forNaga = (code) => (code.includes('fn _same(') ? code.replace(SAME, 'fn _same(v: u32) -> u32 { return v; }').replace(/^var<workgroup> _first: u32;\n/m, '') : code);
 
-export function forBrowser(code, info, most = 16, pairs = true) {
+export function forBrowser(code, info, most = 16, pairs = true, room = { uniforms: 12, dynamic: 8 }) {
   const enables = [];
   for (const r of info.resources) if (r.texels && r.wide) {
     if (!pairs) return { code, why: 'this device has no atomics of 64 bits (atomic-vec2u-min-max)' };
@@ -18,7 +18,7 @@ export function forBrowser(code, info, most = 16, pairs = true) {
     if (!enables.length) enables.push('enable atomic_vec2u_min_max;');
   }
   if (WAVES.test(code)) { enables.push('enable subgroups;'); code = code.replace(/^diagnostic\(off, derivative_uniformity\);\n/m, (x) => `${x}diagnostic(off, subgroup_uniformity);\n`); }
-  ({ code, info } = throughTextures(code, info, most)); const long = info.spirv ? null : inRows(code); if (long) code = long; if (!info.spirv && (long || info.stage === 'compute')) info = { ...info, rows: !!long };
+  ({ code, info } = throughTextures(code, info, most)); if (!info.spirv && info.stage === 'compute') { const f = foldGroups(code, info, room); ({ code, info } = f ?? { code, info }); info = { ...info, folds: !!f }; }
   return { code: enables.length ? `${enables.join('\n')}\n${code}` : code, info };
 }
 
@@ -58,20 +58,22 @@ function asPairs(code, r) {
     .replace(new RegExp(`^fn ${n}_(max|min)\\(.*$`, 'gm'), (x, w) => `fn ${n}_${w}(p: vec3<u32>, v: vec2<u32>) { ${OPS[w]}(&${n}[${n}_at(p)], v); }`) };
 }
 
-// A dispatch of more groups in a row than WebGPU has (65,535 a side), which Direct3D 12's drivers run: Unreal Engine builds its
-// field of distances with 160,000, Lumen has 313,456 for its rays. A shader can have them in rows, {x, y, 1 + n} for y rows of x groups, where
-// the last n of them are too many (web/gpu/wide.js makes the three of what the app asked): it is given the numbers of its group and its thread as in
-// the one long row. An app's own dispatch of 32,768 groups or more by 2 or more is taken for such rows: none was met. A Vulkan shader has none: Vulkan allows
-// no more than WebGPU. null: the shader asks how many groups there are
-export const ROW_LEAST = 32768; const GROUP = '@builtin(workgroup_id) _w: vec3<u32>', COUNT = '@builtin(num_workgroups) _n: vec3<u32>';
-function inRows(code) {
-  const main = /^(@compute[^\n]*\n)fn main\((.*)\) \{\n([^]*?)^\}\n/m.exec(code), size = /@workgroup_size\((\d+), (\d+), \d+\)/.exec(main?.[1] ?? ''); if (!size || /@builtin\(num_workgroups\)/.test(main[2])) return null;
-  const named = (what) => new RegExp(`@builtin\\(${what}\\) (\\w+)`).exec(main[2])?.[1], group = named('workgroup_id'), thread = named('global_invocation_id'), w = group ?? '_w'; let vars = '', sums = '', body = main[3];
+// A dispatch of more groups than WebGPU has a side (65,535), which Direct3D 12's drivers run: Unreal Engine builds its field of distances
+// with 160,000, Lumen has 313,456 for its rays. Such a dispatch is folded, into `w` groups a row and as many rows as it takes (web/gpu/wide.js). The
+// shader is told what the app asked for, x, y, z and w, in a uniform, and works out its group's and its thread's numbers from that; the groups past
+// the last end at once. Where nothing is folded w is 0. The uniform stands beside the constant buffers, at a dynamic offset (layouts.js), so it costs a
+// dispatch no call. (Not num_workgroups: Chrome copies the arguments of each indirect dispatch whose shader asks for it, 25 us of the GPU's time in
+// Gothic 1 Remake's camp where such a dispatch took 2.) A shader that asks how many groups there are is told what the app asked too.
+// room: { uniforms, dynamic }, how many uniform buffers a stage has, and how many of them at dynamic offsets. null: no room for one more, or no such entry point
+export const ASKED = { group: 0, binding: 990 };
+function foldGroups(code, info, room) {
+  const main = /^(@compute[^\n]*\n)fn main\((.*)\) \{\n([^]*?)^\}\n/m.exec(code), size = /@workgroup_size\((\d+), (\d+), (\d+)\)/.exec(main?.[1] ?? ''); if (!size) return null;
+  if (code.split('var<uniform>').length > room.uniforms || info.resources.filter((b) => b.kind === 'cbv').length >= room.dynamic) return null;
+  const named = (what) => new RegExp(`@builtin\\(${what}\\) (\\w+)`).exec(main[2])?.[1], group = named('workgroup_id'), thread = named('global_invocation_id'), count = named('num_workgroups'), w = group ?? '_w'; let vars = '', sums = '', body = main[3];
   const own = (id, name, sum) => { if (!id) return; vars += `    var ${name} = ${id};\n`; sums += sum; body = body.replace(new RegExp(`\\b${id}\\b`, 'g'), name); };
-  own(group, '_g', ` _g = vec3<u32>(${w}.x + ${w}.y * _n.x, 0u, 0u);`); own(thread, '_t', ` _t.x += ${w}.y * _n.x * ${size[1]}u; _t.y -= ${w}.y * ${size[2]}u;`);
+  own(group, '_g', ' _g = vec3<u32>(_x, _y, _z);'); own(thread, '_t', ` _t = vec3<u32>(${thread}.x + (_x - ${w}.x) * ${size[1]}u, ${thread}.y + (_y - ${w}.y) * ${size[2]}u, ${thread}.z + (_z - ${w}.z) * ${size[3]}u);`); own(count, '_n', ' _n = _asked.xyz;');
   // (which groups are too many: by the group's number, which is one for all its threads, as a barrier may follow)
-  return code.replace(main[0], () => `${main[1]}fn main(${[main[2], ...(group ? [] : [GROUP]), COUNT].filter(Boolean).join(', ')}) {\n${vars}    if (_n.x >= ${ROW_LEAST}u && _n.y > 1u) { if (${w}.z > 0u || ${w}.x + ${w}.y * _n.x > _n.x * _n.y - _n.z) { return; }${sums} }\n${body}}\n`);
+  const fold = `    if (_asked.w > 0u) { let _i = ${w}.x + ${w}.y * _asked.w; if (_i >= _asked.x * _asked.y * _asked.z) { return; } let _q = _i / _asked.x; let _x = _i - _q * _asked.x; let _z = _q / _asked.y; let _y = _q - _z * _asked.y;${sums} }\n`;
+  return { code: code.replace(main[0], () => `@group(${ASKED.group}) @binding(${ASKED.binding}) var<uniform> _asked: vec4<u32>;\n${main[1]}fn main(${[main[2], ...(group ? [] : ['@builtin(workgroup_id) _w: vec3<u32>'])].filter(Boolean).join(', ')}) {\n${vars}${fold}${body}}\n`),
+    info: { ...info, resources: [...info.resources, { kind: 'asked', space: 0, register: 0, count: 1, resourceKind: 0, ...ASKED }] } };
 }
-// The same shader without them, for one that is never asked for so many: Chrome copies the arguments of each indirect dispatch whose
-// shader asks for its number of groups. In Gothic 1 Remake's camp such a dispatch took 25 us of the GPU's time, and 2 us without
-export const withoutRows = (code) => code.replace(new RegExp(`(?:, )?${COUNT.replace(/[()]/g, '\\$&')}\\) \\{`), ') {').replace(new RegExp(`(?:, )?${GROUP.replace(/[()]/g, '\\$&')}\\) \\{`), ') {').replace(/^    if \(_n\.x >= [^\n]*\n/m, '');
