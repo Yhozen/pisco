@@ -16,6 +16,10 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>A game played for long keeps its picture <span class="d">2027-01-02</span><span class="tag">PR #725</span></h3>
+<p>After 2 GiB of drawing commands, some 8,000 frames in Gothic 1 Remake, a Direct3D 11 or 12 game could draw with old bytes: the page took each write to some buffers for one it had already
+sent. Gothic's first camp was a yellow screen on a first visit, and the graphics card could hang. The fault came on 2026-12-29 and is gone.</p>
+
 <h3>Metro Exodus is a sixth faster in Chrome <span class="d">2027-01-02</span><span class="tag">PR #724</span></h3>
 <p>Metro Exodus with Direct3D 12 makes 69 frames a second in the first half minute of its first level, where it made 59 (Chrome, RTX 5080 Laptop). A change for Gothic 1 Remake had made it
 slower on 2026-12-30: one line, run for each draw, that V8 is slow at. Direct3D 11 and Gothic itself are as fast as before.</p>
