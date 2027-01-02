@@ -124,7 +124,7 @@ target/release/pisco build recipes/narbacular-drop --source <the installer>
 target/release/pisco open out/images/narbacular-drop
 ```
 
-`pisco build` makes the image of Gothic's demo from the installed game too, and needs about 14 GB of free disk for it.
+`pisco build` makes the image of Gothic's demo too, from GOG's offline installer (9.2 GB), and needs about 14 GB of free disk for it.
 It has not made those of the Tomb Raiders and BioShock yet: their code builds from the installed game, and their pages
 say how. They all want a real graphics card and 16 GB of memory. More:
 [building and running](docs/how-it-works.md#building-and-running), and each app's page.

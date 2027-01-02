@@ -50,8 +50,8 @@ of it one data file of 7.66 GB, and a module of 510 MB. An image holds a second 
 languages.
 
 Since 2027-01-02 the recipe reads GOG's offline installer itself: an `.exe` and three `.bin` files, 9.2 GB (1.1, build 81994), whose digests it holds. Before, it took the
-installed folder; what GOG Galaxy installs has no `__redist`, and so not Microsoft's C++ runtime. `pisco build recipes/gothic-nyras-prologue --input installer=<the .exe>` took 13 minutes on a
-Core Ultra 9 290HX Plus with 14 jobs: 90 seconds to unpack 7,564 files, 2 minutes to lift and 9 for the C; 11 GB of image, 13 GB of cache while it ran. The library `opengl32` is named since
+installed folder; what GOG Galaxy installs has no `__redist`, and so not Microsoft's C++ runtime. `pisco build recipes/gothic-nyras-prologue --input installer=<the .exe>` took about 14 minutes, in two runs, on a
+Core Ultra 9 290HX Plus with 14 jobs: 90 seconds to unpack 7,564 files, 2 minutes to lift and 9 for the C; 11.5 GB of image, about 13.7 GB of cache while it ran. The library `opengl32` is named since
 then: the exe imports it, for a renderer of the engine's that is not used, and since 64-bit programs have that library (2026-12-30) the build was refused without it.
 
 That image was opened with `pisco open` in Chrome 161 on the RTX 5080 Laptop (2027-01-02, 1920x1080), a first visit with each Direct3D: the menu, a new game, its two pages of text and the first
