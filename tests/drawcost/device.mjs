@@ -17,7 +17,9 @@ export function countingDevice({ noted = false } = {}) {
     if (Array.isArray(v)) return '[' + v.map((x) => val(x, d + 1)).join(',') + ']';
     return '{' + Object.keys(v).sort().map((k) => k + ':' + val(v[k], d + 1)).join(',') + '}';
   };
-  const count = (name, args) => { calls.set(name, (calls.get(name) || 0) + 1); if (noted) { trace.n++; mix(name + '(' + args.map((a) => val(a)).join(',') + ')'); } };
+  // (the bytes of writeBuffer's and copyBufferToBuffer's calls: a size is the last argument, or the array's whole length)
+  const bytes = {}, size = (name, a) => name === 'writeBuffer' ? (a[4] === undefined ? a[2].byteLength - (a[3] ?? 0) * (a[2].BYTES_PER_ELEMENT ?? 1) : a[4] * (a[2].BYTES_PER_ELEMENT ?? 1)) : name === 'copyBufferToBuffer' ? (typeof a[1] === 'number' ? a[4] : a[2]) ?? 0 : 0;
+  const count = (name, args) => { calls.set(name, (calls.get(name) || 0) + 1); const n = size(name, args); if (n) bytes[name] = (bytes[name] ?? 0) + n; if (noted) { trace.n++; mix(name + '(' + args.map((a) => val(a)).join(',') + ')'); } };
   const named = (o) => { if (noted) ids.set(o, nextId++); return o; };
   const methods = new Map();
   const method = (p) => (...a) => {
@@ -57,7 +59,7 @@ export function countingDevice({ noted = false } = {}) {
   });
   const canvas = (w = 1280, h = 720) => ({ width: w, height: h, style: { setProperty() {} }, getContext: () => object({ configure() {}, unconfigure() {},
     getCurrentTexture: () => object({ width: w, height: h, depthOrArrayLayers: 1, format: 'bgra8unorm', mipLevelCount: 1, sampleCount: 1, dimension: '2d', createView: () => object({}) }) }) });
-  return { device, canvas, calls, trace };
+  return { device, canvas, calls, trace, bytes };
 }
 // what the page has and Node does not
 export function pageGlobals() {

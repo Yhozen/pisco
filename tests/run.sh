@@ -900,7 +900,8 @@
 #   drawcost tests/drawcost/run.sh: the page's back end (web/gpu/backend.js) in Node over a device that only counts,
 #            drawing captures of fixtures/d3d11-many's record64 (a game's counts: 2,353 draws a frame), pools32 and
 #            many64 again, twice each: the same calls to the device, in the same order (a hash of them all), the
-#            same draws, no WebGPU error; the back end's time a frame and a draw printed, not checked
+#            same draws, no WebGPU error; the back end's time a frame and a draw printed, not checked; and against the back
+#            end of a frozen commit: as many draws, no call and no byte more, not 1.3 times as long a frame
 #   gpureplaygfx  the same captured in headless Chrome and replayed there (tools/gpu-replay.mjs --chrome): the
 #            replay's last frame is the live run's, byte for byte; and the Node capture draws the page's. Not a
 #            default step

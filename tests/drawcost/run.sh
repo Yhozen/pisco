@@ -9,6 +9,9 @@
 #             not the same (a program's threads), so two runs of this step have other hashes. A change to the back end
 #             that is to change none of its calls is checked on one capture: node tests/drawcost/replay.mjs
 #             out/drawcost/record --noted before it and after it
+#   frozen    the same capture drawn by the back end of an older commit, whose name is in tests/drawcost/frozen, and by this
+#             tree's, in turn: as many draws, nothing asked of the device more often, no more bytes, and not 1.3 times as long a
+#             frame (tests/drawcost/against.mjs)
 # And the back end's time a frame and a draw, the median of the last 20 frames of three rounds, with how many of the
 # bindings were found as a draw before found them (not checked: a machine's load moves the times).
 # Environment: MINGW (see fixtures/d3d11-many/build.sh), JOBS (compiles, default 2).
@@ -42,6 +45,7 @@ for a in record64:record:windows-x64:10:40 pools32:pools32:windows-x86:8:20 app6
       console.log(`${exe.padEnd(7)} time  ${ms.toFixed(2)} ms a frame, ${(1000 * ms / (j.draws / n)).toFixed(2)} us a draw (${Math.round(j.draws / n)} draws); ${all ? `${(100 * j.again / all).toFixed(1)} % of the bindings found as a draw before found them` : "no binding worked out by bindGroups"}`);
     } catch (e) { console.log(`${exe.padEnd(7)} time  not measured: ${e.message}`); }
   ' $c-1.json $c-2.json $c-time.json "$exe" || fail=1
+  timeout 600 node tests/drawcost/against.mjs $c || fail=1
 done
 [ $fail = 0 ] && echo PASS || echo FAIL
 exit $fail
