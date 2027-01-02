@@ -8,7 +8,7 @@ Measured 2027-01-01 in Node 24 on WSL2 (the browser page was not tried). Nothing
 
 - `probe.c`: what Wine needs (signals, fixed and high mappings, fd passing, fork, epoll, 32-bit mode). On the kernel of
   patches 0001-0018 all pass except `set_thread_area` by `int $0x80` from 64-bit code (-ENOSYS) and with it the switch to
-  32-bit code. `kernel-int80-compat-signals.diff` allows that call, delivers signals taken in 32-bit code and returns
+  32-bit code. `kernel-int80-compat-signals.diff` (on `vendor/src/linux-wasm-kernel`) allows that call, delivers signals taken in 32-bit code and returns
   there from the handler. With it every line passes. (The signal part has no test of its own.)
 - Alpine's unmodified Wine 11 (new WoW64) then runs a 64-bit and a 32-bit Windows program: 8 s for the first, under 1 s after.
 - Rockstar Games Launcher (a copy of an installed one, not signed in, no network) starts with its service and crash
@@ -37,7 +37,8 @@ and DXT textures work there is unknown. First experiment: x86-64 Mesa on the was
 An ext4 image labelled `kwroot` made from Alpine packages (`../desktop/apks.py` with `wine xvfb xwd`), with a Wine
 prefix made beforehand on the host in a user-namespace chroot, booted by unkernel's CLI with
 `--disk wine.ext4 --append "console=hvc0 root=/dev/wda rw init=/bin/sh" --mem 3072 --no-net`. Screenshots are `xwd` of
-Xvfb's root window. Building unkernel with wasi-sdk 34's clang needs `CLANG_NO_DEFAULT_CONFIG=1` and gcc for its wasm-ld.
+Xvfb's root window. Apply `../unkernel-patches` then `../unkernel-patches-wine`, then the kernel diff (checked: 0001-0019 apply to a fresh
+clone of 4cffbba). Building unkernel with wasi-sdk 34's clang needs `CLANG_NO_DEFAULT_CONFIG=1` and gcc for its wasm-ld.
 
 ## Speed
 
@@ -48,14 +49,29 @@ A 32-bit program (`bench.c`), per frame of 4096 float entities and a 4 KiB hash:
 | Wine on the real kernel | 5.8 |
 | lifted by pisco | 8.5 |
 | lifted, with a 4096-entry TLB looked up at every access | 32 |
-| emulated by kwemu, before the patch below | 2,350 |
+| emulated by kwemu, patches 0001-0018 | 2,350 |
 
 The integer half alone was 3.8 times native emulated; the float half about 800 times, because kwemu's JIT compiled only
-scalar add/sub/mul/div and moves. `insn.c` times one instruction at a time. `kwemu-sse-jit.diff` compiles packed
-add/sub/mul/div, min, max, sqrt, shufps, cmpps and cvtdq2ps: `addps` 92 -> 1.6 ns, the float half 2.2 times faster.
-`corr.c`: 23 forms over zeros, infinities, NaNs and large values give the real CPU's results (NaN bits not compared;
-rounding modes and MXCSR flags are not kept by the new forms). Still slow: unpcklps, movlhps, comiss/ucomiss, cvt* to and
-from integers and doubles (~50 ns each) and x87 (~120 ns).
+scalar add/sub/mul/div and moves. A first pass at packed arithmetic made the float half 2.2 times faster; `bench.c` was not
+timed again after the patch below.
+
+`../unkernel-patches-wine/0019` compiles more: packed single add/sub/mul/div/min/max/sqrt, cmpps, shufps, unpck*,
+movlhps, movhlps, cvtdq2ps, cvtss2sd, cvtsd2ss, cvtsi2ss/sd and cvttss2si/sd2si (32-bit integers), comiss/ucomiss.
+Compiled code runs one only when MXCSR and the operands need no special handling and hands back otherwise. `insn.c`
+(ns an instruction): unpcklps 54 -> 2, comiss 50 -> 9, cvttss2si 51 -> 9, addps 92 -> 15, sqrtss 59 -> 10.
+
+Checks, against this machine's CPU, 32- and 64-bit: `corr.c` (29 forms) and `cmp.c` (17: compares with branches, flags
+pending before and after, conversions at the edges of the range) are identical. `torture.c` (30 forms, NaNs, denormals,
+infinities, four MXCSR settings, sticky flags cleared or kept; 240 hashes) differs in 22, and the emulator without the
+patch gives the same 240 hashes, so the patch adds none. The 22 are `sqrtps`, `sqrtss`, `cvtss2sd`, `cvtsd2ss`:
+for one, `diffin.c` shows the emulator's `cvtss2sd` drops a NaN's payload and does not set the denormal flag.
+The launcher and GTA IV reach the same two screens as before the patch.
+
+Not compiled: packed memory operands and double arithmetic for 32-bit code, 64-bit integer conversions, x87 (~120 ns).
+
+unkernel's own `zig build test-x64` passes with the patch (exit 0, no failure, 23 minutes): the floating point audit against the
+physical CPU in every build, lockstep, and the randomized compiler fuzzers. A first version failed it on MXCSR flags and
+NaN bits, which is why the compiled forms now hand back.
 
 ## Lifting the game inside this machine
 

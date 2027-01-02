@@ -19,6 +19,7 @@ int main(void) {
   RUN("minps", "minps %%xmm1, %%xmm0"); RUN("maxps", "maxps %%xmm1, %%xmm0"); RUN("minss", "minss %%xmm1, %%xmm0"); RUN("maxss", "maxss %%xmm1, %%xmm0");
   RUN("sqrtps", "sqrtps %%xmm1, %%xmm0"); RUN("sqrtss", "sqrtss %%xmm1, %%xmm0"); RUN("cvtdq2ps", "cvtdq2ps %%xmm1, %%xmm0");
   RUN("shufps 1b", "shufps $0x1b, %%xmm1, %%xmm0"); RUN("shufps e4", "shufps $0xe4, %%xmm1, %%xmm0"); RUN("shufps 55", "shufps $0x55, %%xmm1, %%xmm0");
+  RUN("unpcklps", "unpcklps %%xmm1, %%xmm0"); RUN("unpckhps", "unpckhps %%xmm1, %%xmm0"); RUN("movlhps", "movlhps %%xmm1, %%xmm0"); RUN("movhlps", "movhlps %%xmm1, %%xmm0"); RUN("cvtss2sd", "cvtss2sd %%xmm1, %%xmm0"); RUN("cvtsd2ss", "cvtsd2ss %%xmm1, %%xmm0");
   RUN("cmpeqps", "cmpeqps %%xmm1, %%xmm0"); RUN("cmpltps", "cmpltps %%xmm1, %%xmm0"); RUN("cmpleps", "cmpleps %%xmm1, %%xmm0"); RUN("cmpneqps", "cmpneqps %%xmm1, %%xmm0");
   return 0;
 }
