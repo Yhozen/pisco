@@ -421,7 +421,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     return { list, places, writesBuffers, writesTextures, writesTwo, groups: groups.filter(Boolean), layouts: own ? own.groups.slice() : [], q: null, spots: new Map(), got: null, shared: false, items: new Array(list.length), cbs: cbs && { asked: cbs.findIndex((x) => x.b.kind === 'asked'), list: cbs, group: cbs[0].b.group, rs: null, at: null, from: new Array(cbs.length).fill(null), epoch: -1, bufs: new Array(cbs.length).fill(null), off: new Uint32Array(cbs.length), leaf: null } };
   })();
   // what a binding of a kind takes of a root signature: [root parameter type, descriptor range type]
-  const WANT = { depth: [-1, -1], vertices: [-1, -1], indices: [-1, -1], cbv: [2, 2], srv: [3, 0], uav: [4, 1], uavsize: [4, 1], srvfirst: [3, 0], uavfirst: [4, 1], places: [-1, -1], sampler: [-1, 3] };
+  const WANT = { depth: [-1, -1], vertices: [-1, -1], indices: [-1, -1], cbv: [2, 2], srv: [3, 0], uav: [4, 1], uavsize: [4, 1], srvfirst: [3, 0], uavfirst: [4, 1], places: [-1, -1], asked: [-1, -1], sampler: [-1, 3] };
   // Root constants (a uniform block, or a SPIR-V shader's push constants, which it reads as a storage buffer): 256
   // bytes each in buffers of 1024 kept for the run, so the groups that hold them are kept too. A segment's n-th set of
   // values is the (n % 1024)-th of the (n / 1024)-th buffer, made when a segment first has that many (a draw each
@@ -3304,7 +3304,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
     const dispatch = async (a, indirect) => {
       const p = psos.get(st.pso); if (!p || p.kind !== 1) return skip('no compute pipeline state');
       if (indirect && !argsBuffer(indirect, 12)) return skip('an indirect dispatch without its buffer');
-      if (!p.shaders) await computeWait('shaders', computeThere(p));
+      const wroteThen = indirect ? indirect[0].gpuWrites : 0; if (!p.shaders) await computeWait('shaders', computeThere(p));
       if (pass || clears.size) { endPass(); flushClears(); }
       // (descriptors its pipelines have had before: which of its forms they take, and its groups)
       let pl = null, bgs = null;
@@ -3333,6 +3333,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: 
       if (bgs.cbs) { cp.setBindGroup(bgs.cbs.group, bgs.cbs.leaf.bg, bgs.cbs.off, 0, bgs.cbs.list.length); computeSet[bgs.cbs.group] = null; }
       for (let j = 0; j < bgs.length; j += 2) if (computeSet[bgs[j]] !== bgs[j + 1]) cp.setBindGroup(bgs[j], computeSet[bgs[j]] = bgs[j + 1]);
       if (of) cp.dispatchWorkgroupsIndirect(of[0], of[1]); else cp.dispatchWorkgroups(a[0], a[1], a[2]);
+      if (indirect && indirect[0].gpuWrites !== wroteThen) wideOnes.stale(indirect[0].gpu);   // (it writes the buffer its own arguments are in)
       stats.compute.dispatches++; let ends = apart.length > 0 || !!scan?.active(presents); for (const t of texels) { if (t.own) t.r.wideIn = computePass; else t.passIn = computePass; wroteWords(t); }
       if (ends) endPass();
       for (const x of apart) enc.copyBufferToBuffer(x.own, x.at, x.buffer, x.from, x.bytes);

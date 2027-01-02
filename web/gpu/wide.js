@@ -9,6 +9,7 @@
 //   args(pass, buffer, offset, segment, writes)  -> where in `made` its entry is, in bytes. It may set the pass's pipeline and group 0: ran()
 //   ran()           whether the last args() did
 //   made()          the buffer (a uniform, and the arguments); its first entry is zeros: a dispatch whose groups the app says itself
+//   stale(buffer)   its entries are to be made again at the next dispatch
 //   frame()         at each present
 export const ENTRY = 256, ARGS = 16, MOST = 65535;
 const CODE = `
@@ -54,6 +55,7 @@ export function wideDispatches(device) {
     if (!e) { const to = slot(); if (!sets.has(from)) sets.set(from, s); s.at.set(offset, e = { slot: to, used: frame }); s.grown = true; stats.alone++; run(pass, group(from, [[offset, to]])); }
     e.used = frame; return e.slot * ENTRY;
   },
+  stale(from) { const s = sets.get(from); if (s) s.segment = -1; },
   // (a buffer that no dispatch has asked for in a while may be gone)
   frame() { if (++frame % 64 === 0) for (const [b, s] of sets) if (frame - s.used > KEPT) { drop(s); sets.delete(b); } } };
 }
