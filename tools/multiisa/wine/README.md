@@ -81,7 +81,19 @@ NaN bits, which is why the compiled forms now hand back.
 Lifted code reads memory directly; a program in kwemu sees it through a software MMU. A lifted module called by the
 emulator would have to look each address up (the third row: 3.7 times lifted code, still far below emulation). Not built.
 
+## With a network (2027-01-01, no one signed in)
+
+- Emulated, the launcher gets past "Connecting to Rockstar Games Services" and starts installing the Rockstar Games SDK
+  (needs over 1 GB free). It ends in "failed to load due to an incomplete installation (code 1002)".
+- The same launcher on the real kernel installs the SDK completely, so the failure comes from emulation. A time limit is
+  a guess; not checked.
+- With the SDK installed, on the real kernel, the window that should hold the sign-in page stays black. Still black with
+  `--disable-gpu`, in a Wine virtual desktop and with a GL 4.6 override; with wined3d's GDI renderer or without d3d11 the
+  launcher does not start. This blocks sign-in, at any speed.
+- To type into the emulated machine: x11vnc in the guest dials a bridge on the host's loopback (`10.0.2.2`), which
+  serves noVNC on `localhost`. It works; the scripts are not committed.
+
 ## Not tried
 
-The launcher with a network, sign-in, the Steam client (a Steam copy of the game needs it), graphics for a game (no Direct3D 9 path to the
+Sign-in, the Steam client (a Steam copy of the game needs it), graphics for a game (no Direct3D 9 path to the
 browser's GPU here), running the game itself under this Wine.
