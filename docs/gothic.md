@@ -49,10 +49,16 @@ of it one data file of 7.66 GB, and a module of 510 MB. An image holds a second 
 13.6 GB of the disk at most, 2.7 GB of it the cache. The installed folder it was made from lacked the voices of the other
 languages.
 
-The recipe names the game's two folders, `Engine` and `G1R`, and the C++ runtime's set-up, 7,404 files and 10,906,052,985
-bytes, and holds their digest (2026-12-29). What GOG's installer puts beside them is left out, so its uninstaller and
-lists do not change the digest; nor does playing, because the game keeps its saves and settings in the person's own
-folders. Built from that whole folder, the image is 11.4 GB, its module is the same to the byte as the day before, and the
+Since 2027-01-02 the recipe reads GOG's offline installer itself: an `.exe` and three `.bin` files, 9.2 GB (1.1, build 81994), whose digests it holds. Before, it took the
+installed folder; what GOG Galaxy installs has no `__redist`, and so not Microsoft's C++ runtime. `pisco build recipes/gothic-nyras-prologue --input installer=<the .exe>` took 13 minutes on a
+Core Ultra 9 290HX Plus with 14 jobs: 90 seconds to unpack 7,564 files, 2 minutes to lift and 9 for the C; 11 GB of image, 13 GB of cache while it ran. The library `opengl32` is named since
+then: the exe imports it, for a renderer of the engine's that is not used, and since 64-bit programs have that library (2026-12-30) the build was refused without it.
+
+That image was opened with `pisco open` in Chrome 161 on the RTX 5080 Laptop (2027-01-02, 1920x1080), a first visit with each Direct3D: the menu, a new game, its two pages of text and the first
+talk in the camp, with no WebGPU error and no draw left out. Filmed during the talk, one run each: 33.8 pictures a second with Direct3D 11, 22.5 with 12. Direct3D 11 first showed a yellow
+screen there, which was the page's fault and not the recipe's ([changelog](../changelog/2027-01-02-5-long-plays-keep-their-constants.md)).
+
+Before that the recipe held the digest of the two folders `Engine` and `G1R` and the set-up of the runtime, 7,404 files and 10,906,052,985 bytes (2026-12-29). Built from that whole folder, the image is 11.4 GB, its module is the same to the byte as the day before, and the
 build took 14.2 GB of the disk with its cache. It opens, and "Continue" loads a save up to the game's "Press any key"; the
 Mac was in use, and the run was ended there for want of memory.
 
